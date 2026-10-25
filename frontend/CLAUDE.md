@@ -129,7 +129,8 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   when it is exactly `/assets/<key>`; `ping` and `background` are dropped. Third-party media loads
   directly.
 - **The service worker** (`sw.ts` over the pure `sw-policy.ts`; `sw-grammar.ts` holds the patterns)
-  never caches a redirected or non-JSON `/api/*` response, never an `/api/export` navigation, and
+  never caches a redirected or non-JSON `/api/*` response, never an article body served without
+  `immutable` (its summary is queued, D158), never an `/api/export` navigation, and
   prunes only after a successful state.
 
 ## Tests

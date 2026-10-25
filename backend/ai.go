@@ -44,12 +44,14 @@ type summaryFlags struct {
 	SummaryEffort      string        `name:"summary-effort" default:"low" enum:"low,medium,high" env:"DRR_SUMMARY_EFFORT" help:"The model's effort for a summary (low, medium or high)."`
 	SummaryThinking    string        `name:"summary-thinking" default:"off" enum:"off,adaptive" env:"DRR_SUMMARY_THINKING" help:"The model's thinking for a summary: off, or adaptive. claude-opus-5-5, claude-sonnet-5-5, claude-fable-5, claude-fable-5-1, claude-mythos-5 and claude-mythos-5-1 reject off."`
 	SummaryTimeout     time.Duration `name:"summary-timeout" default:"1m" env:"DRR_SUMMARY_TIMEOUT" help:"Timeout for one summary call to the Claude API, the SDK's retries included (Go duration)."`
-	SummaryDailyTokens int64         `name:"summary-daily-tokens" default:"3000000" env:"DRR_SUMMARY_DAILY_TOKENS" help:"Most tokens (input and output) the summary calls of this process spend in a UTC day; past it articles are stored without a summary until the next day. 0 means no cap."`
+	SummaryDailyTokens int64         `name:"summary-daily-tokens" default:"3000000" env:"DRR_SUMMARY_DAILY_TOKENS" help:"Most tokens (input and output) the summaries spend in a UTC day, live calls, previews and batches of every process together; past it articles are stored without a summary until the next day. 0 means no cap."`
 	SummaryMaxInput    int           `name:"summary-max-input" default:"40000" env:"DRR_SUMMARY_MAX_INPUT" help:"Largest article, in bytes of text sent to the model, that is summarized; a larger one is stored without a summary."`
 	SummaryCalls       int           `name:"summary-calls" default:"4" env:"DRR_SUMMARY_CALLS" help:"Summary calls in flight at once for one feed (at least 1)."`
 	SummaryMaxCalls    int           `name:"summary-max-calls" default:"8" env:"DRR_SUMMARY_MAX_CALLS" help:"Summary calls in flight at once across the process, every feed's and preview's together (at least 1)."`
 	SummaryMinChars    int           `name:"summary-min-chars" default:"800" env:"DRR_SUMMARY_MIN_CHARS" help:"Articles with fewer characters of plain text than this are not summarized (0: every article is)."`
 	SummaryBaseURL     string        `name:"summary-base-url" hidden:"" env:"DRR_SUMMARY_BASE_URL"`
+	SummaryBatch       bool          `name:"summary-batch" env:"DRR_SUMMARY_BATCH" help:"Summarize through the Message Batches API at half the price: a fetch stores a ticked feed's new articles without a summary and queues them, and drr serve sends the queue as batches and adds each summary when its batch ends (usually within an hour, at most a day). Previews stay live."`
+	SummaryBatchEvery  time.Duration `name:"summary-batch-every" default:"1h" env:"DRR_SUMMARY_BATCH_EVERY" help:"How often drr serve sends the queued summaries as a batch (Go duration, at least 1m)."`
 }
 
 // procSummary is the process's summary engine, nil when it has no ai-key-file
@@ -160,7 +162,18 @@ func installAI(f aiFlags) error {
 func installSummary(ai aiFlags, s summaryFlags) error {
 	procSummary, procSummaryCfg, procSummaryTrip, procSummaryCalls = nil, summaryFlags{}, newSummaryTrip(), nil
 	procSummaryCache = newSummaryCache()
+	if s.SummaryBatchEvery < time.Minute {
+		return fmt.Errorf("ai: --summary-batch-every %s: want 1m or more", s.SummaryBatchEvery)
+	}
+	if s.SummaryMinChars < 0 {
+		return fmt.Errorf("ai: --summary-min-chars %d: want 0 or more", s.SummaryMinChars)
+	}
 	if ai.AiKeyFile == "" {
+		// Batch mode queues without a key: the serve batcher sends nothing
+		// until one exists (D158).
+		if s.SummaryBatch {
+			procSummaryCfg = s
+		}
 		return nil
 	}
 	if s.SummaryCalls < 1 {
@@ -168,9 +181,6 @@ func installSummary(ai aiFlags, s summaryFlags) error {
 	}
 	if s.SummaryMaxCalls < 1 {
 		return fmt.Errorf("ai: --summary-max-calls %d: want 1 or more", s.SummaryMaxCalls)
-	}
-	if s.SummaryMinChars < 0 {
-		return fmt.Errorf("ai: --summary-min-chars %d: want 0 or more", s.SummaryMinChars)
 	}
 	e, err := aitx.New(aitx.Config{
 		KeyFile: ai.AiKeyFile, Model: s.SummaryModel, Effort: s.SummaryEffort, Thinking: s.SummaryThinking,

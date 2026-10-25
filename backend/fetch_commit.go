@@ -113,6 +113,19 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					return err
 				}
 				effective, out.appended = r.Stamp, len(r.IDs)
+				// Batch mode: the queue rows commit with the articles
+				// (D158).
+				var queued []int64
+				for i, it := range a.items {
+					if it.queueSummary {
+						queued = append(queued, r.IDs[i])
+					}
+				}
+				if len(queued) > 0 {
+					if err := tx.QueueSummaries(ctx, int64(a.feed.id), effective, queued); err != nil {
+						return err
+					}
+				}
 			}
 			day := effective / 86400
 			if len(a.stamps) > 0 {

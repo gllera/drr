@@ -251,6 +251,9 @@ type Item struct {
 	// summary cache (summaryKey, D157). Zero on an item no fetch
 	// made (a preview's).
 	guid uint32
+	// queueSummary marks an item of a batch-mode ticked feed to be queued for
+	// a summary in its feed's session (D158).
+	queueSummary bool
 	// prep is the article's encoded and compressed member, built by its
 	// feed's worker (prepareFeed) before the feed's write session (spec §3.3
 	// step 1, D75), which appends it.

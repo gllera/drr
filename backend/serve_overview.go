@@ -55,9 +55,44 @@ type overviewView struct {
 // {"enabled":false}. Over MCP the model is blanked, as sorting.model is.
 type aiStatusView struct {
 	engineStatusView
-	// Summary is the summary engine's block (D156), absent
-	// without a key.
-	Summary *engineStatusView `json:"summary,omitempty"`
+	// Summary is the summary engine's block (D156): absent without a key
+	// unless summary-batch is on, then {"enabled":false,"batch":{…}} so a
+	// queue nothing sends is visible (D158).
+	Summary *summaryStatusView `json:"summary,omitzero"`
+}
+
+// summaryStatusView is the summary engine's health and, when it queues or
+// sends batches, the queue's (D158).
+type summaryStatusView struct {
+	engineStatusView
+	// Batch is absent in a process with live summaries and no batcher.
+	Batch *summaryBatchView `json:"batch,omitzero"`
+}
+
+// summaryBatchView is the summary queue and the batches: its mode, the rows
+// not yet sent, the rows in open batches, the open batches, and the last
+// batch this process received. Last is the report of drr serve's batcher, so
+// it is absent in any other process (D158).
+type summaryBatchView struct {
+	Mode        string                  `json:"mode"` // "live" or "batch"
+	Queued      int                     `json:"queued,omitzero"`
+	InBatches   int                     `json:"in_batches,omitzero"`
+	OpenBatches int                     `json:"open_batches,omitzero"`
+	Last        *summaryBatchReportView `json:"last,omitzero"`
+}
+
+// summaryBatchReportView is summaryBatchReport on the wire: At is the unix
+// second the batch was received, Failed counts by reason the requests that
+// came back without a summary.
+type summaryBatchReportView struct {
+	At         int64          `json:"at,omitzero"`
+	Batch      string         `json:"batch,omitzero"`
+	Summarized int            `json:"summarized,omitzero"`
+	Kept       int            `json:"kept,omitzero"`
+	Failed     map[string]int `json:"failed,omitempty"`
+	Requeued   int            `json:"requeued,omitzero"`
+	Dropped    int            `json:"dropped,omitzero"`
+	Tokens     int64          `json:"tokens,omitzero"`
 }
 
 // engineStatusView is one AI engine's health: the #ai one's, or the summary
@@ -66,6 +101,7 @@ type engineStatusView struct {
 	Enabled     bool                           `json:"enabled"`
 	Model       string                         `json:"model,omitempty"`
 	ConfigError string                         `json:"config_error,omitempty"`
+	Reserved    int64                          `json:"reserved,omitzero"`
 	Day         int64                          `json:"day,omitzero"`
 	DayTokens   int64                          `json:"day_tokens,omitzero"`
 	DailyCap    int64                          `json:"daily_cap,omitzero"`
@@ -73,14 +109,35 @@ type engineStatusView struct {
 	Since       map[string]aitx.TransformStats `json:"since,omitempty"`
 }
 
-// viewOfAI reads the process's AI engine, when there is one.
-func viewOfAI() aiStatusView {
+// viewOfAI reads the process's AI engines, when there are any, and the
+// summary queue through db.
+func viewOfAI(ctx context.Context, db *DB) (aiStatusView, error) {
 	v := aiStatusView{engineStatusView: viewOfEngine(procAI)}
-	if procSummary != nil {
-		sv := viewOfEngine(procSummary)
-		v.Summary = &sv
+	if procSummary == nil && !procSummaryCfg.SummaryBatch {
+		return v, nil
 	}
-	return v
+	sv := &summaryStatusView{engineStatusView: viewOfEngine(procSummary)}
+	v.Summary = sv
+	if b := procSummaryBatcher; b != nil || procSummaryCfg.SummaryBatch {
+		bv := &summaryBatchView{Mode: "live"}
+		if procSummaryCfg.SummaryBatch {
+			bv.Mode = "batch"
+		}
+		if b != nil {
+			st := b.status()
+			bv.Mode = st.Mode
+			if r := st.Last; r != nil {
+				bv.Last = &summaryBatchReportView{At: r.At, Batch: r.Batch, Summarized: r.Summarized,
+					Kept: r.Kept, Failed: r.Failed, Requeued: r.Requeued, Dropped: r.Dropped, Tokens: r.Tokens}
+			}
+		}
+		var err error
+		if bv.Queued, bv.InBatches, bv.OpenBatches, err = db.Tx().SummaryQueueStats(ctx); err != nil {
+			return v, err
+		}
+		sv.Batch = bv
+	}
+	return v, nil
 }
 
 func viewOfEngine(e *aitx.Engine) engineStatusView {
@@ -89,7 +146,7 @@ func viewOfEngine(e *aitx.Engine) engineStatusView {
 	}
 	st := e.Status()
 	return engineStatusView{Enabled: true, Model: st.Model, ConfigError: st.ConfigError,
-		Day: st.Day, DayTokens: st.DayTokens, DailyCap: st.DailyCap, Today: st.Today, Since: st.Since}
+		Reserved: st.Reserved, Day: st.Day, DayTokens: st.DayTokens, DailyCap: st.DailyCap, Today: st.Today, Since: st.Since}
 }
 
 // buildOverview projects an already-open DB into the overview snapshot. It is
@@ -157,6 +214,10 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		tags = append(tags, *tc)
 	}
 	slices.SortFunc(tags, func(a, b tagCount) int { return cmp.Compare(a.Tag, b.Tag) })
+	ai, err := viewOfAI(ctx, db)
+	if err != nil {
+		return overviewView{}, err
+	}
 	return overviewView{
 		Feeds:     feeds,
 		Tags:      tags,
@@ -171,7 +232,7 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Categories:    categories,
 		Uncategorized: cb.uncategorized,
 		Sorting:       cb.sorting,
-		AI:            viewOfAI(),
+		AI:            ai,
 		TreeSources:   cb.treeSources,
 	}, nil
 }

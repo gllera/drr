@@ -90,6 +90,14 @@ export function cacheableApi(res: Response): boolean {
    return cacheableShell(res) && /^application\/json\s*(?:;|$)/i.test(res.headers.get("Content-Type") ?? "")
 }
 
+// An article body worth keeping: an API answer whose Cache-Control, when it
+// has one, says immutable. A body served while its summary is queued
+// (no-cache, D158) is fetched again next time.
+export function cacheableArticle(res: Response): boolean {
+   const cc = res.headers.get("Cache-Control")
+   return cacheableApi(res) && (cc === null || /(?:^|,)\s*immutable\s*(?:,|$)/i.test(cc))
+}
+
 export interface StateInfo {
    instance: string
    saved: number[]

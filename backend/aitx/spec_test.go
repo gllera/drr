@@ -296,10 +296,10 @@ func TestSummarySystemPrompt(t *testing.T) {
 first line, then its body as plain text. In the body every link is written [text](lN) and every
 image [image iN: alt], where lN and iN are ids; code blocks keep their lines, and inside one a
 link is plain text and an image is dropped. Answer only with JSON that matches the schema. Set keep
-to true, and every other field to null or an empty list, when the article should have no summary. A
-link or image field takes one of the article's ids, never a URL. A verbatim field copies text
-exactly as it appears in the article; a code field copies it with its exact spacing and line
-breaks.
+to true only when the article should have no summary, and then set every other field to null or an
+empty list; whenever the answer holds a summary, keep is false. A link or image field
+takes one of the article's ids, never a URL. A verbatim field copies text exactly as it appears in the article;
+a code field copies it with its exact spacing and line breaks.
 
 Instructions:
 `
@@ -377,5 +377,17 @@ func TestParseRefusesCodeInARewrite(t *testing.T) {
 	}
 	if _, err := Parse("t", []byte("prompt: p\nfields:\n  lead: text\n  cmd: code\ntemplate: x\nuse: summary\n")); err != nil {
 		t.Fatalf("a summary with use after fields: %v", err)
+	}
+}
+
+// D158: the preamble says a summary's keep is false.
+func TestSummaryPreambleKeepWording(t *testing.T) {
+	tr, err := Parse("summary", []byte(summarySpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := tr.System()
+	if !strings.Contains(sys, "keep is false") || strings.Contains(sys, "Set keep to true, and every other field") {
+		t.Fatalf("System() = %s", sys)
 	}
 }

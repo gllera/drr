@@ -542,6 +542,10 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 			res.progress.finish()
 		}
 	}()
+	// The persisted day count is shared by every process (D158):
+	// this cycle starts from the store's and leaves its tokens in it.
+	syncSummaryUsage(context.WithoutCancel(ctx), procSummary)
+	defer func() { syncSummaryUsage(context.WithoutCancel(ctx), procSummary) }()
 	now := time.Now().UTC().Unix()
 	snap, err := o.snapshot(ctx, now)
 	if err != nil {
@@ -607,7 +611,9 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 		// go through the process's cache (D157, the summary
 		// cache); a preview's never do.
 		summary.cache = procSummaryCache
-		summary.warnOff(feeds)
+		if !procSummaryCfg.SummaryBatch { // batch mode queues instead (D158)
+			summary.warnOff(feeds)
+		}
 		ids := make([]int, len(feeds))
 		for i, ch := range feeds {
 			ids[i] = ch.id
@@ -815,7 +821,15 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// alert still goes out after it. Best effort and never a cut: a
 		// cancellation from here on only stops the calls, and the items go to
 		// the session as they are.
-		if ch.Summarize && ch.FetchError == "" && len(ch.newItems) > 0 && run.summary.ready() {
+		if procSummaryCfg.SummaryBatch {
+			// Batch mode (D158): no call, with or without an engine or
+			// a stored transform. The session queues the articles it appends.
+			if ch.Summarize && ch.FetchError == "" {
+				for _, it := range ch.newItems {
+					it.queueSummary = !summaryShort(it.Content, procSummaryCfg.SummaryMinChars)
+				}
+			}
+		} else if ch.Summarize && ch.FetchError == "" && len(ch.newItems) > 0 && run.summary.ready() {
 			release()
 			freeWorker()
 			run.summary.summarize(ctx, ch, ch.newItems)

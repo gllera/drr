@@ -12,6 +12,7 @@ import {
    ASSETS,
    ASSETS_KEEP,
    cacheableApi,
+   cacheableArticle,
    cacheableShell,
    classify,
    LIST_KEEP,
@@ -46,8 +47,9 @@ const abs = (path: string): string => new URL(path, ORIGIN).href
 const art = (id: number, i = "A"): string => abs(articleUrl(id, i))
 const list = (query: string, i: string): string => abs(`/api/list?${query}&i=${i}`)
 
-function res(status: number, type: string | null, redirected = false): Response {
+function res(status: number, type: string | null, redirected = false, cacheControl?: string): Response {
    const headers: Record<string, string> = type === null ? {} : { "Content-Type": type }
+   if (cacheControl !== undefined) headers["Cache-Control"] = cacheControl
    const r = new Response(status === 204 || status === 304 ? null : "{}", { status, headers })
    if (redirected) Object.defineProperty(r, "redirected", { value: true })
    return r
@@ -133,6 +135,18 @@ describe("classify", () => {
       expect(route("/frontend.css")).toEqual({ kind: "pass" })
       expect(route("/manifest.webmanifest")).toEqual({ kind: "pass" })
       expect(route("/icon.0a1b2c3d.svg")).toEqual({ kind: "pass" })
+   })
+})
+
+describe("an article body worth keeping (D158)", () => {
+   it("keeps only an immutable answer, or one with no Cache-Control", () => {
+      const json = "application/json"
+      expect(cacheableArticle(res(200, json, false, "private, max-age=31536000, immutable"))).toBe(true)
+      expect(cacheableArticle(res(200, json))).toBe(true)
+      expect(cacheableArticle(res(200, json, false, "private, no-cache"))).toBe(false)
+      expect(cacheableArticle(res(200, "text/html", false, "private, max-age=31536000, immutable"))).toBe(false)
+      expect(cacheableArticle(res(200, null))).toBe(false)
+      expect(cacheableArticle(res(410, json, false, "no-store"))).toBe(false)
    })
 })
 

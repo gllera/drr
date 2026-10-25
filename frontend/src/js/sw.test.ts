@@ -180,6 +180,10 @@ function navigation(path: string): Request {
 }
 const json = (body: unknown, status = 200): Response =>
    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+const jsonCC = (body: unknown, cacheControl: string): Response =>
+   new Response(JSON.stringify(body), {
+      headers: { "Content-Type": "application/json", "Cache-Control": cacheControl },
+   })
 const html = (text: string): Response => new Response(text, { headers: { "Content-Type": "text/html" } })
 function redirected(res: Response): Response {
    Object.defineProperty(res, "redirected", { value: true })
@@ -328,6 +332,21 @@ describe("GET /api/article/<id>", () => {
       expect(log).toEqual([]) // no request: the cached body answered
    })
 
+   it("does not keep a body served no-cache (its summary is queued), and keeps it once immutable (D158)", async () => {
+      let cc = "private, no-cache"
+      routes.set("/api/state", () => json(state("A")))
+      routes.set(articleUrl(0, "A"), () => jsonCC(body, cc))
+      await request(get("/api/state"))
+      await request(get(articleUrl(0, "A")))
+      expect(storage.urls("drr-articles-A")).toEqual([])
+      log = []
+      await request(get(articleUrl(0, "A")))
+      expect(log).toEqual([articleUrl(0, "A")]) // the second request went to the network
+      cc = "private, max-age=31536000, immutable"
+      await request(get(articleUrl(0, "A")))
+      expect(storage.urls("drr-articles-A")).toEqual([abs(articleUrl(0, "A"))])
+   })
+
    it("reads the instance back from the cached state after a worker restart", async () => {
       routes.set("/api/state", () => json(state("A")))
       routes.set(articleUrl(0, "A"), () => json(body))
@@ -408,6 +427,14 @@ describe("a state 200 prunes, and nothing else does", () => {
       expect(log).toEqual(["/api/state", articleUrl(7, "B"), articleUrl(8, "B"), articleUrl(9, "B")])
       online = false
       expect(await (await request(get(articleUrl(7, "B")))).res?.json()).toEqual({ c: "seven" })
+   })
+
+   it("pre-caches no ★ Saved body served no-cache (D158)", async () => {
+      routes.set("/api/state", () => json(state("A", [4, 5])))
+      routes.set(articleUrl(4, "A"), () => jsonCC({ c: "four" }, "private, no-cache"))
+      routes.set(articleUrl(5, "A"), () => jsonCC({ c: "five" }, "private, max-age=31536000, immutable"))
+      await request(get("/api/state"))
+      expect(storage.urls("drr-articles-A")).toEqual([abs(articleUrl(5, "A"))])
    })
 
    it("applies the three bounds: 2,000 articles plus ★ Saved, 200 lists, 500 assets", async () => {

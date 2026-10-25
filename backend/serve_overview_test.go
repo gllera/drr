@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"drr/engine"
 	"drr/internal/jsonx"
 )
 
@@ -194,5 +196,68 @@ func TestOverviewAIStatus(t *testing.T) {
 	}
 	if !out.Store.AI.Enabled || out.Store.AI.Model != "" || out.Store.AI.Today["deals"].Calls != 1 {
 		t.Fatalf("drr_overview ai = %+v, want enabled, no model, the counters", out.Store.AI)
+	}
+}
+
+// Batch mode reports the queue, the open batches, the ledger's reservations
+// and the last received batch on /api/overview and drr_overview, the model
+// blanked over MCP (D158).
+func TestOverviewSummaryBatch(t *testing.T) {
+	x := newBatchFixture(t, nil, "alpha", "beta", "gamma", "delta", "eps")
+	allowLoopback(t)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := db.Tx().RecordBatch(ctx, engine.AIBatch{ID: "msgbatch_1", Kind: "summary", SentAt: x.now.Unix(),
+			Spec: "s", Reserved: 777}, x.ids[:3])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	procSummary.SetReserved(777)
+	x.b.last = &summaryBatchReport{At: 1700000000, Batch: "msgbatch_0", Summarized: 4, Kept: 1,
+		Requeued: 2, Dropped: 1, Tokens: 900, Failed: map[string]int{"errored": 3}}
+	procSummaryBatcher = x.b
+	t.Cleanup(func() { procSummaryBatcher = nil })
+
+	rec := doReq(t, newMux(), "GET", "/api/overview", "")
+	body := rec.Body.String()
+	for _, want := range []string{`"reserved":777`, `"batch":{"mode":"batch","queued":2,"in_batches":3,"open_batches":1,` +
+		`"last":{"at":1700000000,"batch":"msgbatch_0","summarized":4,"kept":1,"failed":{"errored":3},"requeued":2,"dropped":1,"tokens":900}}`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("overview lacks %s: %s", want, body)
+		}
+	}
+
+	cs := mcpSession(t)
+	var out overviewOut
+	if e := callConfig(t, cs, "drr_overview", map[string]any{}, &out); e != "" {
+		t.Fatal(e)
+	}
+	s := out.Store.AI.Summary
+	if s == nil || s.Model != "" || s.Batch == nil || s.Batch.Mode != "batch" || s.Batch.Queued != 2 ||
+		s.Batch.InBatches != 3 || s.Batch.OpenBatches != 1 || s.Batch.Last == nil || s.Batch.Last.Summarized != 4 {
+		t.Fatalf("drr_overview ai.summary = %+v, want the batch block and no model", s)
+	}
+}
+
+// Without a key a batch-mode process still reports its queue: nothing sends
+// it, and the overview says so (D158).
+func TestOverviewSummaryBatchWithoutKey(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	if err := installSummary(aiFlags{}, func() summaryFlags {
+		s := testSummaryFlags("")
+		s.SummaryBatch = true
+		return s
+	}()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(resetSummaryProc)
+	f := &Feed{Title: "Ticked", URL: "https://e.example/feed", Summarize: true}
+	seedFeed(t, db, f)
+	putQueued(t, f, time.Now().UTC().Unix(), "alpha", "beta")
+
+	rec := doReq(t, newMux(), "GET", "/api/overview", "")
+	if !strings.Contains(rec.Body.String(), `"summary":{"enabled":false,"batch":{"mode":"batch","queued":2}}`) {
+		t.Fatalf("ai.summary without a key: %s", rec.Body)
 	}
 }

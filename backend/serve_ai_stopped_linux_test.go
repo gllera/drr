@@ -84,13 +84,17 @@ func TestServeStartsWithAThinkingMismatch(t *testing.T) {
 	if err := jsonx.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
+	var sumView *engineStatusView
+	if got.AI.Summary != nil {
+		sumView = &got.AI.Summary.engineStatusView
+	}
 	for _, c := range []struct {
 		name string
 		e    *engineStatusView
 		want []string
 	}{
 		{"ai", &got.AI.engineStatusView, []string{"claude-sonnet-5-5", "--ai-thinking", "adaptive"}},
-		{"ai.summary", got.AI.Summary, []string{"claude-sonnet-5-5-20261001", "--summary-thinking", "adaptive"}},
+		{"ai.summary", sumView, []string{"claude-sonnet-5-5-20261001", "--summary-thinking", "adaptive"}},
 	} {
 		if c.e == nil || !c.e.Enabled {
 			t.Fatalf("%s = %+v, want the engine there", c.name, c.e)

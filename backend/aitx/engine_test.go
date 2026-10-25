@@ -10,11 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -714,5 +716,150 @@ func TestEngineSummaryKeepsPre(t *testing.T) {
 	}
 	if want := "Title\n\nClean up first.\nrm -rf /tmp/x if x: y()"; user != want {
 		t.Fatalf("rewrite user message = %q\nwant %q", user, want)
+	}
+}
+
+// D158: the persisted day and the reservations.
+func TestEngineSyncDayAndReserve(t *testing.T) {
+	fake := newFakeMessages(t, replyMessage("end_turn", answerRewrite, 1, 1, 0, 0))
+	cfg := testConfig(t, fake.srv.URL)
+	cfg.DailyTokens = 1000
+	e := newTestEngine(t, cfg)
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	e.now = func() time.Time { return now }
+	today := now.Unix() / 86400
+	e.SyncDay(today, 900)
+	if r := e.Room(); r != 100 {
+		t.Fatalf("Room = %d, want 100", r)
+	}
+	e.SetReserved(100)
+	if r := e.Room(); r != 0 {
+		t.Fatalf("Room = %d, want 0", r)
+	}
+	res := e.Rewrite(context.Background(), testTransform(t), "T", engineBody)
+	if res.Outcome != Failed || res.Reason != "daily-cap" {
+		t.Fatalf("res = %+v", res)
+	}
+	if n := len(fake.requests()); n != 0 {
+		t.Fatalf("%d requests, want 0", n)
+	}
+	if st := e.Status(); st.Reserved != 100 {
+		t.Fatalf("Reserved = %d", st.Reserved)
+	}
+	now = now.Add(24 * time.Hour)
+	if r := e.Room(); r != 900 {
+		t.Fatalf("next day Room = %d, want 900 (the reservation stays)", r)
+	}
+	e.SyncDay(today, 5000)
+	if r := e.Room(); r != 900 {
+		t.Fatalf("after a stale SyncDay Room = %d, want 900", r)
+	}
+}
+
+func TestEngineTakeUnflushed(t *testing.T) {
+	fake := newFakeMessages(t, replyMessage("end_turn", answerRewrite, 10, 5, 0, 0))
+	e := newTestEngine(t, testConfig(t, fake.srv.URL))
+	e.now = func() time.Time { return time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC) }
+	day := e.now().Unix() / 86400
+	tr := testTransform(t)
+	e.Rewrite(context.Background(), tr, "T", engineBody)
+	if d, n := e.TakeUnflushed(); d != day || n != 15 {
+		t.Fatalf("take = %d, %d", d, n)
+	}
+	if d, n := e.TakeUnflushed(); d != day || n != 0 {
+		t.Fatalf("second take = %d, %d", d, n)
+	}
+	e.SyncDay(day, 40)
+	if got := e.Status().DayTokens; got != 40 {
+		t.Fatalf("DayTokens = %d, want 40", got)
+	}
+	e.Rewrite(context.Background(), tr, "T", engineBody)
+	if got := e.Status().DayTokens; got != 55 {
+		t.Fatalf("DayTokens = %d, want 55", got)
+	}
+	if d, n := e.TakeUnflushed(); d != day || n != 15 {
+		t.Fatalf("third take = %d, %d", d, n)
+	}
+}
+
+func TestEngineAnswerMatchesRewrite(t *testing.T) {
+	fake := newFakeMessages(t, replyMessage("end_turn", answerRewrite, 10, 5, 2, 3))
+	e := newTestEngine(t, testConfig(t, fake.srv.URL))
+	tr := testTransform(t)
+	want := e.Rewrite(context.Background(), tr, "T", engineBody)
+	if want.Outcome != Rewritten {
+		t.Fatalf("rewrite: %+v", want)
+	}
+	var msg anthropic.Message
+	if err := msg.UnmarshalJSON([]byte(`{"id":"m","type":"message","role":"assistant","model":"x",` +
+		`"content":[{"type":"text","text":` + strconv.Quote(answerRewrite) + `}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := e.Answer(tr, "T", engineBody, &msg)
+	if got != want {
+		t.Fatalf("Answer = %+v, Rewrite = %+v", got, want)
+	}
+	s := e.Status().Since["deals"]
+	if s.Calls != 2 || s.InputTokens != 20 || s.OutputTokens != 10 || s.CacheWriteTokens != 4 || s.CacheReadTokens != 6 || s.Rewritten != 2 {
+		t.Fatalf("stats = %+v", s)
+	}
+	if st := e.Status(); st.DayTokens != 40 {
+		t.Fatalf("DayTokens = %d, want 40", st.DayTokens)
+	}
+}
+
+// D158: Answer counts the answer's usage before it compacts the
+// article again: when the compaction fails (summary-max-input lowered since
+// the send), the paid call is still in the day, the unflushed tokens and
+// the stats.
+func TestEngineAnswerCountsWhenCompactFails(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	e := newTestEngine(t, cfg)
+	tr := testTransform(t)
+	var msg anthropic.Message
+	if err := msg.UnmarshalJSON([]byte(`{"id":"m","type":"message","role":"assistant","model":"x",` +
+		`"content":[{"type":"text","text":` + strconv.Quote(answerRewrite) + `}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":2,"cache_read_input_tokens":3}}`)); err != nil {
+		t.Fatal(err)
+	}
+	got := e.Answer(tr, "T", "<p>"+strings.Repeat("x ", cfg.MaxInput)+"</p>", &msg)
+	if got.Outcome != Failed || got.Reason != "too-large" {
+		t.Fatalf("Answer = %+v, want too-large", got)
+	}
+	s := e.Status().Since["deals"]
+	if s.Calls != 1 || s.InputTokens != 10 || s.OutputTokens != 5 || s.CacheWriteTokens != 2 || s.CacheReadTokens != 3 || s.Failed["too-large"] != 1 {
+		t.Fatalf("stats = %+v", s)
+	}
+	if _, n := e.TakeUnflushed(); n != 20 || e.Status().DayTokens != 20 {
+		t.Fatalf("unflushed %d, day %d; want 20 each", n, e.Status().DayTokens)
+	}
+}
+
+// D158: CountUsage counts as an answer does, one call with its
+// tokens; CountEstimate moves the day and the unflushed tokens alone.
+func TestEngineCountUsageAndEstimate(t *testing.T) {
+	e := newTestEngine(t, testConfig(t, "http://127.0.0.1:1"))
+	e.CountUsage("summary", anthropic.Usage{InputTokens: 7, OutputTokens: 3, CacheCreationInputTokens: 1, CacheReadInputTokens: 2})
+	e.CountEstimate(100)
+	st := e.Status()
+	if s := st.Since["summary"]; s.Calls != 1 || s.InputTokens != 7 || s.OutputTokens != 3 || s.CacheWriteTokens != 1 || s.CacheReadTokens != 2 {
+		t.Fatalf("since = %+v", s)
+	}
+	if s := st.Today["summary"]; s.Calls != 1 || s.InputTokens != 7 {
+		t.Fatalf("today = %+v", s)
+	}
+	if st.DayTokens != 113 {
+		t.Fatalf("DayTokens = %d, want 113", st.DayTokens)
+	}
+	if _, n := e.TakeUnflushed(); n != 113 {
+		t.Fatalf("unflushed %d, want 113", n)
+	}
+}
+
+func TestEngineRoomNoCap(t *testing.T) {
+	e := newTestEngine(t, testConfig(t, "http://127.0.0.1:1"))
+	if r := e.Room(); r != math.MaxInt64 {
+		t.Fatalf("Room = %d", r)
 	}
 }

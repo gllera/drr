@@ -584,3 +584,67 @@ template: '<p>{{.lead}}</p>{{with .points}}<ul>{{range .}}<li>{{.point}}{{with .
 		}
 	}
 }
+
+// keepSpec is the summary example's shape in SELF-HOSTING.md.
+const keepSpec = `use: %s
+prompt: p
+fields:
+  lead: text
+  points:
+    list:
+      point: text
+  image: image?
+template: |
+  <p>{{.lead}}</p>{{range .points}}<li>{{.point}}</li>{{end}}
+`
+
+func keepTransform(t *testing.T, use string) *Transform {
+	t.Helper()
+	tr, err := Parse("t", []byte(fmt.Sprintf(keepSpec, use)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tr
+}
+
+// D158: a summary answer with keep true and a written lead is a
+// summary.
+func TestApplySummaryKeepWithLeadIsSummary(t *testing.T) {
+	d, err := Compact("T", "<p>Body.</p>", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, keep, err := keepTransform(t, "summary").Apply(d, []byte(`{"keep":true,"lead":"Main finding.","points":[{"point":"A."}],"image":null}`))
+	if err != nil || keep {
+		t.Fatalf("keep=%v err=%v", keep, err)
+	}
+	if !strings.Contains(card.Content, "Main finding.") {
+		t.Fatalf("content %q", card.Content)
+	}
+}
+
+func TestApplySummaryKeepWithoutLeadKeeps(t *testing.T) {
+	d, err := Compact("T", "<p>Body.</p>", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{
+		`{"keep":true,"lead":null,"points":[],"image":null}`,
+		`{"keep":true,"lead":"  ","points":[],"image":null}`,
+	} {
+		if _, keep, err := keepTransform(t, "summary").Apply(d, []byte(a)); err != nil || !keep {
+			t.Errorf("%s: keep=%v err=%v", a, keep, err)
+		}
+	}
+}
+
+func TestApplyRewriteKeepUnchanged(t *testing.T) {
+	d, err := Compact("T", "<p>Body.</p>", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keep, err := keepTransform(t, "rewrite").Apply(d, []byte(`{"keep":true,"lead":"Main finding.","points":[{"point":"A."}],"image":null}`))
+	if err != nil || !keep {
+		t.Fatalf("keep=%v err=%v", keep, err)
+	}
+}

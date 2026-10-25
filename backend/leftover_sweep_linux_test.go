@@ -18,7 +18,7 @@ func TestServeStartupSweepsStrandedLeftovers(t *testing.T) {
 	old := plantLeftover(t, dir, "93", "93f7057b795e9c70.mp4.tmp.780692.248", 48*time.Hour)
 	young := plantLeftover(t, dir, "aa", "aa00000000000000.mp4.tmp.1.2", time.Hour)
 	done := make(chan error, 1)
-	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0"}).Run() }()
+	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags("")}).Run() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for !gone(old) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,7 @@ type Status struct {
 	Model, ConfigError string
 	Day, DayTokens     int64
 	DailyCap           int64
+	Reserved           int64 // tokens open batches hold against the cap (D158)
 	Since, Today       map[string]TransformStats
 }
 
@@ -95,6 +97,12 @@ type Engine struct {
 	configErr error
 	day       int64
 	dayTokens int64
+	// unflushed is the part of dayTokens counted since the last
+	// TakeUnflushed, for the caller to add to the store's day;
+	// reserved is what open batches hold against the cap. A day roll
+	// clears the first and not the second (D158).
+	unflushed int64
+	reserved  int64
 	since     map[string]TransformStats
 	today     map[string]TransformStats
 }
@@ -189,7 +197,7 @@ func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rollLocked()
-	s := Status{Model: e.model, Day: e.day, DayTokens: e.dayTokens, DailyCap: e.cap,
+	s := Status{Model: e.model, Day: e.day, DayTokens: e.dayTokens, DailyCap: e.cap, Reserved: e.reserved,
 		Since: copyStats(e.since), Today: copyStats(e.today)}
 	if e.configErr != nil {
 		s.ConfigError = e.configErr.Error()
@@ -209,7 +217,7 @@ func copyStats(m map[string]TransformStats) map[string]TransformStats {
 // rollLocked starts a new day's count when the UTC day has changed.
 func (e *Engine) rollLocked() {
 	if d := e.now().UTC().Unix() / 86400; d != e.day {
-		e.day, e.dayTokens, e.today = d, 0, map[string]TransformStats{}
+		e.day, e.dayTokens, e.unflushed, e.today = d, 0, 0, map[string]TransformStats{}
 	}
 }
 
@@ -244,30 +252,113 @@ func (e *Engine) failed(t *Transform, content, reason string, err error, count b
 // with Err wrapping context.Canceled, which is not counted. A summary
 // transform (D156) reads the article with its <pre> blocks' lines
 // kept, and its card is Content on Rewritten, which the caller stores beside
-// the article instead of over it.
+// the article instead of over it. It is build, the call and answer
+// (D158): a batch sends the same request and applies its answer
+// with Answer.
 func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content string) Result {
+	doc, params, fail := e.build(t, title, content)
+	if fail != nil {
+		return *fail
+	}
+	// The timeout bounds the whole call, the SDK's retries included.
+	callCtx, cancel := context.WithTimeout(ctx, e.timeout)
+	defer cancel()
+	msg, err := e.client.Messages.New(callCtx, params)
+	if err != nil {
+		if ctx.Err() != nil {
+			return e.failed(t, content, "api", fmt.Errorf("aitx: %w", ctx.Err()), false)
+		}
+		reason, err := e.callError(err)
+		return e.failed(t, content, reason, err, true)
+	}
+	return e.answer(t, doc, content, msg)
+}
+
+// Answer applies a model answer to an article as Rewrite does after its call
+// (D158): it counts msg's usage, compacts title and content again
+// (Compact is deterministic), checks the stop reason and applies t. The usage
+// is counted first, whatever follows: the request was paid for, even when a
+// summary-max-input lowered since the send makes the compaction fail.
+func (e *Engine) Answer(t *Transform, title, content string, msg *anthropic.Message) Result {
+	e.CountUsage(t.Name, msg.Usage)
+	doc, fail := e.compact(t, title, content)
+	if fail != nil {
+		return *fail
+	}
+	return e.judge(t, doc, content, msg)
+}
+
+// CountUsage counts one answer's usage u against the day and transform
+// name's stats, one call, exactly as Rewrite and Answer count theirs
+// (D158): for a paid batch answer that is not applied.
+func (e *Engine) CountUsage(name string, u anthropic.Usage) {
+	in, out := u.InputTokens, u.OutputTokens
+	cw, cr := u.CacheCreationInputTokens, u.CacheReadInputTokens
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rollLocked()
+	e.dayTokens += in + out + cw + cr
+	e.unflushed += in + out + cw + cr
+	e.bump(name, func(s *TransformStats) {
+		s.Calls++
+		s.InputTokens += in
+		s.OutputTokens += out
+		s.CacheWriteTokens += cw
+		s.CacheReadTokens += cr
+	})
+}
+
+// CountEstimate counts n tokens against the day, in no transform's stats
+// (D158): a spend whose usage is unknown, as a batch's reservation
+// when its results cannot be read.
+func (e *Engine) CountEstimate(n int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rollLocked()
+	e.dayTokens += n
+	e.unflushed += n
+}
+
+// compact reads the article as t's request does; a Compact failure is a
+// counted Failed result.
+func (e *Engine) compact(t *Transform, title, content string) (*Doc, *Result) {
 	doc, err := Compact(title, content, e.maxIn, t.Use == UseSummary)
 	if err != nil {
 		reason := "bad-answer"
 		if errors.Is(err, ErrTooLarge) {
 			reason = "too-large"
 		}
-		return e.failed(t, content, reason, err, true)
+		r := e.failed(t, content, reason, err, true)
+		return nil, &r
+	}
+	return doc, nil
+}
+
+// build is Rewrite's first half (D158): Compact, the config stop,
+// the cap check (open batches' reservations count against it) and the
+// request. A non-nil fail means do not send: it is a Failed result, already
+// counted.
+func (e *Engine) build(t *Transform, title, content string) (doc *Doc, params anthropic.MessageNewParams, fail *Result) {
+	doc, fail = e.compact(t, title, content)
+	if fail != nil {
+		return nil, params, fail
 	}
 	e.mu.Lock()
 	e.rollLocked()
 	if e.configErr != nil {
 		err := e.configErr
 		e.mu.Unlock()
-		return e.failed(t, content, "config", err, true)
+		r := e.failed(t, content, "config", err, true)
+		return nil, params, &r
 	}
-	if e.cap > 0 && e.dayTokens >= e.cap {
+	if e.cap > 0 && e.dayTokens+e.reserved >= e.cap {
 		e.mu.Unlock()
-		return e.failed(t, content, "daily-cap", errors.New("aitx: the daily token cap is reached"), true)
+		r := e.failed(t, content, "daily-cap", errors.New("aitx: the daily token cap is reached"), true)
+		return nil, params, &r
 	}
 	e.mu.Unlock()
 
-	params := anthropic.MessageNewParams{
+	params = anthropic.MessageNewParams{
 		Model:     anthropic.Model(e.model),
 		MaxTokens: MaxTokens,
 		System: []anthropic.TextBlockParam{{
@@ -284,31 +375,19 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	if e.thinkOn {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 	}
-	// The timeout bounds the whole call, the SDK's retries included.
-	callCtx, cancel := context.WithTimeout(ctx, e.timeout)
-	defer cancel()
-	msg, err := e.client.Messages.New(callCtx, params)
-	if err != nil {
-		if ctx.Err() != nil {
-			return e.failed(t, content, "api", fmt.Errorf("aitx: %w", ctx.Err()), false)
-		}
-		reason, err := e.callError(err)
-		return e.failed(t, content, reason, err, true)
-	}
-	e.mu.Lock()
-	e.rollLocked()
-	in, out := msg.Usage.InputTokens, msg.Usage.OutputTokens
-	cw, cr := msg.Usage.CacheCreationInputTokens, msg.Usage.CacheReadInputTokens
-	e.dayTokens += in + out + cw + cr
-	e.bump(t.Name, func(s *TransformStats) {
-		s.Calls++
-		s.InputTokens += in
-		s.OutputTokens += out
-		s.CacheWriteTokens += cw
-		s.CacheReadTokens += cr
-	})
-	e.mu.Unlock()
+	return doc, params, nil
+}
 
+// answer is Rewrite's second half (D158): usage, stop reason,
+// Apply and the outcome counters.
+func (e *Engine) answer(t *Transform, doc *Doc, content string, msg *anthropic.Message) Result {
+	e.CountUsage(t.Name, msg.Usage)
+	return e.judge(t, doc, content, msg)
+}
+
+// judge is answer once the usage is counted: the stop reason, then t's
+// application of the answer.
+func (e *Engine) judge(t *Transform, doc *Doc, content string, msg *anthropic.Message) Result {
 	switch msg.StopReason {
 	case anthropic.StopReasonEndTurn:
 	case anthropic.StopReasonRefusal:
@@ -336,6 +415,50 @@ func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content strin
 	e.bump(t.Name, func(s *TransformStats) { s.Rewritten++ })
 	e.mu.Unlock()
 	return Result{Content: card.Content, Title: card.Title, Dropped: card.Dropped, Outcome: Rewritten}
+}
+
+// TakeUnflushed returns the UTC day and the tokens counted since the last
+// take, and zeroes the latter (D158).
+func (e *Engine) TakeUnflushed() (day, tokens int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rollLocked()
+	day, tokens = e.day, e.unflushed
+	e.unflushed = 0
+	return day, tokens
+}
+
+// SyncDay sets the day's count to stored (the store's total, which includes
+// every flushed take) plus what is unflushed; a day other than the engine's
+// is ignored (D158).
+func (e *Engine) SyncDay(day, stored int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rollLocked()
+	if day == e.day {
+		e.dayTokens = stored + e.unflushed
+	}
+}
+
+// SetReserved sets the tokens open batches hold against the cap. It
+// survives a day roll: a batch sent yesterday still answers today
+// (D158).
+func (e *Engine) SetReserved(tokens int64) {
+	e.mu.Lock()
+	e.reserved = tokens
+	e.mu.Unlock()
+}
+
+// Room is the tokens left under the cap today after the reservations;
+// math.MaxInt64 without a cap.
+func (e *Engine) Room() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rollLocked()
+	if e.cap <= 0 {
+		return math.MaxInt64
+	}
+	return max(0, e.cap-e.dayTokens-e.reserved)
 }
 
 // callError classifies an SDK error by its status or cause, never by its

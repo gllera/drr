@@ -39,6 +39,7 @@ const (
 	deleteBodiesSQL    = `DELETE FROM bodies WHERE id IN (SELECT value FROM json_each(?))`
 	deleteCatHitsSQL   = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING category, read`
 	deleteCatSortsSQL  = `DELETE FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?))`
+	deleteQueueSQL     = `DELETE FROM summary_queue WHERE article_id IN (SELECT value FROM json_each(?))`
 )
 
 // deletedRow is one article row a DELETE … RETURNING removed. saved is
@@ -217,7 +218,8 @@ func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
 // their ids (D76): their bodies rows go in the transaction that deleted the
 // rows (D77: one COMMIT, so no body outlives its article); their FTS entries,
 // watch hits and category hits go, with the rules' and branches' counter
-// deltas taken from RETURNING, and so do their sorts rows (D136);
+// deltas taken from RETURNING, and so do their sorts rows (D136) and their
+// summary queue rows (D158);
 // their article_assets rows go and each returned key is released, once per
 // article that held it; cb drops by each row's isize. No body is read or
 // decoded under the write lock (D74, the storage-collapse spec §2.2):
@@ -256,6 +258,9 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 		return err
 	}
 	if _, err := t.tx.ExecContext(ctx, deleteCatSortsSQL, list); err != nil {
+		return err
+	}
+	if _, err := t.tx.ExecContext(ctx, deleteQueueSQL, list); err != nil {
 		return err
 	}
 	keys, err := queryAll(ctx, t.tx, func(rows *sql.Rows, k *string) error { return rows.Scan(k) }, deleteAssetsSQL, list)

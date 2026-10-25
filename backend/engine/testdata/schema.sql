@@ -2,7 +2,17 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 11, application_id 0x64727200
+-- user_version 12, application_id 0x64727200
+
+-- table ai_batches
+CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
+  spec TEXT NOT NULL, reserved INTEGER NOT NULL) WITHOUT ROWID;
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|id|TEXT|1||1|0
+--   1|kind|TEXT|1||0|0
+--   2|sent_at|INTEGER|1||0|0
+--   3|spec|TEXT|1||0|0
+--   4|reserved|INTEGER|1||0|0
 
 -- table ai_transforms
 CREATE TABLE ai_transforms(name TEXT PRIMARY KEY, spec TEXT NOT NULL) WITHOUT ROWID;
@@ -273,6 +283,22 @@ CREATE TABLE sqlite_sequence(name,seq);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|name||0||0|0
 --   1|seq||0||0|0
+
+-- table summary_queue
+CREATE TABLE summary_queue(article_id INTEGER PRIMARY KEY, feed_id INTEGER NOT NULL,
+  queued_at INTEGER NOT NULL, batch TEXT, sends INTEGER NOT NULL DEFAULT 0);
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|article_id|INTEGER|0||1|0
+--   1|feed_id|INTEGER|1||0|0
+--   2|queued_at|INTEGER|1||0|0
+--   3|batch|TEXT|0||0|0
+--   4|sends|INTEGER|1|0|0|0
+
+-- index summary_queue_batch on summary_queue
+CREATE INDEX summary_queue_batch ON summary_queue(batch) WHERE batch IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|3|batch|0|BINARY|1
+--   1|-1||0|BINARY|0
 
 -- table watch_hits
 CREATE TABLE watch_hits(article_id INTEGER, rule TEXT, read INTEGER NOT NULL DEFAULT 0,

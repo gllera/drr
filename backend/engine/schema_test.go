@@ -830,11 +830,79 @@ func TestMigrate10To11AddsSummarize(t *testing.T) {
 	mustRead(t, s, func(tx *Tx) error {
 		return tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv)
 	})
-	if uv != 11 {
-		t.Fatalf("user_version = %d, want 11", uv)
+	if uv != SchemaVersion {
+		t.Fatalf("user_version = %d, want %d", uv, SchemaVersion)
 	}
 	if feedRow(t, s, 1).Summarize {
 		t.Error("feed 1 Summarize after the migration = true, want false")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}
+
+// Migration 12 (D158) creates the queue and the ledger and gives
+// schema 11's articles no rows.
+func TestMigrate11To12AddsSummaryQueue(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:7:7] // the baseline and migrations 6 to 11
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 11: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO feeds(url, title) VALUES ('https://a.example/f', 'A')`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO articles(feed_id, fetched_at) VALUES (1, 100)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	var uv int
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&uv)
+	})
+	if uv != SchemaVersion {
+		t.Fatalf("user_version = %d, want %d", uv, SchemaVersion)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM articles`); n != 1 {
+		t.Fatalf("%d articles after the migration, want 1", n)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM summary_queue`); n != 0 {
+		t.Fatalf("%d queue rows after the migration, want 0", n)
+	}
+	queueIDs(t, s, 1, 100, 0, 5)
+	recordBatch(t, s, "b", 0)
+	if n := queryInt(t, s, `SELECT count(*) FROM summary_queue`); n != 2 {
+		t.Fatalf("%d queue rows after inserting, want 2", n)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

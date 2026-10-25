@@ -162,3 +162,29 @@ func TestMemberWithoutSummaryUnchanged(t *testing.T) {
 		t.Errorf("got %s, want %s", b, want)
 	}
 }
+
+func TestSummarizedMember(t *testing.T) {
+	ad := ArticleData{FeedID: 3, FetchedAt: 1700000000, Title: "T", Content: "<p>body</p>", Lang: "en"}
+	base := prepT(t, ad)
+	out, oldSize, newSize, err := SummarizedMember(base.Member, "<p>sum</p>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSum := ad
+	withSum.Summary = "<p>sum</p>"
+	want := prepT(t, withSum)
+	if !bytes.Equal(out, want.Member) {
+		t.Error("output differs from Prepare of the record with its summary (D158)")
+	}
+	got, _, err := decodeMember(out)
+	if err != nil || got != withSum {
+		t.Errorf("decoded = %+v, %v; want %+v", got, err, withSum)
+	}
+	raw, _ := EncodeMember(withSum)
+	if oldSize != base.ISize || newSize != int64(len(raw)) {
+		t.Errorf("sizes = %d, %d; want %d, %d", oldSize, newSize, base.ISize, len(raw))
+	}
+	if _, _, _, err := SummarizedMember([]byte("junk"), "x"); err == nil {
+		t.Error("a corrupt member was accepted")
+	}
+}

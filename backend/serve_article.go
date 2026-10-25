@@ -16,7 +16,8 @@ import (
 // missing id 404, both no-store (D59). The body is read inside the read
 // transaction and served unchanged as Content-Encoding: gzip to a client that
 // accepts gzip (D58), inflated after the transaction otherwise; either form
-// private and immutable (D59), with Vary: Accept-Encoding. A reverse proxy's
+// private and immutable (D59) unless its summary is queued, then no-cache
+// (D158), with Vary: Accept-Encoding. A reverse proxy's
 // encode leaves a response that already carries Content-Encoding alone, so the
 // member is never compressed twice.
 func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
@@ -26,10 +27,19 @@ func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.
 		return
 	}
 	var (
-		body []byte
-		loc  engine.Located
+		body    []byte
+		loc     engine.Located
+		pending bool
 	)
-	if err := st.Read(r.Context(), func(tx *engine.Tx) (err error) { body, loc, err = tx.Body(r.Context(), id); return err }); err != nil {
+	if err := st.Read(r.Context(), func(tx *engine.Tx) (err error) {
+		if body, loc, err = tx.Body(r.Context(), id); err != nil || loc != engine.Found {
+			return err
+		}
+		// Same transaction as the body: a summary landing between two reads
+		// cannot leave an immutable answer for a body without it (D158).
+		pending, err = tx.SummaryPending(r.Context(), id)
+		return err
+	}); err != nil {
 		readerErr(w, r, err)
 		return
 	}
@@ -52,7 +62,11 @@ func getArticle(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.
 	h.Set("Content-Type", "application/json")
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	h.Set("Vary", "Accept-Encoding")
-	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	if pending {
+		h.Set("Cache-Control", "private, no-cache")
+	} else {
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
 	if gz {
 		h.Set("Content-Encoding", "gzip")
 	}

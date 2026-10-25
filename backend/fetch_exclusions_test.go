@@ -122,6 +122,7 @@ func TestFetchCLIRefusesAnExcludedFeedID(t *testing.T) {
 	setExclusions(t, excludeFilter{})
 	cmd := &FetchCmd{
 		Feed:        []int{f.id},
+		Summary:     testSummaryFlags(""),
 		ExcludeFeed: []int{f.id}}
 	err := cmd.Run()
 	if err == nil || !strings.Contains(err.Error(), "excluded from fetching in this process") {
@@ -143,7 +144,7 @@ func TestServeInstallsItsFetchExclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := excludeFilter{ExcludeTag: []string{"tg"}, ExcludeFeed: []int{4}}
-	cmd := &ServeCmd{Addr: "127.0.0.1:0", excludeFilter: want}
+	cmd := &ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags(""), excludeFilter: want}
 	if err := cmd.Run(); err == nil {
 		t.Fatal("Run on an unopenable data dir = nil")
 	}
@@ -169,7 +170,7 @@ func TestMcpInstallsItsFetchExclusions(t *testing.T) {
 		r.Close()
 	})
 	want := excludeFilter{ExcludeTag: []string{"tg"}, ExcludeFeed: []int{4}}
-	if err := (&McpCmd{excludeFilter: want}).Run(); err != nil {
+	if err := (&McpCmd{Summary: testSummaryFlags(""), excludeFilter: want}).Run(); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(fetchExclusions.ExcludeTag, want.ExcludeTag) || !slices.Equal(fetchExclusions.ExcludeFeed, want.ExcludeFeed) {

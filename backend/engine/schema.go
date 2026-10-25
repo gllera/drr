@@ -33,6 +33,7 @@ var migrations = []migration{
 	{version: 9, from: 8, up: addAITransforms},
 	{version: 10, from: 9, up: addClosedBranches},
 	{version: 11, from: 10, up: addSummarize},
+	{version: 12, from: 11, up: addSummaryQueue},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -52,8 +53,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // (D100): the quoted "articles" is migration 4's rename, and the feeds
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
-// tables), 8 (category_sources), 9 (ai_transforms) and 10 (categories.closed),
-// so the golden is schema 10.
+// tables), 8 (category_sources), 9 (ai_transforms), 10 (categories.closed),
+// 11 (feeds.sm) and 12 (summary_queue, ai_batches), so the golden is schema 12.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -116,6 +117,21 @@ func addCheckMinutes(ctx context.Context, tx *sql.Tx) error {
 // rebuild: every existing feed reads 0, and articles gain no column.
 func addSummarize(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx, "ALTER TABLE feeds ADD COLUMN sm INTEGER NOT NULL DEFAULT 0")
+	return err
+}
+
+// addSummaryQueue is migration 12 (D158): the queue of articles
+// awaiting a summary (batch NULL = unsent, else the ai_batches row carrying
+// it; sends counts the sends) and the ledger of batches sent and not yet
+// received. Schema 11's articles get no rows. The settings rows summary_day
+// and summary_tokens are lazy.
+func addSummaryQueue(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+CREATE TABLE summary_queue(article_id INTEGER PRIMARY KEY, feed_id INTEGER NOT NULL,
+  queued_at INTEGER NOT NULL, batch TEXT, sends INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX summary_queue_batch ON summary_queue(batch) WHERE batch IS NOT NULL;
+CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
+  spec TEXT NOT NULL, reserved INTEGER NOT NULL) WITHOUT ROWID;`)
 	return err
 }
 

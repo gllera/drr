@@ -97,7 +97,10 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `work` after `runFeedFetch`: the calls, the per-feed deadline and breaker, the process's
   breaker `summaryTrip`, the warn-once reasons, the `"s"` sanitized by `mod.Sanitize`), the
   `summary-*` flags, `procSummary` and `procSummaryTrip` in `ai.go`, `aitx` `use: summary` (`UseSummary`, `summaryPreamble`, the `code` field type, `Compact`'s
-  summary mode), `feeds.sm` (`addSummarize`, schema 11) and `ArticleData.Summary` (`"s"`) in `engine/`.
+  summary mode), `feeds.sm` (`addSummarize`, schema 11), `summary_queue` and `ai_batches` (`addSummaryQueue`, schema 12, `summaries.go`; D158) and `ArticleData.Summary` (`"s"`) in `engine/`.
+  Batch mode (D158): `summary_batch.go` (serve's batcher: send, track, receive, requeue),
+  `summary_usage.go` (the persisted day's tokens, `syncSummaryUsage`), `engine/summaries.go` (the
+  queue and ledger statements) and `aitx/batch.go` (the Message Batches calls, `ErrBatchGone`).
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -201,7 +204,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   readable or settable over `/api/*` or `/mcp`, and `drr_overview` omits the model as it does
   `sorting.model`. The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
   The cap and the counters are in memory per process and exact under concurrency.
-- **Article summaries** (D156; schema 11): a feed with `Summarize` has its new items
+- **Article summaries** (D156; schema 12 since D158, which adds the queue `summary_queue` and the ledger `ai_batches`; `feeds.sm` is schema 11): a feed with `Summarize` has its new items
   summarized after the pipe and the seen-pool dedup, before `prepareFeed`, so the calls are outside
   the write session and the summary rides in the member as `"s"` (the `articles` row gets no
   column; search never sees it). **Best effort, the opposite of `#ai`:** every failure (no key,
@@ -228,6 +231,23 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `figures`, `steps`, `step`, `code`, `links` also on `ul`, `ol`, `li`, `table`, `tr`, `th`, `td`,
   `pre`, `code`, `div`). A preview summarizes only on `--summarize` / MCP `summarize: true`, never
   from a stored feed's setting or `POST /api/preview`. `/api/overview` gains `ai.summary`.
+  **"Nothing is retried or backfilled" is the live mode's rule.** **Batch mode** (`summary-batch`,
+  D158) queues instead: the queue row (`summary_queue`) is written in the article's own
+  COMMIT, from the feed's session, and any process queues; only `drr serve`'s batcher
+  (`summary_batch.go`, `procSummaryBatcher`) sends (one batch of the unsent rows, recorded in
+  `ai_batches` with the spec and its token reservation, only those rows it read marked) and receives.
+  A row is sent at most `summaryMaxSends` (2) times, whatever sent it back; unsent rows older than
+  `summaryQueueMaxAge` are pruned, and an open batch not received that long after its send is
+  cancelled and closed, its rows dropped. Every batch's spend reaches the day's count: its answers' usage, applied or
+  not (`Engine.CountUsage`; `Answer` counts before it compacts), else its reservation
+  (`CountEstimate`). A late summary is written by `SetSummary` in a short session of
+  its own, never inside a feed's session, with the member built outside the transaction; it moves
+  the article's `isize` and its feed's `cb` by relative SQL and touches no `gen` or counter. While a
+  row is queued or in a batch, `GET /api/article/{id}` is `private, no-cache`, not `immutable`. The
+  day's tokens persist in the store (`summary_usage.go`, `AddSummaryTokens`): the cap counts the
+  stored day plus the engine's `Reserved` for open batches, and a restart or a new UTC day keeps the
+  reservations. `ai.summary.batch` in the overview is `SummaryQueueStats` plus the batcher's `status()`;
+  it is also there with no key, as `{"enabled":false,"batch":{…}}`.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,
@@ -297,6 +317,9 @@ masked.
   (whole cycles through `runFetch`) and `fetch_commit_test.go` (`commitFeed` and `closeCycle`
   driven directly) are the fetch cycle; `serve_imported_shape_test.go` builds the shape
   `drr import srr` left in the production store and serves it end to end (D118).
+- **Summary batches** (D158): `summary_batch_test.go` runs the batcher against an
+  `httptest` stand-in for the Batches API with real SQLite (send, receive, resume, requeue, the
+  cap); `engine/summaries_test.go` is the queue and ledger statements.
 - **A test that pins a decision cites it**, in its comment or its file's header, so
   `git grep -nw D92 -- '*_test.go'` inside `backend/` lists D92's pins. Cite a new one the same
   way; do not list tests in this file.

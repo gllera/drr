@@ -250,7 +250,9 @@ func TestServeRefusesABadMCPTokenFileBeforeListening(t *testing.T) {
 	testGlobals(t, Globals{})
 	bad := writeTokenFile(t, "short", 0o600)
 	done := make(chan error, 1)
-	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", MCPTokenFile: bad}).Run() }()
+	go func() {
+		done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags(""), MCPTokenFile: bad}).Run()
+	}()
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "shorter than 32 characters") || !strings.Contains(err.Error(), bad) {

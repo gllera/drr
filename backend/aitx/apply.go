@@ -67,6 +67,17 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 		return Card{}, false, fail("bad-answer", `"keep" is missing or not a boolean`)
 	}
 	delete(data, "keep")
+	// D158: a model may read keep as "keep this summary" and send
+	// true beside a written lead. A summary whose required top-level text
+	// holds text is a summary; a blank lead keeps the article.
+	if k && t.Use == UseSummary {
+		for _, f := range t.Fields {
+			if s, ok := data[f.Name].(string); ok && f.Type == Text && !f.Optional && strings.TrimSpace(s) != "" {
+				k = false
+				break
+			}
+		}
+	}
 	if len(data) != len(t.Fields) {
 		return Card{}, false, fail("bad-answer", "members do not match the declared fields")
 	}

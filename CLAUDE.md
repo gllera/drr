@@ -83,13 +83,15 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   template its new title (D151). Failure leaves the
   article as it was; a process without the key skips the feeds that use `#ai` and moves none of
   their state. Settings are configuration only. Setup: `docs/SELF-HOSTING.md` "AI transforms".
-- **Article summaries** (D156; schema 11): a per-feed Summarize setting (`feeds.sm`; the
+- **Article summaries** (D156; schema 12, which adds the summary queue and the batch ledger, D158; `feeds.sm` is schema 11): a per-feed Summarize setting (`feeds.sm`; the
   feed editor, `drr feed add|upd --summarize`, MCP, config export) makes the fetch write an AI
   summary of each new article through the stored `summary` transform (`use: summary`) and the
   `summary-*` engine (same `ai-key-file`, own settings and daily cap), stored as `"s"` in the
   body member (the `articles` row and search are unchanged). Best effort: any failure stores the
   article as it came, and any process fetches the feed. The reader opens such an article on a
-  Summary | Original switch (`r`); MCP returns and excerpts the summary. Setup:
+  Summary | Original switch (`r`); MCP returns and excerpts the summary. With `summary-batch`
+  a fetch only queues the article and `drr serve` sends the queue as half-price batches and adds each
+  summary when its batch ends, within hours (D158). Setup:
   `docs/SELF-HOSTING.md` "Article summaries".
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;

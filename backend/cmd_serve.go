@@ -138,6 +138,21 @@ func (o *ServeCmd) Run() error {
 		kickSorter()
 	}
 
+	// The summary batcher (D158): in every serve, key or not, on a
+	// goroutine of its own under the signal context. It prunes the summary
+	// queue always, receives open batches with a usable engine and sends
+	// in batch mode. Run waits for it on every return from here, before main
+	// closes the store, a failed Serve's included: the deferred wait cancels
+	// the signal context first, since nothing else would on that path.
+	batcher := newSummaryBatcher(procSummary, procSummaryCfg)
+	procSummaryBatcher = batcher
+	var batching sync.WaitGroup
+	batching.Go(func() { batcher.run(ctx) })
+	defer func() {
+		cancel()
+		batching.Wait()
+	}()
+
 	// Optional background fetch loop: when --interval is set, serve runs the same
 	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
 	// server's signal context so one Ctrl-C/SIGTERM stops both. One cycle runs
@@ -175,7 +190,7 @@ func (o *ServeCmd) Run() error {
 	// which its grace bounds (D104).
 	fetchCycles.drain()
 	sorting.Wait()
-	return nil
+	return nil // the batcher's wait is deferred above
 }
 
 // newMux wires drr serve's route families behind the loopback-Host guard

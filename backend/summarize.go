@@ -445,16 +445,7 @@ func (r *summaryRun) summarize(ctx context.Context, feed any, items []*Item) (st
 				}
 			}()
 			res := summaryCall(r.engine, ctx, r.transform, it.Title, it.Content)
-			var card string
-			if res.Outcome == aitx.Rewritten {
-				// The sanitizer takes out whatever the template wrote that
-				// article content may not hold (spec §4.4), and a card with
-				// no text left is no summary, whatever markup wraps the
-				// nothing (D157, emptiness on text).
-				if card = mod.Sanitize(res.Content); blankText(card) {
-					card = ""
-				}
-			}
+			card := summaryCard(res)
 			mu.Lock()
 			defer mu.Unlock()
 			r.record(ctx, &st, feed, it, res, card)
@@ -645,6 +636,23 @@ func (r *summaryRun) cached(it *Item) bool {
 	return ok
 }
 
+// summaryCard is the card a summary result stores as "s", "" for none: a
+// rewritten result's card, sanitized like article content (mod.Sanitize):
+// the sanitizer takes out whatever the template wrote that article content
+// may not hold (spec §4.4), and a card with no text left is no summary,
+// whatever markup wraps the nothing (D157, emptiness on text). The live
+// fetch and the batcher (D158) both store it.
+func summaryCard(res aitx.Result) string {
+	if res.Outcome != aitx.Rewritten {
+		return ""
+	}
+	card := mod.Sanitize(res.Content)
+	if blankText(card) {
+		return ""
+	}
+	return card
+}
+
 // blankText reports that card has no text a reader would see (D156;
 // D157, emptiness on text): its plain text (summaryText, whole: a
 // card is one model answer, bounded by its output tokens) holds only white
@@ -665,12 +673,16 @@ func blankText(card string) bool {
 // isShort reports that content has under r.minChars characters of plain text
 // (htmlText). The render is bounded at four bytes a character: one the bound
 // stops has more text than that, so it is not short.
-func (r *summaryRun) isShort(content string) bool {
-	if r.minChars <= 0 {
+func (r *summaryRun) isShort(content string) bool { return summaryShort(content, r.minChars) }
+
+// summaryShort is isShort without a run: the batch-mode fetch applies the
+// same rule when it queues (D158).
+func summaryShort(content string, minChars int) bool {
+	if minChars <= 0 {
 		return false
 	}
-	text, stopped := summaryText(content, 4*r.minChars)
-	return !stopped && utf8.RuneCountInString(text) < r.minChars
+	text, stopped := summaryText(content, 4*minChars)
+	return !stopped && utf8.RuneCountInString(text) < minChars
 }
 
 // log is the feed's one INFO line for the cycle: its articles summarized,

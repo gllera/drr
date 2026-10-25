@@ -99,6 +99,22 @@ func prepare(ad ArticleData, gz *gzip.Writer, keys []string) (*Prepared, error) 
 	return &Prepared{Article: ad, Member: buf.Bytes(), ISize: int64(len(raw)), Keys: keys}, nil
 }
 
+// SummarizedMember is member with its "s" set to summary, encoded and
+// compressed as Prepare does: CPU only, run before BEGIN (D158).
+// oldISize and newISize are the inflated sizes of member and out, the cb units.
+func SummarizedMember(member []byte, summary string) (out []byte, oldISize, newISize int64, err error) {
+	ad, oldISize, err := decodeMember(member)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	ad.Summary = summary
+	p, err := prepare(ad, nil, nil)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return p.Member, oldISize, p.ISize, nil
+}
+
 // MemberJSON inflates exactly one member into its raw JSON bytes, with no
 // re-encode: /api/article's answer to a client that does not accept gzip.
 // Bytes after the member are an error, as in decodeMember.

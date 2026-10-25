@@ -76,6 +76,7 @@ func testGlobals(t *testing.T, g Globals) string {
 	procSorter = nil
 	procAI = nil
 	resetSummaryProc()
+	procSummaryBatcher = nil // a serve test installs its batcher (D158)
 	// The cycle slot is process-wide: a test that leaves a cycle holding it
 	// would stall every later test's cycle, far from the cause. Registered
 	// first, this check runs after the test's own cleanups (startCycle's wait

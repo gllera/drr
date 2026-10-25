@@ -627,7 +627,7 @@ func TestServeOpensTheStoreBeforeListening(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0"}).Run() }()
+	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags("")}).Run() }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, engine.ErrNotDrr) {

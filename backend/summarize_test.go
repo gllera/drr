@@ -142,6 +142,9 @@ func TestFetchSummarizesTickedFeed(t *testing.T) {
 	if line := logLine(logs, `msg="feed summaries"`, fmt.Sprintf("feed.id=%d", plain.id)); line != "" {
 		t.Errorf("the unticked feed logged %s", line)
 	}
+	if n := len(queuedRows(t)); n != 0 {
+		t.Errorf("live mode queued %d rows", n)
+	}
 }
 
 // D156 (D157, emptiness on text): a summary is judged empty on its

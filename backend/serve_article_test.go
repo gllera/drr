@@ -168,3 +168,57 @@ func TestArticleCorruptBody(t *testing.T) {
 			rec.Code, h.Get("Content-Encoding"), h.Get("Content-Length"), rec.Body.Bytes())
 	}
 }
+
+// D158: an article whose summary is queued may change, so it is
+// served no-cache; once SetSummary lands, or if it was never queued, it is
+// immutable again (D59).
+func TestArticleCacheWhileQueued(t *testing.T) {
+	news, _, _ := seedReaderFixture(t)
+	st, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newMux()
+	const immutable = "private, max-age=31536000, immutable"
+	cc := func(id string) string { return articleReq(t, h, id, "gzip").Result().Header.Get("Cache-Control") }
+	if got := cc("0"); got != immutable {
+		t.Errorf("never queued: Cache-Control %q, want %q", got, immutable)
+	}
+	if err := st.Write(ctx, func(tx *engine.Tx) error {
+		return tx.QueueSummaries(ctx, int64(news.id), 1000, []int64{0})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cc("0"); got != "private, no-cache" {
+		t.Errorf("queued: Cache-Control %q, want private, no-cache", got)
+	}
+	if got := cc("2"); got != immutable {
+		t.Errorf("another article: Cache-Control %q, want %q", got, immutable)
+	}
+	var (
+		member           []byte
+		oldSize, newSize int64
+	)
+	if err := st.Write(ctx, func(tx *engine.Tx) error {
+		if _, err := tx.RecordBatch(ctx, engine.AIBatch{ID: "b", Kind: "summary"}, []int64{0}); err != nil {
+			return err
+		}
+		old, _, err := tx.Body(ctx, 0)
+		if err != nil {
+			return err
+		}
+		if member, oldSize, newSize, err = engine.SummarizedMember(old, "<p>sum</p>"); err != nil {
+			return err
+		}
+		ok, err := tx.SetSummary(ctx, "b", 0, oldSize, member, newSize)
+		if err == nil && !ok {
+			t.Error("SetSummary = false")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cc("0"); got != immutable {
+		t.Errorf("summarized: Cache-Control %q, want %q", got, immutable)
+	}
+}

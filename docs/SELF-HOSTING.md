@@ -327,7 +327,7 @@ no recovery step after a crash (spec §3.3).
 
 ## Article summaries
 
-A feed can have each new article summarized at fetch time (D156; schema 11, `feeds.sm`):
+A feed can have each new article summarized at fetch time (D156; schema 12: `feeds.sm`, the summary queue and the batch ledger):
 a summary card the reader shows first, with the article one tap away. It is made by an AI
 transform named `summary`, stored like `deals`, through the same Claude API engine and key as
 `#ai` (`ai-key-file`), under its own settings and its own daily cap. Nothing is summarized until
@@ -352,7 +352,7 @@ failures in a row, whatever feeds they came from, pause every summary call for t
 answer from the API resets the count), so an API that hangs ties up the process's summary calls
 only briefly. **Best effort,
 unlike `#ai`:** with no key, no stored `summary` transform, an API error, a timeout, a refusal, a
-failed check, the model declining (`keep`), an article under `summary-min-chars` or over
+failed check, the model declining (`keep`, which it sets to true only when the article should have no summary), an article under `summary-min-chars` or over
 `summary-max-input`, the daily cap, or a stop or pause above, the article is stored without a
 summary, nothing is retried, and the feed is fetched normally by any process. A summary already paid
 for is kept in memory for two hours (at most 2,000 of them), so when a fetch's result is discarded
@@ -389,6 +389,8 @@ prompt: |
   other points do not. Leave out background, anecdotes and examples unless they are the point.
   When more matters than 5 points hold, drop the least important rather than lengthen the
   lead or a point.
+  Hard limits, counted word by word: the lead at most 30 words, each point at most 25; never
+  attach extra details with semicolons, dashes or parentheses.
   image: the article's main picture, when it has one.
   Keep the article's certainty: what it gives as possible, expected, claimed by someone or
   the author's view stays so ("may", "reportedly", "según"); never state it as fact.
@@ -423,17 +425,47 @@ flags), configuration only like `ai-*`, and use the same `ai-key-file`:
 | `summary-effort` | `low` | `low`, `medium` or `high` |
 | `summary-thinking` | `off` | `off` or `adaptive` |
 | `summary-timeout` | `1m` | One call's timeout, the SDK's retries included |
-| `summary-daily-tokens` | `3000000` | Most tokens a process spends on summaries per UTC day; `0` is no cap. Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
+| `summary-daily-tokens` | `3000000` | Most tokens summaries spend per UTC day, every process's live calls, previews and batches together; `0` is no cap. It is counted in tokens, not dollars: the day's count is kept in the store and survives a restart, and the estimates of open batches count against it until their results arrive. Those reservations are seen by `drr serve` only: a live `drr fetch`, `drr mcp` or preview in another process counts the stored day but not the open batches. The same number is about twice the dollars in live mode as in batch mode, and more on a day of long answers (output tokens cost most). Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
 | `summary-max-input` | `40000` | Largest article, in bytes of text, that is summarized |
 | `summary-calls` | `4` | Calls in flight at once for one feed |
 | `summary-max-calls` | `8` | Calls in flight at once across the process, every feed's and preview's together |
 | `summary-min-chars` | `800` | Articles with less plain text are not summarized (`0`: all are) |
+| `summary-batch` | `false` | Batch mode (below): summaries go through the Message Batches API at half the price |
+| `summary-batch-every` | `1h` | How often `drr serve` sends the queued summaries as a batch (at least `1m`) |
 
 `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-mythos-5`
 and `claude-mythos-5-1` reject disabled thinking: naming one (or a dated id of one) in `summary-model` (or `ai-model`) with thinking
 `off` starts that engine stopped. drr still starts; it logs an ERROR, `/api/overview`'s
 `ai.summary.config_error` (or `ai.config_error`) names the setting, and the summaries (or the
 `#ai` feeds) are off until you set `adaptive` or choose another model and restart drr.
+
+**Batch mode** (`summary-batch: true`, D158) trades delay for half the price. A fetch
+makes no summary call: each new article of a ticked feed (past the pipe, the dedup and
+`summary-min-chars`) is stored without a summary and queued, in the same commit as the article. `drr serve`
+sends the queue as a batch every `summary-batch-every` (a create the API refuses also waits one
+interval before the next try) and, when the batch ends, adds each summary
+to its article; that is usually within a couple of hours, and once sent a batch takes at most 24
+hours (a re-sent row waits longer). A batch is cut to the day's remaining room under
+`summary-daily-tokens` and to 10,000 requests and 200 MiB, so a large queue goes over several
+intervals; when the cap leaves no room nothing is sent and the rows wait for the next day, which
+is why the queue can grow, until their 3 days are up. Previews stay live. Any
+process that fetches queues (the serve loop, `drr fetch`, MCP `drr_fetch`), also with no key or no
+`summary` transform, and only `drr serve` sends and receives, so a queue waits for a serve that can.
+A row is sent at most twice, whatever sent it back: a request that errored or expired, a batch that
+ended as a whole, or a changed `summary` transform (then the batch's articles are queued again and
+sent with the new one, and its answers' tokens still count against the day). A batch the API no
+longer knows (a 404) also sends its rows back once, its estimate counted as spent. A batch not
+received 3 days after its send is cancelled and its rows dropped, its estimate counted as spent.
+Answers the checks reject, refusals and the model's `keep` are final at
+once. Unsent rows are dropped after 3 days, and so are the rows whose article or whose feed's tick
+is gone; there is no backfill. Switching back to live mode still receives and writes the batches already
+sent. A queued article is served `no-cache`, so the reader gets its summary
+on its next load and keeps the article for good once the summary is written or the row is gone. In
+`/api/overview` and `drr_overview`, `ai.summary.batch` shows `mode` (`live` or `batch`), `queued`
+(rows not yet sent), `in_batches`, `open_batches` and `last`, the last batch this serve received
+(`at`, `batch`, `summarized`, `kept`, `failed` by reason, `requeued`, `dropped`, `tokens`); `ai.summary.reserved` is
+the tokens open batches hold against the cap. With batch mode on and no key, `ai.summary` is
+`{"enabled":false,"batch":{…}}`, so a queue nothing sends is visible.
 
 **Previewing.** `drr preview <url> --summarize` and MCP `drr_preview_feed` with `summarize: true`
 add the summary to each previewed article, with real, capped calls; when none could be written
@@ -450,7 +482,7 @@ they are without a summary; the summary's own audio and video are always inert p
 shown or hidden (its pictures are real). MCP `drr_get_article` returns the summary beside the
 content, and `drr_list_articles` excerpts come from it when there is one. `/api/overview` and `drr_overview`
 report the engine under `ai.summary` (calls, tokens, summarized, kept, failed by reason, the
-cap), absent without a key. Measured on 2026-10-25 (10 real articles, Haiku 5.5, effort low),
+cap, and in batch mode the queue, above), absent without a key unless `summary-batch` is on. Measured on 2026-10-25 (10 real articles, Haiku 5.5, effort low),
 a summary took 2.7–4.5 s and cost about 0.06 cents.
 
 ## 3. Caddy
@@ -832,7 +864,7 @@ taken before the upgrade to schema 5 for one, with an error naming the tag
 `docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
 
 Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135). Schema 11 adds `feeds.sm`, whether a
-feed's new articles are summarized (D156).
+feed's new articles are summarized (D156); schema 12 adds the summary queue and the batch ledger (D158).
 
 A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.

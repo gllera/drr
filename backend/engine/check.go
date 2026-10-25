@@ -440,6 +440,9 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	if err := t.checkCategories(ctx, r); err != nil {
 		return err
 	}
+	if err := t.checkSummaryQueue(ctx, r); err != nil {
+		return err
+	}
 	assets, err := t.assetRecounts(ctx)
 	if err != nil {
 		return err
@@ -477,6 +480,24 @@ type orphanSource struct {
 	category int64
 	live     bool // its holder is the tree or a live branch
 	feedGone bool // an f: key whose feed does not exist
+}
+
+// checkSummaryQueue is check's summary queue part (D158): a row
+// whose article is gone, and a row whose batch names no ledger row.
+func (t *Tx) checkSummaryQueue(ctx context.Context, r *Report) error {
+	for _, c := range []struct{ q, format string }{
+		{orphanQueueSQL, "%d summary_queue rows name an article that does not exist"},
+		{orphanQueueBatchSQL, "%d summary_queue rows name a batch that is not in ai_batches"},
+	} {
+		n, err := t.count(ctx, c.q)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			r.errorf(c.format, n)
+		}
+	}
+	return nil
 }
 
 // checkCategories is check's category part (D136), beside the
@@ -759,6 +780,15 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 	}
 	if _, err := affected(`DELETE FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d category_sorts rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	if _, err := affected(`DELETE FROM summary_queue WHERE article_id NOT IN (SELECT id FROM articles)`,
+		"deleted %d summary_queue rows whose article does not exist"); err != nil {
+		return nil, err
+	}
+	if _, err := affected(`UPDATE summary_queue SET batch = NULL
+WHERE batch IS NOT NULL AND batch NOT IN (SELECT id FROM ai_batches)`,
+		"released %d summary_queue rows whose batch is not in ai_batches"); err != nil {
 		return nil, err
 	}
 	if _, err := affected(repairOrphanSourcesSQL, "deleted %d category_sources rows whose branch or feed does not exist or whose key has no known prefix"); err != nil {

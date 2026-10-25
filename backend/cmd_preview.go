@@ -219,7 +219,9 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 	if limit > 0 && limit < len(items) {
 		items = items[:limit]
 	}
+	syncSummaryUsage(context.WithoutCancel(ctx), sumEng) // a stored day at the cap holds (D158)
 	page.SummaryOff = sum.stoppedBy(sum.summarize(ctx, rawURL, items))
+	syncSummaryUsage(context.WithoutCancel(ctx), sumEng) // D158
 	return page, nil
 }
 

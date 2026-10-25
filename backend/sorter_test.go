@@ -1642,7 +1642,7 @@ func TestServeRefusesABadCategorizeConfigBeforeTheStore(t *testing.T) {
 			f := testCategorizeFlags(t, "http://127.0.0.1:1")
 			c.edit(t, &f)
 			done := make(chan error, 1)
-			go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Categorize: f}).Run() }()
+			go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags(""), Categorize: f}).Run() }()
 			select {
 			case err := <-done:
 				wantErr(t, err, c.want)

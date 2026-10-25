@@ -18,7 +18,7 @@ func testSummaryFlags(baseURL string) summaryFlags {
 	return summaryFlags{
 		SummaryModel: "claude-haiku-5-5", SummaryEffort: "low", SummaryThinking: "off",
 		SummaryTimeout: time.Minute, SummaryDailyTokens: 3000000, SummaryMaxInput: 40000,
-		SummaryCalls: 4, SummaryMaxCalls: 8, SummaryMinChars: 800, SummaryBaseURL: baseURL,
+		SummaryCalls: 4, SummaryMaxCalls: 8, SummaryMinChars: 800, SummaryBaseURL: baseURL, SummaryBatchEvery: time.Hour,
 	}
 }
 
@@ -80,7 +80,7 @@ func TestSummaryFlagsReachEveryPipeCommand(t *testing.T) {
 	const src = "summary-model: claude-test-model\nsummary-calls: 2\nsummary-max-calls: 3\n"
 	want := summaryFlags{SummaryModel: "claude-test-model", SummaryEffort: "low", SummaryThinking: "off",
 		SummaryTimeout: time.Minute, SummaryDailyTokens: 3000000, SummaryMaxInput: 40000,
-		SummaryCalls: 2, SummaryMaxCalls: 3, SummaryMinChars: 800}
+		SummaryCalls: 2, SummaryMaxCalls: 3, SummaryMinChars: 800, SummaryBatchEvery: time.Hour}
 	for _, c := range []struct {
 		args []string
 		f    func(*CLI) summaryFlags

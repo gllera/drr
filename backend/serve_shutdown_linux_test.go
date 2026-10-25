@@ -49,7 +49,7 @@ func TestServeShutdownWaitsForAnOnDemandCycle(t *testing.T) {
 		_, _ = io.Copy(io.Discard, r)
 	}()
 	done := make(chan error, 1)
-	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0"}).Run() }()
+	go func() { done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags("")}).Run() }()
 	stopped := false
 	t.Cleanup(func() {
 		release()
@@ -126,7 +126,7 @@ func TestServeKicksARoundAtStartupAndSIGTERMCancelsIt(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, r) }()
 	done := make(chan error, 1)
 	go func() {
-		done <- (&ServeCmd{Addr: "127.0.0.1:0", Categorize: testCategorizeFlags(t, fake.srv.URL)}).Run()
+		done <- (&ServeCmd{Addr: "127.0.0.1:0", Summary: testSummaryFlags(""), Categorize: testCategorizeFlags(t, fake.srv.URL)}).Run()
 	}()
 	stopped := false
 	t.Cleanup(func() {

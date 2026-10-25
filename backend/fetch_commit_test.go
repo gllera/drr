@@ -1801,3 +1801,38 @@ func TestCloseCycleMergesAfterTheSession(t *testing.T) {
 		t.Errorf("merge rounds after a failed cycle end = %v, want none", rounds)
 	}
 }
+
+// D158: a feed session's queue rows commit with its articles; a
+// COMMIT that fails leaves neither.
+func TestQueueRowsCommitWithArticles(t *testing.T) {
+	db, _ := setupTestDB(t)
+	f := &Feed{Title: "Ticked", URL: "http://x/t", Summarize: true}
+	seedFeed(t, db, f)
+	stamp := time.Now().UTC().Unix()
+
+	snap, rec := snapFeed(t, f)
+	snap.newItems = []*Item{
+		{Feed: snap, Title: "queued", Content: "a", queueSummary: true},
+		{Feed: snap, Title: "plain", Content: "b"},
+	}
+	untrap := commitTrap(t)
+	o := &FetchCmd{}
+	if _, err := o.commitFeed(ctx, newCycle(stamp), o.workerPools(), rec); err == nil {
+		t.Fatal("commitFeed succeeded through the trap")
+	}
+	if n, q := feedTotal(t, f.id), len(queuedRows(t)); n != 0 || q != 0 {
+		t.Fatalf("after the failed COMMIT: %d articles, %d queue rows; want none", n, q)
+	}
+	untrap()
+
+	snap, rec = snapFeed(t, f)
+	snap.newItems = []*Item{
+		{Feed: snap, Title: "queued", Content: "a", queueSummary: true},
+		{Feed: snap, Title: "plain", Content: "b"},
+	}
+	commitIn(t, newCycle(stamp), rec)
+	rows := queuedRows(t)
+	if feedTotal(t, f.id) != 2 || len(rows) != 1 || rows[0].Feed != int64(f.id) {
+		t.Fatalf("articles %d, rows %+v; want 2 articles and one row for the feed", feedTotal(t, f.id), rows)
+	}
+}

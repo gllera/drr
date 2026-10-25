@@ -25,6 +25,7 @@ import {
    ASSETS,
    ASSETS_KEEP,
    cacheableApi,
+   cacheableArticle,
    cacheableShell,
    classify,
    LIST_KEEP,
@@ -190,7 +191,7 @@ async function adopt(cache: Cache, res: Response, seq: number, info: StateInfo):
    // The ★ Saved pre-cache, at the page's own article URLs (spec §2.6 items 0–1
    // admit the worker's same-origin fetch). store() never fails, so neither does it.
    const abort = new AbortController()
-   const done = runPool(missing, POOL_LIMIT, (url) => store(articles, url, cacheableApi, abort.signal))
+   const done = runPool(missing, POOL_LIMIT, (url) => store(articles, url, cacheableArticle, abort.signal))
    precaching = { abort, done }
    return precaching
 }
@@ -216,7 +217,7 @@ async function prune(info: StateInfo): Promise<{ articles: Cache; missing: strin
 // state's prune would orphan.
 async function articleResponse(event: FetchEvent, i: string): Promise<Response> {
    if ((await currentInstance()) !== i) return fetch(event.request)
-   return cacheFirst(event, articlesCache(i), cacheableApi)
+   return cacheFirst(event, articlesCache(i), cacheableArticle)
 }
 
 // The pinned copy first, else the asset bound's. Both lookups start together;

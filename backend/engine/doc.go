@@ -12,7 +12,7 @@
 //     One baseline creates schema 5, its DDL verbatim the text the retired
 //     chain of migrations 1–5 left and pinned by testdata/schema.sql
 //     (TestSchemaGolden), to which a fresh store then adds migration 6
-//     (feeds.cm) and the later ones, so the golden is the latest schema, 9; a store below 5 is refused with the tag
+//     (feeds.cm) and the later ones, so the golden is the latest schema, 12; a store below 5 is refused with the tag
 //     drr-schema-chain-final named (D100).
 //   - The bodies: member.go encodes an article's body as one gzip member, kept
 //     in its own bodies row, written and deleted with the article row (D77).
@@ -28,7 +28,7 @@
 //   - Read state: readstate.go's MarkRead, MarkLane and SetSaved, each in the
 //     caller's write transaction, so rgen moves (D52).
 //   - Expiry and deletion: delete.go. Both release asset keys through
-//     article_assets, and watch and category hits and sorts rows (and a feed's category source), in set
+//     article_assets, and watch and category hits, sorts rows and summary queue rows (and a feed's category source), in set
 //     statements over the deleted ids and never decode a body under the write
 //     lock (D76); a feed is deleted in budgeted batches (DeleteFeedBatch,
 //     D77), and so is a category branch (categories.go's
