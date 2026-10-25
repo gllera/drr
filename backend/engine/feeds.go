@@ -203,6 +203,20 @@ func (t *Tx) FeedRow(ctx context.Context, id int) (FeedRow, error) {
 	return t.feedBy(ctx, feedRowSQL, id)
 }
 
+// fetchedSinceSQL is the feed card's past-week count (D169): a range
+// of articles_feed_fetched, index only.
+const fetchedSinceSQL = `SELECT count(*) FROM articles WHERE feed_id = ? AND fetched_at > ?`
+
+// FetchedSince is how many of feed's stored articles were fetched after
+// since, strictly. A read.
+func (t *Tx) FetchedSince(ctx context.Context, feed int, since int64) (int, error) {
+	var n int
+	if err := t.tx.QueryRowContext(ctx, fetchedSinceSQL, feed, since).Scan(&n); err != nil {
+		return 0, fmt.Errorf("feed %d fetched since %d: %w", feed, since, err)
+	}
+	return n, nil
+}
+
 // FeedIDByURL returns the id of the feed holding url.
 func (t *Tx) FeedIDByURL(ctx context.Context, url string) (int, bool, error) {
 	var id int

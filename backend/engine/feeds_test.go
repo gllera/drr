@@ -395,3 +395,47 @@ func TestFeedSummarizeRoundTrip(t *testing.T) {
 		t.Error("Summarize after UpdateFeed(false) = true, want false")
 	}
 }
+
+// D169: the feed card's past-week count is how many of a feed's
+// articles were fetched after an instant, strictly, per feed.
+func TestFetchedSince(t *testing.T) {
+	s := openT(t, Options{})
+	a := addFeed(t, s, "https://a.example/f")
+	b := addFeed(t, s, "https://b.example/f")
+	since := func(feed int, at int64) (n int) {
+		mustRead(t, s, func(tx *Tx) (err error) { n, err = tx.FetchedSince(ctx, feed, at); return err })
+		return n
+	}
+	if n := since(a, 0); n != 0 {
+		t.Errorf("empty feed: FetchedSince = %d, want 0", n)
+	}
+	phase(t, s, 100, a, "a0", "a1")
+	phase(t, s, 200, b, "b0")
+	phase(t, s, 300, a, "a2")
+	for _, c := range []struct {
+		feed int
+		at   int64
+		want int
+	}{
+		{a, 99, 3},
+		{a, 100, 1}, // strictly after: the batch stamped 100 is out
+		{a, 299, 1},
+		{a, 300, 0},
+		{b, 100, 1}, // another feed's articles are not counted
+		{b, 200, 0},
+	} {
+		if n := since(c.feed, c.at); n != c.want {
+			t.Errorf("FetchedSince(%d, %d) = %d, want %d", c.feed, c.at, n, c.want)
+		}
+	}
+}
+
+// D169: the count is a range of articles_feed_fetched alone, so the
+// overview reads no article row however many a feed stores.
+func TestPlanFetchedSince(t *testing.T) {
+	t.Parallel()
+	runPlanRows(t, planStore(t), []planRow{
+		{"fetched since", fetchedSinceSQL, []any{1, 1000},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_feed_fetched \(feed_id=\? AND fetched_at>\?\)`)},
+	})
+}

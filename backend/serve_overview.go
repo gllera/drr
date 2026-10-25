@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"drr/aitx"
 )
@@ -204,8 +205,15 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 	}
 	rows := make([]keyedView, 0, len(all))
 	total := 0
+	// Each row's past-week count (D169) is one index range per feed.
+	weekAgo := time.Now().Unix() - 7*24*3600
 	for _, ch := range all {
 		v := listViewOf(ch)
+		n, err := db.Tx().FetchedSince(ctx, ch.id, weekAgo)
+		if err != nil {
+			return overviewView{}, err
+		}
+		v.PastWeek = &n
 		rows = append(rows, keyedView{strings.ToLower(v.Title), v})
 		total += ch.Total
 	}

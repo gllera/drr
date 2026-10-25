@@ -3,8 +3,8 @@
 // vitals earn (feedGrade, which the picker's row tint and the tag cards'
 // census share), the status line — the graded word as a button that opens a
 // detail panel of timestamps, the age of the last fetch, "Fetch now" — whose
-// rows the fetch stream rewrites live, and the Content line (articles,
-// unread, footprint) in one muted sentence. The info-grid primitives
+// rows the fetch stream rewrites live, and the Content line (footprint,
+// articles, the past week's, unread) in one muted sentence. The info-grid primitives
 // (infoSection, addRow, healthChip, fmtTime) are exported too: the store and
 // tag cards in picker.ts build the titled grids the feed card no longer has.
 //
@@ -92,22 +92,23 @@ export function fmtTime(t: number, fallback: string): string {
 
 // ── The Content line ─────────────────────────────────────────────────────────
 
-// Articles, unread, and the feed's store footprint in plain units, one muted
-// line: cb = the uncompressed text of the articles it stores now (an expiry
-// subtracts it, spec §3.4), ab = its live self-hosted assets, shown only when
-// there are any. `total` is the live count the server keeps (D36): expired
-// articles are gone. Retention is NOT here: it is the editor's own "Expire
-// after" field.
-export function buildFeedContent(ch: Feed): HTMLElement {
-   const parts = [
-      ch.total === 1 ? "1 article" : `${ch.total} articles`,
-      `${nav.feedUnread(ch.id)} unread`,
-      `${formatBytes(ch.cb ?? 0)} stored`,
-   ]
+// The feed's store footprint, articles, the past week's articles and unread,
+// one muted line (D169): the size is cb, the uncompressed text of the
+// articles it stores now (an expiry subtracts it, spec §3.4), plus ab, its
+// live self-hosted assets, with the split in the line's title when there are
+// any. `total` is the live count the server keeps (D36): expired articles are
+// gone. `pastWeek` is the overview's past_week, how many it stored in the past
+// seven days; without one the part is left out. Retention is NOT here: it is
+// the editor's own "Expire after" field.
+export function buildFeedContent(ch: Feed, pastWeek?: number): HTMLElement {
+   const text = ch.cb ?? 0
    const media = ch.ab ?? 0
-   if (media > 0) parts.push(`${formatBytes(media)} assets`)
+   const parts = [`~${formatBytes(text + media)}`, `${ch.total.toLocaleString()} article${ch.total === 1 ? "" : "s"}`]
+   if (pastWeek !== undefined) parts.push(`~${pastWeek.toLocaleString()} a week`)
+   parts.push(`${nav.feedUnread(ch.id).toLocaleString()} unread`)
    const line = el("p", "srr-info-content")
    line.textContent = parts.join(" · ")
+   if (media > 0) line.title = `${formatBytes(text)} text · ${formatBytes(media)} assets`
    return line
 }
 

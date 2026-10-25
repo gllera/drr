@@ -453,7 +453,14 @@ describe("the status block, the content line and the notes", () => {
    }
 
    it("edit mode heads the card with the title and the status block, then the content line and the notes before the fields (feed 0 included, D5)", async () => {
-      const zero = feed({ id: 0, title: "Zero", url: "https://zero.example/rss", fail_streak: 2, total: 12 })
+      const zero = feed({
+         id: 0,
+         title: "Zero",
+         url: "https://zero.example/rss",
+         fail_streak: 2,
+         total: 12,
+         past_week: 4,
+      })
       data.db.feeds = {
          0: stateFeed({ id: 0, title: "Zero", ferr: "boom", fail_streak: 2, total: 12, unread: 3, cb: 2048 }),
       }
@@ -521,10 +528,10 @@ describe("the status block, the content line and the notes", () => {
       expect(fetchNotes.querySelector(".srr-info-error")?.textContent).toBe("boom")
       expect(fetchNotes.childElementCount).toBe(1)
       expect(status.querySelector(".srr-info-error")).toBeNull()
-      // Content: the live counts in one line; Retention is the editor's own field.
-      expect(content.textContent).toMatch(/^\d+ articles? · \d+ unread · .* stored/)
-      expect(content.textContent).toContain("12 articles · 3 unread · ")
-      expect(content.textContent).not.toContain("assets") // ab is 0
+      // Content: the live counts in one line, the past week's from the
+      // snapshot (D169); Retention is the editor's own field.
+      expect(content.textContent).toMatch(/^~.* · 12 articles · ~4 a week · 3 unread$/)
+      expect(content.hasAttribute("title")).toBe(false) // ab is 0
       expect(content.textContent).not.toContain("Retention")
       expect(content.querySelectorAll(".srr-info-actions")).toHaveLength(0)
       // The editor's own fields are untouched by the readouts.
@@ -546,7 +553,9 @@ describe("the status block, the content line and the notes", () => {
       expect(rowsOf(statusSec()!).has("Failed attempts")).toBe(false)
       expect(notes()!.querySelector(".srr-info-error")).toBeNull()
       expect(notes()!.childElementCount).toBe(0) // nothing to note yet
-      expect(contentLine()!.textContent).toMatch(/^1 article · 1 unread · .* stored · .* assets$/)
+      // FEED's snapshot row has no past_week: the part is left out.
+      expect(contentLine()!.textContent).toMatch(/^~.* · 1 article · 1 unread$/)
+      expect(contentLine()!.title).toMatch(/^.* text · .* assets$/)
    })
 
    it("add mode has neither readout", async () => {

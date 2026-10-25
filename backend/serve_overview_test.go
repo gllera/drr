@@ -261,3 +261,33 @@ func TestOverviewSummaryBatchWithoutKey(t *testing.T) {
 		t.Fatalf("ai.summary without a key: %s", rec.Body)
 	}
 }
+
+// D169: the overview's feed rows carry how many articles each feed
+// stored in the past seven days, by fetch time, a feed with none included;
+// the echo of a feed's save does not, since listViewOf reads no store.
+func TestOverviewCarriesPastWeek(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "https://a.example/f"}
+	seedFeed(t, db, a)
+	quiet := &Feed{Title: "Q", URL: "https://q.example/f"}
+	seedFeed(t, db, quiet)
+	now := time.Now().UTC().Unix()
+	putArticlesAt(t, now-8*86400, &Item{Feed: a, Title: "old", Content: "c"})
+	putArticlesAt(t, now-6*86400, &Item{Feed: a, Title: "a0", Content: "c"}, &Item{Feed: a, Title: "a1", Content: "c"})
+	putArticles(t, &Item{Feed: a, Title: "a2", Content: "c"})
+	var ov overviewView
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(ov.Feeds) != 2 || ov.Feeds[0].Total != 4 {
+		t.Fatalf("feeds = %+v, want A with 4 articles, then Q", ov.Feeds)
+	}
+	for i, want := range []int{3, 0} {
+		if got := ov.Feeds[i].PastWeek; got == nil || *got != want {
+			t.Errorf("%s: past_week = %v, want %d", ov.Feeds[i].Title, got, want)
+		}
+	}
+	if lv, _ := jsonx.Marshal(listViewOf(a)); strings.Contains(string(lv), `"past_week"`) {
+		t.Errorf("listViewOf carries past_week: %s", lv)
+	}
+}

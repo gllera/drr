@@ -29,6 +29,9 @@ export interface FeedListView {
    // deletion deletes both, so the delete confirmation states them.
    total: number
    saved: number
+   // How many articles it stored in the past seven days, by fetch time
+   // (D169): the overview's rows only, absent from a save's echo.
+   past_week?: number
    expire_days?: number
    dedup_days?: number
    dedup_title?: boolean

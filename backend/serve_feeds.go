@@ -29,6 +29,10 @@ type feedListView struct {
 	// ★ Saved — the count the delete confirmation states (D26, spec §4.5).
 	Total int `json:"total"`
 	Saved int `json:"saved"`
+	// PastWeek is how many articles the feed stored in the past seven days,
+	// by fetch time (D169): the feed card's Content line. Only the
+	// overview reads it, so listViewOf leaves it nil and a save's echo omits it.
+	PastWeek *int `json:"past_week,omitzero"`
 }
 
 func listViewOf(ch *Feed) feedListView {

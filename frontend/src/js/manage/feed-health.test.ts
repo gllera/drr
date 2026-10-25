@@ -230,28 +230,38 @@ describe("the info grid primitives", () => {
 })
 
 describe("buildFeedContent", () => {
-   it("one muted line: articles, live unread, stored content, the assets only when nonzero, no retention", () => {
-      nav.feedUnread.mockImplementation((id) => (id === 5 ? 7 : 0))
-      const line = buildFeedContent(feed({ total: 12, cb: 1_234_567, ab: 89_000_000, exp: 30 }))
+   // D169: size, articles, the past week's count, unread — one line.
+   it("one muted line: the whole footprint, articles, the past week, live unread; no retention", () => {
+      nav.feedUnread.mockImplementation((id) => (id === 5 ? 1290 : 0))
+      const line = buildFeedContent(feed({ total: 1234, cb: 1_234_567, ab: 89_000_000, exp: 30 }), 18)
       expect(line.tagName).toBe("P")
       expect(line.className).toBe("srr-info-content")
-      expect(line.textContent).toBe("12 articles · 7 unread · 1234567 B stored · 89000000 B assets")
+      const [n, u] = [(1234).toLocaleString(), (1290).toLocaleString()]
+      expect(line.textContent).toBe(`~90234567 B · ${n} articles · ~18 a week · ${u} unread`)
       expect(line.textContent).not.toContain("30") // the editor's own "Expire after" field
       expect(nav.feedUnread).toHaveBeenCalledWith(5)
    })
 
-   it("a feed with nothing stored: zero content, no assets part", () => {
-      expect(buildFeedContent(feed({ total: 6 })).textContent).toBe("6 articles · 0 unread · 0 B stored")
+   it("the size's split is the line's title, only when the feed has assets", () => {
+      expect(buildFeedContent(feed({ cb: 512, ab: 4096 }), 0).title).toBe("512 B text · 4096 B assets")
+      expect(buildFeedContent(feed({ cb: 512 }), 0).hasAttribute("title")).toBe(false)
+   })
+
+   it("a quiet week reads ~0; with no count (a feed the snapshot lacks) the part is left out", () => {
+      expect(buildFeedContent(feed({ total: 6 }), 0).textContent).toBe("~0 B · 6 articles · ~0 a week · 0 unread")
+      expect(buildFeedContent(feed({ total: 6 })).textContent).toBe("~0 B · 6 articles · 0 unread")
    })
 
    it("one article reads singular; none reads plural", () => {
-      expect(buildFeedContent(feed({ total: 1, cb: 99 })).textContent).toBe("1 article · 0 unread · 99 B stored")
-      expect(buildFeedContent(feed({ total: 0 })).textContent).toBe("0 articles · 0 unread · 0 B stored")
+      expect(buildFeedContent(feed({ total: 1, cb: 99 }), 1).textContent).toBe(
+         "~99 B · 1 article · ~1 a week · 0 unread",
+      )
+      expect(buildFeedContent(feed({ total: 0 }), 0).textContent).toBe("~0 B · 0 articles · ~0 a week · 0 unread")
    })
 
    it("feed 0 reads its own unread (D5)", () => {
       nav.feedUnread.mockImplementation((id) => (id === 0 ? 2 : 99))
-      expect(buildFeedContent(feed({ id: 0 })).textContent).toBe("1 article · 2 unread · 0 B stored")
+      expect(buildFeedContent(feed({ id: 0 }), 3).textContent).toBe("~0 B · 1 article · ~3 a week · 2 unread")
    })
 })
 

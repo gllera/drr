@@ -440,7 +440,8 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    if (advValues().length) adv.open = true
 
    // The feed card's other half (D82): the Health and Content sections, read
-   // from the resident state's feed — the vitals the reader already holds.
+   // from the resident state's feed — the vitals the reader already holds —
+   // and the snapshot's past-week count (D169).
    // Only in edit mode, and only while the state lists the feed (a feed added
    // since the last refresh has no row there yet: the editor still opens).
    const ch: data.Feed | undefined = f ? data.db.feeds[f.id] : undefined
@@ -452,7 +453,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    const readouts: Node[] = []
    if (health && ch) {
       head.append(health.sec)
-      readouts.push(buildFeedContent(ch), health.notes)
+      readouts.push(buildFeedContent(ch, f?.past_week), health.notes)
    }
 
    const urlField = [h("label", { for: "f_url" }, "URL"), url, status]
