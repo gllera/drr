@@ -913,7 +913,7 @@ the digest's own parameters:
 
 ```bash
 drr transform set digest -f digest.yaml
-drr feed add -t 'Daily digest' -g digest -u 'digest:english?lang=Spanish&at=07:00&tz=Europe/Madrid' -i '#digest'
+drr feed add -t 'Daily digest' -g digest -u 'digest:english?lang=Spanish&at=06:00' -i '#digest'
 ```
 
 The tag `digest` gives the digest feeds a lane of their own; a feed tagged `digest`, and any
@@ -925,15 +925,14 @@ either without the other, over the CLI, `/api` and MCP alike. A digest feed cann
 **The URL.**
 
 ```
-digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&tz=<IANA zone>][&transform=<name>]
+digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&transform=<name>]
 ```
 
 | Part | Default | Meaning |
 |---|---|---|
 | `<tag>[,<tag>…]` | required | The window reads the articles of the feeds that carry one of these tags |
 | `lang` | required | The language the edition is written in, as a name the model understands (`Spanish`) |
-| `at` | `07:00` | The local time the edition is due |
-| `tz` | `UTC` | The IANA zone `at` is read in (`Europe/Madrid`); a day with a daylight-saving change still has one edition, at the local time |
+| `at` | `07:00` | The time the edition is due, always in UTC: `06:00` is 07:00 in Madrid in winter and 08:00 in summer. There is no zone parameter, and a URL with `tz` is refused |
 | `transform` | `digest` | The name of the stored `use: digest` transform |
 
 The URL is unique per feed, so two editions (say, Spanish and English) are two feeds with two
@@ -1015,8 +1014,8 @@ failing digest keeps its error and its streak. A `drr_fetch` that runs there nam
 `skipped_digest` (with a `skipped_digest_why` that says editions are made by `drr serve`), apart
 from the `#ai` feeds in `skipped`. At each cycle:
 
-- **Due.** The edition's day D is the local date of the latest `at` instant at or before now, in
-  `tz`. D is published once the feed's checkpoint (`digest-<feed id>`) has an `at` at or after D's
+- **Due.** The edition's day D is the UTC date of the latest `at` instant (UTC) at or before now.
+  D is published once the feed's checkpoint (`digest-<feed id>`) has an `at` at or after D's
   due instant. So, once the feed has a checkpoint, the first cycle after `at` sends the batch.
 - **The first fetch.** A new digest feed (or one just converted) has no checkpoint: its first fetch
   in `drr serve` sends nothing and writes one, at D's due instant with the newest article fetched

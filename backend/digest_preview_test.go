@@ -19,7 +19,7 @@ import (
 // live Messages call over the current window, in any process, and writes
 // nothing: no ledger row, checkpoint, attempts row or article.
 
-const previewDigestURL = "digest:spanish?lang=Spanish&at=07:00&tz=UTC"
+const previewDigestURL = "digest:spanish?lang=Spanish&at=07:00"
 
 // previewFixture is a digest fixture whose engine talks to a live fake
 // answering with a two-story edition, in a process that is not serve.
@@ -125,7 +125,7 @@ func TestPreviewDigestLive(t *testing.T) {
 // all: nothing but the transform has to exist.
 func TestPreviewDigestUnstoredURL(t *testing.T) {
 	_, _, ids := previewFixture(t)
-	page, err := previewPageOf(ctx, "default", nil, "#digest", nil, "digest:spanish,english?lang=English&tz=UTC", false, 0)
+	page, err := previewPageOf(ctx, "default", nil, "#digest", nil, "digest:spanish,english?lang=English", false, 0)
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("page %+v, err %v", page, err)
 	}

@@ -20,10 +20,12 @@ import (
 // matches an ingest name exactly, so "#digest" takes no arguments: they ride
 // in the feed's URL,
 //
-//	digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&tz=<IANA zone>][&transform=<name>]
+//	digest:<tag>[,<tag>…]?lang=<Language>[&at=HH:MM][&transform=<name>]
 //
-// with the defaults at=07:00, tz=UTC and transform=digest. The URL is unique
-// per feed, and changing it keeps the feed's seen rows (D92).
+// with the defaults at=07:00 and transform=digest. at is UTC, always
+// (D160): there is no zone parameter, so every edition day is 24 hours
+// and the due time never moves with a daylight-saving change. The URL is
+// unique per feed, and changing it keeps the feed's seen rows (D92).
 
 const (
 	digestScheme       = "digest"
@@ -48,8 +50,7 @@ const (
 type digestParams struct {
 	Tags            []string
 	Lang, Transform string
-	Hour, Min       int
-	Loc             *time.Location
+	Hour, Min       int // at, in UTC
 }
 
 // isDigestURL reports whether raw is shaped like a digest feed's URL.
@@ -57,7 +58,7 @@ func isDigestURL(raw string) bool { return strings.HasPrefix(raw, digestScheme+"
 
 // parseDigestURL reads and validates a digest feed's URL.
 func parseDigestURL(raw string) (digestParams, error) {
-	p := digestParams{Transform: digestDefaultXform, Loc: time.UTC}
+	p := digestParams{Transform: digestDefaultXform}
 	if !isDigestURL(raw) {
 		return p, fmt.Errorf("digest url %q: must start with %q", raw, digestScheme+":")
 	}
@@ -89,20 +90,13 @@ func parseDigestURL(raw string) (digestParams, error) {
 			p.Lang = v
 		case "at":
 			at = v
-		case "tz":
-			if v == "" || v == "Local" {
-				return p, fmt.Errorf("digest url: tz %q is not an IANA zone name", v)
-			}
-			if p.Loc, err = time.LoadLocation(v); err != nil {
-				return p, fmt.Errorf("digest url: tz %q: %w", v, err)
-			}
 		case "transform":
 			if err := aitx.ValidName(v); err != nil {
 				return p, fmt.Errorf("digest url: %w", err)
 			}
 			p.Transform = v
 		default:
-			return p, fmt.Errorf("digest url: unknown key %q (only lang, at, tz and transform)", key)
+			return p, fmt.Errorf("digest url: unknown key %q (only lang, at and transform; at is UTC)", key)
 		}
 	}
 	if n := utf8.RuneCountInString(p.Lang); n < 1 || n > digestMaxLang {
@@ -122,17 +116,15 @@ func parseDigestURL(raw string) (digestParams, error) {
 	return p, nil
 }
 
-// digestDue is the edition now belongs to: day is the local date (in the
-// feed's zone) of the latest at-instant at or before now, due that instant.
+// digestDue is the edition now belongs to: day is the UTC date of the latest
+// at-instant at or before now, due that instant (in UTC, D160).
 func digestDue(p digestParams, now time.Time) (day string, due time.Time) {
-	local := now.In(p.Loc)
-	y, m, d := local.Date()
-	due = time.Date(y, m, d, p.Hour, p.Min, 0, 0, p.Loc)
+	y, m, d := now.UTC().Date()
+	due = time.Date(y, m, d, p.Hour, p.Min, 0, 0, time.UTC)
 	if due.After(now) {
-		y, m, d = time.Date(y, m, d-1, 12, 0, 0, 0, p.Loc).Date()
-		due = time.Date(y, m, d, p.Hour, p.Min, 0, 0, p.Loc)
+		due = due.AddDate(0, 0, -1)
 	}
-	return fmt.Sprintf("%04d-%02d-%02d", y, int(m), d), due
+	return due.Format(time.DateOnly), due
 }
 
 // digestCheckpointName is the checkpoint a digest feed moves: its id is the

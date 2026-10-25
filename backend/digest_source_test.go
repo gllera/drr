@@ -36,20 +36,16 @@ func seedDigestTransform(t *testing.T, name, spec string) {
 }
 
 func TestParseDigestURL(t *testing.T) {
-	madrid, err := time.LoadLocation("Europe/Madrid")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ok := []struct {
 		raw  string
 		want digestParams
 	}{
-		{"digest:spanish?lang=Spanish&at=07:00&tz=Europe/Madrid",
-			digestParams{Tags: []string{"spanish"}, Lang: "Spanish", Transform: "digest", Hour: 7, Min: 0, Loc: madrid}},
+		{"digest:spanish?lang=Spanish&at=06:00",
+			digestParams{Tags: []string{"spanish"}, Lang: "Spanish", Transform: "digest", Hour: 6, Min: 0}},
 		{"digest:english?lang=English",
-			digestParams{Tags: []string{"english"}, Lang: "English", Transform: "digest", Hour: 7, Loc: time.UTC}},
+			digestParams{Tags: []string{"english"}, Lang: "English", Transform: "digest", Hour: 7}},
 		{"digest:news,tech/ai?lang=Brazilian-Portuguese&at=23:59&transform=weekly_2",
-			digestParams{Tags: []string{"news", "tech/ai"}, Lang: "Brazilian-Portuguese", Transform: "weekly_2", Hour: 23, Min: 59, Loc: time.UTC}},
+			digestParams{Tags: []string{"news", "tech/ai"}, Lang: "Brazilian-Portuguese", Transform: "weekly_2", Hour: 23, Min: 59}},
 	}
 	for _, c := range ok {
 		got, err := parseDigestURL(c.raw)
@@ -58,7 +54,7 @@ func TestParseDigestURL(t *testing.T) {
 			continue
 		}
 		if fmt.Sprint(got.Tags) != fmt.Sprint(c.want.Tags) || got.Lang != c.want.Lang || got.Transform != c.want.Transform ||
-			got.Hour != c.want.Hour || got.Min != c.want.Min || got.Loc.String() != c.want.Loc.String() {
+			got.Hour != c.want.Hour || got.Min != c.want.Min {
 			t.Errorf("%s = %+v, want %+v", c.raw, got, c.want)
 		}
 	}
@@ -73,10 +69,11 @@ func TestParseDigestURL(t *testing.T) {
 		"digest:news?lang=Spanish&at=24:00":             "at",
 		"digest:news?lang=Spanish&at=7:00":              "at",
 		"digest:news?lang=Spanish&at=07:60":             "at",
-		"digest:news?lang=Spanish&tz=Nowhere/X":         "tz",
 		"digest:news?lang=Spanish&when=now":             "when",
 		"digest:news?lang=Spanish&transform=Bad%20Name": "transform",
 		"https://example.com/feed":                      "digest:",
+		// at is UTC (D160): a zone is an unknown key, refused naming why.
+		"digest:news?lang=Spanish&at=07:00&tz=Europe/Madrid": "at is UTC",
 	}
 	for raw, want := range bad {
 		if _, err := parseDigestURL(raw); err == nil || !strings.Contains(err.Error(), want) {
@@ -85,62 +82,39 @@ func TestParseDigestURL(t *testing.T) {
 	}
 }
 
+// at is UTC (D160): the edition day is the UTC date of the latest
+// at-instant at or before now, whatever zone now carries, and every day is
+// 24 hours, the October 25 2026 DST change in Europe/Madrid included.
 func TestDigestDue(t *testing.T) {
-	p, err := parseDigestURL("digest:news?lang=Spanish&at=07:00&tz=Europe/Madrid")
+	p, err := parseDigestURL("digest:news?lang=Spanish&at=07:00")
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := func(s string) time.Time {
-		v, err := time.ParseInLocation("2006-01-02 15:04", s, p.Loc)
+		v, err := time.Parse("2006-01-02 15:04", s)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return v
 	}
-	for _, c := range []struct{ now, day, due string }{
-		{"2026-11-10 06:59", "2026-11-09", "2026-11-09 07:00"},
-		{"2026-11-10 07:00", "2026-11-10", "2026-11-10 07:00"},
-		{"2026-11-10 23:00", "2026-11-10", "2026-11-10 07:00"},
-	} {
-		day, due := digestDue(p, at(c.now).UTC())
-		if day != c.day || !due.Equal(at(c.due)) {
-			t.Errorf("now %s = %s, %s; want %s, %s", c.now, day, due, c.day, c.due)
-		}
-	}
-}
-
-// Review Focus 3: one edition per local day, due at the local time, across
-// both DST changes of 2026 in Europe/Madrid (March 29 and October 25).
-func TestDigestDueAcrossDST(t *testing.T) {
-	p, err := parseDigestURL("digest:news?lang=Spanish&at=07:00&tz=Europe/Madrid")
+	madrid, err := time.LoadLocation("Europe/Madrid")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, date := range []string{"2026-10-25", "2026-03-29"} {
-		wantDue, err := time.ParseInLocation("2006-01-02 15:04", date+" 07:00", p.Loc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prev, err := time.ParseInLocation("2006-01-02", date, p.Loc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		prevDay := prev.AddDate(0, 0, -1).Format("2006-01-02")
-		// Every quarter hour of the local day: before 07:00 is the previous
-		// edition's, from 07:00 on today's, and each has the one due instant.
-		for now := prev.UTC(); now.In(p.Loc).Format("2006-01-02") == date; now = now.Add(15 * time.Minute) {
+	for _, c := range []struct{ now, day, due string }{
+		{"2026-11-10 06:59", "2026-11-09", "2026-11-09 07:00"},
+		{"2026-11-10 07:00", "2026-11-10", "2026-11-10 07:00"},
+		{"2026-11-10 23:59", "2026-11-10", "2026-11-10 07:00"},
+		{"2026-10-25 06:30", "2026-10-24", "2026-10-24 07:00"},
+		{"2026-10-25 07:30", "2026-10-25", "2026-10-25 07:00"},
+	} {
+		for _, now := range []time.Time{at(c.now), at(c.now).In(madrid)} {
 			day, due := digestDue(p, now)
-			local := now.In(p.Loc)
-			wantDay, wantD := date, wantDue
-			if local.Hour() < 7 {
-				wantDay = prevDay
-				wantD, _ = time.ParseInLocation("2006-01-02 15:04", prevDay+" 07:00", p.Loc)
+			if day != c.day || !due.Equal(at(c.due)) || due.Location() != time.UTC {
+				t.Errorf("now %s = %s, %s; want %s, %s UTC", now, day, due, c.day, c.due)
 			}
-			if day != wantDay || !due.Equal(wantD) {
-				t.Fatalf("now %s = %s, %s; want %s, %s", local, day, due, wantDay, wantD)
-			}
-			if h, m, _ := due.In(p.Loc).Clock(); h != 7 || m != 0 {
-				t.Fatalf("now %s: due %s is not 07:00 local", local, due.In(p.Loc))
+			if next := digestNextDue(p, due.In(madrid)); !next.Equal(due.Add(24 * time.Hour)) {
+				t.Errorf("after %s: next due %s, want 24 hours later", due, next)
 			}
 		}
 	}

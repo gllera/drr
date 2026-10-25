@@ -333,8 +333,8 @@ func storedDigestTransform(ctx context.Context, db *DB, name string) (t *aitx.Tr
 
 // digestNextDue is the due instant of the edition after the one due at due.
 func digestNextDue(p digestParams, due time.Time) time.Time {
-	y, m, d := due.In(p.Loc).Date()
-	return time.Date(y, m, d+1, p.Hour, p.Min, 0, 0, p.Loc)
+	y, m, d := due.UTC().Date()
+	return time.Date(y, m, d+1, p.Hour, p.Min, 0, 0, time.UTC)
 }
 
 // digestStale reports whether ob was sent digestBatchStale or longer before

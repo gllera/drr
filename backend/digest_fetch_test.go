@@ -79,7 +79,7 @@ func (x *digestFixture) due(n int) time.Time { return x.base.AddDate(0, 0, n).Ad
 // its own pipe (none: the default recipe's).
 func (x *digestFixture) digestFeed(t *testing.T, title, tags string, pipe ...string) *Feed {
 	t.Helper()
-	f := &Feed{Title: title, URL: "digest:" + tags + "?lang=Spanish&at=07:00&tz=UTC", Tag: "digest",
+	f := &Feed{Title: title, URL: "digest:" + tags + "?lang=Spanish&at=07:00", Tag: "digest",
 		Ingest: ingest.Digest, Pipe: pipe}
 	seedFeed(t, x.db, f)
 	return f
@@ -1256,7 +1256,7 @@ func TestDigestGuardDiscardKeepsBatch(t *testing.T) {
 	x.api.mu.Lock()
 	x.api.onPoll = func(string) {
 		once.Do(func() {
-			editFeed(t, dg.id, func(f *Feed) { f.URL = "digest:spanish?tz=UTC&at=07:00&lang=Spanish" })
+			editFeed(t, dg.id, func(f *Feed) { f.URL = "digest:spanish?at=07:00&lang=Spanish" })
 		})
 	}
 	x.api.mu.Unlock()
@@ -1317,47 +1317,6 @@ func TestDigestCapAcrossFeeds(t *testing.T) {
 	}
 }
 
-// A digest due in a zone other than UTC: nothing before 07:00 local, the
-// send at 07:00 local names the local date, and the edition is published at
-// that instant.
-func TestDigestZoneThroughFetch(t *testing.T) {
-	x := newDigestFixture(t)
-	madrid, err := time.LoadLocation("Europe/Madrid")
-	if err != nil {
-		t.Fatal(err)
-	}
-	y, m, d := x.base.Date()
-	due := time.Date(y, m, d, 7, 0, 0, 0, madrid)
-	dg := &Feed{Title: "Resumen", URL: "digest:spanish?lang=Spanish&at=07:00&tz=Europe/Madrid", Tag: "digest", Ingest: ingest.Digest}
-	seedFeed(t, x.db, dg)
-	setDigestCheckpoint(t, dg, -1, time.Date(y, m, d-1, 7, 0, 0, 0, madrid))
-	x.put(t, x.es, due.Sub(x.base)-2*time.Hour, "Alfa")
-
-	x.at(due.Add(-time.Minute))
-	x.cycle(t, dg)
-	if n := x.api.tried(); n != 0 {
-		t.Fatalf("%d creates before 07:00 local, want none", n)
-	}
-	x.at(due)
-	x.cycle(t, dg)
-	open := openDigestBatches(t)
-	if len(open) != 1 {
-		t.Fatalf("ledger %+v, want one batch at 07:00 local", open)
-	}
-	if s := specOf(t, open[0]); s.Day != x.day(0) || s.Due != due.Unix() {
-		t.Errorf("spec day %s due %d, want %s and %d", s.Day, s.Due, x.day(0), due.Unix())
-	}
-	x.end("msgbatch_1", digestSucceeded(t, dg, digestAnswer(t, 1), 1000, 200))
-	x.at(due.Add(time.Hour))
-	x.cycle(t, dg)
-	if eds := editionsOf(t, dg); len(eds) != 1 || eds[0].Published != due.Unix() {
-		t.Fatalf("editions %+v, want one published at %d", eds, due.Unix())
-	}
-	if cp, _ := checkpointOf(t, dg); cp.At != due.Unix() {
-		t.Errorf("checkpoint at %d, want %d", cp.At, due.Unix())
-	}
-}
-
 // A feed converted in place from RSS with drr feed upd -u 'digest:…' -i
 // '#digest' starts from a reset fetch state: the watermark its RSS days left,
 // later than every due instant, does not drop its first edition. Its first
@@ -1373,7 +1332,7 @@ func TestDigestConvertedFeedPublishes(t *testing.T) {
 		t.Fatal("the seeded watermark did not stick")
 	}
 	before := x.put(t, x.es, 5*time.Hour, "Alfa")[0]
-	url, in := "digest:spanish?lang=Spanish&at=07:00&tz=UTC", ingest.Digest
+	url, in := "digest:spanish?lang=Spanish&at=07:00", ingest.Digest
 	if err := (&UpdCmd{ID: rss.id, URL: &url, Ingest: &in}).Run(); err != nil {
 		t.Fatalf("feed upd: %v", err)
 	}

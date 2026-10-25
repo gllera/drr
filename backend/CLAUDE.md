@@ -265,10 +265,11 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   reservations. `ai.summary.batch` in the overview is `SummaryQueueStats` plus the batcher's `status()`;
   it is also there with no key, as `{"enabled":false,"batch":{…}}`.
 - **The daily digest** (D159; no schema change): a feed whose effective ingest is `#digest`
-  and whose URL is `digest:<tag>[,<tag>…]?lang=…[&at=HH:MM][&tz=…][&transform=…]` (defaults
-  `07:00`, `UTC`, `digest`; the registry matches an ingest name exactly, so the parameters ride in
+  and whose URL is `digest:<tag>[,<tag>…]?lang=…[&at=HH:MM][&transform=…]` (defaults
+  `07:00` and `digest`; the registry matches an ingest name exactly, so the parameters ride in
   the URL, which is unique per feed and keeps its seen rows when changed, D92) writes one edition
-  a day. The edition day D is the local date of the latest `at` at or before now; D is published
+  a day. `at` is UTC, with no zone parameter (D160). The edition day D is the UTC date of
+  the latest `at` at or before now; D is published
   once the checkpoint `digest-<feed id>` has an `at` at or after D's due instant (its `id` is the
   window's upper bound, the store's `LastID` at the send). **A feed with no checkpoint sends
   nothing**: its first fetch in serve seeds it in a short write session of its own (`seedDigest`:
