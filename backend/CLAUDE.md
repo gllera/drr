@@ -48,7 +48,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine. Tour: `doc.go` |
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the write protocol, the read side, read state, expiry, asset accounting and the `assets/` tree, `store check`/`--repair`, FTS5's merge rounds, backup and vacuum. The schema is `backend/engine/testdata/schema.sql` (D100). Tour: `engine/doc.go` |
 | `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
-| `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110). Tour: `mod/doc.go` |
+| `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), and the processing notes of the steps that fall back (`notes.go`, D172). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/secretfile/` | The one read of a key or token file (D91): a file others may read or write is refused and the value trimmed; each caller (`aitx.LoadKey`, `loadMCPToken`) checks the value's shape |
@@ -370,6 +370,9 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 - **Exported names keep srr's spelling** (D24): `SRR_ASSET_DIR` for external pipe steps,
   `SRR_NOTIFY_*` for the notify hook, and secret names inside `secrets:` scopes.
   `TestExportedEnvNamesKeepSRRPrefix` pins all three. Every configuration *input* is `DRR_*`.
+- **Processing notes** (D172): `#readability`, `#ai` and `#selfhost` note their fallbacks on the item
+  (`mod.Note`, `RawItem.AddNote`, hidden from the wire); the fetch stores only the excerpt reason,
+  `ArticleData.PageError` (`"pe"`), which the reader shows as one line over the article.
 - **No production identifiers** (D40): tests and fixtures use `example.com`-style hosts.
 
 ## Configuration

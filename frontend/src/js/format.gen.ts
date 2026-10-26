@@ -32,6 +32,7 @@ export interface IArticleWire {
    g?: string // Lang
    s?: string // Summary
    dw?: number[] // DigestWindow
+   pe?: string // PageError
 }
 
 // Wire shape of one feed in GET /api/state (backend stateFeedWire).

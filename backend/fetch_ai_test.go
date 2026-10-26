@@ -23,8 +23,10 @@ import (
 	xhtml "golang.org/x/net/html"
 	"gopkg.in/yaml.v3"
 
+	"drr/aitx"
 	"drr/engine"
 	"drr/internal/jsonx"
+	"drr/mod"
 )
 
 // D140: the #ai step in the fetch cycle and in preview, through whole
@@ -969,5 +971,40 @@ func TestAIStepRefusesSummaryTransform(t *testing.T) {
 	}
 	if _, err := previewPageOf(ctx, "default", []string{"#ai name=summary", "#default"}, "", nil, feeds.url("/a"), false, 0); err == nil || err.Error() != runErr {
 		t.Fatalf("preview: err = %v, want %q", err, runErr)
+	}
+}
+
+// D172: a failed #ai call and an unknown transform are noted on the
+// item; a kept answer is not a failure and adds nothing.
+func TestAIFailureNotesTheItem(t *testing.T) {
+	setupTestDB(t)
+	putTransform(t, "deals", aiTestSpec)
+	var transforms map[string]*aitx.Transform
+	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+		transforms, err = loadTransforms(ctx, db)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rewrite := func(reply http.HandlerFunc, name string) []mod.Note {
+		t.Helper()
+		api := newFakeMessages(t, reply)
+		useAIKey(t, api.srv.URL)
+		r := feedRewriter{run: &aiRun{engine: procAI, transforms: transforms}, feed: "u"}
+		item := &mod.RawItem{Title: "Lamp LED", Content: "<p>Lamp LED for 10,83€</p>"}
+		r.Rewrite(ctx, name, item)
+		return item.Notes
+	}
+
+	want := []mod.Note{{Step: "#ai", Kind: "ai-failed", Reason: "api"}}
+	if got := rewrite(replyAPIError(http.StatusInternalServerError, "api_error", "boom"), "deals"); !reflect.DeepEqual(got, want) {
+		t.Errorf("API 500: notes = %v, want %v", got, want)
+	}
+	want = []mod.Note{{Step: "#ai", Kind: "ai-failed", Reason: "no-transform"}}
+	if got := rewrite(replyMessage("end_turn", answerKeep), "nope"); !reflect.DeepEqual(got, want) {
+		t.Errorf("unknown transform: notes = %v, want %v", got, want)
+	}
+	if got := rewrite(replyMessage("end_turn", answerKeep), "deals"); len(got) != 0 {
+		t.Errorf("kept answer: notes = %v, want none", got)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"drr/internal/jsonx"
+	"drr/mod"
 )
 
 // This file holds the drr MCP tool set: one named top-level handler per tool
@@ -98,6 +99,7 @@ type mcpArticle struct {
 	Excerpt          string `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
 	ExcerptTruncated bool   `json:"excerpt_truncated,omitzero" jsonschema:"True when the excerpt left text out of the article."`
 	Content          string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
+	PageError        string `json:"page_error,omitempty" jsonschema:"Why drr could not use the article's page, so it holds the feed's own text (HTTP 403, timeout, …). Absent otherwise, and on articles stored before drr recorded it."`
 }
 
 type listArticlesOut struct {
@@ -190,6 +192,7 @@ func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, 
 			Lang:      a.Lang,
 			Read:      a.Read,
 			Saved:     a.Saved,
+			PageError: a.PageError,
 		}
 		if ch := feeds[a.FeedID]; ch != nil {
 			m.FeedTitle = ch.Title
@@ -275,12 +278,13 @@ type previewFeedIn struct {
 }
 
 type previewArticleOut struct {
-	Title     string `json:"title,omitempty" jsonschema:"Processed article title."`
-	Link      string `json:"link,omitempty" jsonschema:"Article URL at its origin."`
-	Published int64  `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds; 0 when the source item carried no date."`
-	Content   string `json:"content,omitempty" jsonschema:"Article HTML exactly as the pipeline would store it, possibly truncated (see truncated)."`
-	Truncated bool   `json:"truncated,omitzero" jsonschema:"True when content was cut at max_content_chars."`
-	Summary   string `json:"summary,omitempty" jsonschema:"The summary the article would get, sanitized HTML; absent when it was not summarized."`
+	Title     string     `json:"title,omitempty" jsonschema:"Processed article title."`
+	Link      string     `json:"link,omitempty" jsonschema:"Article URL at its origin."`
+	Published int64      `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds; 0 when the source item carried no date."`
+	Content   string     `json:"content,omitempty" jsonschema:"Article HTML exactly as the pipeline would store it, possibly truncated (see truncated)."`
+	Truncated bool       `json:"truncated,omitzero" jsonschema:"True when content was cut at max_content_chars."`
+	Summary   string     `json:"summary,omitempty" jsonschema:"The summary the article would get, sanitized HTML; absent when it was not summarized."`
+	Notes     []mod.Note `json:"notes,omitempty" jsonschema:"Each step that fell back while processing the article: step, kind (excerpt, truncated, ai-failed, strip-held, selfhost-kept) and reason."`
 }
 
 type previewFeedOut struct {
@@ -319,6 +323,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 			Content:   content,
 			Truncated: cut,
 			Summary:   i.Summary,
+			Notes:     i.notes,
 		})
 	}
 	return nil, out, nil

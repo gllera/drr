@@ -346,6 +346,7 @@ func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) 
 	t := r.run.transforms[name]
 	if t == nil {
 		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
+		i.AddNote(mod.AIStep, mod.NoteAIFailed, "no-transform")
 		return "", "", false
 	}
 	res := r.run.engine.Rewrite(ctx, t, i.Title, i.Content)
@@ -354,6 +355,7 @@ func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) 
 	}
 	if res.Outcome == aitx.Failed {
 		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
+		i.AddNote(mod.AIStep, mod.NoteAIFailed, res.Reason)
 	}
 	if res.Outcome != aitx.Rewritten {
 		return "", "", false

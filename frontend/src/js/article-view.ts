@@ -127,6 +127,11 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 // (D167), gets its action after the body (digestAction).
 export function buildContent(article: IArticleWire, base: URL, opts: { inert: boolean }): DocumentFragment {
    const frag = document.createDocumentFragment()
+   // The page-error line comes first, above the panes or the body (D172);
+   // never on the tombstone, which has no text to say it about.
+   if (article.c != null && article.pe) {
+      frag.append(pageErrorLine(article.pe, article.l ? linkHref(article.l, base) : null))
+   }
    // An article without `c` (absent at runtime despite its string type) gets
    // the "no longer stored" state below instead of the literal "undefined"
    // sanitizeFragment(undefined) would produce.
@@ -136,6 +141,33 @@ export function buildContent(article: IArticleWire, base: URL, opts: { inert: bo
    if (opts.inert) makeMediaInert(frag)
    if (article.dw !== undefined && article.dw.length > 0) frag.append(digestAction(article.dw.length))
    return frag
+}
+
+// "Couldn't fetch the page (HTTP 403): showing the feed's text." (D172):
+// the one neutral line over an article whose page drr could not use, with a
+// link to the original when the article has a safe one (`link` is linkHref's
+// answer, null when it refuses). Reader chrome inside the article's host, so
+// like digestAction it declares its own lang and dir. It sits below the
+// masthead, inside the content, so it never moves or pads the headline. The
+// wording is neutral because a feed's own text may be the whole story. The
+// reason is the fetch's fixed excerpt string, but still untrusted: it is set
+// as text, never as markup.
+export function pageErrorLine(reason: string, link: string | null): HTMLElement {
+   const box = document.createElement("div")
+   box.className = "srr-page-error"
+   box.lang = document.documentElement.lang
+   box.dir = "ltr"
+   box.append(`Couldn't fetch the page (${reason}): showing the feed's text.`)
+   if (link !== null) {
+      const a = document.createElement("a")
+      a.className = "srr-page-error-open"
+      a.href = link
+      a.target = "_blank"
+      a.rel = "noopener noreferrer"
+      a.textContent = "Open the original ↗"
+      box.append(" ", a)
+   }
+   return box
 }
 
 // The digest action's label, offered or done (D167): `n` is the

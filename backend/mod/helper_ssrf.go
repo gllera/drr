@@ -1,6 +1,7 @@
 package mod
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -94,6 +95,10 @@ func blockedIP(ip net.IP) bool {
 	return false
 }
 
+// errSSRFGuard is what both of guardDialControl's refusals wrap, so a caller
+// can tell a blocked address from a network failure (D172).
+var errSSRFGuard = errors.New("ssrf guard")
+
 // guardDialControl is a net.Dialer.Control hook: it runs after DNS resolution
 // with the concrete address about to be dialed, so it blocks SSRF without a
 // rebinding TOCTOU and re-checks every hop of a redirect (each hop dials
@@ -108,10 +113,10 @@ func guardDialControl(_, address string, _ syscall.RawConn) error {
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		return fmt.Errorf("ssrf guard: refusing to dial non-IP address %q", address)
+		return fmt.Errorf("%w: refusing to dial non-IP address %q", errSSRFGuard, address)
 	}
 	if blockedIP(ip) {
-		return fmt.Errorf("ssrf guard: refusing to dial private/loopback address %s (set DRR_ALLOW_PRIVATE_FETCH=1 to override)", ip)
+		return fmt.Errorf("%w: refusing to dial private/loopback address %s (set DRR_ALLOW_PRIVATE_FETCH=1 to override)", errSSRFGuard, ip)
 	}
 	return nil
 }

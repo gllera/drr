@@ -48,6 +48,7 @@ type getArticleOut struct {
 	Content   string `json:"content" jsonschema:"The article body in the requested format, cut at max_chars."`
 	Truncated bool   `json:"truncated" jsonschema:"True when content or the summary was cut at max_chars (each is cut on its own)."`
 	Summary   string `json:"summary,omitempty" jsonschema:"The article's summary card in the requested format, cut at max_chars like content. Absent when the article has no summary."`
+	PageError string `json:"page_error,omitempty" jsonschema:"Why drr could not use the article's page, so it holds the feed's own text (HTTP 403, timeout, …). Absent otherwise, and on articles stored before drr recorded it."`
 }
 
 func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn) (*mcp.CallToolResult, getArticleOut, error) {
@@ -93,6 +94,7 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 			Published: ad.Published,
 			FetchedAt: ad.FetchedAt,
 			Lang:      ad.Lang,
+			PageError: ad.PageError,
 		}
 		if f, e := db.FeedByID(ctx, ad.FeedID); e == nil {
 			out.FeedTitle = f.Title

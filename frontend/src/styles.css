@@ -1669,6 +1669,18 @@ body.srr-playing .srr-snackbar {
    margin-top: 0;
 }
 
+/* The page-error line (D172): reader chrome below the masthead, inside the
+   content, so it never moves or pads the headline. */
+.srr-page-error {
+   color: var(--muted);
+   font-size: 0.875rem;
+   margin: 0 0 1rem;
+   hyphens: manual;
+}
+.srr-page-error-open {
+   color: inherit;
+   text-decoration: underline;
+}
 /* A digest edition's action (D167): after the body, one press marks
    every article of the edition's window read (article-view.ts digestAction,
    digest-read.ts). Reader chrome, not prose: sans and semibold like the

@@ -328,6 +328,11 @@ type RawItem struct {
 	// grown past the detection gate mid-pipe. A declared value is never
 	// clobbered by detection. Mutable, unlike GUID/Published.
 	Lang string `json:"lang,omitempty"`
+	// Notes are why steps fell back on this item (D172, see Note). Hidden
+	// from the wire like RawField.NS: an external step neither sees nor returns
+	// them, so runExternal's round trip (Unmarshal into the same item) leaves
+	// them untouched.
+	Notes []Note `json:"-"`
 }
 
 // RawField is one element of a parsed feed entry: text content, attributes,

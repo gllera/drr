@@ -1997,3 +1997,41 @@ func TestGrantSecretsResolvesRecipeAxis(t *testing.T) {
 		t.Errorf("unknown recipe = %q, want the ambient %q", got, "ambient")
 	}
 }
+
+// D172: a #readability page that cannot be read leaves the feed's text
+// in the stored article, with the reason as its "pe"; a page that reads leaves
+// none.
+func TestFetchStoresPageError(t *testing.T) {
+	db, _ := setupTestDB(t)
+	allowLoopback(t)
+	pages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/blocked" {
+			http.Error(w, "no", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><head><title>Fine</title></head><body><article><h1>Fine</h1>`+
+			strings.Repeat(`<p>This is a substantial paragraph of the article, long enough to be kept as the page's main text by the extractor.</p>`, 6)+
+			`</article></body></html>`)
+	}))
+	t.Cleanup(pages.Close)
+	item := func(slug string) string {
+		return `<item><title>Post ` + slug + `</title><link>` + pages.URL + `/` + slug + `</link><guid>` + pages.URL + `/` + slug +
+			`</guid><pubDate>Tue, 21 Oct 2025 10:00:00 GMT</pubDate><description>&lt;p&gt;Feed text ` + slug + `&lt;/p&gt;</description></item>`
+	}
+	feeds := newAIFeeds(t)
+	feeds.set("/f", rssOf(item("blocked"), item("fine")))
+	f := &Feed{Title: "F", URL: feeds.url("/f"), Pipe: []string{"#readability", "#default"}}
+	seedFeed(t, db, f)
+
+	runAICycle(t)
+
+	got := articlesByFeed(t)[f.id]
+	blocked, fine := got[pages.URL+"/blocked"], got[pages.URL+"/fine"]
+	if blocked.PageError != "HTTP 403" || !strings.Contains(blocked.Content, "Feed text blocked") {
+		t.Errorf("blocked post: PageError %q, content %q; want HTTP 403 and the feed's text", blocked.PageError, blocked.Content)
+	}
+	if fine.PageError != "" || strings.Contains(fine.Content, "Feed text") {
+		t.Errorf("readable post: PageError %q, content %q; want no error and the page's text", fine.PageError, fine.Content)
+	}
+}

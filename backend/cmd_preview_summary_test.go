@@ -3,8 +3,11 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+
+	"drr/mod"
 )
 
 // D156 (spec §4.7): drr preview shows the summaries a feed would get.
@@ -290,5 +293,25 @@ func TestAPIPreviewNeverSummarizes(t *testing.T) {
 	}
 	if n := len(api.requests()); n != 0 {
 		t.Errorf("the API got %d calls, want 0", n)
+	}
+}
+
+// D172: drr_preview_feed returns the notes of the steps that fell back.
+func TestPreviewFeedReturnsNotes(t *testing.T) {
+	setupTestDB(t)
+	allowLoopback(t)
+	pages := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(pages.Close)
+	feeds := newAIFeeds(t)
+	feeds.set("/n", rssOf(`<item><title>Post</title><link>`+pages.URL+`/p</link><guid>`+pages.URL+`/p</guid>`+
+		`<description>&lt;p&gt;Feed text&lt;/p&gt;</description></item>`))
+
+	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/n"), Pipe: []string{"#readability", "#default"}})
+	if err != nil || len(out.Articles) != 1 {
+		t.Fatalf("err %v, out %+v", err, out)
+	}
+	want := []mod.Note{{Step: "#readability", Kind: "excerpt", Reason: "HTTP 404"}}
+	if !slices.Equal(out.Articles[0].Notes, want) {
+		t.Errorf("notes = %+v, want %+v", out.Articles[0].Notes, want)
 	}
 }

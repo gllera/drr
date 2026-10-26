@@ -251,6 +251,11 @@ type Item struct {
 	// feed's worker when the feed summarizes (summaryRun.summarize,
 	// D156), stored as the member's "s".
 	Summary string
+	// PageError is #readability's excerpt reason (D172), stored as the
+	// member's "pe"; notes are all the item's processing notes, which a
+	// preview returns and a later plan records.
+	PageError string
+	notes     []mod.Note
 	// guid is the item's dedup GUID hash (mod.RawItem.GUID), set by the
 	// fetch: with the feed's id it names the article in the process's
 	// summary cache (summaryKey, D157). Zero on an item no fetch
@@ -286,6 +291,7 @@ func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
 		Lang:         it.Lang,
 		Summary:      it.Summary,
 		DigestWindow: it.digestWindow,
+		PageError:    it.PageError,
 	}
 }
 
@@ -353,6 +359,8 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	// via context, so a built-in can download media into it and emit upload
 	// markers. drr preview never sets it, so #selfhost no-ops there.
 	ctx = mod.WithCacheDir(ctx, run.cacheDir)
+	// The feed a step's WARN names (D172).
+	ctx = mod.WithLogFeed(ctx, c)
 	eff := c.effective(run.recipes)
 	pipe := eff.Pipe
 	// Stamp the resolved secret-scope grant onto the fetch ctx: only these
@@ -696,6 +704,8 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			Published: cand.pub,
 			Lang:      i.Lang,
 			guid:      i.GUID,
+			PageError: mod.PageError(i.Notes),
+			notes:     i.Notes,
 		})
 	}
 

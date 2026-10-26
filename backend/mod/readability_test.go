@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -60,6 +62,10 @@ func TestReadabilityReplacesTruncatedContent(t *testing.T) {
 	if strings.Contains(item.Content, "navigation chrome") || strings.Contains(item.Content, "copyright boilerplate") {
 		t.Errorf("readability should have dropped nav/footer, got %q", item.Content)
 	}
+	// D172: a page that was read whole leaves no note.
+	if len(item.Notes) != 0 {
+		t.Errorf("a successful extraction wrote notes: %v", item.Notes)
+	}
 }
 
 // modRoundTripFunc adapts a function to http.RoundTripper for tests.
@@ -76,9 +82,9 @@ func TestFetchReadableNonHTTPLinkFailOpen(t *testing.T) {
 		return nil, nil
 	})}
 	for _, link := range []string{"ftp://x/y", "mailto:a@b.c", "://nohost", ""} {
-		got, err := fetchReadable(context.Background(), client, link, 1<<20, "ua", nil)
-		if err != nil {
-			t.Errorf("fetchReadable(%q) err = %v, want nil (fail-open)", link, err)
+		got, _, err := fetchReadable(context.Background(), client, link, 1<<20, "ua", nil)
+		if !errors.Is(err, errNoLink) {
+			t.Errorf("fetchReadable(%q) err = %v, want errNoLink", link, err)
 		}
 		if got != "" {
 			t.Errorf("fetchReadable(%q) = %q, want empty (nothing to extract)", link, got)
@@ -539,7 +545,7 @@ func TestFetchReadableWithoutResponseRequestUsesTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := fetchReadable(context.Background(), client, "https://example.com/post/1", 1<<20, "ua", sel)
+	got, _, err := fetchReadable(context.Background(), client, "https://example.com/post/1", 1<<20, "ua", sel)
 	if err != nil {
 		t.Fatalf("fetchReadable: %v", err)
 	}
@@ -654,5 +660,115 @@ func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
 		if pageAmplifies([]byte(page)) {
 			t.Errorf("%s: an ordinary page flagged", name)
 		}
+	}
+}
+
+// D172: every fallback to the feed's own text leaves one note with a
+// fixed reason, and the content rules do not change.
+func TestReadabilityNotesTheReason(t *testing.T) {
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", code) }
+	}
+	page := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	tests := []struct {
+		name    string
+		token   string
+		handler http.HandlerFunc // nil: no server
+		link    string           // "" = the server's URL, "-" = an empty link
+		private bool             // allowPrivateForTest
+		want    string
+	}{
+		{"403", "#readability", status(403), "", true, "HTTP 403"},
+		{"404", "#readability", status(404), "", true, "HTTP 404"},
+		{"timeout", "#readability timeout=50ms", nil, "", true, "timeout"},
+		{"selector miss", "#readability selector=div.nope", page(readabilityArticleHTML), "", true, "selector matched nothing"},
+		{"empty link", "#readability", nil, "-", true, "no link"},
+		{"ftp link", "#readability", nil, "ftp://example.com/x", true, "no link"},
+		{"no article", "#readability", page("<html><body></body></html>"), "", true, "no article found"},
+		{"blocked address", "#readability", page(readabilityArticleHTML), "", false, "blocked address"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.private {
+				allowPrivateForTest(t)
+			}
+			link := tc.link
+			handler := tc.handler
+			if tc.name == "timeout" {
+				done := make(chan struct{})
+				handler = func(w http.ResponseWriter, r *http.Request) {
+					select {
+					case <-done:
+					case <-r.Context().Done():
+					}
+				}
+				defer close(done) // runs before srv.Close below
+			}
+			if handler != nil {
+				srv := httptest.NewServer(handler)
+				defer srv.Close()
+				if link == "" {
+					link = srv.URL
+				}
+			}
+			if link == "-" {
+				link = ""
+			}
+			item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: link}
+			if err := Process(context.Background(), tc.token, item); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if item.Content != "<p>teaser</p>" {
+				t.Errorf("content = %q, want the feed's text", item.Content)
+			}
+			want := []Note{{"#readability", NoteExcerpt, tc.want}}
+			if !reflect.DeepEqual(item.Notes, want) {
+				t.Errorf("notes = %v, want %v", item.Notes, want)
+			}
+		})
+	}
+}
+
+func TestReadabilityReasonNeverHoldsTheURL(t *testing.T) {
+	err := &url.Error{Op: "Get", URL: "https://example.com/a?token=s3cret", Err: errors.New("connection reset")}
+	if got := readabilityReason(err); got != "network error" {
+		t.Errorf("reason = %q, want network error", got)
+	}
+}
+
+func TestReadabilityNotesTruncation(t *testing.T) {
+	allowPrivateForTest(t)
+	kib := (len(readabilityArticleHTML) + 1023) / 1024
+	padded := readabilityArticleHTML + strings.Repeat("<!-- x -->", (64<<10)/10+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(padded))
+	}))
+	defer srv.Close()
+
+	item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+	if err := Process(context.Background(), fmt.Sprintf("#readability maxbody=%dKiB", kib), item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !strings.Contains(item.Content, "substantial paragraph") {
+		t.Errorf("content = %q, want the extracted article", item.Content)
+	}
+	want := []Note{{"#readability", NoteTruncated, "page longer than maxbody"}}
+	if !reflect.DeepEqual(item.Notes, want) {
+		t.Errorf("notes = %v, want %v", item.Notes, want)
+	}
+
+	// The default cap holds the page whole: no note.
+	item = &RawItem{GUID: 2, Content: "<p>teaser</p>", Link: srv.URL}
+	if err := Process(context.Background(), "#readability", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if len(item.Notes) != 0 {
+		t.Errorf("default-size page wrote notes: %v", item.Notes)
 	}
 }

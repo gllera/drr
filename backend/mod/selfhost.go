@@ -1,15 +1,19 @@
 package mod
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,9 +86,13 @@ func init() {
 				return false, nil
 			}
 
+			misses := map[string]int{}
 			changed, err := walkNode(body, mediaAttrs, func(val string) (string, bool, error) {
-				marker, ok := downloadToCache(ctx, client, cacheDir, val, timeout, maxBody)
+				marker, ok, miss := downloadToCache(ctx, client, cacheDir, val, timeout, maxBody)
 				if !ok {
+					if miss != "" {
+						misses[miss]++
+					}
 					// A done fetch context (shutdown, abort) is not a failed
 					// asset: stop, so the cycle records nothing (D102).
 					if cerr := ctx.Err(); cerr != nil {
@@ -100,7 +108,10 @@ func init() {
 				// Unreachable while fn is fail-open (it never errors), but kept so
 				// a future fatal condition degrades to "keep the remote URLs"
 				// rather than failing the whole feed.
-				slog.Warn("selfhost: content rewrite failed; keeping original", "link", i.Link, "err", err)
+				slog.Warn("selfhost: content rewrite failed; keeping original", "link", i.Link, "err", err, "feed", logFeed(ctx))
+			}
+			if note := selfhostNote(misses); note != "" {
+				i.AddNote("#selfhost", NoteSelfhostKept, note)
 			}
 			return changed, nil
 		}, nil
@@ -113,10 +124,10 @@ func init() {
 // non-fatal condition (relative/non-http ref, fetch failure, non-2xx, oversize,
 // write error), so one bad asset never fails the item. A file already present
 // for the URL is reused (download dedup; upload dedup is UploadCacheRef's).
-func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL string, timeout time.Duration, maxBody int64) (string, bool) {
+func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL string, timeout time.Duration, maxBody int64) (marker string, ok bool, miss string) {
 	u, ok := ParseHTTPURL(rawURL)
 	if !ok {
-		return "", false // relative assets/ keys, #fragments, data: — not ours
+		return "", false, "" // relative assets/ keys, #fragments, data: — not ours
 	}
 
 	sum := sha256.Sum256([]byte(rawURL))
@@ -131,34 +142,57 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 		if err := os.Chtimes(full, now, now); err != nil {
 			slog.Debug("selfhost: touch cached file", "file", full, "err", err)
 		}
-		return "#" + name, true
+		return "#" + name, true, ""
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(cctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return "", false
+		return "", false, "network error"
 	}
 	req.Header.Set("User-Agent", selfhostUserAgent)
 
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Warn("selfhost: download failed; keeping remote URL", "url", rawURL, "err", err)
-		return "", false
+		slog.Warn("selfhost: download failed; keeping remote URL", "url", rawURL, "err", err, "feed", logFeed(ctx))
+		if ctx.Err() != nil {
+			return "", false, "" // a done context is not a miss
+		}
+		return "", false, "network error"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		slog.Warn("selfhost: non-2xx; keeping remote URL", "url", rawURL, "status", resp.StatusCode)
-		return "", false
+		slog.Warn("selfhost: non-2xx; keeping remote URL", "url", rawURL, "status", resp.StatusCode, "feed", logFeed(ctx))
+		return "", false, fmt.Sprintf("HTTP %d", resp.StatusCode)
 	}
 
 	// LimitReader to maxBody+1 so an over-cap body is detected (n > maxBody) and
 	// rejected rather than silently truncated and stored.
-	if !streamToCacheFile(full, io.LimitReader(resp.Body, maxBody+1), maxBody) {
-		return "", false
+	if miss := streamToCacheFile(ctx, full, io.LimitReader(resp.Body, maxBody+1), maxBody); miss != "" {
+		return "", false, miss
 	}
-	return "#" + name, true
+	return "#" + name, true, ""
+}
+
+// selfhostNote is the note's reason for the media #selfhost kept remote:
+// "kept N remote media (R1 ×n1, R2 ×n2)", reasons by count descending, then
+// by name (D172). "" when there is none.
+func selfhostNote(misses map[string]int) string {
+	if len(misses) == 0 {
+		return ""
+	}
+	reasons := slices.Collect(maps.Keys(misses))
+	slices.SortFunc(reasons, func(a, b string) int {
+		return cmp.Or(cmp.Compare(misses[b], misses[a]), cmp.Compare(a, b))
+	})
+	total := 0
+	parts := make([]string, 0, len(reasons))
+	for _, r := range reasons {
+		total += misses[r]
+		parts = append(parts, fmt.Sprintf("%s ×%d", r, misses[r]))
+	}
+	return fmt.Sprintf("kept %d remote media (%s)", total, strings.Join(parts, ", "))
 }
 
 // streamToCacheFile spools r to a temp file in full's directory and atomically
@@ -166,11 +200,11 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 // body (n > maxBody) or any IO error, so the caller leaves the original URL.
 // The temp file shares full's directory so the rename is intra-directory and
 // atomic; a cancelled/failed download never leaves a partial file at full.
-func streamToCacheFile(full string, r io.Reader, maxBody int64) bool {
+func streamToCacheFile(ctx context.Context, full string, r io.Reader, maxBody int64) string {
 	tmp, err := os.CreateTemp(filepath.Dir(full), ".selfhost-*")
 	if err != nil {
-		slog.Warn("selfhost: temp create failed", "err", err)
-		return false
+		slog.Warn("selfhost: temp create failed", "err", err, "feed", logFeed(ctx))
+		return "write error"
 	}
 	tmpName := tmp.Name()
 	n, copyErr := io.Copy(tmp, r)
@@ -178,21 +212,24 @@ func streamToCacheFile(full string, r io.Reader, maxBody int64) bool {
 	if copyErr != nil || closeErr != nil || n > maxBody {
 		os.Remove(tmpName)
 		if n > maxBody {
-			slog.Warn("selfhost: asset over size cap; keeping remote URL", "max", maxBody)
+			slog.Warn("selfhost: asset over size cap; keeping remote URL", "max", maxBody, "feed", logFeed(ctx))
 		} else {
 			// A genuine IO failure (mid-body reset, flush error): fail-open like
 			// the rest of the module, but never silently — ops needs to know why
 			// an asset wasn't self-hosted.
-			slog.Warn("selfhost: cache write failed; keeping remote URL", "copy_err", copyErr, "close_err", closeErr)
+			slog.Warn("selfhost: cache write failed; keeping remote URL", "copy_err", copyErr, "close_err", closeErr, "feed", logFeed(ctx))
 		}
-		return false
+		if n > maxBody {
+			return "too large"
+		}
+		return "write error"
 	}
 	if err := os.Rename(tmpName, full); err != nil {
 		os.Remove(tmpName)
-		slog.Warn("selfhost: rename failed", "err", err)
-		return false
+		slog.Warn("selfhost: rename failed", "err", err, "feed", logFeed(ctx))
+		return "write error"
 	}
-	return true
+	return ""
 }
 
 // cleanExt returns the URL path's extension when it is a short, clean

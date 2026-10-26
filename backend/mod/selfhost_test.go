@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -277,5 +278,48 @@ func TestSelfhostCancelledContextReturnsErr(t *testing.T) {
 	item := &RawItem{Content: `<img src="` + srv.URL + `/x.jpg">`}
 	if err := Process(ctx, "#selfhost", item); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Process err = %v, want context.Canceled", err)
+	}
+}
+
+// D172: #selfhost notes the remote media it kept, by reason; a
+// reference that is not ours is not a miss.
+func TestSelfhostNotesKeptMedia(t *testing.T) {
+	allowPrivateForTest(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/big"):
+			_, _ = w.Write([]byte("THIS-BODY-IS-LONGER-THAN-THE-CAP"))
+		case strings.HasPrefix(r.URL.Path, "/ok"):
+			_, _ = w.Write([]byte("ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	ctx := WithCacheDir(context.Background(), t.TempDir())
+
+	item := &RawItem{Content: `<img src="` + srv.URL + `/a.jpg"><img src="` + srv.URL + `/b.jpg"><img src="` + srv.URL + `/big.jpg">` +
+		`<img src="data:image/gif;base64,R0lG"><img src="assets/ab/cd.png">`}
+	if err := Process(ctx, "#selfhost maxbody=10", item); err != nil {
+		t.Fatal(err)
+	}
+	want := []Note{{"#selfhost", NoteSelfhostKept, "kept 3 remote media (HTTP 404 ×2, too large ×1)"}}
+	if !reflect.DeepEqual(item.Notes, want) {
+		t.Errorf("notes = %v, want %v", item.Notes, want)
+	}
+
+	item = &RawItem{Content: `<img src="` + srv.URL + `/ok.jpg"><img src="data:image/gif;base64,R0lG">`}
+	if err := Process(ctx, "#selfhost maxbody=10", item); err != nil {
+		t.Fatal(err)
+	}
+	if len(item.Notes) != 0 {
+		t.Errorf("all downloads ok: notes = %v, want none", item.Notes)
+	}
+}
+
+func TestSelfhostNote(t *testing.T) {
+	got := selfhostNote(map[string]int{"too large": 1, "HTTP 404": 2, "HTTP 403": 2})
+	if want := "kept 5 remote media (HTTP 403 ×2, HTTP 404 ×2, too large ×1)"; got != want {
+		t.Errorf("selfhostNote = %q, want %q", got, want)
 	}
 }

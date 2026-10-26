@@ -282,6 +282,7 @@ func probeRead(ctx context.Context, db *DB, cli, ingestOverride string, pipeOver
 // both the ingest probe and the pipe see it — exactly what a real fetch does).
 func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName string, pipeOverride []string, ingestOverride string, secretsOverride []string, rawURL string) ([]*Item, error) {
 	ctx = grantSecrets(ctx, recipes, recipeName, secretsOverride)
+	ctx = mod.WithLogFeed(ctx, rawURL)
 
 	pipe := effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe
 	compiled, err := mod.Compile(pipe)
@@ -321,7 +322,8 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 		if i.Published != nil {
 			pub = i.Published.Unix()
 		}
-		articles = append(articles, &Item{Title: i.Title, Content: i.Content, Link: i.Link, Published: pub})
+		articles = append(articles, &Item{Title: i.Title, Content: i.Content, Link: i.Link, Published: pub,
+			PageError: mod.PageError(i.Notes), notes: i.Notes})
 	}
 	return articles, nil
 }

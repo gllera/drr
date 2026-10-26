@@ -3,10 +3,13 @@ package mod
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -106,7 +109,7 @@ func init() {
 		return func(ctx context.Context, i *RawItem) error {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			content, err := fetchReadable(tctx, client, i.Link, maxBody, ua, sel)
+			content, truncated, err := fetchReadable(tctx, client, i.Link, maxBody, ua, sel)
 			if err != nil {
 				// A done fetch context (shutdown, abort) is not a failed
 				// extraction: stop, so the cycle records nothing (D102). The
@@ -114,59 +117,107 @@ func init() {
 				if cerr := ctx.Err(); cerr != nil {
 					return cerr
 				}
-				slog.Warn("readability extraction failed; keeping original content",
-					"link", i.Link, "err", err)
+				i.AddNote("#readability", NoteExcerpt, readabilityReason(err))
+				// No link and no article are the quiet cases: a note, no WARN.
+				if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) {
+					slog.Warn("readability extraction failed; keeping original content",
+						"link", i.Link, "err", err, "feed", logFeed(ctx))
+				}
 				return nil
 			}
-			if content != "" {
-				i.Content = content
+			i.Content = content
+			if truncated {
+				i.AddNote("#readability", NoteTruncated, "page longer than maxbody")
 			}
 			return nil
 		}, nil
 	})
 }
 
+// What fetchReadable reports besides a network or parse error (D172);
+// readabilityReason turns each into the note's fixed phrase.
+var (
+	errNoLink       = errors.New("no link")
+	errNoArticle    = errors.New("no article found")
+	errSelectorMiss = errors.New("selector matched nothing")
+)
+
+// statusError is a non-2xx answer; its text is the WARN's.
+type statusError int
+
+func (e statusError) Error() string { return fmt.Sprintf("unexpected status %d", int(e)) }
+
+// readabilityReason is the fixed, safe phrase a note carries for err: never a
+// URL (a *url.Error's text holds one), a query or a raw error text.
+func readabilityReason(err error) string {
+	var se statusError
+	var ne net.Error
+	var ue *url.Error
+	var oe *net.OpError
+	switch {
+	case errors.Is(err, errNoLink), errors.Is(err, errNoArticle), errors.Is(err, errSelectorMiss):
+		for _, e := range []error{errNoLink, errNoArticle, errSelectorMiss} {
+			if errors.Is(err, e) {
+				return e.Error()
+			}
+		}
+	case errors.As(err, &se):
+		return fmt.Sprintf("HTTP %d", int(se))
+	case errors.Is(err, errSSRFGuard):
+		return "blocked address"
+	case errors.Is(err, ErrAmplifies):
+		return "page refused by the parser guard"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return "timeout"
+	case errors.As(err, &ue), errors.As(err, &oe):
+		return "network error"
+	}
+	return "unreadable page"
+}
+
 // fetchReadable downloads link and returns the extracted article HTML — the
 // sel matches' concatenated HTML when sel is non-nil, the readability
-// heuristic otherwise. It returns ("", nil) when there is nothing to extract
-// (empty/invalid link or an empty result) and ("", err) on a fetch/parse
-// failure or a selector miss, letting the caller distinguish "leave content
-// as-is" from a genuine error worth logging.
-func fetchReadable(ctx context.Context, client *http.Client, link string, maxBody int64, ua string, sel cascadia.SelectorGroup) (string, error) {
+// heuristic otherwise — and whether the page was longer than maxBody and cut
+// there. Nothing to extract is an error too (errNoLink, errNoArticle,
+// errSelectorMiss), so the caller notes why it kept the feed's text.
+func fetchReadable(ctx context.Context, client *http.Client, link string, maxBody int64, ua string, sel cascadia.SelectorGroup) (content string, truncated bool, err error) {
 	if link == "" {
-		return "", nil
+		return "", false, errNoLink
 	}
 	u, ok := ParseHTTPURL(link)
 	if !ok {
-		return "", nil
+		return "", false, errNoLink
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("unexpected status %d", resp.StatusCode)
+		return "", false, statusError(resp.StatusCode)
 	}
-	page, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	page, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return "", err
+		return "", false, err
+	}
+	if int64(len(page)) > maxBody {
+		page, truncated = page[:maxBody], true
 	}
 	if pageAmplifies(page) {
-		return "", fmt.Errorf("page refused: %w", ErrAmplifies)
+		return "", false, fmt.Errorf("page refused: %w", ErrAmplifies)
 	}
 	doc, err := dom.Parse(bytes.NewReader(page))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// The page's references are relative to where its bytes came from: the
 	// last hop of the redirect chain, which the transport records as
@@ -179,13 +230,20 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	AbsolutizeNodes([]*html.Node{doc}, base, true)
 
 	if sel != nil {
-		return extractSelector(doc, sel)
+		content, err = extractSelector(doc, sel)
+	} else {
+		var article readability.Article
+		if article, err = readability.FromDocument(doc, base); err == nil {
+			content = strings.TrimSpace(article.Content)
+		}
 	}
-	article, err := readability.FromDocument(doc, base)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return strings.TrimSpace(article.Content), nil
+	if content == "" {
+		return "", false, errNoArticle
+	}
+	return content, truncated, nil
 }
 
 // extractSelector returns the concatenated HTML of every node of doc
@@ -202,7 +260,7 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error) {
 	matches := cascadia.QueryAll(doc, sel) // pre-order walk: document order
 	if len(matches) == 0 {
-		return "", fmt.Errorf("selector matched nothing")
+		return "", errSelectorMiss
 	}
 	var b strings.Builder
 	accepted := make(map[*html.Node]bool, len(matches))

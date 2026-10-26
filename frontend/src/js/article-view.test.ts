@@ -11,6 +11,7 @@ import {
    buildContent,
    digestReadLabel,
    paintMasthead,
+   pageErrorLine,
    stampContentHost,
    summaryShown,
    toggleSummary,
@@ -461,5 +462,63 @@ describe("a digest edition's mark-the-window action (D167)", () => {
          { inert: false },
       )
       expect(action(frag)).toBeNull()
+   })
+})
+
+describe("the page-error line (D172)", () => {
+   const base = new URL("https://store.example/")
+   const LINE = "Couldn't fetch the page (HTTP 403): showing the feed's text. Open the original ↗"
+   const withPe: IArticleWire = { f: 0, a: 1, c: "<p>x</p>", pe: "HTTP 403", l: "https://example.com/a" }
+   const build = (a: IArticleWire) => buildContent(a, base, { inert: false })
+
+   it("buildContent puts the page-error line first", () => {
+      const first = build(withPe).firstElementChild as HTMLElement
+      expect(first.className).toBe("srr-page-error")
+      expect(first.textContent).toBe(LINE)
+      expect(first.querySelector("a")?.getAttribute("href")).toBe("https://example.com/a")
+   })
+
+   it("the line sits above both panes", () => {
+      const host = document.createElement("div")
+      host.append(build({ ...withPe, s: '<section data-drr="summary"><p data-drr="lead">L</p></section>' }))
+      expect([...host.children].map((e) => e.className)).toEqual(["srr-page-error", "srr-pane", "srr-pane"])
+      expect([...host.children].slice(1).map((e) => (e as HTMLElement).dataset.pane)).toEqual(["summary", "original"])
+      toggleSummary(host, document.createElement("button"))
+      expect((host.firstElementChild as HTMLElement).hidden).toBe(false)
+   })
+
+   it("pageErrorLine renders its reason as text", () => {
+      const line = pageErrorLine("<img src=x onerror=alert(1)>", null)
+      expect(line.querySelector("img")).toBeNull()
+      expect(line.textContent).toContain("<img src=x onerror=alert(1)>")
+      expect(line.lang).toBe(document.documentElement.lang)
+      expect(line.dir).toBe("ltr")
+   })
+
+   it("the open link is a safe new-tab link", () => {
+      const a = pageErrorLine("timeout", "https://example.com/a").querySelector("a")!
+      expect(a.className).toBe("srr-page-error-open")
+      expect(a.target).toBe("_blank")
+      expect(a.rel).toBe("noopener noreferrer")
+      expect(a.textContent).toBe("Open the original ↗")
+   })
+
+   it("no link when the link is unsafe", () => {
+      const host = document.createElement("div")
+      host.append(build({ ...withPe, l: "javascript:alert(1)" }))
+      expect(host.querySelector(".srr-page-error")).not.toBeNull()
+      expect(host.querySelector(".srr-page-error a")).toBeNull()
+   })
+
+   it("no page-error line on the tombstone", () => {
+      const host = document.createElement("div")
+      host.append(build({ f: 0, a: 1, pe: "HTTP 403" } as IArticleWire))
+      expect(host.querySelector(".srr-page-error")).toBeNull()
+   })
+
+   it("no line without pe", () => {
+      const host = document.createElement("div")
+      host.append(build({ f: 0, a: 1, c: "<p>x</p>", l: "https://example.com/a" }))
+      expect(host.querySelector(".srr-page-error")).toBeNull()
    })
 })

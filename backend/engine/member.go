@@ -30,6 +30,11 @@ type ArticleData struct {
 	// the reader marks read in one action. Absent on every other article,
 	// and on an edition stored before it was recorded.
 	DigestWindow []int64 `json:"dw,omitempty"`
+	// PageError is the reason #readability could not use the article's page
+	// and kept the feed's text (D172); absent says nothing about the
+	// page. The key is "pe", not "x": the CLI's art printer embeds this
+	// struct beside its own "x".
+	PageError string `json:"pe,omitempty"`
 }
 
 // DisplayTime is the display-timestamp rule (the list's `w`): Published,
