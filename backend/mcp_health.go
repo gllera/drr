@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"drr/doctor"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -53,6 +54,7 @@ func feedStatus(errText string, failStreak int, lastOK, now int64) (status, seve
 type feedHealthIn struct {
 	IncludeHealthy bool  `json:"include_healthy,omitzero" jsonschema:"Also list the healthy feeds. Off by default: only feeds that are failing, stale or never fetched are listed. The counts always cover every selected feed."`
 	FeedIDs        []int `json:"feed_ids,omitempty" jsonschema:"Only these feed ids (counts included). Omit for every feed. Ids come from drr_overview."`
+	Content        bool  `json:"content,omitzero" jsonschema:"Also check each text feed's recent articles (feeds with Summarize on): thin bodies, a block repeated across articles, duplicate titles. Reads the store only."`
 }
 
 type feedHealthCounts struct {
@@ -75,6 +77,9 @@ type feedHealthFeed struct {
 	LastNew    int64  `json:"last_new" jsonschema:"Unix seconds when the feed last stored a new article; 0 when never."`
 	Total      int    `json:"total" jsonschema:"Stored articles of this feed."`
 	Unread     int    `json:"unread" jsonschema:"Unread stored articles of this feed."`
+	// Content is set only with content: true (D173).
+	Content             []doctor.Finding `json:"content,omitempty" jsonschema:"Content findings over the feed's recent articles (thin, repeated, duplicates); only with content: true."`
+	ContentWaitingSince int64            `json:"content_waiting_since,omitzero" jsonschema:"Unix seconds of the feed's last config change when too few articles have arrived since to judge it (changed, waiting for new articles); only with content: true."`
 }
 
 type feedHealthOut struct {
@@ -102,6 +107,12 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 		}
 		// The overview read the store's count in this session (viewOfSorting).
 		out.Unsortable = ov.Sorting.Unsortable
+		var acks []checkupAck
+		if in.Content {
+			if acks, err = checkupAcks(ctx, db); err != nil {
+				return err
+			}
+		}
 		unread := make(map[int]int, len(st.Feeds))
 		for _, f := range st.Feeds {
 			unread[f.ID] = f.Unread
@@ -121,7 +132,21 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 			default:
 				out.Counts.Healthy++
 			}
-			if status == healthOK && !in.IncludeHealthy {
+			var content feedContent
+			if in.Content {
+				feed, err := db.FeedByID(ctx, f.ID)
+				if err != nil {
+					return err
+				}
+				if feed.Summarize {
+					if content, err = feedContentFindings(ctx, db, feed, now); err != nil {
+						return err
+					}
+					markAcknowledged(content.Findings, feed, acks)
+				}
+			}
+			if status == healthOK && !in.IncludeHealthy &&
+				len(content.Findings) == 0 && content.WaitingSince == 0 {
 				continue
 			}
 			out.Feeds = append(out.Feeds, feedHealthFeed{
@@ -129,6 +154,7 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 				Status: status, Severity: sev, Error: f.Error,
 				FailStreak: f.FailStreak, LastOK: f.LastOK, LastNew: f.LastNew,
 				Total: f.Total, Unread: unread[f.ID],
+				Content: content.Findings, ContentWaitingSince: content.WaitingSince,
 			})
 		}
 		return nil
@@ -164,7 +190,7 @@ func addHealthTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_feed_health",
 		Title:       "Feed health",
-		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy. unsortable counts the articles the category sorter gave up on. Reads the store only — no outbound requests, nothing is modified.",
+		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy, or with content when they have a content finding. With content, each Summarize feed's 10 newest articles (those after its last config change) are also checked for thin bodies, a block repeated across articles and duplicate titles (read from the store, no outbound request). unsortable counts the articles the category sorter gave up on. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpFeedHealth)
 }

@@ -217,6 +217,38 @@ func (t *Tx) FetchedSince(ctx context.Context, feed int, since int64) (int, erro
 	return n, nil
 }
 
+// feedTitlesSinceSQL reads no body: id, title and fetch time only.
+const feedTitlesSinceSQL = `SELECT id, coalesce(title, ''), fetched_at FROM articles WHERE feed_id = ? AND fetched_at > ? ORDER BY id`
+
+// TitleRow is one stored article's id, title and fetch time.
+type TitleRow struct {
+	ID        int64
+	Title     string
+	FetchedAt int64
+}
+
+// FeedTitlesSince returns feed's articles fetched after since, strictly, by
+// id, with no body read (D173: the duplicate-title check). A read.
+func (t *Tx) FeedTitlesSince(ctx context.Context, feed int, since int64) ([]TitleRow, error) {
+	rows, err := t.tx.QueryContext(ctx, feedTitlesSinceSQL, feed, since)
+	if err != nil {
+		return nil, fmt.Errorf("feed %d titles since %d: %w", feed, since, err)
+	}
+	defer rows.Close()
+	var out []TitleRow
+	for rows.Next() {
+		var r TitleRow
+		if err := rows.Scan(&r.ID, &r.Title, &r.FetchedAt); err != nil {
+			return nil, fmt.Errorf("feed %d titles since %d: %w", feed, since, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("feed %d titles since %d: %w", feed, since, err)
+	}
+	return out, nil
+}
+
 // FeedIDByURL returns the id of the feed holding url.
 func (t *Tx) FeedIDByURL(ctx context.Context, url string) (int, bool, error) {
 	var id int

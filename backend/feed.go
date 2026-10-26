@@ -219,6 +219,10 @@ type Feed struct {
 	// feed's write session, which moves the checkpoint, closes the batch and
 	// clears the attempts in the edition's COMMIT.
 	digestDone *digestDone
+	// checkupDone is the same carrier for a #checkup feed's edition
+	// (D175): set by fetchCheckup, read by the write session, which
+	// moves the checkpoint in the edition's COMMIT.
+	checkupDone *checkupDone
 }
 
 // clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
@@ -355,6 +359,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	c.newItems = c.newItems[:0]
 	c.cut = false
 	c.digestDone = nil
+	c.checkupDone = nil
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
 	// markers. drr preview never sets it, so #selfhost no-ops there.
@@ -471,9 +476,13 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// its edition, and the item it returns takes the path every item does.
 	var result ingest.Result
 	var err error
-	if ingestName == ingest.Digest {
+	switch ingestName {
+	case ingest.Digest:
 		result, err = c.fetchDigest(ctx, run)
-	} else {
+	case ingest.Checkup:
+		// Likewise drr's own (D175): a code-written edition.
+		result, err = c.fetchCheckup(ctx, run)
+	default:
 		result, err = ingest.Fetch(ctx, ingestName, run.client, buf, ingest.Request{
 			URL:          c.URL,
 			ETag:         c.ETag,

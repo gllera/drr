@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"drr/doctor"
 	"drr/internal/jsonx"
 	"drr/mod"
 )
@@ -269,7 +270,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 type previewFeedIn struct {
 	URL             string   `json:"url" jsonschema:"Feed or page URL to fetch and process. PERFORMS AN OUTBOUND REQUEST to this URL (and, depending on the pipeline, to the article pages it links)."`
 	Recipe          string   `json:"recipe,omitempty" jsonschema:"Preview as if the feed used this named recipe. Omit for the reserved default recipe. Names come from drr_overview's recipes."`
-	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or \"#digest\", or an external shell command. A \"#digest\" preview (url digest:<tags>?lang=…) SPENDS: it is one live Claude API call at the full price, counted against digest-daily-tokens, over the last 24 hours of the feeds the URL names (digest:<tag or feed id>,…; none: every feed); it stores nothing."`
+	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command. A \"#digest\" preview (url digest:<tags>?lang=…) SPENDS: it is one live Claude API call at the full price, counted against digest-daily-tokens, over the last 24 hours of the feeds the URL names (digest:<tag or feed id>,…; none: every feed); it stores nothing."`
 	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #ai, #strip, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
 	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
 	Limit           int      `json:"limit,omitzero" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
@@ -290,6 +291,7 @@ type previewArticleOut struct {
 type previewFeedOut struct {
 	Articles   []previewArticleOut `json:"articles" jsonschema:"The previewed articles, in the order the source produced them, at most limit of them."`
 	Total      int                 `json:"total" jsonschema:"How many articles the fetch+pipeline produced in total, before limit was applied."`
+	Checks     []doctor.Finding    `json:"checks,omitempty" jsonschema:"Checks 1, 2 and 4 (thin, repeated block, fallbacks) over every previewed article, before limit and truncation."`
 	SummaryOff string              `json:"summary_off,omitempty" jsonschema:"Why nothing was summarized although summaries were wanted (no AI key, no stored summary transform, the summary engine stopped by a configuration error, with the error when the preview's own call met it, summaries paused after API failures until the time it names, the daily token cap reached); absent otherwise."`
 }
 
@@ -311,6 +313,12 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 	}
 
 	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(page.Items), SummaryOff: page.SummaryOff}
+	// The content checks see every previewed article, before the limit (D173).
+	arts := make([]doctor.Article, len(page.Items))
+	for n, i := range page.Items {
+		arts[n] = doctor.Article{Title: i.Title, Link: i.Link, Content: i.Content, Notes: i.notes}
+	}
+	out.Checks = doctor.Content(arts)
 	for _, i := range page.Items {
 		if len(out.Articles) >= limit {
 			break
@@ -334,7 +342,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 type resolveFeedIn struct {
 	URL     string   `json:"url" jsonschema:"Feed or homepage URL to probe. PERFORMS AN OUTBOUND REQUEST to this URL. A homepage advertising a feed via <link rel=alternate> folds to that feed's URL."`
 	Recipe  string   `json:"recipe,omitempty" jsonschema:"Probe through this named recipe's ingest strategy. Omit for the reserved default recipe."`
-	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or an external shell command."`
+	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command."`
 	Secrets []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's). Scope NAMES from drr.yaml's secrets section, never values."`
 }
 
@@ -369,7 +377,7 @@ type addFeedIn struct {
 	URL          string   `json:"url" jsonschema:"Feed URL. PERFORMS AN OUTBOUND REQUEST: subscribe-time discovery probes it, so a homepage URL is folded to the feed it advertises and an unreachable/unparseable URL rejects the add."`
 	Tag          string   `json:"tag,omitempty" jsonschema:"Tag for grouping. Hierarchical with \"/\" (e.g. \"news/tech\"). Omit for untagged."`
 	Recipe       string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe to process this feed with. Omit for the reserved default recipe; an unknown name is rejected."`
-	Ingest       string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or an external shell command."`
+	Ingest       string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command."`
 	Pipe         []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
 	Secrets      []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
 	NoTitle      bool     `json:"no_title,omitzero" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`

@@ -50,6 +50,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
 | `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), and the processing notes of the steps that fall back (`notes.go`, D172). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
+| `doctor/` | The feed doctor's content checks (D173): thin, repeated block, duplicate titles and the fallback notes over a sample handed in. Pure: no store, no network. Tour: `doctor/doc.go` |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/secretfile/` | The one read of a key or token file (D91): a file others may read or write is refused and the value trimmed; each caller (`aitx.LoadKey`, `loadMCPToken`) checks the value's shape |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
@@ -114,6 +115,14 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
   snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`). The
   reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
+- **The feed doctor** (D173, D174, D175) — `doctor.go` (`feedContentFindings`: a
+  Summarize feed's newest 10 articles after its `cfg-<id>` checkpoint, `markAcknowledged`; the
+  checkpoint is written wherever a recipe, ingest, pipe or `dedup_title` changes), `mcp_health.go`'s
+  `content: true` and `mcp_tools.go`'s preview `checks`; the `#checkup` feed is `checkup_source.go`
+  (the `checkup:` URL, its `ok=` list and due instant), `checkup_fetch.go` (`fetchCheckup`, run
+  inside the fetch by any process, and the `checkup-<id>` checkpoint), `checkup_report.go` (the
+  store read that builds the edition) and `checkup_render.go` (its HTML); `#strip` is `mod/strip.go`.
+  Operator's guide: `docs/SELF-HOSTING.md` section 11.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -138,6 +147,12 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   cycle-end session; FTS5 merges in rounds of their own (`mergeFTSRounds`, D78), never inside a
   feed's or the cycle end's COMMIT. `store check --repair` and `drr store vacuum` are the
   operator's long writes.
+- **The feed doctor reads, it never writes or fetches** (D173): the content checks and the
+  checkup read the store outside write sessions and never call the network or run a command; the
+  only state they keep is the checkpoints `cfg-<feed id>` (the last config change, after which
+  only newer articles count) and `checkup-<feed id>` (the last edition, which moves even when the
+  edition was dropped, so no drop makes the next cycle build it again). `#strip` keeps the article
+  whole when a removal of words exceeds the guard, and a pipe holds one `#strip`.
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
@@ -443,7 +458,8 @@ masked.
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,
   `category_scope_test.go`, `category_sources_surfaces_test.go`, `serve_categories_test.go`, `mcp_categories_test.go`; the plan gate and `perfdb` cover the
   category statements and write ceilings.
-- **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`) and `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`)
+- **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`), `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`) and
+  `TestDoctorProbe` (`DRR_DOCTOR_PROBE`, `_BEFORE`, `_STRIP`; `doctor_probe_test.go`, the corpus run)
   measure over a copy of a data dir and are skipped without their variable: measurements, never
   gates.
 

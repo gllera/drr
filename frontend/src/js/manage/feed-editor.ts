@@ -383,7 +383,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       h("summary", {}, "Advanced", advChips),
       h("label", { for: "f_ingest" }, "Ingest"),
       ingestIn,
-      h("p", { class: "hint" }, "Only this feed. #feed or a shell command."),
+      h("p", { class: "hint" }, "Only this feed. #feed, #checkup or a shell command."),
       h("label", {}, "Pipe"),
       pipeBox,
       h("label", { for: "f_secrets" }, "Secret scopes"),

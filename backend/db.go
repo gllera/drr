@@ -362,6 +362,13 @@ func (db *DB) AddFeed(ctx context.Context, c *Feed) error {
 // operator's (upsertView: `feed upd`, `feed apply`, the admin API, the MCP
 // tools, `store import`) and a fetch session's (applyFetched).
 //
+// A change of the recipe, ingest, pipe or dedup-title also records the
+// checkpoint cfg-<id> at the store's last article id, in the same
+// transaction: the feed doctor's content checks count only articles stored
+// after a feed's last config change (D173). A save that re-sends a
+// value changes nothing, so the patch (which names only real differences)
+// decides. Every edit path reaches this one method.
+//
 // A URL change writes the url column and nothing else: the feed's seen rows,
 // window and pool, stay (D92, decision C). Most repoints are the same source
 // at a new address — http to https, feedburner to the origin, a moved feed,
@@ -379,7 +386,48 @@ func (db *DB) SaveFeed(ctx context.Context, base, cur *Feed) error {
 	if !changed {
 		return nil
 	}
-	return db.tx.UpdateFeed(ctx, cur.id, p)
+	if err := db.tx.UpdateFeed(ctx, cur.id, p); err != nil {
+		return err
+	}
+	if p.Recipe != nil || p.Ingest != nil || p.Pipe != nil || p.DedupTitle != nil {
+		return db.markConfigChange(ctx, cur.id)
+	}
+	return nil
+}
+
+// markConfigChange records cfg-<feed> at the last article id (D173),
+// inside the session's write transaction.
+func (db *DB) markConfigChange(ctx context.Context, feedID int) error {
+	last, err := db.tx.LastID(ctx)
+	if err != nil {
+		return err
+	}
+	_, _, err = db.tx.SetCheckpoint(ctx, cfgCheckpointName(feedID), last, time.Now().Unix())
+	return err
+}
+
+// markRecipeUsers marks every feed that uses recipe name: the feeds naming
+// it, and for `default` those that run on it: no recipe, or one the store
+// does not hold (recipeFor resolves both to default, as the fetch does).
+// Called after the write, so the session's recipes map is the new one.
+func (db *DB) markRecipeUsers(ctx context.Context, name string) error {
+	recipes, err := db.sessionRecipes(ctx)
+	if err != nil {
+		return err
+	}
+	feeds, err := db.tx.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range feeds {
+		_, held := recipes[f.Recipe]
+		if f.Recipe == name || (name == defaultRecipeName && (f.Recipe == "" || !held)) {
+			if err := db.markConfigChange(ctx, f.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Recipes returns the stored recipes, with the reserved `default` recipe
@@ -428,13 +476,28 @@ func (db *DB) PutRecipe(ctx context.Context, name string, r Recipe) error {
 		return nil
 	}
 	db.recipes = nil
-	return db.tx.PutRecipe(ctx, name, r)
+	if err := db.tx.PutRecipe(ctx, name, r); err != nil {
+		return err
+	}
+	return db.markRecipeUsers(ctx, name)
 }
 
-// DeleteRecipe deletes a stored recipe; an absent one is a no-op.
+// DeleteRecipe deletes a stored recipe; an absent one is a no-op. The feeds
+// that used it fall back to default, so they are marked (D173).
 func (db *DB) DeleteRecipe(ctx context.Context, name string) error {
+	cur, err := db.sessionRecipes(ctx)
+	if err != nil {
+		return err
+	}
+	_, existed := cur[name]
 	db.recipes = nil
-	return db.tx.DeleteRecipe(ctx, name)
+	if err := db.tx.DeleteRecipe(ctx, name); err != nil {
+		return err
+	}
+	if !existed {
+		return nil
+	}
+	return db.markRecipeUsers(ctx, name)
 }
 
 // DedupDays is the stored store-wide dedup default (settings dd); 0 means
@@ -579,4 +642,18 @@ func sweepStoreLeftovers(ctx context.Context) {
 	if _, _, err := s.SweepTempLeftovers(time.Now()); err != nil {
 		slog.Warn("atomic-write leftover sweep failed", "err", err)
 	}
+}
+
+// checkpointNamed returns the checkpoint called name, if the store holds one.
+func checkpointNamed(ctx context.Context, db *DB, name string) (engine.Checkpoint, bool, error) {
+	cps, err := db.Tx().Checkpoints(ctx)
+	if err != nil {
+		return engine.Checkpoint{}, false, err
+	}
+	for _, cp := range cps {
+		if cp.Name == name {
+			return cp, true, nil
+		}
+	}
+	return engine.Checkpoint{}, false, nil
 }

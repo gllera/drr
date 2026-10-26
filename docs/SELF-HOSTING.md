@@ -1124,3 +1124,134 @@ the next window after `id`. A batch already sent still publishes, and its editio
 checkpoint to its own window's end, over the value you set. It is the cutover tool: the first
 fetch sets it for a conversion made after the old generator's last edition, and you set it to cut
 over at another moment, once that edition is out. Leave it alone otherwise.
+
+## 11. The feed doctor
+
+The feed doctor finds feeds whose articles are stored wrong (cut short, or carrying the same
+boilerplate in every article) and helps fix them. It has three parts, none of which calls the
+network or spends money: the **content checks**, the **`#strip`** pipe step, and the weekly
+**checkup** feed. Fixing a feed is a conversation with Claude over MCP, described last.
+
+**The content checks** look at feeds with Summarize on (the tick already says "a text-news feed
+worth reading in full") and read only the store. The sample is a feed's 10 newest stored articles,
+whatever their age, taken as plain text and counted the way `#filter`'s `min_words` counts words.
+
+| Check | Fires when |
+|---|---|
+| `thin` | the sample's median is under 120 words: captions and teasers instead of the story |
+| `repeated` | one block appears in at least 6 of the 10 articles, after normalization (the article's own title, link texts and numbers are removed, and similar texts count as one). A text block counts only with at least 4 tokens once the title and numbers are removed, counted before its link texts are (so "Seguir leyendo: <link to another story>" counts), so headings and labels such as "Intro" or "Leer más" are never reported. A block with no text, such as a banner image, is matched by its alt texts and the hosts of its links, leaving out a link to the article's own host (a lead image linking to its own post); with no alt text and no foreign host it has no signature. The finding gives the block, its count and where it sits (start, middle, end) |
+| `duplicates` | two articles of the feed have the same folded title within 30 days, for titles of at least 3 tokens (short titles such as "[Boost]" are shared by different articles); it suggests the feed's `dedup_title`. This reads titles, not the sample |
+
+A fourth check counts the processing notes of an article's fetch (`excerpt`, `truncated`,
+`ai-failed`, `strip-held`, `selfhost-kept`). It needs the notes, which an article does not store,
+so only a preview or a test of a pipe reports it; the checkup does not. A fifth, coverage against
+the page, is reserved for a later part and is only accepted as a name in `ok=`.
+
+**After a change only new articles count.** A change to a feed's recipe, ingest, pipe or
+`dedup_title`, from the feed editor, the CLI or MCP, records the checkpoint `cfg-<feed id>` (the
+store's last article id and the time). The sample then holds only articles stored after it, and
+the duplicates check counts only pairs that are both newer. With fewer than 3 such articles the
+feed has no finding and shows as "waiting for new articles". A fix therefore leaves the report at
+once, and if the new articles still show the problem the finding comes back.
+
+Where the results appear: MCP `drr_feed_health` with `content: true` adds each feed's findings,
+each marked `acknowledged` when a checkup feed's `ok=` names it, and `drr_preview_feed` returns
+`checks` (thin, repeated and the fallback notes) for the articles it produced, so a fix can be
+tried before it is stored. The checks and the checkup read the store outside write sessions and
+never call the network.
+
+**`#strip`** removes boilerplate from an article's content:
+
+```
+#strip select="div.share, a[href^='https://ads.example.com/']"
+#strip block="/^the post .* first appeared on .*$/i"
+```
+
+- `select=` removes every element that a CSS selector group matches, with the same engine as
+  `#readability selector=`.
+- `block=` removes a block whose **whole** text matches one RE2 regex, written `/…/` with an
+  optional `i` flag and double-quoted when it holds a space. The match is against the whole
+  block, never a substring, so it cannot cut into a sentence; anchor the pattern anyway. It skips
+  blocks that hold media, and loose text sitting beside child blocks.
+- A step takes at most one `select=` (one selector group) and one `block=` (one regex; join
+  alternatives with `|`). A pipe holds at most one `#strip`, counting the feed's own pipe and its
+  recipe's together, and this is refused when the feed or recipe is saved, not only at fetch.
+- Ancestors a removal empties are pruned unless they hold media, and an `<hr>` left first or last
+  goes. A rule that matches nothing does nothing.
+- **Placement.** It runs on the markup the site sent, so it goes after `#readability` (which
+  replaces the content) and before `#sanitize` (which removes the classes selectors need), in
+  practice before `#default`: `["#readability", "#strip block=\"…\"", "#default"]`. It runs at
+  fetch time, so the summaries, the search index and the digest see the clean text.
+- **The guard** applies only when the strip would remove words. It keeps the article whole, adds a
+  `strip-held` note and logs a WARN when the removal exceeds the larger of 25 % of the article's
+  words and 40 words, or would leave fewer than 20 words. A removal of zero words, such as an
+  image-only `select=`, always proceeds, so the guard does not catch a selector that removes story
+  images: read the previewed articles. When a site changes its boilerplate the rule stops
+  matching and the old block returns; the repeated check flags the feed again.
+
+**The checkup** is a feed whose ingest is `#checkup`. It writes one plain HTML edition a week,
+from templates (no AI), and publishes it even when nothing is wrong, so a missing edition means
+the checkup itself is broken. Give it a tag of its own, so it is in no digest window, no category
+source and no content check:
+
+```bash
+drr feed add -t 'Checkup' -g checkup -i '#checkup' -u 'checkup:?day=mon&at=07:00'
+```
+
+```
+checkup:[?day=mon…sun][&at=HH:MM][&ok=<feed id or tag>:<check>[,…]]
+```
+
+`day` and `at` are in UTC (defaults Monday, `07:00`). The first edition is written at the first
+fetch after the feed is added; after that, one per week at `day`/`at`. An edition the feed's seen
+window already holds is not rebuilt, so a first edition made on the due day before the due time
+is followed by the next week's. The checkpoint `checkup-<feed id>` records the last edition and
+its GUID is `checkup:<YYYY-MM-DD>`; any process may write it, since it costs nothing. A preview
+builds an edition at once and stores nothing.
+
+`ok=` acknowledges known findings. A check is one of `thin`, `repeated`, `duplicates`, `coverage`,
+`failing`, `quiet`, `excerpt`, `truncated`, `ai-failed`, `strip-held` and `selfhost-kept`, so
+acknowledging one kind of note keeps the others reported. The subject is a feed id (all digits) or
+a tag, for every feed that carries it: `ok=44:thin,x:failing` keeps feed 44's short articles and
+the failing feeds tagged `x` out of the report. Edit the URL in the feed editor, the CLI, or ask
+Claude; changing it keeps the feed's seen rows.
+
+The edition's title says how many things need a look ("Checkup, 2 November: 4 things to look
+at") or that all feeds look fine. Its sections, most urgent first:
+
+1. **Content**: the content findings, one entry per feed and check, with the numbers, one or two
+   sample articles linked as `./#<id>` and the next step ("Ask Claude to fix this feed", or "Turn
+   on dedup by title").
+2. **Failing**: every feed not graded healthy (error, stale or never fetched). Feeds with the same
+   tag, status and error text are one entry, with the oldest last success.
+3. **Quiet**: healthy feeds that stored nothing for 21 days or more, dated from the newest
+   article's fetch time.
+4. **Still open**: failing and quiet groups that began before the previous edition, one line each,
+   and the feeds "changed, waiting for new articles", so new items stay on top.
+5. A footer listing the acknowledged findings it left out, each with this week's number, so an
+   acknowledged problem that grows is still seen, and the next edition's date.
+
+**Fixing a feed by conversation.** Part of the doctor is a procedure, not code: any Claude session
+over MCP follows these five steps, and the operator's "it should ask first" is step 5.
+
+1. Read the finding: `drr_feed_health` with `content: true` for that feed.
+2. Try candidates (a recipe such as `readability`, `#readability selector=`, `#strip` rules or
+   `#filter` rules) with `drr_preview_feed` until no unacknowledged finding is left. For example,
+   a feed acknowledged as thin needs only to clear *repeated*. A preview fetches live; there are
+   no recordings to replay yet.
+3. Compare with two references, in this order: the feed's own text (a preview with a plain pipe,
+   `["#sanitize"]`: does drr keep everything the feed carried?), then the page, when there is one
+   (does the feed, or the fix, give the whole story?). Read at least three previewed articles
+   against their pages, looking for missing paragraphs, lists, images and quotes (complete) and
+   for leftover author, credit, category, share or ad blocks (clean). What drr saw decides whether
+   the page can be read, since it fetched from where the real fetches run, in the preview's
+   `excerpt` note. If Claude can read a page that drr could not, the page is blocked from the
+   server: Claude says so, and a network route to that site is the operator's to set up,
+   outside drr. A fix that fetches pages is offered only when drr read every page of the sample.
+4. Show the operator one stored article as it is, the same story with the fix, the checks'
+   results, the references that were read and the exact change (old and new pipe or recipe).
+5. Apply with `drr_update_feed` only after the operator says yes, then say how to undo it: the old
+   value, which goes back through the same tool.
+
+Claude never calls a fix complete without the page. When the page could not be read, the verdict
+is "complete as far as the feed goes; the page could not be read (reason)".

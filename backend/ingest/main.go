@@ -224,6 +224,18 @@ func init() {
 	})
 }
 
+// Checkup is the token of the weekly feed-doctor checkup ingest
+// (D175). Like Digest, drr runs it inside the fetch, so the registered
+// function is a placeholder that makes IsBuiltin accept the name. Its
+// parameters ride in the feed's URL ("checkup:?day=mon&at=07:00&ok=…").
+const Checkup = "#checkup"
+
+func init() {
+	Register("checkup", func(context.Context, *http.Client, []byte, Request) (Result, error) {
+		return Result{}, errors.New("#checkup runs inside drr")
+	})
+}
+
 // Select applies the caller's precedence rule: the first non-empty name wins
 // (feed-level override > feed's recipe > default recipe). Empty strings fall
 // through; all empty falls back to the built-in "#feed".

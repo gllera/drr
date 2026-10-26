@@ -119,7 +119,7 @@ func mcpRemoveWatchRule(ctx context.Context, _ *mcp.CallToolRequest, in removeBy
 
 type setRecipeIn struct {
 	Name    string   `json:"name" jsonschema:"Recipe name. Setting an existing name replaces it entirely; the name default is the recipe every feed without its own uses."`
-	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ingest step: a #builtin name (e.g. #feed), or a shell command. Omit to keep the default ingest."`
+	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ingest step: a #builtin name (#feed, #digest or #checkup), or a shell command. Omit to keep the default ingest."`
 	Pipe    []string `json:"pipe,omitempty" jsonschema:"Pipeline steps in order: #builtin steps with optional params, or shell commands. Blank entries are dropped."`
 	Secrets []string `json:"secrets,omitempty" jsonschema:"drr.yaml secret scopes whose vars this recipe's external commands may see: the grant exposes those secret values to its shell steps on every fetch of every feed using the recipe, unless a feed sets its own grant. Scope NAMES, never values. No grant anywhere means no secrets."`
 }
