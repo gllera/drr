@@ -337,6 +337,12 @@ type RawField struct {
 	Txt  string            `json:"@,omitempty"`
 	Attr map[string]string `json:"$,omitempty"`
 	Chld RawFeedItem       `json:"+,omitempty"`
+	// NS is the element's namespace as encoding/xml resolved it: the declared
+	// URI, the bare prefix of an undeclared one, "" for none. RawFeedItem keys
+	// by local name, so NS is what tells <title> from <media:title>
+	// (D195). Not on the wire: an external step keeps the compact
+	// form, and runExternal restores the typed Raw after it.
+	NS string `json:"-"`
 }
 
 // RawFeedItem is the parsed children of a feed <item>/<entry>, keyed by

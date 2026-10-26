@@ -1,14 +1,17 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"drr/internal/jsonx"
 	"drr/mod"
 )
 
@@ -37,6 +40,9 @@ func TestParseFeedTitle(t *testing.T) {
 			`<entry><title>Entry A</title></entry></feed>`, "Atom Wire"},
 		{"image-title-skipped", `<rss version="2.0"><channel>` +
 			`<image><title>Logo</title></image><title>Real Title</title>` +
+			`<item><title>Item A</title></item></channel></rss>`, "Real Title"},
+		{"media-title-skipped", `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>` +
+			`<media:title>Channel art</media:title><title>Real Title</title>` +
 			`<item><title>Item A</title></item></channel></rss>`, "Real Title"},
 		{"item-title-never-leaks", `<rss version="2.0"><channel>` +
 			`<item><title>Item A</title></item></channel></rss>`, ""},
@@ -614,6 +620,57 @@ func TestParseContentEncodedPriorityOverDescription(t *testing.T) {
 
 	if items[0].Content != "<p>Full</p>" {
 		t.Errorf("content = %q, want content:encoded to win over description", items[0].Content)
+	}
+}
+
+// RawFeedItem keys by local name, so Media RSS elements share keys with the
+// item's own: <media:content> with Atom's <content>, <media:title> with
+// <title>, <media:description> with <description>; and a media:content with
+// title or description children has text of its own (Arc Publishing's feeds
+// put the lead image's caption there). That text is never the item's title or
+// body while the item has its own, whatever the order, the namespace's
+// spelling or a missing url; with none it stays the fallback, as before. The
+// media elements stay in Raw for #enclosure, and the namespace stays off the
+// wire external steps read (D195).
+func TestParseMediaRSSTextIsNotTheItems(t *testing.T) {
+	const (
+		mrss = ` xmlns:media="http://search.yahoo.com/mrss/"`
+		lead = `<media:content url="https://example.com/lead.jpg" type="image/jpeg"><media:title>Lead</media:title><media:description type="plain">Lead caption</media:description></media:content>`
+		clip = `<media:content medium="video"><media:player url="https://example.com/player"/><media:title>Clip</media:title></media:content>`
+		full = `<content:encoded><![CDATA[<p>Full</p>]]></content:encoded>`
+	)
+	cases := []struct{ name, ns, item, title, body string }{
+		{"content:encoded first", mrss, `<title>Item</title>` + full + lead, "Item", "<p>Full</p>"},
+		{"media:content first", mrss, `<title>Item</title>` + lead + full, "Item", "<p>Full</p>"},
+		{"media:content first, then dc:content", mrss, `<title>Item</title>` + lead + `<dc:content><![CDATA[<p>DC</p>]]></dc:content>`, "Item", "<p>DC</p>"},
+		{"media:content without url", mrss, `<title>Item</title>` + clip + full, "Item", "<p>Full</p>"},
+		{"namespace without its slash", ` xmlns:media="http://search.yahoo.com/mrss"`, `<title>Item</title>` + clip + full, "Item", "<p>Full</p>"},
+		{"undeclared prefix", "", `<title>Item</title>` + clip + full, "Item", "<p>Full</p>"},
+		{"unknown namespace, url", ` xmlns:media="https://example.com/ns"`, `<title>Item</title>` + lead + full, "Item", "<p>Full</p>"},
+		{"media:title first", mrss, `<media:title>Image</media:title><title>Item</title>` + full, "Item", "<p>Full</p>"},
+		{"media:description first", mrss, `<title>Item</title><media:description>Caption</media:description><description>Short</description>`, "Item", "Short"},
+		{"media text only", mrss, `<media:title>Image</media:title>` + lead, "Image", "LeadLead caption"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			items := collectFeed(t, `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/"`+c.ns+`><channel><item>`+c.item+`</item></channel></rss>`)
+			it := items[0]
+			if it.Title != c.title || it.Content != c.body {
+				t.Errorf("title, content = %q, %q; want %q, %q", it.Title, it.Content, c.title, c.body)
+			}
+			raw, ok := it.Raw.(mod.RawFeedItem)
+			if !ok {
+				t.Fatalf("Raw is %T, want mod.RawFeedItem", it.Raw)
+			}
+			media := func(f mod.RawField) bool { return f.Attr["url"] != "" || f.Chld["player"] != nil }
+			if strings.Contains(c.item, "<media:content") && !slices.ContainsFunc(raw["content"], media) {
+				t.Errorf("Raw[content] = %v, want the media:content kept for #enclosure", raw["content"])
+			}
+			wire, err := jsonx.Marshal(raw)
+			if err != nil || bytes.Contains(wire, []byte("search.yahoo.com")) {
+				t.Errorf("Raw on the wire = %s (%v), want no namespace", wire, err)
+			}
+		})
 	}
 }
 

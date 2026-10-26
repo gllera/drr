@@ -271,12 +271,45 @@ func parseDate(r mod.RawFeedItem, hint *string) time.Time {
 	return time.Unix(0, 0).UTC()
 }
 
+// mediaNS reports whether ns, an element's namespace as encoding/xml resolved
+// it, is Media RSS: its URI (also without its slash, or on the old video.
+// host) or the bare prefix of an undeclared one (D195).
+func mediaNS(ns string) bool {
+	return strings.Contains(ns, "search.yahoo.com/mrss") || ns == "media"
+}
+
+// isMediaRSS reports whether f is a Media RSS element. Fields are keyed by
+// local name, so <media:title>, <media:description> and <media:content> share
+// a key with the item's own <title>, <description> and Atom <content>, and a
+// media:content with title or description children has text of its own: a
+// caption (Arc Publishing's feeds). The namespace tells them apart, and a url
+// attribute marks media:content in any namespace, as #enclosure reads it: no
+// body element has one (D195).
+func isMediaRSS(f mod.RawField) bool {
+	return mediaNS(f.NS) || f.Attr["url"] != ""
+}
+
+// itemText is r.Text over the item's own elements, never a Media RSS one
+// (isMediaRSS) while another of names has text. With none, it is r.Text's
+// answer, the media text this pick returned before D195, so an
+// item whose only text is a caption keeps it.
+func itemText(r mod.RawFeedItem, names ...string) string {
+	for _, name := range names {
+		for _, f := range r[name] {
+			if f.Txt != "" && !isMediaRSS(f) {
+				return f.Txt
+			}
+		}
+	}
+	return r.Text(names...)
+}
+
 func rawToFeedItem(r mod.RawFeedItem, dateHint *string) *mod.RawItem {
 	link := parseLink(r)
 	published := parseDate(r, dateHint)
 
-	title := r.Text("title")
-	content := r.Text("content", "encoded", "description", "summary")
+	title := itemText(r, "title")
+	content := itemText(r, "content", "encoded", "description", "summary")
 
 	guid := r.Text("guid", "id")
 	if guid == "" {
@@ -411,7 +444,9 @@ func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, pa
 			// (RSS/RDF) or under the Atom <feed> root itself. <item> titles never
 			// reach here (consumed above) and <image>/<textinput> titles fail the
 			// parent check ("image"/"textinput" tops the stack, not "channel").
-			if feedTitle == "" && se.Name.Local == "title" &&
+			// A channel-level <media:title> shares the local name and is skipped:
+			// RSS and Atom both require the feed's own (D195).
+			if feedTitle == "" && se.Name.Local == "title" && !mediaNS(se.Name.Space) &&
 				((len(stack) > 0 && stack[len(stack)-1] == "channel") ||
 					(itemTag == "entry" && len(stack) == 0)) {
 				var s string
@@ -452,7 +487,7 @@ func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, pa
 // makes mixed content like <description>Hello <b>world</b></description> come
 // out whole.
 func parseElement(dec *xml.Decoder, start xml.StartElement, wantText bool) (mod.RawField, error) {
-	var f mod.RawField
+	f := mod.RawField{NS: start.Name.Space}
 	if len(start.Attr) > 0 {
 		f.Attr = make(map[string]string, len(start.Attr))
 		for _, a := range start.Attr {
