@@ -454,7 +454,13 @@ func (p *Pipeline) Steps() []*Step {
 // Nothing runs: an external shell step is neither executed nor checked here.
 func Compile(pipe []string) (*Pipeline, error) {
 	p := &Pipeline{steps: make([]*Step, 0, len(pipe))}
+	strips := 0
 	for _, token := range pipe {
+		if StepName(token) == "#strip" {
+			if strips++; strips > 1 {
+				return nil, errors.New("a pipe holds at most one #strip") // D174: the guard sees every removal at once
+			}
+		}
 		st, err := compileStep(token)
 		if err != nil {
 			return nil, err

@@ -335,6 +335,11 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	if err != nil {
 		return err
 	}
+	for _, name := range slices.Sorted(maps.Keys(doc.Recipes)) {
+		if err := stripOnePerRecipe(name, recipes, storedFeeds, stagedURLs); err != nil {
+			return badRequest{err}
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
 		t, err := aitx.Parse(name, []byte(doc.Transforms[name]))
 		if err != nil || t.Use == aitx.UseRewrite {

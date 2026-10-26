@@ -179,6 +179,9 @@ func normalizeFeed(ch *Feed, refs pipeRefs) error {
 	ch.Ingest = strings.TrimSpace(ch.Ingest)
 	ch.Pipe = filterPipe(ch.Pipe)
 	ch.Secrets = filterPipe(ch.Secrets)
+	if err := stripOnePerFeed(ch, refs.recipes); err != nil {
+		return err
+	}
 	if err := validateDigestFeed(ch, refs); err != nil {
 		return err
 	}

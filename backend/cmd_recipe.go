@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -129,6 +130,15 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	}
 	r, err := normalizeRecipe(name, Recipe{Ingest: ingest, Pipe: pipe, Secrets: secrets}, refs.transforms)
 	if err != nil {
+		return err
+	}
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	staged := maps.Clone(refs.recipes)
+	staged[name] = r
+	if err := stripOnePerRecipe(name, staged, feeds, nil); err != nil {
 		return err
 	}
 	// Over HTTP, only a command the store already holds (D114).
