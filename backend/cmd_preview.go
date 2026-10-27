@@ -330,7 +330,7 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 			pub = i.Published.Unix()
 		}
 		articles = append(articles, &Item{Title: i.Title, Content: i.Content, Link: i.Link, Published: pub,
-			PageError: mod.PageError(i.Notes), notes: i.Notes})
+			PageError: mod.PageError(i.Notes), notes: i.Notes, stripped: i.Stripped})
 	}
 	return articles, nil
 }

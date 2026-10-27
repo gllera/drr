@@ -40,7 +40,7 @@ func contentOf(t *testing.T, f *Feed) feedContent {
 	var fc feedContent
 	err := withDB(false, func(ctx context.Context, db *DB) error {
 		var err error
-		fc, err = feedContentFindings(ctx, db, f, time.Now().Unix())
+		fc, err = feedContentFindings(ctx, db, nil, f, time.Now().Unix())
 		return err
 	})
 	if err != nil {
@@ -181,6 +181,37 @@ func TestFeedHealthContent(t *testing.T) {
 		if want := f.Check == "thin"; f.Acknowledged != want {
 			t.Errorf("%s acknowledged = %v, want %v", f.Check, f.Acknowledged, want)
 		}
+	}
+}
+
+// D173 (checkup M5): drr_feed_health dates each feed's sample, so
+// "the last 10 have 65 words" says how old those 10 are; a feed with no
+// sample has no range.
+func TestFeedHealthSampleRange(t *testing.T) {
+	db, _ := setupTestDB(t)
+	a := &Feed{Title: "A", URL: "http://x/a", Summarize: true}
+	b := &Feed{Title: "B", URL: "http://x/b"}
+	seedFeed(t, db, a)
+	seedFeed(t, db, b)
+	old := time.Now().Unix() - 40*86400
+	for i := range 10 {
+		putArticlesAt(t, old+int64(i)*3600, &Item{Feed: a, Title: fmt.Sprintf("title %d", i), Content: bodyOf(i, 65, ""),
+			Link: fmt.Sprintf("https://example.com/a%d", i)})
+	}
+	out, err := feedHealth(ctx, feedHealthIn{Content: true, IncludeHealthy: true}, time.Now().Unix())
+	if err != nil || len(out.Feeds) != 2 {
+		t.Fatalf("feeds = %+v, %v", out.Feeds, err)
+	}
+	fa, fb := out.Feeds[0], out.Feeds[1]
+	if fa.SampleFrom != old || fa.SampleTo != old+9*3600 || !hasCheck(fa.Content, "thin") {
+		t.Errorf("A: sample %d..%d, content %v; want %d..%d and thin", fa.SampleFrom, fa.SampleTo, checkNames(fa.Content), old, old+9*3600)
+	}
+	if fb.SampleFrom != 0 || fb.SampleTo != 0 {
+		t.Errorf("B (no checks 1-3): sample %d..%d, want none", fb.SampleFrom, fb.SampleTo)
+	}
+	js := rawJSON(t, out)
+	if !strings.Contains(js, fmt.Sprintf(`"sample_from":%d,"sample_to":%d`, old, old+9*3600)) || strings.Count(js, `"sample_from"`) != 1 {
+		t.Errorf("JSON = %s, want sample_from and sample_to on A only", js)
 	}
 }
 

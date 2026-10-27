@@ -33,6 +33,14 @@ var titlePolicy = bluemonday.StrictPolicy()
 // (ingest.Result.Lang), the last resort of the language stamp below; "" when
 // the source declares none, which is the common case.
 func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLang string) error {
+	_, err := processItemBy(ctx, pipe, i, feedLang)
+	return err
+}
+
+// processItemBy is processItem that also names the step that dropped the item
+// (D176): a built-in by its name without the "#", a shell step by its
+// pipe token. "" when the item was not dropped, or was dropped before the pipe.
+func processItemBy(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLang string) (droppedBy string, err error) {
 	// One content session for the whole item: the always-on steps below and
 	// every DOM-capable pipeline step share ONE parse of the content, and the
 	// string is materialized only at a boundary (a string-form step, or the
@@ -48,7 +56,7 @@ func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLa
 	sess, passed := mod.NewCheckedSession(i)
 	defer sess.Close()
 	if !passed {
-		slog.Warn("defusing item content that could amplify the HTML parser's tree",
+		slog.Log(ctx, mod.LogLevel(ctx), "defusing item content that could amplify the HTML parser's tree",
 			"link", i.Link, "bytes", len(i.Content))
 		i.Content = mod.Defuse(i.Content)
 	}
@@ -91,20 +99,20 @@ func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLa
 		for _, st := range steps {
 			m := st.Token()
 			if err := sess.Process(ctx, st); err != nil {
-				return fmt.Errorf("module %q failed: %w", m, err)
+				return "", fmt.Errorf("module %q failed: %w", m, err)
 			}
 			if GUID != i.GUID {
-				return fmt.Errorf("module %q changed GUID", m)
+				return "", fmt.Errorf("module %q changed GUID", m)
 			}
 			hasPub := i.Published != nil
 			if hasPub != hadPub || (hasPub && !pub.Equal(*i.Published)) {
-				return fmt.Errorf("module %q changed Published", m)
+				return "", fmt.Errorf("module %q changed Published", m)
 			}
 			// A drop signal short-circuits the remaining steps and skips
 			// post-loop normalization — a dropped item is never stored, so
 			// normalizing its fields is wasteful and misleading.
 			if i.Drop {
-				return nil
+				return stepName(m), nil
 			}
 		}
 	}
@@ -151,7 +159,17 @@ func processItem(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feedLa
 			i.Lang = code
 		}
 	}
-	return nil
+	return "", nil
+}
+
+// stepName is a pipe token as a recording names it: a built-in without its
+// "#" and parameters, a shell command as written.
+func stepName(token string) string {
+	if rest, ok := strings.CutPrefix(token, "#"); ok {
+		name, _, _ := strings.Cut(rest, " ")
+		return name
+	}
+	return token
 }
 
 // absolutizeContent resolves relative URL references in the session's content

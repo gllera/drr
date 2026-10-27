@@ -254,7 +254,7 @@ func addConfigTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_set_recipe",
 		Title:       "Set a recipe",
-		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
+		Description: "Add or fully replace a named processing recipe (ingest step, pipeline, secret scopes), validated like `drr recipe set`. WRITES the store. A step or ingest that does not start with # is a SHELL COMMAND that will run on every fetch of every feed using the recipe, and the recipe named `default` applies to every feed without a recipe of its own. Returns the recipe as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then. A feed-doctor fix is applied only after the operator has seen the change and the replay or preview and said yes." + mcpCommandRule,
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true), // overwrites a recipe of the same name
 			IdempotentHint:  true,

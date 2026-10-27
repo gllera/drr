@@ -285,9 +285,24 @@ func fetch(ctx context.Context, args string, client *http.Client, buf []byte, re
 	// files with relative paths. The environment is computed per call from the
 	// ctx-carried secret-scope grant (mod.SubprocessEnv) — only granted scopes
 	// reach it.
-	raw, err := mod.RunSubprocessJSON(ctx, args, mod.SubprocessEnv(ctx), req.AssetDir, req)
-	if err != nil {
-		return Result{}, fmt.Errorf("fetcher command %q: %w", args, err)
+	var raw []byte
+	if tape := mod.TapeFrom(ctx); tape != nil {
+		// A replay (D176) never runs the command.
+		rec, ok := tape.IngestStdout()
+		if !ok {
+			tape.Missing("ingest command")
+			return Result{}, mod.NotRecorded("ingest command")
+		}
+		raw = rec
+	} else {
+		var err error
+		raw, err = mod.RunSubprocessJSON(ctx, args, mod.SubprocessEnv(ctx), req.AssetDir, req)
+		if err != nil {
+			return Result{}, fmt.Errorf("fetcher command %q: %w", args, err)
+		}
+		if r := mod.RecorderFrom(ctx); r != nil {
+			r.IngestStdout(raw)
+		}
 	}
 
 	// Empty stdout is a protocol violation, not a no-op: a fetcher that has

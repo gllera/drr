@@ -72,6 +72,12 @@ func pipeCommand(step string) bool {
 	return name != "" && !strings.HasPrefix(name, "#")
 }
 
+// newCommandErr marks refuseNewCommands's refusal itself, as opposed to a
+// store error met while reading the commands the store holds.
+type newCommandErr struct{ error }
+
+func (e newCommandErr) Unwrap() error { return e.error }
+
 // refuseNewCommands refuses, for a remote caller, any shell command among
 // ingestVal and pipe that the store does not already hold verbatim as some
 // feed's or recipe's ingest or pipe step, read in db's session. The values
@@ -102,8 +108,8 @@ func refuseNewCommands(ctx context.Context, db *DB, cli, ingestVal string, pipe 
 	}
 	for _, c := range cands {
 		if !stored[c.cmd] {
-			return fmt.Errorf("%s %q is a new shell command: no feed or recipe in this store holds it, and over HTTP (the admin API, /mcp) only a stored command can be used; add it with the CLI (%s %s)",
-				c.what, c.cmd, cli, c.flag)
+			return newCommandErr{fmt.Errorf("%s %q is a new shell command: no feed or recipe in this store holds it, and over HTTP (the admin API, /mcp) only a stored command can be used; add it with the CLI (%s %s)",
+				c.what, c.cmd, cli, c.flag)}
 		}
 	}
 	return nil

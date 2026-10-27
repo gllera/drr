@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,31 +30,40 @@ const (
 	checkupMaxError = 120
 )
 
-// checkupSample is one linked sample article of a content entry.
+// checkupSample is one linked sample article of a content entry. Title is
+// empty when the article has none to show.
 type checkupSample struct {
 	ID    int64
 	Title string
 }
 
-// checkupContent is one content finding of one feed, with its linked samples.
+// checkupContent is one content entry: a feed's findings of one check, merged
+// (D175). F is the check's finding, or for duplicates the sum of its
+// findings, and for repeated the block of the highest count; More is how many
+// other repeated blocks the feed has. Samples are the first checkupSampleLinks.
 type checkupContent struct {
 	Feed    *Feed
 	F       doctor.Finding
+	More    int
 	Samples []checkupSample
 }
 
 // checkupGroup is the feeds that fail or stale alike: one tag, one status, one
-// error text. Since is the oldest last successful fetch among them, 0 when none
-// ever succeeded.
+// error text (checkupErrorKey). Since is the oldest last successful fetch among
+// them, 0 when none ever succeeded; Created is then the date to start from: the
+// oldest created_at among them, 1 for a feed whose creation is unknown (an
+// imported one, long before any edition).
 type checkupGroup struct {
 	Label         string
 	Feeds         []string
 	Status, Error string
 	Since         int64
+	Created       int64
 }
 
 // checkupQuiet is a healthy feed that stored nothing new for Days days. Since
-// is when it went quiet: its newest article's fetched_at plus checkupQuietDays.
+// is when it went quiet: its newest article's fetched_at (or, with none stored,
+// the feed's last_new) plus checkupQuietDays.
 type checkupQuiet struct {
 	Feed  string
 	Days  int
@@ -76,16 +86,31 @@ type checkupReport struct {
 	StillOpen []string // lines for groups and quiet feeds already open at the previous edition
 	Waiting   []checkupWaiting
 	Acked     []string // the acknowledged findings, each with this week's number
-	Next      time.Time
+	// TracesSince is the oldest recording checks 4-6 read (D176), 0 without.
+	TracesSince int64
+	// TracesNote is tracesState's note: why the checks over the recordings
+	// vouch for nothing ("" when they read a live recorder). The footer says
+	// it and an edition with no entry does not say fine (D175).
+	TracesNote string
+	Next       time.Time
 }
 
 // Title is the edition's title; the count is its Content, Failing and Quiet
-// entries (still open, waiting and acknowledged ones are not new).
+// entries (still open, waiting and acknowledged ones are not new). With none
+// of those it says fine only when the body does: an edition whose Still open
+// section lists anything (still-open and waiting lines) says how many
+// (D175).
 func (r checkupReport) Title() string {
 	n := len(r.Content) + len(r.Failing) + len(r.Quiet)
 	head := "Checkup, " + checkupDay(r.Date) + ": "
+	if open := len(r.StillOpen) + len(r.Waiting); n == 0 && open > 0 {
+		return fmt.Sprintf("%snothing new, %d still open", head, open)
+	}
 	switch n {
 	case 0:
+		if r.TracesNote != "" {
+			return head + "nothing new, fallbacks not checked"
+		}
 		return head + "all feeds look fine"
 	case 1:
 		return head + "1 thing to look at"
@@ -120,7 +145,7 @@ func checkupNextAfter(p checkupParams, now, at time.Time) time.Time {
 // report at now. prev is the feed's checkpoint as it stood before this
 // edition, nil for a first edition, whose Still open section is therefore
 // empty but for the waiting feeds. self and every feed whose effective ingest
-// is #digest or #checkup are left out.
+// is #checkup are left out (a #digest feed is judged like any other).
 func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams, now time.Time, prev *engine.Checkpoint) (checkupReport, error) {
 	at := checkupEditionAt(p, now, prev)
 	r := checkupReport{Date: at, Next: checkupNextAfter(p, now, at)}
@@ -145,14 +170,17 @@ func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams
 		return slices.ContainsFunc(acks, func(a checkupAck) bool { return a.covers(f, check) })
 	}
 	unix := now.Unix()
+	// traces.db is read here, in the read phase, and closed before returning;
+	// it is never open across the caller's write session (D176).
+	trs := openDoctorTraces(ctx, globals.Store)
+	defer trs.close()
 	type groupKey struct{ tag, status, err string }
 	groups := map[groupKey][]*Feed{}
 	ackedFailing := map[string][]*Feed{} // tag -> feeds
 	var ackedLines []string
 	for _, id := range slices.Sorted(maps.Keys(feeds)) {
 		f := feeds[id]
-		switch f.effective(recipes).Ingest {
-		case ingest.Digest, ingest.Checkup:
+		if f.effective(recipes).Ingest == ingest.Checkup {
 			continue
 		}
 		if self != nil && self.URL == f.URL {
@@ -163,28 +191,30 @@ func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams
 			if acked(f, "failing") {
 				ackedFailing[f.Tag] = append(ackedFailing[f.Tag], f)
 			} else {
-				k := groupKey{f.Tag, status, truncated(f.FetchError)}
+				k := groupKey{f.Tag, status, checkupErrorKey(f.FetchError)}
 				groups[k] = append(groups[k], f)
 			}
 		}
-		if f.Summarize {
-			if err := r.addContent(ctx, db, f, unix, acked, &ackedLines); err != nil {
-				return r, err
-			}
+		if err := r.addContent(ctx, db, trs, f, unix, acked, &ackedLines); err != nil {
+			return r, err
 		}
 		if status != healthOK {
 			continue
 		}
-		// Quiet needs a newest article to date from: a healthy feed that
-		// stored nothing at all is not listed.
+		// Quiet is dated from the newest stored article; a feed whose articles
+		// all expired (expire_days under checkupQuietDays) from its last_new
+		// instead, and one that never stored anything is not listed.
 		page, err := db.Tx().ListArticles(ctx, engine.ArticleQuery{FeedIDs: []int{f.id}, Limit: 1})
 		if err != nil {
 			return r, err
 		}
-		if len(page.Articles) == 0 || unix-page.Articles[0].FetchedAt < checkupQuietDays*86400 {
+		newest := f.LastNew
+		if len(page.Articles) > 0 {
+			newest = page.Articles[0].FetchedAt
+		}
+		if newest <= 0 || unix-newest < checkupQuietDays*86400 {
 			continue
 		}
-		newest := page.Articles[0].FetchedAt
 		days := int((unix - newest) / 86400)
 		if acked(f, "quiet") {
 			ackedLines = append(ackedLines, fmt.Sprintf("%s (quiet, %d days)", f.Title, days))
@@ -203,10 +233,17 @@ func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams
 	}
 	slices.Sort(ackedLines)
 	r.Acked = ackedLines
+	// After the feed loop: a feed's failed read ends the reading and the note
+	// then says unreadable (D175).
+	r.TracesSince, _, r.TracesNote = trs.state(unix)
 	for k, fs := range groups {
 		g := checkupGroup{Status: k.status, Error: k.err}
 		for _, f := range fs {
 			g.Feeds = append(g.Feeds, f.Title)
+			created := max(f.CreatedAt, 1)
+			if g.Created == 0 || created < g.Created {
+				g.Created = created
+			}
 			if f.LastOK > 0 && (g.Since == 0 || f.LastOK < g.Since) {
 				g.Since = f.LastOK
 			}
@@ -230,10 +267,12 @@ func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams
 	})
 	slices.SortFunc(r.Waiting, func(a, b checkupWaiting) int { return cmp.Compare(a.Feed, b.Feed) })
 	// A group or a quiet feed that started before the previous edition is no
-	// news: one line under Still open. Never for a first edition, and never for
-	// a group with no successful fetch to date it from.
+	// news: one line under Still open. Never for a first edition. A group is
+	// dated from its oldest last successful fetch, and with none from the
+	// oldest created_at of its feeds, so it is new only in the first edition
+	// that lists it (D175).
 	r.Failing = slices.DeleteFunc(r.Failing, func(g checkupGroup) bool {
-		if prev == nil || g.Since == 0 || g.Since >= prevAt {
+		if prev == nil || cmp.Or(g.Since, g.Created) >= prevAt {
 			return false
 		}
 		r.StillOpen = append(r.StillOpen, checkupGroupLine(g))
@@ -249,35 +288,80 @@ func buildCheckupReport(ctx context.Context, db *DB, self *Feed, p checkupParams
 	return r, nil
 }
 
-// addContent runs the content checks over Summarize feed f: findings go to
-// Content with their samples' titles, acknowledged ones to ackedLines with
-// this week's numbers, and a feed waiting after a change to Waiting.
-func (r *checkupReport) addContent(ctx context.Context, db *DB, f *Feed, now int64, acked func(*Feed, string) bool, ackedLines *[]string) error {
-	fc, err := feedContentFindings(ctx, db, f, now)
+// addContent runs the content checks over feed f (checks 1-3 and 5 only for a Summarize feed): findings go to
+// Content, one entry per check (merge), acknowledged ones to ackedLines
+// with this week's numbers, and a feed waiting after a change to Waiting.
+func (r *checkupReport) addContent(ctx context.Context, db *DB, trs *doctorTraceReads, f *Feed, now int64, acked func(*Feed, string) bool, ackedLines *[]string) error {
+	fc, err := feedContentFindings(ctx, db, trs.store(), f, now)
 	if err != nil {
 		return err
 	}
+	// A failed read of traces.db ends the reading for the remaining feeds;
+	// the footer's note then says unreadable (D176).
+	trs.saw(fc)
 	if fc.WaitingSince != 0 {
 		r.Waiting = append(r.Waiting, checkupWaiting{Feed: f.Title, Since: fc.WaitingSince})
 	}
+	var entries []checkupContent
 	for _, fi := range fc.Findings {
-		if acked(f, fi.Check) {
-			*ackedLines = append(*ackedLines, f.Title+" ("+checkupAckDetail(fi)+")")
+		if i := slices.IndexFunc(entries, func(c checkupContent) bool { return c.F.Check == fi.Check }); i >= 0 {
+			entries[i].merge(fi)
 			continue
 		}
-		c := checkupContent{Feed: f, F: fi}
-		for _, sid := range fi.Samples[:min(len(fi.Samples), checkupSampleLinks)] {
-			a, ok, err := db.Tx().Article(ctx, sid)
+		entries = append(entries, checkupContent{Feed: f, F: fi})
+	}
+	for _, c := range entries {
+		if acked(f, c.F.Check) {
+			*ackedLines = append(*ackedLines, f.Title+" ("+checkupAckDetail(c.F)+")")
+			continue
+		}
+		for _, sid := range c.F.Samples[:min(len(c.F.Samples), checkupSampleLinks)] {
+			// The title comes from the article's row: its member may not
+			// decode, and one such article must not stop the edition. A gone
+			// article is not linked; an unreadable one is, without a title.
+			title, ok, err := db.Tx().ArticleTitle(ctx, sid)
 			if err != nil {
 				return err
 			}
 			if ok {
-				c.Samples = append(c.Samples, checkupSample{ID: sid, Title: a.Title})
+				c.Samples = append(c.Samples, checkupSample{ID: sid, Title: title})
 			}
 		}
 		r.Content = append(r.Content, c)
 	}
 	return nil
+}
+
+// merge folds another finding of the entry's check into it: duplicate titles
+// add their counts and samples, and repeated keeps the block of the highest
+// count, counting the others in More; any other check keeps its first finding.
+func (c *checkupContent) merge(fi doctor.Finding) {
+	switch c.F.Check {
+	case "duplicates":
+		c.F.Count += fi.Count
+		c.F.Samples = append(slices.Clone(c.F.Samples), fi.Samples...)
+	case "repeated":
+		c.More++
+		if fi.Count > c.F.Count {
+			c.F = fi
+		}
+	}
+}
+
+// checkupURLRe matches an http(s) URL inside an error text.
+var checkupURLRe = regexp.MustCompile(`https?://[^\s"'<>)]+`)
+
+// checkupAddrRe matches the host:port address a dial error names, IPv4 or
+// [IPv6].
+var checkupAddrRe = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+:\d+|\[[0-9a-fA-F:.]+\]:\d+`)
+
+// checkupErrorKey is an error text as failing groups key on it, and as the
+// edition shows it: each URL replaced by ‹url› and each dialled address by
+// ‹addr›, so ten feeds timing out on ten hosts are one group, then cut as
+// truncated does (D175).
+func checkupErrorKey(s string) string {
+	s = checkupURLRe.ReplaceAllString(s, "‹url›")
+	return truncated(checkupAddrRe.ReplaceAllString(s, "‹addr›"))
 }
 
 // checkupGroupLine is a failing group as one sentence.

@@ -4,7 +4,6 @@ import (
 	"container/list"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -190,14 +189,7 @@ type summaryKey struct {
 
 // summaryKeyOf is it's key under the transform t.
 func summaryKeyOf(it *Item, t *aitx.Transform) summaryKey {
-	h := sha256.New()
-	// The title's length first, so no title and content split the same
-	// bytes another way.
-	h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(it.Title))))
-	h.Write([]byte(it.Title))
-	h.Write([]byte(it.Content))
-	k := summaryKey{feed: it.Feed.id, guid: it.guid, spec: t.Digest()}
-	h.Sum(k.input[:0])
+	k := summaryKey{feed: it.Feed.id, guid: it.guid, spec: t.Digest(), input: aiInputHash(it.Title, it.Content)}
 	return k
 }
 

@@ -3,6 +3,7 @@ package mod
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -170,17 +171,22 @@ func RunSubprocess(ctx context.Context, args string, env []string, dir string, s
 	return bytes.TrimSpace(out), nil
 }
 
+// StderrSep joins a failed command's error to the tail of its stderr. A
+// recording cuts an error's text at it, since stderr is never recorded
+// (D176).
+const StderrSep = "; stderr: "
+
 // RunSubprocessJSON is RunSubprocess with in JSON-encoded (HTML left
 // unescaped) as the command's stdin: the stdin half of the external-command
 // wire protocol, owned here so external pipe steps (runExternal) and external
 // ingest strategies (ingest.Fetch) cannot drift in how they frame it. Empty
 // output, error wrapping and decoding stay with each caller.
 func RunSubprocessJSON(ctx context.Context, args string, env []string, dir string, in any) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := jsonx.Encode(&buf, in); err != nil {
-		return nil, fmt.Errorf("encode stdin: %w", err)
+	buf, err := encodeStdin(in)
+	if err != nil {
+		return nil, err
 	}
-	return RunSubprocess(ctx, args, env, dir, &buf)
+	return RunSubprocess(ctx, args, env, dir, buf)
 }
 
 // RunCommandTimeout runs argv (name plus args) under the same hardened bounds as
@@ -216,7 +222,7 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 	chargeCPU(ctx, cmd.ProcessState)
 	if err != nil {
 		if t := tail.Tail(); t != "" {
-			return nil, fmt.Errorf("%w; stderr: %s", err, t)
+			return nil, fmt.Errorf("%w%s%s", err, StderrSep, t)
 		}
 		return nil, err
 	}
@@ -268,7 +274,7 @@ func runBounded(cmd *exec.Cmd) ([]byte, error) {
 	if err != nil {
 		if tail != nil {
 			if l := tail.LastLine(); l != "" {
-				return nil, fmt.Errorf("%w; stderr: %s", err, l)
+				return nil, fmt.Errorf("%w%s%s", err, StderrSep, l)
 			}
 		}
 		return nil, err
@@ -333,6 +339,12 @@ type RawItem struct {
 	// them, so runExternal's round trip (Unmarshal into the same item) leaves
 	// them untouched.
 	Notes []Note `json:"-"`
+	// Stripped is the HTML of the StripKeepMax removals of #strip with the
+	// most words, in document order (D174, D177): each without
+	// inline SVG, scripts, styles and attributes but href and alt, cut to
+	// StripKeepBytes (keepRemoved). Hidden from the wire like Notes. A held
+	// strip and a removal of no words leave it nil.
+	Stripped []string `json:"-"`
 }
 
 // RawField is one element of a parsed feed entry: text content, attributes,
@@ -450,7 +462,9 @@ func (p *Pipeline) Steps() []*Step {
 // feed-level error instead of silently dropping every item. An empty step and
 // an unknown "#"-prefixed token (incl. a stray "#default" or "#default
 // key=val") are rejected, and a built-in's parameter errors (bad value,
-// unknown key) are its compile function's, attributed to the step by name.
+// unknown key) are its compile function's, attributed to the step by name. A
+// second #strip is refused too (D174): one step's guard must see every
+// removal of the article at once.
 // Nothing runs: an external shell step is neither executed nor checked here.
 func Compile(pipe []string) (*Pipeline, error) {
 	p := &Pipeline{steps: make([]*Step, 0, len(pipe))}
@@ -547,13 +561,35 @@ func runExternal(ctx context.Context, args string, i *RawItem) error {
 	// GUID is already in the dedup boundary, so the article is lost for good).
 	// Compile never executes external steps and preview would keep the old
 	// cwd, so that breakage would be invisible until articles went missing.
-	env := SubprocessEnv(ctx)
-	if dir := cacheDirFromContext(ctx); dir != "" {
-		env = append(env, "SRR_ASSET_DIR="+dir)
-	}
-	out, err := RunSubprocessJSON(ctx, args, env, "", i)
+	// The item is encoded once: those bytes are what a recording is keyed by
+	// (D176) and what the command reads.
+	stdin, err := encodeStdin(i)
 	if err != nil {
 		return err
+	}
+	in := sha256.Sum256(stdin.Bytes())
+	var out []byte
+	if tape := TapeFrom(ctx); tape != nil {
+		// A replay never runs a command: the recorded stdout for this token
+		// and this exact stdin, or the item's replay ends.
+		rec, ok := tape.Shell(args, in)
+		if !ok {
+			what := "shell step " + args
+			tape.Missing(what)
+			return NotRecorded(what)
+		}
+		out = rec
+	} else {
+		env := SubprocessEnv(ctx)
+		if dir := cacheDirFromContext(ctx); dir != "" {
+			env = append(env, "SRR_ASSET_DIR="+dir)
+		}
+		if out, err = RunSubprocess(ctx, args, env, "", stdin); err != nil {
+			return err
+		}
+		if r := RecorderFrom(ctx); r != nil {
+			r.Shell(args, in, out)
+		}
 	}
 
 	// Empty/whitespace stdout means the shell step chose to emit nothing (a

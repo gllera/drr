@@ -35,7 +35,7 @@ const (
 // checkupChecks are the checks an ok item may name.
 var checkupChecks = []string{
 	"thin", "repeated", "duplicates", "coverage", "failing", "quiet",
-	"excerpt", "truncated", "ai-failed", "strip-held", "selfhost-kept",
+	"excerpt", "truncated", "ai-failed", "strip-held", "selfhost-kept", "stripped",
 }
 
 // checkupDays maps the URL's day names to weekdays.

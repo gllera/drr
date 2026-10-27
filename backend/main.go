@@ -101,6 +101,7 @@ type CLI struct {
 	StoreCmd  StoreGroup     `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
 	Asset     AssetGroup     `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
 	Recipe    RecipeGroup    `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
+	Trace     TraceGroup     `cmd:"" help:"The flight recorder: list, inspect, replay and keep the recorded fetches."`
 	Watch     WatchGroup     `cmd:"" help:"Manage keyword watchlists (named per-article match rules)."`
 	Transform TransformGroup `cmd:"" help:"Manage AI transforms (named specs a #ai pipe step runs)."`
 	Category  CategoryGroup  `cmd:"" help:"Manage the category tree the articles are sorted into."`

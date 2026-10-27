@@ -14,9 +14,6 @@ func ProbeTree(content []byte) (reason string, active, clones int64) {
 	return v.reason, v.active, v.clones
 }
 
-// PageAmplifies is pageAmplifies, for the probe.
-var PageAmplifies = pageAmplifies
-
 // The limits Amplifies applies, for the probe.
 const (
 	MaxActiveFormatting = maxActiveFormatting

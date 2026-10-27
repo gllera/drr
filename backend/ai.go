@@ -328,10 +328,11 @@ func (r *aiRun) unknownTransform(names []string) error {
 }
 
 // forFeed is the mod.Rewriter of feed c's #ai steps.
-func (r *aiRun) forFeed(c *Feed) mod.Rewriter { return feedRewriter{run: r, feed: c} }
+func (r *aiRun) forFeed(c *Feed) feedRewriter { return feedRewriter{run: r, feed: c} }
 
 // feedRewriter runs a feed's #ai steps through the engine. feed is what its
-// WARN names: the *Feed of a fetch, the URL of a preview.
+// WARN names: the *Feed of a fetch, the URL of a preview, a replay's label
+// (whose ctx logs it at DEBUG, mod.LogLevel).
 type feedRewriter struct {
 	run  *aiRun
 	feed any
@@ -343,18 +344,34 @@ type feedRewriter struct {
 // the reason (spec §5.4); a call the cancellation cut logs nothing, since the
 // step then cuts the whole fetch (D102).
 func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, string, bool) {
+	res, t := r.rewriteResult(ctx, name, i)
+	return r.settle(ctx, name, t, i, res)
+}
+
+// rewriteResult is the engine's answer for the item under the named
+// transform, and the transform (nil when the run holds none of that name, whose
+// result is a Failed "no-transform"). Rewrite is it plus settle; the recording
+// rewriter (D176) reads the answer between the two.
+func (r feedRewriter) rewriteResult(ctx context.Context, name string, i *mod.RawItem) (aitx.Result, *aitx.Transform) {
 	t := r.run.transforms[name]
 	if t == nil {
-		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
+		return aitx.Result{Outcome: aitx.Failed, Reason: "no-transform"}, nil
+	}
+	return r.run.engine.Rewrite(ctx, t, i.Title, i.Content), t
+}
+
+// settle logs and notes a failed answer and returns what #ai takes of it.
+func (r feedRewriter) settle(ctx context.Context, name string, t *aitx.Transform, i *mod.RawItem, res aitx.Result) (string, string, bool) {
+	if t == nil {
+		slog.Log(ctx, mod.LogLevel(ctx), "ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
 		i.AddNote(mod.AIStep, mod.NoteAIFailed, "no-transform")
 		return "", "", false
 	}
-	res := r.run.engine.Rewrite(ctx, t, i.Title, i.Content)
 	if ctx.Err() != nil {
 		return "", "", false
 	}
 	if res.Outcome == aitx.Failed {
-		slog.Warn("ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
+		slog.Log(ctx, mod.LogLevel(ctx), "ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
 		i.AddNote(mod.AIStep, mod.NoteAIFailed, res.Reason)
 	}
 	if res.Outcome != aitx.Rewritten {

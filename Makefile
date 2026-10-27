@@ -205,15 +205,15 @@ test-race-be:
 	cd backend && $(TEST_ENV) go test -race -shuffle=on $$(go list ./... | grep -v /internal/perfdb)
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
-# feed parser, the sanitizer, #minify's idempotence and the parse guard's
-# tree bound, D110), long enough
+# feed parser, the sanitizer, #minify's idempotence, the parse guard's
+# tree bound, D110, and the coverage score, D176), long enough
 # to catch a target that no longer compiles or that the checked-in seed corpus
 # already breaks, short enough to run on demand. Real fuzzing is the nightly CI
 # job, which runs the same targets with a much larger FUZZTIME and reports any
 # crasher it writes to testdata/. Override the budget per target with
 # `make fuzz-be FUZZTIME=5m`.
 FUZZTIME ?= 20s
-FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifyIdempotent ./mod:FuzzPipelineBoundsTheTree
+FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifyIdempotent ./mod:FuzzPipelineBoundsTheTree ./doctor:FuzzCoverageOf
 
 fuzz-be:
 	@cd backend && for t in $(FUZZ_TARGETS); do \

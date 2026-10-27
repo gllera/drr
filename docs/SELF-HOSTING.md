@@ -1142,22 +1142,92 @@ whatever their age, taken as plain text and counted the way `#filter`'s `min_wor
 | `repeated` | one block appears in at least 6 of the 10 articles, after normalization (the article's own title, link texts and numbers are removed, and similar texts count as one). A text block counts only with at least 4 tokens once the title and numbers are removed, counted before its link texts are (so "Seguir leyendo: <link to another story>" counts), so headings and labels such as "Intro" or "Leer más" are never reported. A block with no text, such as a banner image, is matched by its alt texts and the hosts of its links, leaving out a link to the article's own host (a lead image linking to its own post); with no alt text and no foreign host it has no signature. The finding gives the block, its count and where it sits (start, middle, end) |
 | `duplicates` | two articles of the feed have the same folded title within 30 days, for titles of at least 3 tokens (short titles such as "[Boost]" are shared by different articles); it suggests the feed's `dedup_title`. This reads titles, not the sample |
 
-A fourth check counts the processing notes of an article's fetch (`excerpt`, `truncated`,
-`ai-failed`, `strip-held`, `selfhost-kept`). It needs the notes, which an article does not store,
-so only a preview or a test of a pipe reports it; the checkup does not. A fifth, coverage against
-the page, is reserved for a later part and is only accepted as a name in `ok=`.
+A fourth check counts the processing notes of a fetch (`excerpt`, `truncated`, `ai-failed`,
+`strip-held`, `selfhost-kept`). An article does not store its notes, so the check reads the
+recorded ones (see the flight recorder below): the last 7 days' notes of every feed, and a
+preview reports them for the articles it produced. It fires when at least 3 items carry notes of
+one kind, and counts them out of every item recorded in those days, noted or not ("4 of 12").
+The finding names the reason most of them carry and, for `excerpt` and `truncated`, its likely
+cause and the next step, counting every item of the cause's row ("HTTP 404 or HTTP 410 on 4 of
+12"):
+
+| Reason | Likely cause |
+|---|---|
+| HTTP 403 or 429 | blocked from the server: reading it needs a route from another address |
+| HTTP 404 or 410 | the page is gone, or the feed's links are wrong |
+| timeout, network error | the site is slow or down |
+| selector matched nothing | the site changed its markup, so the selector needs updating |
+| no article found | the page holds no story readability can find (a video, a gallery, a page that needs JavaScript) |
+| no link | the feed's items carry no link |
+| not a web page | the link is a file or media (a video, a PDF, an image), not a page: nothing to fix if the feed links files, so acknowledge it with `ok=<feed>:excerpt` |
+| challenge page | the site answered with a bot-check page (as for HTTP 403): reading it needs a route from another address |
+| any `truncated` note | the page is longer than the step's `maxbody`, so the article may lack its end |
+
+A fifth, `coverage`, compares what a Summarize
+feed stored with the whole page of its item: it fires when the median share of the page's story
+that the stored article holds, over the sampled pages, is under 80 %. **The story** is what
+readability extracts from the same page (parsed on its own, with the item's link as its URL), so
+the page's chrome, comments and sidebars never count, and a teaser that stops short of the end is
+seen. Two consequences: a link list readability keeps (an unclassed related-links `<ul>` inside
+the article's container) counts as story, so a short article with one in every post can score
+under 0.8 (silence it with `ok=`); and stored text that sits wholly outside the extraction (a
+subtitle only) scores as covered, which the thin check catches when it is short. When readability
+extracts nothing, or nothing it extracts is held, the story is the span from the first to the last
+block of the page that the stored article holds. A page read only in part
+(`#readability` or the reference fetch stopped at its `maxbody`, or the body failed midway) is
+not scored, since it would score low against the part it lacks.
+
+A sixth, `stripped`, watches the `#strip` rule itself. A rule that removes story text leaves
+nothing for the repeated check to see, since a removed block is no longer stored; but boilerplate
+repeats across articles by definition, so a removal that no other article shares is likely story
+text. The recorder keeps what each article's `#strip` removed (see below): the 8 removals with the
+most words, each rendered without inline SVG, scripts, styles or attributes (but a link's `href`
+and an image's `alt`), 4,000 bytes each, so a run of short labels or a large icon does not crowd
+out a longer removal; a story removal is missed only when 8 longer ones outrank it in the same
+article. The check reads the removals of items that were stored in the last 7 days,
+the newest 500 at most, and fires when, among at least 3 such articles, one has a removed block of
+at least 12 words (link texts left out) that no other article's removals match (the repeated
+check's similarity). It reports how many articles had one, the first such block cut to 200
+characters and up to two articles to read: "#strip removed text found in no other article in 2 of 9
+articles: likely story text." It stays silent on *short* bylines, tag lists and "related" link
+lists, since removals under 12 words and link-only removals do not count. A long block that varies
+among a few versions is a known false alarm: an author bio box that rotates among a few authors
+reads as unique in the article of an author who wrote no other that week. `ok=<feed>:stripped`
+silences check 6 for that feed for good, so read the finding's block before acknowledging it.
+
+Checks 4 to 6 look only at items fetched after the feed's last config change, and a feed waiting
+for new articles (below) gets none of the checks. Check 5 needs a Summarize feed; 4 and 6 run for
+every feed with recordings. The checkup's footer says since when fallbacks were checked, or why
+they were not (below).
 
 **After a change only new articles count.** A change to a feed's recipe, ingest, pipe or
 `dedup_title`, from the feed editor, the CLI or MCP, records the checkpoint `cfg-<feed id>` (the
-store's last article id and the time). The sample then holds only articles stored after it, and
-the duplicates check counts only pairs that are both newer. With fewer than 3 such articles the
-feed has no finding and shows as "waiting for new articles". A fix therefore leaves the report at
-once, and if the new articles still show the problem the finding comes back.
+store's last article id and the time). So does an edit or deletion of a recipe, for exactly the
+feeds whose effective ingest or pipe it changes: a change to `default` reaches the feeds on a
+recipe that expands `#default`, and not a feed whose own pipe leaves `#default` out. Marks follow
+what the fetch runs, not what was typed: a feed edit marks only when the effective ingest or pipe
+(its own, or its recipe's) or `dedup_title` changed, so setting the recipe from none to `default`,
+or moving between recipes with the same pipe, starts nothing over; a change of the URL marks (a
+fetch's discovery repoint included); and a write of a transform that a feed's effective pipe
+names marks that feed (an `#ai name=` step). Edits of the `summary` and `digest` transforms do
+not, since the checks read the article body. The sample
+then holds only articles stored after it, and the duplicates check counts only pairs that are
+both newer. With fewer than 3 such articles the feed has no finding and shows as "waiting for new
+articles". A fix therefore leaves the report at once, and if the new articles still show the
+problem the finding comes back. A fetch already running when a feed's pipe changes commits its
+articles after the change's `cfg-<id>` mark, so for one cycle at most the checks may count
+old-pipe articles as new.
 
 Where the results appear: MCP `drr_feed_health` with `content: true` adds each feed's findings,
-each marked `acknowledged` when a checkup feed's `ok=` names it, and `drr_preview_feed` returns
-`checks` (thin, repeated and the fallback notes) for the articles it produced, so a fix can be
-tried before it is stored. The checks and the checkup read the store outside write sessions and
+each marked `acknowledged` when a checkup feed's `ok=` names it, the dates its sample spans
+(`sample_from`, `sample_to`) and `traces`, which says why checks 4 to 6 did not run or did not
+judge the last day (traces.db unreadable, no recordings, or nothing recorded since a date);
+`drr_preview_feed` and `drr_replay` return `checks` (thin, repeated, the fallback notes and
+stripped) for the articles they produced, with `checked` (how many items were checked) and
+`not_checked` ("2 kept, the checks need 3", or "2 with removals, the stripped check needs 3" when
+only the stripped check had too few) when there are too few, so a fix can be tried before
+it is stored. `drr_get_trace` returns a recorded item's coverage report, with the exchange's
+status and type. The checks and the checkup read the store outside write sessions and
 never call the network.
 
 **`#strip`** removes boilerplate from an article's content:
@@ -1168,25 +1238,45 @@ never call the network.
 ```
 
 - `select=` removes every element that a CSS selector group matches, with the same engine as
-  `#readability selector=`.
+  `#readability selector=`. It cuts what it matches wherever it sits, inline text included, so
+  `span.credit` can remove a phrase from the middle of a sentence; and `:contains()` matches
+  substrings (`p:contains('Follow us')` matches any paragraph holding those words). Prefer
+  `block=` for a whole line of boilerplate and `select=` for a class or a link target.
 - `block=` removes a block whose **whole** text matches one RE2 regex, written `/…/` with an
   optional `i` flag and double-quoted when it holds a space. The match is against the whole
-  block, never a substring, so it cannot cut into a sentence; anchor the pattern anyway. It skips
-  blocks that hold media, and loose text sitting beside child blocks.
+  block, never a substring, so it cannot cut into a sentence (`Follow us|Follow us on X` removes
+  "Follow us on X" as well as "Follow us"). It skips blocks that hold media. Loose text sitting
+  between blocks (text nodes and inline elements with no wrapping block) is removed as one run,
+  under the same rule and guard.
 - A step takes at most one `select=` (one selector group) and one `block=` (one regex; join
   alternatives with `|`). A pipe holds at most one `#strip`, counting the feed's own pipe and its
   recipe's together, and this is refused when the feed or recipe is saved, not only at fetch.
-- Ancestors a removal empties are pruned unless they hold media, and an `<hr>` left first or last
-  goes. A rule that matches nothing does nothing.
+- Ancestors a removal empties are pruned unless they hold media; table cells, rows and list items
+  are never pruned, so a table keeps its shape. An `<hr>` left first or last goes, also when it
+  sits inside the single element that wraps the article. A rule that matches nothing does
+  nothing. It runs in time linear in the article, so a hostile page cannot stall a fetch.
 - **Placement.** It runs on the markup the site sent, so it goes after `#readability` (which
   replaces the content) and before `#sanitize` (which removes the classes selectors need), in
-  practice before `#default`: `["#readability", "#strip block=\"…\"", "#default"]`. It runs at
-  fetch time, so the summaries, the search index and the digest see the clean text.
+  practice before `#default`: `["#readability", "#strip block=\"…\"", "#default"]` on a feed
+  whose recipe is `default`. `#default` expands to the feed's own recipe, so on a feed whose
+  recipe already runs `#readability` (a `readability` recipe) that pipe runs it twice, and the
+  second fetch replaces the stripped content. There, set the feed's recipe to `default` along
+  with that pipe, or write the pipe out without `#default`. It runs at fetch time, so the
+  summaries, the search index and the digest see the clean text.
+- **`#readability` reads only a web page.** A link whose answer is a video, PDF, image or other
+  non-page is not read (at most 512 bytes of it are), and a challenge page (a bot check such as
+  "Just a moment...") is never taken for the article: either way the feed's text is kept, with an
+  excerpt note ("not a web page", "challenge page"), as for any other failed fetch. An answer with
+  no type, `text/plain` or `application/octet-stream` is sniffed, so a page served untyped is
+  still read. A pipe holds at most one `#readability`, counting the feed's own pipe and its
+  recipe's together: a second one would only replace the content the first fetched, and is refused
+  when the feed or recipe is saved, naming where the other one is.
 - **The guard** applies only when the strip would remove words. It keeps the article whole, adds a
   `strip-held` note and logs a WARN when the removal exceeds the larger of 25 % of the article's
-  words and 40 words, or would leave fewer than 20 words. A removal of zero words, such as an
-  image-only `select=`, always proceeds, so the guard does not catch a selector that removes story
-  images: read the previewed articles. When a site changes its boilerplate the rule stops
+  words and 40 words, or would leave fewer than 20 words, and also when it would leave neither text
+  nor media (an `img` selector on an image-only post). A removal of zero words from an article
+  that keeps its text or media still proceeds, so the guard does not catch a selector that removes
+  some story images: read the previewed articles. When a site changes its boilerplate the rule stops
   matching and the old block returns; the repeated check flags the feed again.
 
 **The checkup** is a feed whose ingest is `#checkup`. It writes one plain HTML edition a week,
@@ -1210,46 +1300,166 @@ its GUID is `checkup:<YYYY-MM-DD>`; any process may write it, since it costs not
 builds an edition at once and stores nothing.
 
 `ok=` acknowledges known findings. A check is one of `thin`, `repeated`, `duplicates`, `coverage`,
-`failing`, `quiet`, `excerpt`, `truncated`, `ai-failed`, `strip-held` and `selfhost-kept`, so
+`stripped`, `failing`, `quiet`, `excerpt`, `truncated`, `ai-failed`, `strip-held` and `selfhost-kept`, so
 acknowledging one kind of note keeps the others reported. The subject is a feed id (all digits) or
 a tag, for every feed that carries it: `ok=44:thin,x:failing` keeps feed 44's short articles and
 the failing feeds tagged `x` out of the report. Edit the URL in the feed editor, the CLI, or ask
 Claude; changing it keeps the feed's seen rows.
 
 The edition's title says how many things need a look ("Checkup, 2 November: 4 things to look
-at") or that all feeds look fine. Its sections, most urgent first:
+at"), how many are still open when nothing is new ("nothing new, 2 still open"), or that all
+feeds look fine. Its sections, most urgent first:
 
-1. **Content**: the content findings, one entry per feed and check, with the numbers, one or two
-   sample articles linked as `./#<id>` and the next step ("Ask Claude to fix this feed", or "Turn
-   on dedup by title").
-2. **Failing**: every feed not graded healthy (error, stale or never fetched). Feeds with the same
-   tag, status and error text are one entry, with the oldest last success.
+1. **Content**: the content findings, one entry per feed and check (several repeated blocks of a
+   feed are one entry: the block with the highest count and "and N more blocks"), with the
+   numbers, one or two sample articles linked as `./#<id>` and the next step ("Ask Claude to fix this feed", or "Turn
+   on dedup by title"). For a fallback it is the likely cause, asked, then what to do: "Blocked
+   from the server? (HTTP 403 on 4 of 12 this week)". A `stripped` entry reads "#strip removed
+   text found in no other article in 2 of 9 articles: likely story text. «block» Ask Claude to
+   review the feed's #strip rule." Sample titles come from the article rows, so an article that
+   cannot be read costs its title and never the edition.
+2. **Failing**: every feed not graded healthy (error, stale or never fetched), `#digest` feeds
+   included (only `#checkup` feeds are left out). Feeds with the same tag, status and error text
+   are one entry, with the oldest last success; the error is compared with each URL in it
+   replaced, so ten feeds timing out on ten addresses are one entry.
 3. **Quiet**: healthy feeds that stored nothing for 21 days or more, dated from the newest
-   article's fetch time.
+   article's fetch time, or from the feed's last new article when it has no stored article.
 4. **Still open**: failing and quiet groups that began before the previous edition, one line each,
    and the feeds "changed, waiting for new articles", so new items stay on top.
 5. A footer listing the acknowledged findings it left out, each with this week's number, so an
-   acknowledged problem that grows is still seen, and the next edition's date.
+   acknowledged problem that grows is still seen; whether the recordings were read ("Fallbacks
+   checked since 2 November." while the oldest recording is under 7 days old, then "Fallbacks
+   checked over the last 7 days.", "Fallbacks not checked: traces.db unreadable.", "Fallbacks not
+   checked: no recordings.", or "Fallbacks not checked since 20 October: nothing recorded since.",
+   when the recorder has recorded nothing for a day); and the next edition's date. A stopped
+   recorder never reads as "all feeds look fine": with nothing else to say the title is "nothing
+   new, fallbacks not checked".
+
+A failing group with no successful fetch counts as new only in the first edition that lists it.
+A `digest:` window leaves out the `#checkup` feeds, as it does the `#digest` ones, whatever tags or
+ids it names.
+
+**The flight recorder.** `drr serve` records what each fetch of its scheduled cycles took in from outside, so a fetch can
+be examined and replayed after the fact: that is what the fourth and fifth checks read, and what
+`drr_replay` runs. It is on by default and needs no setting.
+
+- **What is recorded.** The HTTP exchanges of the fetch (the feed and the pages `#readability`
+  fetches: URL, status, type (at most 200 bytes of it), redirect, error and the body, up to 32 MiB), the AI answers of
+  `#ai` steps, the output of shell steps and of an external ingest, the outcome of each
+  `#selfhost` URL, and per item its entry as built, its processing notes, the step that dropped
+  it, what `#strip` removed (its 8 removals with the most words, 4,000 bytes each, without
+  inline SVG, scripts, styles or attributes but `href` and `alt`) and a hash of its result. **Never recorded:** media bytes, request headers, environments,
+  a command's stderr, the API key or any secret; a feed URL's password, and one in a redirect's `Location`, is redacted.
+- **Who records.** Only the scheduled cycles of `drr serve`, and only after the feed's commit,
+  never waiting for the recorder: a full queue drops the capture and counts it, and so does a
+  queue holding 256 MiB of bodies. A panic while a capture is written drops that capture and
+  counts it; the next one is written. The CLI, MCP
+  (stdio or HTTP), the reader's fetch button, previews and the `#digest` and `#checkup` feeds
+  record nothing.
+- **Where it lives.** `traces.db` beside `drr.db`, in the data dir. It is disposable, but serve
+  holds it open: to start over, stop serve, delete `traces.db` with its `traces.db-wal` and
+  `traces.db-shm`, then start serve, which begins a new one. A file deleted while serve runs is
+  written to until serve restarts, and its recordings are lost then. A file that is foreign, newer, not a database or
+  corrupt is renamed `traces.db.broken-<unix>` and replaced, with a WARN. The writer also checks
+  the file when serve starts (a quick check, since an open reads only its first pages) and again
+  whenever a write finds it damaged while serve runs: it sets the file aside the same way and
+  carries on with a fresh one, one WARN each time, and a reader (`drr trace ls`) that still holds
+  the old file gets an error or its old rows, never a crash. Only the newest
+  `traces.db.broken-*` set is kept; older ones are deleted at start and after each set-aside.
+  Any other failure to open it (permissions, I/O) leaves serve running without the recorder, and
+  a write that fails for another reason than damage (a full disk, a read-only file system) WARNs
+  at the first failure, then at most once an hour with the count of failures since; a write that
+  succeeds starts that over. It is not part of
+  `drr.db`'s backup, check or vacuum.
+- **Retention.** An item is kept 7 days, unless it is one of three kinds kept 30: a *sample*
+  (each item is sampled with probability min(1, d / n), where d is the days that feed's
+  recordings cover, its oldest fetch in the file to now, clamped to 1 to 7, and n its items in
+  the last 7 days, this batch included: about 7 a week per feed, and a fresh file does not sample
+  a whole first batch), a *note* (an item whose fetch had a fallback note, at most 3 per feed
+  per UTC day) and a *keep* (`drr trace keep` or `drr_keep_traces`: the next N items of a feed).
+  A keep outranks a note, a note a sample. Pruning runs daily.
+- **Reference pages.** For a sampled item of a Summarize feed without `#readability` that was
+  stored (not one dropped by `#filter` or otherwise left out), the writer also fetches the item's page once, in the background, with `#readability`'s client and limits,
+  and keeps it next to the item when it is a page as `#readability` reads one (an HTML type, or
+  no type, `text/plain` or `application/octet-stream` and a body that sniffs as HTML; of anything
+  else only the status and type). It feeds the coverage report, which is made from the
+  page and the stored article, and it answers a replay's fetch of that link.
+- **Reading and replaying.** `drr trace ls` lists items, `show` one item's coverage and inputs
+  (`--step N` its content after step N, with a diff), `replay` runs recordings through a
+  candidate recipe, pipe or ingest, `keep` keeps a feed's next items, `export` writes a recording
+  as JSON and `stats` prints the file's size, counts and the drops per day. MCP has the
+  same: `drr_list_traces`, `drr_get_trace`, `drr_replay` (over HTTP it may only name a shell
+  command the store already holds, like a preview) and `drr_keep_traces`, which is refused over
+  HTTP. A replay makes no request and runs no command: an input the recording lacks ends that
+  item as `not recorded: request <url>` (or the shell step, AI answer or ingest command); only
+  `--ai live` reaches the API.
+- **Release check.** After installing a new binary, run `drr trace replay --all --since 7d`: it
+  replays every recording through the new binary's own pipe and lists the items whose result
+  changed. On the same binary it must list none; across a release, each one is a behaviour
+  change to read before it reaches the feeds.
 
 **Fixing a feed by conversation.** Part of the doctor is a procedure, not code: any Claude session
-over MCP follows these five steps, and the operator's "it should ask first" is step 5.
+over MCP follows these five steps, and the operator's "it should ask first" is step 5. The MCP
+server states them in its instructions to every session, so a client that never read this page
+still asks first.
 
 1. Read the finding: `drr_feed_health` with `content: true` for that feed.
 2. Try candidates (a recipe such as `readability`, `#readability selector=`, `#strip` rules or
    `#filter` rules) with `drr_preview_feed` until no unacknowledged finding is left. For example,
-   a feed acknowledged as thin needs only to clear *repeated*. A preview fetches live; there are
-   no recordings to replay yet.
-3. Compare with two references, in this order: the feed's own text (a preview with a plain pipe,
-   `["#sanitize"]`: does drr keep everything the feed carried?), then the page, when there is one
-   (does the feed, or the fix, give the whole story?). Read at least three previewed articles
-   against their pages, looking for missing paragraphs, lists, images and quotes (complete) and
+   a feed acknowledged as thin needs only to clear *repeated*. Prefer `drr_replay` over the
+   feed's recordings: it makes no request and runs no command, so it is free and the same every
+   time. Preview live only what the recordings do not hold (a feed with none yet, or an item a
+   replay reports as `not recorded`). A page whose fetch stopped at its `maxbody` (a `truncated`
+   note) is recorded only that far, so a candidate that raises `maxbody` lists "the page past N
+   bytes" as unrecorded: try that change with a live preview. A sampled item's reference page
+   answers a candidate's page fetch, so a `#readability` candidate replays against the page as
+   it was. That page answers the item's link, not its redirect's last hop, so a candidate that
+   resolves relative URLs sees them against the link. Try a candidate exactly as it will be
+   applied. A replay's candidate maps field for field to the `drr_update_feed` that applies it,
+   over the feed as it is now:
+   - a **pipe** alone is `{pipe}`: the feed keeps its recipe, and `#default` expands against it;
+   - a **recipe** alone is `{recipe}`: the feed keeps its own pipe over the new recipe, so on a
+     feed whose own pipe leaves `#default` out it changes nothing;
+   - **both** are `{recipe, pipe}`: the pipe over that recipe, as given.
+
+   A preview takes a URL, not a feed, so pass what the update keeps: the feed's recipe with a
+   pipe, and the feed's own pipe, when it has one, with a recipe (both from `drr_overview`).
+   Otherwise `#default` expands against the `default` recipe, or the own pipe is left out.
+
+   A replay with a candidate resolves like that update, against the feed's current config (with
+   none it replays the recorded pipe): a recording made before
+   the feed's recipe or ingest changed is replayed through the current effective ingest and pipe,
+   and when that ingest differs from the recorded one every item ends `not recorded: ingest …`,
+   never answered with the old input. An empty field clears as the update does: `recipe: ""` is
+   the default recipe, `pipe: []` clears the own pipe and `ingest: ""` the own ingest (on the
+   CLI, an empty `-r`, `-p ""` or `-i ""`). A recording of a feed that no longer exists replays
+   its recorded ingest unless the candidate names an ingest or a recipe. A candidate the update
+   would refuse (a second `#readability` or `#strip` in the pipe) is refused up front with the
+   update's message.
+
+   Of a `#readability` step's parameters (`timeout`, `maxbody`, `ua` and `selector`), `ua` and
+   `timeout` change its request: a step whose `ua` or `timeout` differ from the recorded run's
+   step at the same position lists each page it reads as not recorded ("the page under other
+   request settings: <url>") and claims no `same`; nor does an item whose AI answers came from the
+   live engine. A larger `maxbody` is handled by its cut (the page past the recorded bytes, above),
+   and `selector` only picks from the page. A replay answered from a reference page does not
+   compare a candidate `#readability`'s `ua` or `timeout` with the reference fetch's defaults.
+   Per article, at most 20 unrecorded inputs are listed (`unrecorded_more` counts the rest); a
+   replay lists at most 50 failed recordings (`failed_more`); and `stripped` shows the text of
+   what `#strip` removed (at most 8 fragments, each cut to 300 characters).
+3. Compare with two references, in this order: the feed's own text (a replay or preview with the
+   plain pipe `["#sanitize"]`: does drr keep everything the feed carried?), then the page, when there is one
+   (does the feed, or the fix, give the whole story?). Read the coverage reports first
+   (`drr_get_trace`), then in full the three articles they rank lowest and every article whose
+   report lists missing or not-on-the-page blocks, against their pages, looking for missing paragraphs, lists, images and quotes (complete) and
    for leftover author, credit, category, share or ad blocks (clean). What drr saw decides whether
    the page can be read, since it fetched from where the real fetches run, in the preview's
    `excerpt` note. If Claude can read a page that drr could not, the page is blocked from the
    server: Claude says so, and a network route to that site is the operator's to set up,
    outside drr. A fix that fetches pages is offered only when drr read every page of the sample.
 4. Show the operator one stored article as it is, the same story with the fix, the checks'
-   results, the references that were read and the exact change (old and new pipe or recipe).
+   results (the coverage results included, and what `#strip` removed), the references that were
+   read and the exact change (old and new pipe or recipe).
 5. Apply with `drr_update_feed` only after the operator says yes, then say how to undo it: the old
    value, which goes back through the same tool.
 

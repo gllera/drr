@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -663,6 +664,76 @@ func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
 	}
 }
 
+// TestParsePageScansTheHeaderDecodedText (D110, D176): a charset
+// named by the header is a reading PageAmplifies never makes. 40 distinct <b
+// id> in UTF-16LE without a byte order mark pass a scan of the bytes and of
+// every view dom.Parse's guess could give, yet decode to markup that
+// amplifies: ParsePage scans the decoded text and refuses it. The same page
+// without the tags parses.
+func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
+	const ctype = "text/html; charset=utf-16le"
+	enc := func(markup string) []byte {
+		b, err := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder().Bytes([]byte(markup))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	var bold strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&bold, `<b id="%d">`, i)
+	}
+	markup := "<html><body><p>A story sentence long enough to count.</p>" + bold.String() + "</body></html>"
+	page := enc(markup)
+	if !Amplifies(markup) || PageAmplifies(page) {
+		t.Fatalf("probe: Amplifies(markup) = %v, PageAmplifies(page) = %v; want true, false", Amplifies(markup), PageAmplifies(page))
+	}
+	if doc, err := ParsePage(page, ctype); !errors.Is(err, ErrAmplifies) || doc != nil {
+		t.Fatalf("ParsePage = %v, %v; want ErrAmplifies", doc, err)
+	}
+	doc, err := ParsePage(enc("<html><body><p>A story sentence long enough to count.</p></body></html>"), ctype)
+	if err != nil || !strings.Contains(NodeText(doc), "A story sentence") {
+		t.Fatalf("ordinary UTF-16LE page: %v", err)
+	}
+}
+
+// TestParsePageHeaderCharsetGivesWayToAUTF8Meta (D176, replay M3): a
+// header charset WHATWG reads as windows-1252 over bytes that are valid UTF-8
+// gives way to a meta that declares utf-8, the first meta charset of the head
+// deciding; every other page keeps the header's reading.
+func TestParsePageHeaderCharsetGivesWayToAUTF8Meta(t *testing.T) {
+	const story = "<p>El Banco de España publicó el informe.</p>"
+	const utf8Text, latin1Text = "El Banco de España publicó", "El Banco de EspaÃ±a publicÃ³"
+	latin1 := func(s string) string { // every rune of s is below U+0100
+		out := make([]byte, 0, len(s))
+		for _, r := range s {
+			out = append(out, byte(r))
+		}
+		return string(out)
+	}
+	for _, tc := range []struct {
+		name, page, ctype, want string
+	}{
+		{"meta charset", `<html><head><meta charset="utf-8"></head><body>` + story, "text/html; charset=ISO-8859-1", utf8Text},
+		{"http-equiv", `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>` + story,
+			"text/html; charset=windows-1252", utf8Text},
+		{"a latin1 label", `<html><head><meta charset="utf8"></head><body>` + story, "text/html; charset=latin1", utf8Text},
+		{"no meta", `<html><head><title>x</title></head><body>` + story, "text/html; charset=ISO-8859-1", latin1Text},
+		{"meta windows-1252", `<html><head><meta charset="windows-1252"></head><body>` + story, "text/html; charset=ISO-8859-1", latin1Text},
+		{"the first meta decides", `<html><head><meta charset="windows-1252"><meta charset="utf-8"></head><body>` + story,
+			"text/html; charset=ISO-8859-1", latin1Text},
+		{"a meta after the head", `<html><head></head><body><meta charset="utf-8">` + story, "text/html; charset=ISO-8859-1", latin1Text},
+		{"a meta in the body", `<html><body><meta charset="utf-8">` + story, "text/html; charset=ISO-8859-1", latin1Text},
+		{"Latin-1 bytes", latin1(`<html><head><meta charset="utf-8"></head><body>` + story), "text/html; charset=ISO-8859-1", utf8Text},
+		{"another header charset", `<html><head><meta charset="utf-8"></head><body>` + story, "text/html; charset=iso-8859-2", "El Banco de EspaĂąa"},
+	} {
+		doc, err := ParsePage([]byte(tc.page), tc.ctype)
+		if err != nil || !strings.Contains(NodeText(doc), tc.want) {
+			t.Errorf("%s: %q, %v; want %q", tc.name, NodeText(doc), err, tc.want)
+		}
+	}
+}
+
 // D172: every fallback to the feed's own text leaves one note with a
 // fixed reason, and the content rules do not change.
 func TestReadabilityNotesTheReason(t *testing.T) {
@@ -770,5 +841,196 @@ func TestReadabilityNotesTruncation(t *testing.T) {
 	}
 	if len(item.Notes) != 0 {
 		t.Errorf("default-size page wrote notes: %v", item.Notes)
+	}
+}
+
+// pageServer answers every request with body under contentType (none when
+// empty), in 4 KiB flushed writes.
+func pageServer(t *testing.T, contentType string, body []byte) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if contentType == "" {
+			w.Header()["Content-Type"] = nil // suppress the server's own sniffing
+		} else {
+			w.Header().Set("Content-Type", contentType)
+		}
+		for off := 0; off < len(body); off += 4096 {
+			if _, err := w.Write(body[off:min(off+4096, len(body))]); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// countingBody counts what the step reads from a response body.
+type countingBody struct {
+	io.ReadCloser
+	n *int64
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	atomic.AddInt64(b.n, int64(n))
+	return n, err
+}
+
+type countingTransport struct {
+	base http.RoundTripper
+	n    *int64
+}
+
+func (c countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.base.RoundTrip(r)
+	if resp != nil {
+		resp.Body = countingBody{resp.Body, c.n}
+	}
+	return resp, err
+}
+
+// readCounting is a context whose page client (SafeClient's, so the SSRF
+// guard stays) counts the body bytes the step reads. That is the step's own
+// measure: what a server manages to write past the client's close is the
+// kernel's socket buffers (megabytes on loopback), not the step's reading.
+func readCounting(t *testing.T) (context.Context, *int64) {
+	t.Helper()
+	var n int64
+	c := *SafeClient() // a copy: SafeClient's client is shared
+	c.Transport = countingTransport{c.Transport, &n}
+	return WithHTTPClient(context.Background(), &c), &n
+}
+
+// D172: a video, a PDF or an image is not a page; it is never stored as
+// the article, and the step stops reading after at most 512 bytes.
+func TestReadabilityRefusesNonPages(t *testing.T) {
+	allowPrivateForTest(t)
+	media := bytes.Repeat([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, 1<<20) // 12 MiB
+	for _, ct := range []string{"video/mp4", "application/pdf", "image/jpeg"} {
+		t.Run(ct, func(t *testing.T) {
+			srv := pageServer(t, ct, media)
+			ctx, read := readCounting(t)
+			item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+			if err := Process(ctx, "#readability", item); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if item.Content != "<p>teaser</p>" {
+				t.Errorf("content = %.60q, want the feed's text", item.Content)
+			}
+			if want := []Note{{"#readability", NoteExcerpt, "not a web page"}}; !reflect.DeepEqual(item.Notes, want) {
+				t.Errorf("notes = %v, want %v", item.Notes, want)
+			}
+			if n := atomic.LoadInt64(read); n > sniffLen {
+				t.Errorf("the step read %d of %d bytes, want at most %d", n, len(media), sniffLen)
+			}
+		})
+	}
+}
+
+// D172: an HTML page with no usable type is still a page.
+func TestReadabilitySniffsUntypedHTML(t *testing.T) {
+	allowPrivateForTest(t)
+	for _, ct := range []string{"", "text/plain", "application/octet-stream", "application/xhtml+xml", "text/html; charset=utf-8", "text/html"} {
+		t.Run(ct, func(t *testing.T) {
+			srv := pageServer(t, ct, []byte(readabilityArticleHTML))
+			item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+			if err := Process(context.Background(), "#readability", item); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if !strings.Contains(item.Content, "substantial paragraph") || len(item.Notes) != 0 {
+				t.Errorf("content = %.80q notes = %v, want the extracted article", item.Content, item.Notes)
+			}
+		})
+	}
+	// A BOM or an XML declaration in front of an html root is still a page.
+	for name, body := range map[string]string{
+		"bom":               "\xef\xbb\xbf" + readabilityArticleHTML,
+		"xml declaration":   `<?xml version="1.0" encoding="utf-8"?>` + "\n" + readabilityArticleHTML,
+		"xml then DOCTYPE":  "  <?xml version=\"1.0\"?>\n<!DOCTYPE html>" + strings.TrimPrefix(readabilityArticleHTML, "<!DOCTYPE html>"),
+		"bom and xml upper": "\xef\xbb\xbf<?xml version=\"1.0\"?><HTML><body>" + strings.Repeat("<p>"+strings.Repeat("A substantial sentence with commas, for scoring. ", 8)+"</p>", 4) + "</body></HTML>",
+	} {
+		for _, ct := range []string{"", "text/plain", "application/octet-stream"} {
+			t.Run(name+"/"+ct, func(t *testing.T) {
+				srv := pageServer(t, ct, []byte(body))
+				item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+				_ = Process(context.Background(), "#readability", item)
+				for _, n := range item.Notes {
+					if n.Reason == "not a web page" {
+						t.Fatalf("a page was refused: %v", item.Notes)
+					}
+				}
+			})
+		}
+	}
+	t.Run("xml with another root", func(t *testing.T) {
+		srv := pageServer(t, "text/plain", []byte(`<?xml version="1.0"?><rss version="2.0"><channel><title>x</title></channel></rss>`))
+		item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+		_ = Process(context.Background(), "#readability", item)
+		if want := []Note{{"#readability", NoteExcerpt, "not a web page"}}; !reflect.DeepEqual(item.Notes, want) {
+			t.Errorf("notes = %v, want %v", item.Notes, want)
+		}
+	})
+	t.Run("untyped binary", func(t *testing.T) {
+		srv := pageServer(t, "application/octet-stream", append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte{1, 2, 3}, 1000)...))
+		item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+		_ = Process(context.Background(), "#readability", item)
+		if want := []Note{{"#readability", NoteExcerpt, "not a web page"}}; !reflect.DeepEqual(item.Notes, want) {
+			t.Errorf("notes = %v, want %v", item.Notes, want)
+		}
+	})
+}
+
+// D176 (final Minor 5): IsPage is #readability's decision for a
+// caller holding the whole body, the recorder's reference pages: an HTML type
+// is a page whatever the body, another type never is, and an untyped body is
+// judged by its first 512 bytes only, as #readability reads no more before
+// it decides.
+func TestIsPage(t *testing.T) {
+	late := []byte(`<?xml version="1.0"?>` + strings.Repeat(" ", 600) + "<html><body><p>x</p></body></html>")
+	for _, c := range []struct {
+		ctype string
+		body  []byte
+		want  bool
+	}{
+		{"text/html; charset=utf-8", nil, true},
+		{"application/xhtml+xml", []byte("anything"), true},
+		{"image/png", []byte(readabilityArticleHTML), false},
+		{"", []byte(readabilityArticleHTML), true},
+		{"text/plain", []byte(readabilityArticleHTML), true},
+		{"application/octet-stream", []byte("%PDF-1.7\n"), false},
+		{"text/plain", []byte("just a line of text"), false},
+		{"", late, false},
+	} {
+		if got := IsPage(c.ctype, c.body); got != c.want {
+			t.Errorf("IsPage(%q, %.30q) = %v, want %v", c.ctype, c.body, got, c.want)
+		}
+	}
+}
+
+// D172: Cloudflare's interstitial answers 200 with a page that is not the
+// article.
+func TestReadabilityChallengePage(t *testing.T) {
+	allowPrivateForTest(t)
+	body := `<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>
+<p>` + strings.Repeat("Checking your browser before accessing the site, this takes a few seconds, please wait. ", 20) + `</p>
+<script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>`
+	srv := pageServer(t, "text/html; charset=utf-8", []byte(body))
+	item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+	if err := Process(context.Background(), "#readability", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if item.Content != "<p>teaser</p>" {
+		t.Errorf("content = %.60q, want the feed's text", item.Content)
+	}
+	if want := []Note{{"#readability", NoteExcerpt, "challenge page"}}; !reflect.DeepEqual(item.Notes, want) {
+		t.Errorf("notes = %v, want %v", item.Notes, want)
+	}
+	// A real article that says "just a moment" in its title is kept.
+	srv2 := pageServer(t, "text/html", []byte(strings.Replace(readabilityArticleHTML, "Full Article", "Just a moment...", 1)))
+	item = &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv2.URL}
+	_ = Process(context.Background(), "#readability", item)
+	if !strings.Contains(item.Content, "substantial paragraph") {
+		t.Errorf("a page without challenge markers was refused: %v", item.Notes)
 	}
 }

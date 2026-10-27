@@ -50,7 +50,8 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
 | `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), and the processing notes of the steps that fall back (`notes.go`, D172). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
-| `doctor/` | The feed doctor's content checks (D173): thin, repeated block, duplicate titles and the fallback notes over a sample handed in. Pure: no store, no network. Tour: `doctor/doc.go` |
+| `doctor/` | The feed doctor's content checks (D173): thin, repeated block, duplicate titles, the fallback notes, `StripDrift` (check 6, D177) and `LowCoverage` over samples handed in, and `CoverageOf` (a stored article against the story readability extracts from its page, D176). Pure: no store, no network. Tour: `doctor/doc.go` |
+| `trace/` | `traces.db`, the flight recorder's own disposable store (D176): what a fetch took in from outside (HTTP exchanges through a recording or replaying transport, AI answers, shell and ingest stdout, `#selfhost` outcomes, items with their notes), retention and reads. Own schema, never in `drr.db`. Tour: `trace/doc.go` |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/secretfile/` | The one read of a key or token file (D91): a file others may read or write is refused and the value trimmed; each caller (`aitx.LoadKey`, `loadMCPToken`) checks the value's shape |
 | `internal/perfdb/` | The 1M-article perf stores and the per-CPU calibration behind `make perf`; never imported by the binary; its cache drops entries unused for 14 days (D117) |
@@ -86,7 +87,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
-  `mcp_categories.go`, `cmd_mcp.go`: 26 tools over stdio and `/mcp`, each wrapping the function the
+  `mcp_categories.go`, `mcp_traces.go` (D176: `drr_list_traces`, `drr_get_trace`, `drr_replay`, `drr_keep_traces`, sharing their reads with `cmd_trace.go`), `cmd_mcp.go`: 30 tools over stdio and `/mcp`, each wrapping the function the
   CLI and the reader's dialogs call.
 - **AI transforms** (D140) — `ai.go` (`aiFlags`, the process's engine `procAI`, `installAI`,
   `loadTransforms`, `feedRewriter`, the one `mod.Rewriter` a fetch or preview runs), `transforms.go`
@@ -115,14 +116,35 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
   snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`). The
   reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
-- **The feed doctor** (D173, D174, D175) — `doctor.go` (`feedContentFindings`: a
+- **The feed doctor** (D173, D174, D175, D177) — `doctor.go` (`feedContentFindings`: a
   Summarize feed's newest 10 articles after its `cfg-<id>` checkpoint, `markAcknowledged`; the
-  checkpoint is written wherever a recipe, ingest, pipe or `dedup_title` changes), `mcp_health.go`'s
+  checkpoint is written wherever the effective (ingest, pipe) or `dedup_title` changes, on a URL
+  change and on a write of a transform the effective pipe names; check 6, `stripped`, reads the
+  recorder's removals, the newest `doctor.StripDriftMaxSample` only), `mcp_health.go`'s
   `content: true` and `mcp_tools.go`'s preview `checks`; the `#checkup` feed is `checkup_source.go`
   (the `checkup:` URL, its `ok=` list and due instant), `checkup_fetch.go` (`fetchCheckup`, run
   inside the fetch by any process, and the `checkup-<id>` checkpoint), `checkup_report.go` (the
-  store read that builds the edition) and `checkup_render.go` (its HTML); `#strip` is `mod/strip.go`.
+  store read that builds the edition) and `checkup_render.go` (its HTML); `#strip` is `mod/strip.go`
+  (linear time, its prune and edge `<hr>` trim included; it keeps its most-worded removals on
+  `RawItem.Stripped`, `keepRemoved`).
   Operator's guide: `docs/SELF-HOSTING.md` section 11.
+- **The flight recorder** (D176) — `trace_capture.go` (the per-fetch capture: the recording
+  transport and the `mod.Recorder` on the fetch's context, the item outcomes and hashes, handed over
+  only after the feed's commit), `trace_writer.go` (the serve-owned writer goroutine: a queue that
+  drops and counts when full, the keep/note/sample retention, reference pages, coverage at write,
+  the hourly tick and daily prune), `trace_replay.go` (`replayFetch`: a recording through the
+  recorded pipe or a candidate, answered by a `mod.Tape`), `linediff.go` (the bounded step diffs),
+  `mcp_traces.go` and `cmd_trace.go` (`drr trace ls|show|replay|keep|export|stats`), and in
+  `doctor.go` the reads of fallbacks, coverage and removals for checks 4-6 (`doctorTraceReads`,
+  `tracesState`). The writer sets a damaged file aside at runtime and starts a fresh one
+  (`trace.Corrupt`, `QuickCheck`), keeps the newest `traces.db.broken-*` set only, drops and
+  counts a capture or a reference page that panics (backstops no test reaches), holds at most
+  256 MiB of queued bodies (`maxQueuedBytes`) and WARNs a store that fails otherwise at most
+  hourly (`warn`). A reference page is kept and scored when `mod.IsPage`, `#readability`'s own
+  decision, takes it for a page. Coverage is scored by one guarded `scoreCoverage`
+  that the writer and replay share: a panic there leaves the item without a coverage
+  (`testHookCoverage` is its test seam). The seams live in `mod/tape.go` (`WithHTTPClient`, `Recorder`, `Tape`) and
+  `mod/notes.go` (`WithLogLevel`). Operator's guide: `docs/SELF-HOSTING.md` section 11.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
@@ -152,7 +174,26 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   only state they keep is the checkpoints `cfg-<feed id>` (the last config change, after which
   only newer articles count) and `checkup-<feed id>` (the last edition, which moves even when the
   edition was dropped, so no drop makes the next cycle build it again). `#strip` keeps the article
-  whole when a removal of words exceeds the guard, and a pipe holds one `#strip`.
+  whole when a removal of words exceeds the guard, and a pipe holds one `#strip` and one
+  `#readability` (refused when a feed or recipe is written; `mod.Compile` still accepts a stored
+  pipe with two). `#readability` reads only a web page: a non-page answer or a challenge page
+  keeps the feed's text with an excerpt note. Checks 4 to 6 read `traces.db` (the last 7 days of
+  notes, the sampled pages' coverage, `#strip`'s removals), only for items after the `cfg-<id>`
+  checkpoint; an unreadable, empty or stopped recorder means "not checked", never a finding, and
+  never "all fine": `doctorTraceReads` ends at the first failed read (`TracesFailed`) and the
+  call answers over the store alone, with `tracesState`'s note.
+- **Only serve records, after the feed's commit, never waiting** (D176): the CLI, MCP, the
+  on-demand fetch, previews and `#digest`/`#checkup` feeds carry no recorder; a capture is handed
+  to the writer only once the feed's session committed, `submit` never blocks (a full queue drops
+  and counts), and a recorder that fails to open leaves serve running without it. `traces.db` is
+  disposable and never read by anything that must work without it.
+- **Replay makes no request and runs no command** (D176): under a `mod.Tape` every network
+  client refuses (an unrecorded input ends that item as `not recorded: …`), no shell or ingest
+  command runs, and nothing is written; only `--ai live` may reach the API. `Same` is claimed only
+  for the recorded pipe on the same binary, with no live AI answer and no `#readability` under
+  other request settings. A candidate resolves against the feed's current config as
+  `drr_update_feed` would apply it, and an ingest the recording did not run is `not recorded:
+  ingest …`.
 - **Every write transaction checks its preconditions** right after `BEGIN IMMEDIATE`: the schema
   version is the compiled one and `drr.db`'s `(dev, ino)` is the one opened; otherwise it rolls
   back and the process exits. Nothing opens `drr.db`, `-wal` or `-shm` except through SQLite.
@@ -427,9 +468,11 @@ masked.
   shard, a closed read pool (D50), a trigger on an article delete (D90). The hard link is the
   exception: no portable real condition refuses one, so `hardLink` and `sameDevice` (main) and
   `linkFile` (engine) are vars a test swaps, as are `summaryCall` and `summaryText` (the summarizer's
-  model call and text extraction, D156). No mocking frameworks: real SQLite, real files, real
-  subprocesses. The fetch cycle's tests synchronise on channels, gate files, the server's request
-  order and polls of the store, never on a fixed sleep.
+  model call and text extraction, D156) and `testHookCoverage` (`scoreCoverage`, the coverage
+  score the recorder's writer and replay share, which no real input is known to make panic;
+  `FuzzCoverageOf` looks for one, D176). No mocking
+  frameworks: real SQLite, real files, real subprocesses. The fetch cycle's tests synchronise on
+  channels, gate files, the server's request order and polls of the store, never on a fixed sleep.
 - **Parallel and race.** A seam-free engine test of about 0.1 s or more calls `t.Parallel`, as do
   the oracle's seeds; one that swaps a seam stays serial (`engine/testutil_test.go` names them,
   D116). Under `-race` the sequential oracle and brute walks skip themselves (D112), and so do

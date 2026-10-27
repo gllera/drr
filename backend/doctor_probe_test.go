@@ -74,18 +74,27 @@ func runDoctorProbe(t *testing.T, src string, before *int64, strips map[int]stri
 		}
 		sort.Ints(ids)
 		now := time.Now().Unix()
+		// The copy's traces.db, read-only, when present: checks 4 and 5 (D176).
+		tr, _ := doctorTraces(ctx, src)
+		if tr != nil {
+			defer func() { _ = tr.Close() }()
+		}
 		for _, id := range ids {
 			f := feeds[id]
 			_, stripped := strips[id]
-			if !f.Summarize && !stripped {
+			fc, err := feedContentFindings(ctx, db, tr, f, now)
+			if err != nil {
+				return err
+			}
+			// A feed that is not Summarize is shown for check 4 alone.
+			if !f.Summarize && !stripped && len(fc.Findings) == 0 {
 				continue
 			}
 			fmt.Fprintf(&out, "\n=== feed %d %q (summarize %v) ===\n", id, f.Title, f.Summarize)
+			if !f.Summarize {
+				writeProbeBlock(&out, "recordings", fc)
+			}
 			if f.Summarize {
-				fc, err := feedContentFindings(ctx, db, f, now)
-				if err != nil {
-					return err
-				}
 				writeProbeBlock(&out, "newest 10", fc)
 				if before != nil {
 					arts, titles, err := probeSampleBefore(ctx, db, id, *before)
@@ -179,7 +188,7 @@ func probeFindings(arts []doctor.Article, titles []doctor.Title) []doctor.Findin
 	if f := doctor.Thin(arts); f != nil {
 		fs = append(fs, *f)
 	}
-	fs = append(fs, doctor.Repeated(arts)...)
+	fs = append(fs, doctor.Repeated(context.Background(), arts)...)
 	return append(fs, doctor.Duplicates(titles)...)
 }
 

@@ -23,6 +23,9 @@ type feedCommit struct {
 	appended  int
 	discarded string
 	alerts    []notifyAlert
+	// stored is the articles the session appended, by their item's GUID
+	// (D176), for the fetch's recording.
+	stored []storedItem
 }
 
 // commitFeed is one feed's write session (D75, spec §3.3), run by the feed's
@@ -122,6 +125,11 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					return err
 				}
 				effective, out.appended, appendedIDs = r.Stamp, len(r.IDs), r.IDs
+				if rec.feed.trace != nil {
+					for i, it := range a.items {
+						out.stored = append(out.stored, storedItem{it.guid, r.IDs[i]})
+					}
+				}
 				// Batch mode: the queue rows commit with the articles
 				// (D158).
 				var queued []int64

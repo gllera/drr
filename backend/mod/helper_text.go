@@ -16,6 +16,12 @@ import (
 type Block struct {
 	// Node is the block element, or the parent whose loose text this block is.
 	Node *html.Node
+	// Loose is true when Node is the parent whose loose text this block is,
+	// false when Node is the block element itself (D176).
+	Loose bool
+	// Parts are the sibling nodes of a loose block (children of Node, in
+	// order), so #strip can remove the run; nil for an element block.
+	Parts []*html.Node
 	// Text is the block's whole text, whitespace collapsed and trimmed.
 	Text string
 	// Images holds the alt of every <img> in the block (empty when it has none).
@@ -177,7 +183,10 @@ func flow(parent *html.Node, shapes map[*html.Node]shape, out *[]Block) {
 }
 
 func makeBlock(node *html.Node, parts []*html.Node) (Block, bool) {
-	b := Block{Node: node}
+	b := Block{Node: node, Loose: len(parts) != 1 || parts[0] != node}
+	if b.Loose {
+		b.Parts = parts
+	}
 	var sb strings.Builder
 	for _, p := range parts {
 		writeText(&sb, p) // one builder: "a<b>b</b>c" stays one word

@@ -165,7 +165,7 @@ func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(
 	defer end()
 	client := newFetchClient(globals.Workers)
 	defer client.CloseIdleConnections()
-	fc := &FetchCmd{only: only}
+	fc := &FetchCmd{only: only} // an on-demand cycle never records (spec §9.3)
 	err = runCycleSafe("fetch cycle", func() (err error) {
 		skipped, err = fc.runFetch(cycleCtx, client, onFeed)
 		return err
@@ -763,6 +763,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		seen:      snap.seen,
 		dedupDays: snap.dedupDays,
 		summary:   snap.summary,
+		record:    o.record,
 	}
 	if snap.engine != nil {
 		run.ai = &aiRun{engine: snap.engine, transforms: snap.transforms}
@@ -789,6 +790,9 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		// into it, and it goes back with the slot.
 		release := sync.OnceFunc(gate.acquireFeed(ch, snap.recipes))
 		defer release()
+		// The capture is the worker's: submitted or not, it is let go here
+		// rather than live to the cycle's end (D176).
+		defer func() { ch.trace = nil }()
 		workers <- struct{}{}
 		buf := pools.buf.Get().(*[]byte)
 		freeWorker := sync.OnceFunc(func() {
@@ -874,6 +878,13 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 			}
 		default:
 			p.New = c.appended
+			// The session committed and kept the record: hand its capture
+			// over (D176). A failed fetch, a cut one, a discarded
+			// record and a fetch with no candidate item submit nothing.
+			if cp := ch.trace; cp != nil && procTraces != nil && ch.FetchError == "" && cp.hasItems() {
+				cp.articles(c.stored)
+				procTraces.submit(cp, c.stored)
+			}
 		}
 		res.progress.feedDone(p.Error != "", p.New)
 		if onFeed != nil {

@@ -305,3 +305,52 @@ func TestExternalFetcherNoAssetDir(t *testing.T) {
 		t.Errorf("asset_dir should be empty when unset, got %q", got.AssetDir)
 	}
 }
+
+type ingestTape struct {
+	stdout  []byte
+	has     bool
+	missing []string
+}
+
+func (t *ingestTape) Selfhost(string) (string, string, bool) { return "", "", false }
+func (t *ingestTape) Shell(string, [32]byte) ([]byte, bool)  { return nil, false }
+func (t *ingestTape) IngestStdout() ([]byte, bool)           { return t.stdout, t.has }
+func (t *ingestTape) Missing(what string)                    { t.missing = append(t.missing, what) }
+func (t *ingestTape) Unrecorded(string)                      {}
+
+// TestIngestStdoutReplayed: D176. With a tape the recorded stdout is the
+// fetcher's answer and no process runs (`exit 7` would fail if it did).
+func TestIngestStdoutReplayed(t *testing.T) {
+	tape := &ingestTape{stdout: []byte(`{"etag":"e9","items":[{"guid":1,"title":"T"}]}`), has: true}
+	got, err := Fetch(mod.WithTape(context.Background(), tape), "exit 7", nil, nil, Request{URL: "https://example.com"})
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if got.ETag != "e9" || len(got.Items) != 1 {
+		t.Errorf("got %+v", got)
+	}
+
+	none := &ingestTape{}
+	_, err = Fetch(mod.WithTape(context.Background(), none), "exit 7", nil, nil, Request{URL: "https://example.com"})
+	if err == nil || !strings.Contains(err.Error(), "not recorded: ingest command") || len(none.missing) != 1 {
+		t.Errorf("unrecorded: err=%v missing=%v", err, none.missing)
+	}
+}
+
+type ingestRec struct{ out [][]byte }
+
+func (r *ingestRec) Selfhost(string, string, string) {}
+func (r *ingestRec) Shell(string, [32]byte, []byte)  {}
+func (r *ingestRec) IngestStdout(b []byte)           { r.out = append(r.out, b) }
+
+func TestIngestStdoutRecorded(t *testing.T) {
+	requireSh(t)
+	rec := &ingestRec{}
+	payload := `{"items":[]}`
+	if _, err := Fetch(mod.WithRecorder(context.Background(), rec), emit(t, payload), nil, nil, Request{URL: "https://example.com"}); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if len(rec.out) != 1 || string(rec.out[0]) != payload {
+		t.Errorf("recorded %q", rec.out)
+	}
+}

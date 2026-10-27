@@ -223,6 +223,9 @@ type Feed struct {
 	// (D175): set by fetchCheckup, read by the write session, which
 	// moves the checkpoint in the edition's COMMIT.
 	checkupDone *checkupDone
+	// trace is this fetch's capture (D176), nil unless `drr serve`
+	// records: procTraces set, not a preview, an ingest with outside inputs.
+	trace *fetchCapture
 }
 
 // clone copies f with its writable slices (Pipe, Secrets) deep-copied and its
@@ -257,9 +260,11 @@ type Item struct {
 	Summary string
 	// PageError is #readability's excerpt reason (D172), stored as the
 	// member's "pe"; notes are all the item's processing notes, which a
-	// preview returns and a later plan records.
+	// preview returns and a later plan records, and stripped is what #strip
+	// removed (mod.RawItem.Stripped), which a preview's checks read.
 	PageError string
 	notes     []mod.Note
+	stripped  []string
 	// guid is the item's dedup GUID hash (mod.RawItem.GUID), set by the
 	// fetch: with the feed's id it names the article in the process's
 	// summary cache (summaryKey, D157). Zero on an item no fetch
@@ -353,6 +358,9 @@ type fetchRun struct {
 	// preview is a preview's run (D159): its #digest ingest makes one
 	// live call over the current window and writes nothing, in any process.
 	preview bool
+	// record is set only by `drr serve`'s scheduled cycles: with a sink
+	// installed they capture each fetch (D176).
+	record bool
 }
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
@@ -360,6 +368,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	c.cut = false
 	c.digestDone = nil
 	c.checkupDone = nil
+	c.trace = nil
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
 	// markers. drr preview never sets it, so #selfhost no-ops there.
@@ -368,6 +377,11 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	ctx = mod.WithLogFeed(ctx, c)
 	eff := c.effective(run.recipes)
 	pipe := eff.Pipe
+	if procTraces != nil && run.record && !run.preview && capturable(eff.Ingest) {
+		c.trace = newFetchCapture(c, eff, run)
+		ctx = mod.WithRecorder(ctx, c.trace)
+		ctx = mod.WithHTTPClient(ctx, tracedClient(mod.SafeClient(), c.trace))
+	}
 	// Stamp the resolved secret-scope grant onto the fetch ctx: only these
 	// scopes' vars reach this feed's external ingest/pipe commands
 	// (mod.SubprocessEnv). A scope drr.yaml does not define is warn-only —
@@ -403,7 +417,11 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 			c.fail(err.Error())
 			return
 		}
-		ctx = mod.WithRewriter(ctx, run.ai.forFeed(c))
+		var rw mod.Rewriter = run.ai.forFeed(c)
+		if c.trace != nil {
+			rw = recordingRewriter{feedRewriter: run.ai.forFeed(c), cap: c.trace}
+		}
+		ctx = mod.WithRewriter(ctx, rw)
 	}
 	items, err := c.fetchURL(ctx, run, buf, compiled, eff.Ingest)
 	if err != nil {
@@ -483,7 +501,11 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 		// Likewise drr's own (D175): a code-written edition.
 		result, err = c.fetchCheckup(ctx, run)
 	default:
-		result, err = ingest.Fetch(ctx, ingestName, run.client, buf, ingest.Request{
+		client := run.client
+		if c.trace != nil {
+			client = tracedClient(client, c.trace)
+		}
+		result, err = ingest.Fetch(ctx, ingestName, client, buf, ingest.Request{
 			URL:          c.URL,
 			ETag:         c.ETag,
 			LastModified: c.LastModified,
@@ -515,6 +537,10 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	if result.ResolvedURL != "" && result.ResolvedURL != c.URL {
 		slog.Info("feed URL repointed via auto-discovery", "feed", c, "old_url", c.URL, "new_url", result.ResolvedURL)
 		c.URL = result.ResolvedURL
+	}
+
+	if c.trace != nil {
+		c.trace.setLang(result.Lang)
 	}
 
 	if result.NotModified {
@@ -686,7 +712,15 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	var items []*Item
 	for _, cand := range candidates {
 		i := cand.item
-		if err := processItem(ctx, pipe, i, result.Lang); err != nil {
+		var rec *capturedItem
+		if c.trace != nil {
+			rec = c.trace.before(i)
+		}
+		droppedBy, err := processItemBy(ctx, pipe, i, result.Lang)
+		if rec != nil {
+			c.trace.after(rec, i, droppedBy, err)
+		}
+		if err != nil {
 			// One bad item must not discard the whole feed's batch. Config
 			// errors (unknown pipe token / bad params) are caught up front by
 			// mod.Compile in Feed.Fetch, so an error here is a per-item

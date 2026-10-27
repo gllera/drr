@@ -2,6 +2,7 @@ package mod
 
 import (
 	"context"
+	"log/slog"
 	"unicode/utf8"
 )
 
@@ -74,4 +75,22 @@ func WithLogFeed(ctx context.Context, feed any) context.Context {
 // logFeed returns the value stamped by WithLogFeed, or nil when none is set.
 func logFeed(ctx context.Context) any {
 	return ctx.Value(logFeedKey{})
+}
+
+type logLevelKey struct{}
+
+// WithLogLevel returns ctx under which the steps log their fallbacks (the
+// WARNs a fetch writes for the operator) at level instead. A replay passes
+// slog.LevelDebug (D176): its fallbacks are a recording's, not news.
+func WithLogLevel(ctx context.Context, level slog.Level) context.Context {
+	return context.WithValue(ctx, logLevelKey{}, level)
+}
+
+// LogLevel is the level of a step's fallback log under ctx: WithLogLevel's,
+// else WARN.
+func LogLevel(ctx context.Context) slog.Level {
+	if l, ok := ctx.Value(logLevelKey{}).(slog.Level); ok {
+		return l
+	}
+	return slog.LevelWarn
 }

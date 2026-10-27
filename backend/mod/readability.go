@@ -7,17 +7,20 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/andybalholm/cascadia"
 	"github.com/go-shiori/dom"
 	readability "github.com/go-shiori/go-readability"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
@@ -77,6 +80,21 @@ const (
 	readabilityUserAgent = "Mozilla/5.0 (compatible; drr/1.0)"
 )
 
+// #readability's fetch defaults, exported for the flight recorder's reference
+// pages, which fetch a page the way #readability would (D176).
+const (
+	ReadabilityTimeout   = readabilityTimeout
+	ReadabilityMaxBody   = readabilityMaxBody
+	ReadabilityUserAgent = readabilityUserAgent
+	ReadabilityAccept    = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+)
+
+// ReadabilityParams is every parameter #readability takes, the set its
+// constructor accepts: the flight recorder's replay says of each whether it
+// changes the request (D176), and its test fails on one it has not
+// classified.
+func ReadabilityParams() []string { return []string{"timeout", "maxbody", "ua", "selector"} }
+
 func init() {
 	RegisterRemoteMarkup("readability", func(p Params) (Processor, error) {
 		timeout, err := p.Duration("timeout", readabilityTimeout)
@@ -97,19 +115,21 @@ func init() {
 				return nil, fmt.Errorf("parameter selector=%q: %w", s, err)
 			}
 		}
-		if err := p.only("timeout", "maxbody", "ua", "selector"); err != nil {
+		if err := p.only(ReadabilityParams()...); err != nil {
 			return nil, err
 		}
 		// The process's one SSRF-guarded client (safeClient): the Link comes
 		// from attacker-controlled feed content, so dials to
 		// private/loopback/link-local addresses are refused. The per-call
 		// timeout is enforced via the request context rather than
-		// client.Timeout, so it can vary per pipeline position.
+		// client.Timeout, so it can vary per pipeline position. A recording or a
+		// replay swaps the client through the context (httpClientFrom,
+		// D176); this one is the default.
 		client := safeClient()
 		return func(ctx context.Context, i *RawItem) error {
 			tctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			content, truncated, err := fetchReadable(tctx, client, i.Link, maxBody, ua, sel)
+			content, truncated, err := fetchReadable(tctx, httpClientFrom(ctx, client), i.Link, maxBody, ua, sel)
 			if err != nil {
 				// A done fetch context (shutdown, abort) is not a failed
 				// extraction: stop, so the cycle records nothing (D102). The
@@ -119,8 +139,8 @@ func init() {
 				}
 				i.AddNote("#readability", NoteExcerpt, readabilityReason(err))
 				// No link and no article are the quiet cases: a note, no WARN.
-				if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) {
-					slog.Warn("readability extraction failed; keeping original content",
+				if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) {
+					slog.Log(ctx, LogLevel(ctx), "readability extraction failed; keeping original content",
 						"link", i.Link, "err", err, "feed", logFeed(ctx))
 				}
 				return nil
@@ -140,6 +160,8 @@ var (
 	errNoLink       = errors.New("no link")
 	errNoArticle    = errors.New("no article found")
 	errSelectorMiss = errors.New("selector matched nothing")
+	errNotPage      = errors.New("not a web page")
+	errChallenge    = errors.New("challenge page")
 )
 
 // statusError is a non-2xx answer; its text is the WARN's.
@@ -155,15 +177,16 @@ func readabilityReason(err error) string {
 	var ue *url.Error
 	var oe *net.OpError
 	switch {
-	case errors.Is(err, errNoLink), errors.Is(err, errNoArticle), errors.Is(err, errSelectorMiss):
-		for _, e := range []error{errNoLink, errNoArticle, errSelectorMiss} {
+	case errors.Is(err, errNoLink), errors.Is(err, errNoArticle), errors.Is(err, errSelectorMiss),
+		errors.Is(err, errNotPage), errors.Is(err, errChallenge):
+		for _, e := range []error{errNoLink, errNoArticle, errSelectorMiss, errNotPage, errChallenge} {
 			if errors.Is(err, e) {
 				return e.Error()
 			}
 		}
 	case errors.As(err, &se):
 		return fmt.Sprintf("HTTP %d", int(se))
-	case errors.Is(err, errSSRFGuard):
+	case errors.Is(err, ErrSSRFGuard):
 		return "blocked address"
 	case errors.Is(err, ErrAmplifies):
 		return "page refused by the parser guard"
@@ -194,7 +217,7 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 		return "", false, err
 	}
 	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept", ReadabilityAccept)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -205,7 +228,23 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", false, statusError(resp.StatusCode)
 	}
-	page, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	// Decide from the type before reading the body: a video or a PDF is never
+	// the article, and reading it would store its bytes (D172). A page
+	// with no usable type is sniffed from its first bytes, like a browser.
+	ctype := resp.Header.Get("Content-Type")
+	var head []byte
+	if _, sniff := pageByType(ctype); sniff {
+		head = make([]byte, sniffLen)
+		n, rerr := io.ReadFull(resp.Body, head)
+		if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {
+			return "", false, rerr
+		}
+		head = head[:n]
+	}
+	if !IsPage(ctype, head) {
+		return "", false, errNotPage
+	}
+	page, err := io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(head), resp.Body), maxBody+1))
 	if err != nil {
 		return "", false, err
 	}
@@ -228,6 +267,9 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 		base = resp.Request.URL
 	}
 	AbsolutizeNodes([]*html.Node{doc}, base, true)
+	if isChallenge(doc, page) {
+		return "", false, errChallenge
+	}
 
 	if sel != nil {
 		content, err = extractSelector(doc, sel)
@@ -244,6 +286,68 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 		return "", false, errNoArticle
 	}
 	return content, truncated, nil
+}
+
+// sniffLen is how much of an untyped body http.DetectContentType reads.
+const sniffLen = 512
+
+// IsPage reports whether a response with this Content-Type, whose body starts
+// with head, is a web page as #readability reads one (D172): an HTML or
+// XHTML type is; no usable type, text/plain or application/octet-stream is
+// when its first sniffLen bytes sniff as HTML, as a browser does; any other
+// type is not. head may be the whole body. The flight recorder's reference
+// pages are judged by it too (D176, final Minor 5).
+func IsPage(ctype string, head []byte) bool {
+	page, sniff := pageByType(ctype)
+	return page || sniff && sniffsHTML(head[:min(len(head), sniffLen)])
+}
+
+// pageByType is what a Content-Type alone says for IsPage: a page, or a
+// response whose first bytes decide (sniff).
+func pageByType(ctype string) (page, sniff bool) {
+	mt, _, err := mime.ParseMediaType(ctype)
+	switch {
+	case err == nil && (mt == "text/html" || mt == "application/xhtml+xml"):
+		return true, false
+	case err != nil || mt == "text/plain" || mt == "application/octet-stream":
+		return false, true
+	}
+	return false, false
+}
+
+// sniffsHTML reports whether the first bytes of an untyped body are an HTML
+// page. A UTF-8 byte order mark is dropped first, and an XML declaration
+// followed by an html root (XHTML served untyped) counts too, both of which
+// http.DetectContentType reads as text/plain or text/xml (D172).
+func sniffsHTML(head []byte) bool {
+	head = bytes.TrimPrefix(head, []byte("\xef\xbb\xbf"))
+	if strings.HasPrefix(http.DetectContentType(head), "text/html") {
+		return true
+	}
+	t := bytes.TrimLeft(head, " \t\r\n")
+	if !bytes.HasPrefix(t, []byte("<?xml")) {
+		return false
+	}
+	end := bytes.Index(t, []byte("?>"))
+	if end < 0 {
+		return false
+	}
+	rest := bytes.ToLower(bytes.TrimLeft(t[end+2:], " \t\r\n"))
+	return bytes.HasPrefix(rest, []byte("<html")) || bytes.HasPrefix(rest, []byte("<!doctype html"))
+}
+
+// isChallenge reports a bot-check interstitial served with a 200: a page
+// titled "Just a moment..." that carries Cloudflare's challenge script
+// (D172). Both signs are required, so an article that merely says so
+// in its title is kept.
+func isChallenge(doc *html.Node, page []byte) bool {
+	t := dom.QuerySelector(doc, "title")
+	if t == nil {
+		return false
+	}
+	title := strings.ToLower(strings.Join(strings.Fields(dom.TextContent(t)), " "))
+	return title == "just a moment..." &&
+		(bytes.Contains(page, []byte("challenge-platform")) || bytes.Contains(page, []byte("cf-chl")))
 }
 
 // extractSelector returns the concatenated HTML of every node of doc
@@ -290,6 +394,100 @@ func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error)
 	}
 	return strings.TrimSpace(b.String()), nil
 }
+
+// ParsePage parses a fetched page for the coverage report (D176). A
+// charset in contentType (the HTTP header) decodes the page first, as a browser
+// does, unless the page's own meta overrides it (headerCharset); without one
+// the page goes through dom.Parse, exactly as #readability reads it (BOM, meta
+// charset or a guess). The caller has refused a page
+// PageAmplifies flags, which covers dom.Parse's readings; a header's charset
+// is a reading that scan never made (UTF-16 without a byte order mark, say),
+// so the decoded text is scanned itself before html.Parse builds it, and a
+// text that could amplify is refused with ErrAmplifies (D110).
+func ParsePage(page []byte, contentType string) (*html.Node, error) {
+	if _, params, err := mime.ParseMediaType(contentType); err == nil && params["charset"] != "" {
+		if e, _ := charset.Lookup(headerCharset(page, params["charset"])); e != nil {
+			out, _, err := transform.Bytes(transform.Chain(e.NewDecoder(), runes.Remove(runes.In(softHyphen)), norm.NFC), page)
+			if err == nil {
+				if scanTree(bytes.NewReader(out), len(out)).reason != "" {
+					return nil, fmt.Errorf("page refused: %w", ErrAmplifies)
+				}
+				return html.Parse(bytes.NewReader(out))
+			}
+		}
+	}
+	return dom.Parse(bytes.NewReader(page))
+}
+
+// headerCharset is the header's charset label for page, save that a label
+// WHATWG reads as windows-1252 (ISO-8859-1, latin1, windows-1252 …) over bytes
+// that are valid UTF-8 and whose meta declares utf-8 gives way to utf-8
+// (D176, replay M3): Latin-1 is a common server default, not the
+// page's encoding, and #readability, which reads no header, gets the page
+// right. Bytes that are not UTF-8, and a page whose meta declares nothing or
+// another charset, keep the header's reading.
+func headerCharset(page []byte, label string) string {
+	if _, name := charset.Lookup(label); name == "windows-1252" && utf8.Valid(page) && metaDeclaresUTF8(page) {
+		return "utf-8"
+	}
+	return label
+}
+
+// metaDeclaresUTF8 reports whether the first charset a meta tag of the page's
+// head declares, as <meta charset> or in <meta http-equiv="Content-Type"
+// content>, is utf-8. The scan ends at the head's end or the body's start.
+func metaDeclaresUTF8(page []byte) bool {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return false
+		case html.EndTagToken:
+			if name, _ := z.TagName(); atom.Lookup(name) == atom.Head {
+				return false
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, more := z.TagName()
+			switch atom.Lookup(name) {
+			case atom.Body:
+				return false
+			case atom.Meta:
+				if label := metaCharset(z, more); label != "" {
+					_, enc := charset.Lookup(label)
+					return enc == "utf-8"
+				}
+			}
+		}
+	}
+}
+
+// metaCharset is the charset label the meta tag z is on declares, "" when
+// it declares none.
+func metaCharset(z *html.Tokenizer, more bool) string {
+	var label, equiv, content string
+	for more {
+		var k, v []byte
+		k, v, more = z.TagAttr()
+		switch string(k) {
+		case "charset":
+			label = strings.TrimSpace(string(v))
+		case "http-equiv":
+			equiv = strings.ToLower(strings.TrimSpace(string(v)))
+		case "content":
+			content = string(v)
+		}
+	}
+	if label == "" && equiv == "content-type" {
+		if _, params, err := mime.ParseMediaType(content); err == nil {
+			label = params["charset"]
+		}
+	}
+	return label
+}
+
+// PageAmplifies is pageAmplifies for callers outside the package
+// (D176): the coverage report refuses the pages #readability refuses.
+func PageAmplifies(page []byte) bool { return pageAmplifies(page) }
 
 // pageAmplifies is Amplifies over a fetched page as dom.Parse reads it
 // (D110). dom.Parse does not parse the page's bytes: it guesses their

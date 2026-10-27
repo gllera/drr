@@ -79,16 +79,44 @@ func init() {
 				maxBody = min(maxBody, MaxAssetSize)
 			}
 
-			cacheDir := cacheDirFromContext(ctx)
-			if cacheDir == "" {
-				// No run cache dir (preview): nothing to download into
-				// and no uploader downstream. Leave content as-is.
-				return false, nil
+			// One walk, two sources of outcomes (D176): a download into
+			// the run's cache dir, or, in a replay, the recording's outcome for
+			// the URL (a marker rewrites it as a download would, a miss keeps
+			// it and is noted, an unrecorded URL is kept and reported).
+			var outcome func(val string) (marker string, ok bool, miss string)
+			if tape := TapeFrom(ctx); tape != nil {
+				outcome = func(val string) (string, bool, string) {
+					if _, ok := ParseHTTPURL(val); !ok {
+						return "", false, ""
+					}
+					marker, miss, recorded := tape.Selfhost(val)
+					if !recorded {
+						tape.Unrecorded("selfhost " + val)
+						return "", false, ""
+					}
+					return marker, marker != "", miss
+				}
+			} else {
+				cacheDir := cacheDirFromContext(ctx)
+				if cacheDir == "" {
+					// No run cache dir (preview): nothing to download into
+					// and no uploader downstream. Leave content as-is.
+					return false, nil
+				}
+				outcome = func(val string) (string, bool, string) {
+					marker, ok, miss := downloadToCache(ctx, client, cacheDir, val, timeout, maxBody)
+					// Report the outcome (never the bytes) of each media URL; a
+					// done context is no outcome.
+					if rec := RecorderFrom(ctx); rec != nil && ctx.Err() == nil && (ok || miss != "") {
+						rec.Selfhost(val, marker, miss)
+					}
+					return marker, ok, miss
+				}
 			}
 
 			misses := map[string]int{}
 			changed, err := walkNode(body, mediaAttrs, func(val string) (string, bool, error) {
-				marker, ok, miss := downloadToCache(ctx, client, cacheDir, val, timeout, maxBody)
+				marker, ok, miss := outcome(val)
 				if !ok {
 					if miss != "" {
 						misses[miss]++
@@ -108,7 +136,7 @@ func init() {
 				// Unreachable while fn is fail-open (it never errors), but kept so
 				// a future fatal condition degrades to "keep the remote URLs"
 				// rather than failing the whole feed.
-				slog.Warn("selfhost: content rewrite failed; keeping original", "link", i.Link, "err", err, "feed", logFeed(ctx))
+				slog.Log(ctx, LogLevel(ctx), "selfhost: content rewrite failed; keeping original", "link", i.Link, "err", err, "feed", logFeed(ctx))
 			}
 			if note := selfhostNote(misses); note != "" {
 				i.AddNote("#selfhost", NoteSelfhostKept, note)
@@ -125,14 +153,13 @@ func init() {
 // write error), so one bad asset never fails the item. A file already present
 // for the URL is reused (download dedup; upload dedup is UploadCacheRef's).
 func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL string, timeout time.Duration, maxBody int64) (marker string, ok bool, miss string) {
-	u, ok := ParseHTTPURL(rawURL)
+	_, ok = ParseHTTPURL(rawURL)
 	if !ok {
 		return "", false, "" // relative assets/ keys, #fragments, data: — not ours
 	}
 
-	sum := sha256.Sum256([]byte(rawURL))
-	name := hex.EncodeToString(sum[:8]) + cleanExt(u.Path) // 8 bytes -> 16 hex
-	full := filepath.Join(cacheDir, name)
+	marker = selfhostMarker(rawURL)
+	full := filepath.Join(cacheDir, marker[1:])
 
 	// URL-level download cache: a URL already fetched (this run or a prior one)
 	// is reused as-is. Refresh its mtime so the post-cycle age-based cache
@@ -142,7 +169,7 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 		if err := os.Chtimes(full, now, now); err != nil {
 			slog.Debug("selfhost: touch cached file", "file", full, "err", err)
 		}
-		return "#" + name, true, ""
+		return marker, true, ""
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, timeout)
@@ -155,7 +182,7 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Warn("selfhost: download failed; keeping remote URL", "url", rawURL, "err", err, "feed", logFeed(ctx))
+		slog.Log(ctx, LogLevel(ctx), "selfhost: download failed; keeping remote URL", "url", rawURL, "err", err, "feed", logFeed(ctx))
 		if ctx.Err() != nil {
 			return "", false, "" // a done context is not a miss
 		}
@@ -163,7 +190,7 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		slog.Warn("selfhost: non-2xx; keeping remote URL", "url", rawURL, "status", resp.StatusCode, "feed", logFeed(ctx))
+		slog.Log(ctx, LogLevel(ctx), "selfhost: non-2xx; keeping remote URL", "url", rawURL, "status", resp.StatusCode, "feed", logFeed(ctx))
 		return "", false, fmt.Sprintf("HTTP %d", resp.StatusCode)
 	}
 
@@ -172,7 +199,23 @@ func downloadToCache(ctx context.Context, client *http.Client, cacheDir, rawURL 
 	if miss := streamToCacheFile(ctx, full, io.LimitReader(resp.Body, maxBody+1), maxBody); miss != "" {
 		return "", false, miss
 	}
-	return "#" + name, true, ""
+	return marker, true, ""
+}
+
+// selfhostName is the cache filename of a media URL: 16 hex of its hash plus
+// a clean extension.
+func selfhostName(rawURL, urlPath string) string {
+	sum := sha256.Sum256([]byte(rawURL))
+	return hex.EncodeToString(sum[:8]) + cleanExt(urlPath)
+}
+
+// selfhostMarker is the "#"-marker downloadToCache returns for a URL.
+func selfhostMarker(rawURL string) string {
+	u, ok := ParseHTTPURL(rawURL)
+	if !ok {
+		return ""
+	}
+	return "#" + selfhostName(rawURL, u.Path)
 }
 
 // selfhostNote is the note's reason for the media #selfhost kept remote:
@@ -203,7 +246,7 @@ func selfhostNote(misses map[string]int) string {
 func streamToCacheFile(ctx context.Context, full string, r io.Reader, maxBody int64) string {
 	tmp, err := os.CreateTemp(filepath.Dir(full), ".selfhost-*")
 	if err != nil {
-		slog.Warn("selfhost: temp create failed", "err", err, "feed", logFeed(ctx))
+		slog.Log(ctx, LogLevel(ctx), "selfhost: temp create failed", "err", err, "feed", logFeed(ctx))
 		return "write error"
 	}
 	tmpName := tmp.Name()
@@ -212,12 +255,12 @@ func streamToCacheFile(ctx context.Context, full string, r io.Reader, maxBody in
 	if copyErr != nil || closeErr != nil || n > maxBody {
 		os.Remove(tmpName)
 		if n > maxBody {
-			slog.Warn("selfhost: asset over size cap; keeping remote URL", "max", maxBody, "feed", logFeed(ctx))
+			slog.Log(ctx, LogLevel(ctx), "selfhost: asset over size cap; keeping remote URL", "max", maxBody, "feed", logFeed(ctx))
 		} else {
 			// A genuine IO failure (mid-body reset, flush error): fail-open like
 			// the rest of the module, but never silently — ops needs to know why
 			// an asset wasn't self-hosted.
-			slog.Warn("selfhost: cache write failed; keeping remote URL", "copy_err", copyErr, "close_err", closeErr, "feed", logFeed(ctx))
+			slog.Log(ctx, LogLevel(ctx), "selfhost: cache write failed; keeping remote URL", "copy_err", copyErr, "close_err", closeErr, "feed", logFeed(ctx))
 		}
 		if n > maxBody {
 			return "too large"
@@ -226,7 +269,7 @@ func streamToCacheFile(ctx context.Context, full string, r io.Reader, maxBody in
 	}
 	if err := os.Rename(tmpName, full); err != nil {
 		os.Remove(tmpName)
-		slog.Warn("selfhost: rename failed", "err", err, "feed", logFeed(ctx))
+		slog.Log(ctx, LogLevel(ctx), "selfhost: rename failed", "err", err, "feed", logFeed(ctx))
 		return "write error"
 	}
 	return ""

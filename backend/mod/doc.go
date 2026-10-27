@@ -1,7 +1,8 @@
 // Package mod is the content pipeline: the built-in modules (#sanitize,
 // #minify, #readability, #ai, #filter, #dedupmedia, #unlazy, #embed, #enclosure,
-// #untrack, #selfhost), external (shell) steps, the subprocess environment and
-// its secret scopes (secrets.go), and the HTML parser's amplification guard.
+// #untrack, #selfhost, #strip), external (shell) steps, the subprocess
+// environment and its secret scopes (secrets.go), and the HTML parser's
+// amplification guard.
 //
 // A pipe is compiled once per fetch into stateless steps (Compile, D125): each
 // built-in's compile function (Register, RegisterDOM) parses its token's

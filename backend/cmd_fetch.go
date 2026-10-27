@@ -35,6 +35,11 @@ type FetchCmd struct {
 
 	feedFilter
 
+	// record makes the cycles this command runs record their fetches
+	// (D176): only `drr serve`'s scheduled loop sets it, so an
+	// on-demand cycle (drr_fetch, the reader's button) and the CLI never do.
+	record bool
+
 	// lastAttempt records, per feed id, the cycle time at which this process
 	// last selected that feed — the clock the failure backoff below counts
 	// from, since a failing feed's LastOK is frozen by definition. In-memory

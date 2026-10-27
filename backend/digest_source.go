@@ -308,7 +308,14 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan)
 	ids := []int{}
 	titles := map[int]string{}
 	for id, f := range feeds {
-		if f.Tag == "digest" || !p.reads(id, f.Tag) || f.effective(recipes).Ingest == ingest.Digest {
+		if f.Tag == "digest" || !p.reads(id, f.Tag) {
+			continue
+		}
+		// A digest edition is no material, and nor is a checkup edition: it
+		// carries third-party block texts for the operator to read, whatever
+		// tags or ids the URL names (D175).
+		switch f.effective(recipes).Ingest {
+		case ingest.Digest, ingest.Checkup:
 			continue
 		}
 		ids = append(ids, id)

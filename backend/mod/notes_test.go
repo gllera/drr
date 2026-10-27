@@ -2,6 +2,7 @@ package mod
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -59,6 +60,17 @@ func TestLogFeed(t *testing.T) {
 	}
 	if got := logFeed(WithLogFeed(ctx, 7)); got != 7 {
 		t.Fatalf("logFeed = %v, want 7", got)
+	}
+}
+
+// A replay logs the steps' fallbacks at the level it sets (D176); a
+// fetch, which sets none, at WARN.
+func TestLogLevel(t *testing.T) {
+	if l := LogLevel(context.Background()); l != slog.LevelWarn {
+		t.Errorf("default level = %v, want WARN", l)
+	}
+	if l := LogLevel(WithLogLevel(context.Background(), slog.LevelDebug)); l != slog.LevelDebug {
+		t.Errorf("level = %v, want DEBUG", l)
 	}
 }
 

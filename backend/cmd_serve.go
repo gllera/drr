@@ -158,6 +158,24 @@ func (o *ServeCmd) Run() error {
 		batching.Wait()
 	}()
 
+	// The flight recorder's writer (D176): procTraces is assigned
+	// before the first cycle, cleared after the loop and the on-demand cycles
+	// have drained (below, on the normal path only: an error return never
+	// waits for the loop, so no deferred reset), and never touched while
+	// cycles run, since every fetch worker reads it unlocked. The writer runs
+	// on its own context, ended only after that, so the last captures reach
+	// it; it drops what is still queued past a short deadline and never waits
+	// on a reference fetch. An open error leaves procTraces nil, serve running.
+	wctx, wcancel := context.WithCancel(context.WithoutCancel(ctx))
+	var tracing sync.WaitGroup
+	defer func() {
+		wcancel()
+		tracing.Wait()
+	}()
+	if sink := startTraceWriter(ctx, wctx, globals.Store, &tracing); sink != nil {
+		procTraces = sink
+	}
+
 	// Optional background fetch loop: when --interval is set, serve runs the same
 	// all-feeds cycle as `drr fetch --interval`, in-process, sharing the
 	// server's signal context so one Ctrl-C/SIGTERM stops both. One cycle runs
@@ -178,7 +196,7 @@ func (o *ServeCmd) Run() error {
 		client := newFetchClient(globals.Workers)
 		loop.Go(func() {
 			defer client.CloseIdleConnections()
-			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
+			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter, record: true}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
 		fmt.Printf("drr at http://%s  (%s; store: %s, fetching every %s)\n", ln.Addr(), what, globals.Store, o.Interval)
 	} else {
@@ -194,6 +212,7 @@ func (o *ServeCmd) Run() error {
 	// 5 s) and main closes the store once Run returns: wait for the cycle,
 	// which its grace bounds (D104).
 	fetchCycles.drain()
+	procTraces = nil
 	sorting.Wait()
 	return nil // the batcher's wait is deferred above
 }
