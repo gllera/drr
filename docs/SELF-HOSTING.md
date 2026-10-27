@@ -1178,6 +1178,16 @@ preview or `--ai live`.
   excerpt note ("not a web page", "challenge page"), as for any other failed fetch. An answer with
   no type, `text/plain` or `application/octet-stream` is sniffed, so a page served untyped is
   still read.
+- **`#readability selector=` keeps the elements it matches** (D182). Each match is
+  stored whole, with its own tag and attributes, in document order: `div.entry > p, div.entry >
+  figure` keeps every `<p>` and `<figure>`, a selected `<a>` keeps its `href`, a `blockquote`
+  its class. Before this release only the children of each match were kept, so a `p` group came
+  out as bare text and a container's wrapper was dropped; a selector that names a container
+  (`div.entry`, `article`) now stores the container too. A match inside an earlier match is not
+  repeated. Matches that hold neither text nor media (a container the page has not filled yet)
+  count as a page with no article found. A replay across this release lists
+  every article of a feed with a `selector=` as changed: that is this change, not a regression
+  (see Release check).
 - **`#readability source=content`** reads the page from the item's content instead of fetching
   its link. For a site that refuses drr's client, an external step that can read the page (one
   that goes through a proxy, say) puts the whole page in the content, and this step extracts the
@@ -1286,6 +1296,14 @@ the way to test a pipe or recipe change on recorded pages. It is on by default a
 - **Release check.** After installing a new binary, run `drr trace replay --all --since 7d`: it
   replays every recording through the new binary's own pipe and lists the items whose result
   changed. On the same binary it must list none; across a release, each one is a behaviour
-  change to read before it reaches the feeds.
+  change to read before it reaches the feeds. Across the release that keeps `selector=`'s
+  elements whole (D182), expect these, which are its changes, not regressions: every
+  article of a feed with a `selector=` is listed as changed, except on a feed whose pipe also runs
+  `#ai`, where most are counted not replayable (`not recorded: ai <transform>`), since the
+  transform now reads another input, whose answer the recording does not hold; and an article
+  whose WordPress trailer `#untrack` now removes (the Spanish forms, and a trailer of any form
+  inside a wrapper, so on a feed with a container `selector=` or the heuristic `#readability`,
+  D180) or that `#strip` now strips because the short text it leaves keeps media
+  (D181) is listed as changed too.
 
 The feed doctor that came with these (content checks over stored articles, the weekly `#checkup` feed, the reader's page-error line and an ask-first procedure over MCP) is parked: the tag `feed-doctor-full` holds it whole.

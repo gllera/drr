@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/andybalholm/cascadia"
+	"golang.org/x/net/html"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/unicode"
 )
@@ -311,6 +312,102 @@ func TestReadabilitySelectorChildlessMatchRendersElement(t *testing.T) {
 	}
 }
 
+// D182: a match renders whole, so a group of siblings keeps its
+// wrappers, a link its href, a quote its class.
+func TestReadabilitySelectorKeepsTheMatchedElements(t *testing.T) {
+	page := `<!DOCTYPE html><html><head><title>T</title></head><body>
+<div class="entry-content"><p>First para.</p><figure><img src="a.jpg"></figure>
+<blockquote class="twitter-tweet"><p>Quoted.</p></blockquote><div class="ad">Ad</div></div>
+<a class="buy" href="/go">Buy now</a><s class="old">9 EUR</s>
+</body></html>`
+	cases := []struct {
+		name, sel string
+		want      []string
+		not       []string
+	}{
+		{"siblings keep their wrappers", "div.entry-content > p, div.entry-content > figure, div.entry-content > blockquote",
+			[]string{"<p>First para.</p>", "<figure>", `<blockquote class="twitter-tweet"><p>Quoted.</p></blockquote>`}, []string{"Ad", `class="entry-content"`}},
+		{"a link keeps its href", "a.buy", []string{`<a class="buy" href="`, `/go">Buy now</a>`}, nil},
+		{"a strikethrough survives", "s.old", []string{`<s class="old">9 EUR</s>`}, nil},
+		{"a container keeps its own element", "div.entry-content", []string{`<div class="entry-content"><p>First para.</p>`, `<div class="ad">Ad</div></div>`}, nil},
+		{"a nested match is not repeated", "div.entry-content, p, blockquote", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc, err := html.Parse(strings.NewReader(page))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel, err := cascadia.ParseGroup(c.sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := extractSelector(doc, sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%q lacks %q", got, w)
+				}
+			}
+			for _, n := range c.not {
+				if strings.Contains(got, n) {
+					t.Errorf("%q holds %q", got, n)
+				}
+			}
+			if c.name == "a nested match is not repeated" {
+				if n := strings.Count(got, "First para."); n != 1 {
+					t.Errorf("First para. x%d in %q", n, got)
+				}
+				if !strings.HasPrefix(got, `<div class="entry-content">`) {
+					t.Errorf("got %q, want the container whole", got)
+				}
+			}
+		})
+	}
+}
+
+// D182: a match renders whole, so a blank one is not empty HTML;
+// matches that hold neither text nor media (script, style and comments count
+// as nothing, as for #strip) are no article, while one media element is
+// content, and a blank match beside a full one is kept with it.
+func TestReadabilitySelectorBlankMatchIsNoArticle(t *testing.T) {
+	cases := []struct {
+		name, body, sel string
+		want            string // "" = errNoArticle
+	}{
+		{"blank container", "<div id=\"c\">\n   \n</div>", "div#c", ""},
+		{"empty wrappers, a rule and a break", `<div id="c"><div><p> </p></div><br><hr></div>`, "div#c", ""},
+		{"comment, script and style", `<div id="c"><!-- x --><script>var a = "text";</script><style>p{}</style></div>`, "div#c", ""},
+		{"two blank matches", `<div class="c"> </div><div class="c"><span></span></div>`, "div.c", ""},
+		{"an image only", `<div id="c"><figure><img src="https://example.com/a.jpg"></figure></div>`, "div#c", `<img src="https://example.com/a.jpg"/>`},
+		{"a blank match beside a full one", `<div id="c"> </div><div id="d"><p>Story.</p></div>`, "div#c, div#d", "<p>Story.</p>"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc, err := html.Parse(strings.NewReader("<html><body>" + c.body + "</body></html>"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel, err := cascadia.ParseGroup(c.sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := extractSelector(doc, sel)
+			if c.want == "" {
+				if !errors.Is(err, errNoArticle) {
+					t.Errorf("got %q, %v; want errNoArticle", got, err)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(got, c.want) {
+				t.Errorf("got %q, %v; want it to hold %q", got, err, c.want)
+			}
+		})
+	}
+}
+
 func TestReadabilitySelectorNoMatchKeepsOriginal(t *testing.T) {
 	allowPrivateForTest(t) // test server is on loopback; opt out of the SSRF guard
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -550,7 +647,7 @@ func TestFetchReadableWithoutResponseRequestUsesTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchReadable: %v", err)
 	}
-	if want := `<a href="https://example.com/salir/1">deal</a>`; got != want {
+	if want := `<div class="c"><a href="https://example.com/salir/1">deal</a></div>`; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -1081,8 +1178,9 @@ func TestReadabilitySourceContentSelectorAbsolutizesAgainstTheLink(t *testing.T)
 			t.Errorf("content lacks %q: %.400q", want, item.Content)
 		}
 	}
-	if strings.Contains(item.Content, "<article") || strings.Contains(item.Content, "navigation chrome") {
-		t.Errorf("content = %.300q, want the article's inner HTML", item.Content)
+	// D182: the matched element itself is kept, the chrome beside it is not.
+	if !strings.HasPrefix(item.Content, "<article") || strings.Contains(item.Content, "navigation chrome") {
+		t.Errorf("content = %.300q, want the article element whole, not the navigation", item.Content)
 	}
 }
 
@@ -1098,6 +1196,7 @@ func TestReadabilitySourceContentNotesTheReason(t *testing.T) {
 	}{
 		{"selector miss", "#readability source=content selector=div.nope", contentPage, "https://example.com/a", "selector matched nothing"},
 		{"no article", "#readability source=content", "<html><body></body></html>", "https://example.com/a", "no article found"},
+		{"blank selector match", "#readability source=content selector=article", "<html><body><article> </article></body></html>", "https://example.com/a", "no article found"},
 		{"no link", "#readability source=content", contentPage, "", "no link"},
 		{"ftp link", "#readability source=content", contentPage, "ftp://example.com/a", "no link"},
 		{"challenge", "#readability source=content", challenge, "https://example.com/a", "challenge page"},

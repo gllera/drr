@@ -43,13 +43,15 @@ import (
 // e.g. "16MiB"), "ua" (the request User-Agent — quote it, real UAs have
 // spaces; the escape hatch for origins that block even the keyword-free
 // default identity below), and "selector"
-// (a CSS selector group; when set the matches' HTML — every match, document
+// (a CSS selector group; when set the matches' HTML, each match whole with
+// its own element (D182) — every match, document
 // order, nested matches folded into their ancestor — replaces the readability
 // heuristic entirely: the per-site escape hatch for pages whose genuine body
 // is short while sidebar/widget chrome is text-dense, where the heuristic
 // picks the wrong block, and via comma groups also for stitching disjoint
 // blocks (hero image + body) into one article; a selector that matches
-// nothing keeps the original content, it never falls back to the heuristic). A
+// nothing keeps the original content, it never falls back to the heuristic,
+// and matches that hold neither text nor media are no article found). A
 // malformed or unknown parameter is a hard error — unlike the fail-open
 // network path, a misconfigured pipe should surface immediately.
 //   #readability timeout=30s ua="Mozilla/5.0 (compatible; drr/1.0)" selector=div.entry-content
@@ -436,14 +438,20 @@ func isChallenge(doc *html.Node, page []byte) bool {
 // extractSelector returns the concatenated HTML of every node of doc
 // matching sel, in document order — so a comma group can pull
 // disjoint blocks (hero image + article body) into one article. Each match
-// contributes its inner HTML; a childless match (a void element like <img>)
-// contributes the element itself, since its inner HTML is empty. A match
+// contributes the element itself, outer HTML (D182): a group of
+// sibling paragraphs keeps its <p>s, a link its href, a quote its class. Until
+// then it was the children only, with no recorded reason — the first version
+// wrote it and a void match (<img>) needed a special case. A match
 // nested inside an earlier match is already part of that block's content and
 // is skipped, which also keeps fallback-style groups (two selectors naming
 // the same node) emitting a single copy. A miss is an error (worth a WARN —
 // it usually means a typo'd selector or a site redesign), never a fallback to
 // the heuristic: selector= pins extraction precisely because the heuristic
-// picks the wrong block on that site.
+// picks the wrong block on that site. Matches that hold neither text nor
+// media (hasContent, #strip's notion: a container the page has not filled
+// yet) are errNoArticle, as an empty extraction was before the whole match
+// was kept: rendered, a blank container is not empty HTML, and would replace
+// the feed's text with nothing.
 func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error) {
 	matches := cascadia.QueryAll(doc, sel) // pre-order walk: document order
 	if len(matches) == 0 {
@@ -451,6 +459,7 @@ func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error)
 	}
 	var b strings.Builder
 	accepted := make(map[*html.Node]bool, len(matches))
+	content := false
 	for _, n := range matches {
 		nested := false
 		for p := n.Parent; p != nil; p = p.Parent {
@@ -463,17 +472,13 @@ func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error)
 			continue
 		}
 		accepted[n] = true
-		if n.FirstChild == nil {
-			if err := html.Render(&b, n); err != nil {
-				return "", err
-			}
-			continue
+		content = content || hasContent(n, nil)
+		if err := html.Render(&b, n); err != nil {
+			return "", err
 		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if err := html.Render(&b, c); err != nil {
-				return "", err
-			}
-		}
+	}
+	if !content {
+		return "", errNoArticle
 	}
 	return strings.TrimSpace(b.String()), nil
 }
