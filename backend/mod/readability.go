@@ -37,6 +37,12 @@ import (
 // non-2xx, parse failure, empty extraction) leaves the original Content
 // untouched and returns nil, so one bad article never fails the fetch.
 // GUID/Published are not touched, satisfying the pipeline immutability rule.
+// The one exception is a failure that may pass, under a Holder
+// (D186): when the page fetch fails on a network error, a
+// timeout, HTTP 429 or 5xx, an empty page or one with no article
+// (readabilityFailure) and the Holder holds the item, the step marks it
+// Held, notes it NoteHeld and the pipe stops there, for the next fetch to
+// try again. source=content fetches nothing and never holds.
 //
 // Four parameters tune the fetch per pipeline position (defaults below apply
 // when omitted): "timeout" (Go duration, e.g. "30s"), "maxbody" (byte size,
@@ -160,8 +166,9 @@ func init() {
 				return cerr
 			}
 			i.AddNote("#readability", NoteExcerpt, readabilityReason(err))
-			// No link and no article are the quiet cases: a note, no WARN.
-			if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) {
+			// No link, no article, not a page and an empty page are the
+			// quiet cases: a note, no WARN.
+			if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) && !errors.Is(err, errEmptyPage) {
 				slog.Log(ctx, LogLevel(ctx), "readability extraction failed; keeping original content",
 					"link", i.Link, "err", err, "feed", logFeed(ctx))
 			}
@@ -199,6 +206,16 @@ func init() {
 			defer cancel()
 			content, truncated, err := fetchReadable(tctx, httpClientFrom(ctx, client), i.Link, maxBody, ua, sel)
 			if err != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return cerr // a cut fetch counts no hold (D102)
+				}
+				if reason, transient := readabilityFailure(err); transient && hold(ctx, i) {
+					i.Held = true
+					i.AddNote("#readability", NoteHeld, reason)
+					slog.Log(ctx, min(LogLevel(ctx), slog.LevelInfo), "readability fetch failed; holding the item for the next fetch",
+						"link", i.Link, "err", err, "feed", logFeed(ctx))
+					return nil
+				}
 				return keep(ctx, i, err)
 			}
 			i.Content = content
@@ -218,6 +235,10 @@ var (
 	errSelectorMiss = errors.New("selector matched nothing")
 	errNotPage      = errors.New("not a web page")
 	errChallenge    = errors.New("challenge page")
+	// errEmptyPage is a 2xx page with a blank body, which is no page yet
+	// rather than a non-page (D186): a page type, or no usable type
+	// with a body shorter than the sniff.
+	errEmptyPage = errors.New("empty page")
 )
 
 // statusError is a non-2xx answer; its text is the WARN's.
@@ -228,30 +249,47 @@ func (e statusError) Error() string { return fmt.Sprintf("unexpected status %d",
 // readabilityReason is the fixed, safe phrase a note carries for err: never a
 // URL (a *url.Error's text holds one), a query or a raw error text.
 func readabilityReason(err error) string {
+	reason, _ := readabilityFailure(err)
+	return reason
+}
+
+// readabilityFailure classifies one failure of the step: its note's phrase
+// (readabilityReason), and whether it may pass by the next fetch
+// (D186), which a Holder may hold the item for. A network error
+// (a body cut short included), a timeout, HTTP 429 or 5xx, an empty page and
+// a page with no article may pass; anything else is the page's own answer
+// and would come back the same: every other status (403, 404, 410), not a
+// web page, a challenge page, a selector that matched nothing, no link, a
+// blocked address, a page the parser guard refused, one that does not parse.
+func readabilityFailure(err error) (reason string, transient bool) {
 	var se statusError
 	var ne net.Error
 	var ue *url.Error
 	var oe *net.OpError
 	switch {
-	case errors.Is(err, errNoLink), errors.Is(err, errNoArticle), errors.Is(err, errSelectorMiss),
+	case errors.Is(err, errEmptyPage):
+		return errEmptyPage.Error(), true
+	case errors.Is(err, errNoArticle):
+		return errNoArticle.Error(), true
+	case errors.Is(err, errNoLink), errors.Is(err, errSelectorMiss),
 		errors.Is(err, errNotPage), errors.Is(err, errChallenge):
-		for _, e := range []error{errNoLink, errNoArticle, errSelectorMiss, errNotPage, errChallenge} {
+		for _, e := range []error{errNoLink, errSelectorMiss, errNotPage, errChallenge} {
 			if errors.Is(err, e) {
-				return e.Error()
+				return e.Error(), false
 			}
 		}
 	case errors.As(err, &se):
-		return fmt.Sprintf("HTTP %d", int(se))
+		return fmt.Sprintf("HTTP %d", int(se)), se == http.StatusTooManyRequests || se >= 500
 	case errors.Is(err, ErrSSRFGuard):
-		return "blocked address"
+		return "blocked address", false
 	case errors.Is(err, ErrAmplifies):
-		return "page refused by the parser guard"
+		return "page refused by the parser guard", false
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
-		return "timeout"
-	case errors.As(err, &ue), errors.As(err, &oe):
-		return "network error"
+		return "timeout", true
+	case errors.As(err, &ue), errors.As(err, &oe), errors.Is(err, io.ErrUnexpectedEOF):
+		return "network error", true
 	}
-	return "unreadable page"
+	return "unreadable page", false
 }
 
 // fetchReadable downloads link and returns the extracted article HTML — the
@@ -296,6 +334,10 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 			return "", false, rerr
 		}
 		head = head[:n]
+		// The whole body, and blank: an empty answer, not a non-page.
+		if n < sniffLen && len(bytes.TrimSpace(head)) == 0 {
+			return "", false, errEmptyPage
+		}
 	}
 	if !IsPage(ctype, head) {
 		return "", false, errNotPage
@@ -303,6 +345,9 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	page, err := io.ReadAll(io.LimitReader(io.MultiReader(bytes.NewReader(head), resp.Body), maxBody+1))
 	if err != nil {
 		return "", false, err
+	}
+	if len(bytes.TrimSpace(page)) == 0 {
+		return "", false, errEmptyPage
 	}
 	if int64(len(page)) > maxBody {
 		page, truncated = page[:maxBody], true

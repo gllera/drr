@@ -764,6 +764,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		dedupDays: snap.dedupDays,
 		summary:   snap.summary,
 		record:    o.record,
+		holds:     o.holds,
 	}
 	if snap.engine != nil {
 		run.ai = &aiRun{engine: snap.engine, transforms: snap.transforms}

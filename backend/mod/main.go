@@ -351,6 +351,11 @@ type RawItem struct {
 	// deal read (not a repost of its own feed's). Hidden from the wire like
 	// Notes, so no external step can forge or drop it.
 	DedupKey *int64 `json:"-"`
+	// Held says a step held the item back for the next fetch (D186,
+	// Holder): its pipe stops at that step and the fetch leaves it out whole.
+	// Set only by a built-in under a Holder; hidden from the wire like Notes,
+	// so no external step sets or sees it.
+	Held bool `json:"-"`
 }
 
 // RawField is one element of a parsed feed entry: text content, attributes,

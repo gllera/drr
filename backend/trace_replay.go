@@ -561,6 +561,10 @@ func replayItem(ctx context.Context, tape *replayTape, rec *trace.Recording, ri 
 ) (replayResult, error) {
 	link := i.Link // the page a recording keys by: the link as the entry gave it
 	tape.beginItem(i.GUID, link)
+	// A replay keeps no hold budget: it holds an item exactly when its
+	// recording did (D186), so the recorded pipe reproduces a held
+	// item and a candidate whose page now reads says "was held, now kept".
+	ctx = mod.WithHolder(ctx, replayHolder(ri.Dropped == heldOutcome))
 	droppedBy, err := processItemBy(ctx, pipe, i, lang)
 	acct := tape.end()
 	if cerr := ctx.Err(); cerr != nil {
@@ -580,8 +584,9 @@ func replayItem(ctx context.Context, tape *replayTape, rec *trace.Recording, ri 
 	} else {
 		r.Content, r.Stripped = i.Content, i.Stripped
 		// A page a step cut, in the recording (whose exchange then holds
-		// only what it read) or in this replay, is no page to score against.
-		if score && !i.Drop && !pageCutByStep(i.Notes) && !pageCutByStep(ri.Notes) {
+		// only what it read) or in this replay, is no page to score against,
+		// nor is a held item's (D186), which is no article.
+		if score && !i.Drop && !i.Held && !pageCutByStep(i.Notes) && !pageCutByStep(ri.Notes) {
 			r.Coverage = replayCoverage(rec, i.GUID, link, i.Content)
 		}
 	}
@@ -594,6 +599,12 @@ func replayItem(ctx context.Context, tape *replayTape, rec *trace.Recording, ri 
 	}
 	return r, nil
 }
+
+// replayHolder is a replay's mod.Holder: it holds when the recording held
+// the item (D186).
+type replayHolder bool
+
+func (h replayHolder) Hold(*mod.RawItem) bool { return bool(h) }
 
 // replayCoverage is content's coverage against the item's recorded page: the
 // 2xx exchange the fetch read for link (pageFor), else the item's reference

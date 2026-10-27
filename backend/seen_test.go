@@ -28,6 +28,22 @@ func (p *seenPool) stamp(feedID int, h uint32, day uint16) {
 	e := p.m[k]
 	e.day = day
 	p.m[k] = e
+	p.recountOldest(feedID)
+}
+
+// recountOldest recomputes the feed's oldest row day (D185), which
+// load keeps as it fills the pool: a scan is fine in a test model.
+func (p *seenPool) recountOldest(feedID int) {
+	feed := uint64(uint32(feedID))
+	delete(p.oldest, feedID)
+	for k, e := range p.m {
+		if k>>32 != feed {
+			continue
+		}
+		if d, ok := p.oldest[feedID]; !ok || e.day < d {
+			p.oldest[feedID] = e.day
+		}
+	}
 }
 
 // setWindow makes hashes the feed's window as Tx.SetSeenWindow makes it in the
@@ -58,6 +74,7 @@ func (p *seenPool) setWindow(feedID int, hashes []uint32, day uint16) {
 		e.window = true
 		p.m[k] = e
 	}
+	p.recountOldest(feedID)
 	// The fingerprint load keeps, recounted: a scan is fine in a test model.
 	var w windowSum
 	for k, e := range p.m {
@@ -88,7 +105,8 @@ func TestFNV32MatchesFNVBasis(t *testing.T) {
 }
 
 // A nil *seenPool must be safe on every method: has, lookup and inWindow →
-// false, window → the zero fingerprint, load, stamp and setWindow → no-op. The fetch tests build fetchRun{…}
+// false, window → the zero fingerprint, oldestDay → none, load, stamp and
+// setWindow → no-op. The fetch tests build fetchRun{…}
 // literals with no pool, so an unconditional run.seen.has(...) would nil-panic
 // every existing feed test (plan §5 B1, T10).
 func TestSeenPoolNilSafe(t *testing.T) {
@@ -104,6 +122,9 @@ func TestSeenPoolNilSafe(t *testing.T) {
 	}
 	if pooled, flagged := p.lookup(1, 2); pooled || flagged {
 		t.Errorf("nil pool lookup() = %v, %v; want false, false", pooled, flagged)
+	}
+	if d, ok := p.oldestDay(1); ok {
+		t.Errorf("nil pool oldestDay() = %d, true; want none", d)
 	}
 	// Must not panic.
 	p.load(1, 2, 3, true)
@@ -137,6 +158,15 @@ func TestSeenPoolWindow(t *testing.T) {
 		if w := p.window(feed); w != want {
 			t.Errorf("after load: feed %d's window fingerprint = %+v, want %+v", feed, w, want)
 		}
+	}
+	// load keeps each feed's oldest row day, flagged or not (D185).
+	for feed, want := range map[int]uint16{1: 50, 2: 52} {
+		if d, ok := p.oldestDay(feed); !ok || d != want {
+			t.Errorf("after load: feed %d's oldest day = %d, %v; want %d", feed, d, ok, want)
+		}
+	}
+	if d, ok := p.oldestDay(3); ok {
+		t.Errorf("feed 3 has no row, but oldestDay = %d", d)
 	}
 	p.stamp(1, 10, 60)
 	p.stamp(1, 12, 60)

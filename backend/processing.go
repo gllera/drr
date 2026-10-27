@@ -114,6 +114,12 @@ func processItemBy(ctx context.Context, pipe *mod.Pipeline, i *mod.RawItem, feed
 			if i.Drop {
 				return stepName(m), nil
 			}
+			// A held item stops here too (D186): the fetch leaves
+			// it out whole, so no later step (#ai, a shell command) spends
+			// on it, and the next fetch runs the whole pipe again.
+			if i.Held {
+				return "", nil
+			}
 		}
 	}
 	// Materialize the DOM: everything below reads and rewrites the content

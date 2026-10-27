@@ -113,7 +113,7 @@ type traceItemOut struct {
 	Title     string     `json:"title,omitempty" jsonschema:"The item's title as the feed gave it (third-party text)."`
 	Link      string     `json:"link,omitempty" jsonschema:"The item's link as the feed gave it (third-party text)."`
 	Notes     []mod.Note `json:"notes,omitempty" jsonschema:"The fallbacks a step made on this item: step, kind and reason."`
-	Dropped   string     `json:"dropped,omitempty" jsonschema:"The step that dropped the item; absent when it was kept."`
+	Dropped   string     `json:"dropped,omitempty" jsonschema:"The step that dropped the item, or held when #readability held it back for the next fetch; absent when it was kept."`
 	Why       string     `json:"why,omitempty" jsonschema:"Why the item is kept past 7 days: sample, note or keep; absent for a plain 7-day recording."`
 	Until     int64      `json:"until,omitzero" jsonschema:"When the recording of this item expires, unix seconds, for a sample, note or keep."`
 	Coverage  *float64   `json:"coverage,omitzero" jsonschema:"The stored article's coverage of its page, 0 to 1, when the item has a recorded page (spec §9.4)."`
@@ -217,7 +217,7 @@ type traceStepOut struct {
 	Diff          string     `json:"diff,omitempty" jsonschema:"A unified line diff of the text before this step against the text after it; empty when the step changed nothing."`
 	DiffTruncated bool       `json:"diff_truncated,omitzero" jsonschema:"True when diff was cut at max_chars."`
 	Notes         []mod.Note `json:"notes,omitempty" jsonschema:"The notes the item carries after this step."`
-	Dropped       string     `json:"dropped,omitempty" jsonschema:"The step that dropped the item, when one of the first N did."`
+	Dropped       string     `json:"dropped,omitempty" jsonschema:"The step that dropped the item, when one of the first N did, or held when one held it back for the next fetch."`
 	Error         string     `json:"error,omitempty" jsonschema:"Why the item could not be run to this step, for example not recorded: request ‹url›."`
 }
 
@@ -232,7 +232,7 @@ type getTraceOut struct {
 	Pipe       []string        `json:"pipe" jsonschema:"The pipe the fetch ran, one step per entry; step N of drr_get_trace is the Nth."`
 	Why        string          `json:"why,omitempty" jsonschema:"Why the item is kept past 7 days: sample, note or keep."`
 	Notes      []mod.Note      `json:"notes,omitempty" jsonschema:"The fallbacks a step made on this item."`
-	Dropped    string          `json:"dropped,omitempty" jsonschema:"The step that dropped the item."`
+	Dropped    string          `json:"dropped,omitempty" jsonschema:"The step that dropped the item, or held when #readability held it back for the next fetch."`
 	Coverage   *float64        `json:"coverage,omitzero" jsonschema:"The stored article's share of its page's words, 0 to 1."`
 	Report     any             `json:"report,omitempty" jsonschema:"The coverage report: the page's span, the sentences the article lacks (missing) and the blocks the page does not hold (not on the page)."`
 	Inputs     []traceInputOut `json:"inputs,omitempty" jsonschema:"The outside inputs the fetch recorded, by kind and key, without bodies; the first 20."`
@@ -419,7 +419,7 @@ type replayArticleOut struct {
 	Truncated      bool         `json:"truncated,omitzero" jsonschema:"True when content was cut at max_content_chars."`
 	Notes          []mod.Note   `json:"notes,omitempty" jsonschema:"The fallbacks the replayed steps made: step, kind and reason."`
 	Stripped       []string     `json:"stripped,omitempty" jsonschema:"What #strip removed from the item in this replay (third-party text): each removed fragment's text, cut to 300 characters, at most 8."`
-	Dropped        string       `json:"dropped,omitempty" jsonschema:"The step that dropped the item in this replay."`
+	Dropped        string       `json:"dropped,omitempty" jsonschema:"The step that dropped the item in this replay, or held when the replay held it as its recording did."`
 	Hash           string       `json:"hash,omitempty" jsonschema:"The replayed outcome's hash, comparable with the recorded one."`
 	Same           *bool        `json:"same,omitzero" jsonschema:"Present only for a replay of the recorded pipe on the binary that recorded it, with every input recorded: whether it reproduced the recorded hash. False is a bug, not noise."`
 	Reference      bool         `json:"reference,omitzero" jsonschema:"True when the item's page was its reference page, fetched after the recording."`

@@ -123,6 +123,17 @@ const (
 	// the walk to the feed's rows.
 	seenWindowSumSQL = `SELECT count(*), coalesce(sum(hash), 0), coalesce(sum((hash >> 16) * (hash & 65535)), 0)
 FROM seen WHERE feed_id = ? AND window = 1`
+	// The three evictions of a live feed's unflagged rows (evictUnflagged):
+	// the age pass, the pool-disabled purge and the flood cap, each returning
+	// the days it deleted.
+	seenAgeSQL   = `DELETE FROM seen WHERE feed_id = ? AND window = 0 AND day < ? RETURNING day`
+	seenPurgeSQL = `DELETE FROM seen WHERE feed_id = ? AND window = 0 RETURNING day`
+	seenCapSQL   = `DELETE FROM seen WHERE feed_id = ? AND window = 0 AND hash IN
+  (SELECT hash FROM seen WHERE feed_id = ? AND window = 0 ORDER BY day DESC, hash ASC LIMIT -1 OFFSET ?) RETURNING day`
+	// seenRaiseSQL raises the feed's window rows dated before ?2 to ?2, the
+	// newest day an eviction deleted (D185); the primary key bounds
+	// the walk to the feed's rows.
+	seenRaiseSQL = `UPDATE seen SET day = ?2 WHERE feed_id = ?1 AND window = 1 AND day < ?2`
 )
 
 // SeenWindowSum fingerprints the feed's window (D92): how many of its rows
@@ -180,7 +191,9 @@ func (t *Tx) SetSeenWindow(ctx context.Context, feedID int, hashes []uint32, day
 // rows excepted (H = EffectiveDedupDays: kept while today − day ≤ H); and, for
 // the feeds stamped in this transaction only — no other feed's row count can
 // have grown — unflagged rows beyond the newest SeenFeedCap by day, ties by
-// hash ascending, go. A window row is never evicted while its feed lives.
+// hash ascending, go. A window row is never evicted while its feed lives; a
+// live feed's evictions raise its window rows' days (evictUnflagged,
+// D185).
 //
 // The first two are the age pass, which walks every feed in the pool, and it
 // runs once per UTC day (D77): today (unix/86400) is recorded in
@@ -248,12 +261,12 @@ FROM (SELECT DISTINCT feed_id FROM seen) s LEFT JOIN feeds f ON f.id = s.feed_id
 			continue
 		}
 		if h <= 0 {
-			if _, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND window = 0`, f.id); err != nil {
+			if err := t.evictUnflagged(ctx, f.id, seenPurgeSQL, f.id); err != nil {
 				return err
 			}
 			continue
 		}
-		if _, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND window = 0 AND day < ?`, f.id, today-int64(h)); err != nil {
+		if err := t.evictUnflagged(ctx, f.id, seenAgeSQL, f.id, today-int64(h)); err != nil {
 			return err
 		}
 		if t.stamped[f.id] {
@@ -296,7 +309,55 @@ func (t *Tx) capSeen(ctx context.Context, feedID int) error {
 	if n <= SeenFeedCap {
 		return nil
 	}
-	_, err := t.tx.ExecContext(ctx, `DELETE FROM seen WHERE feed_id = ? AND window = 0 AND hash IN
-  (SELECT hash FROM seen WHERE feed_id = ? AND window = 0 ORDER BY day DESC, hash ASC LIMIT -1 OFFSET ?)`, feedID, feedID, SeenFeedCap)
+	return t.evictUnflagged(ctx, feedID, seenCapSQL, feedID, feedID, SeenFeedCap)
+}
+
+// evictUnflagged runs one eviction of a live feed's unflagged rows (query:
+// seenAgeSQL, seenPurgeSQL or seenCapSQL, which return the days they delete),
+// then raises the feed's window rows dated before the newest deleted day to
+// that day (D185). So no row of a live feed ever went whose day is
+// later than the day of any row the feed still has: the age pass and the
+// flood cap delete a feed's oldest unflagged rows, and the raise brings any
+// older window row up (a window row keeps its day while the feed's pool is
+// off, and an item's row is re-dated by every stamp), and every later write
+// dates a row at its session's day, which never runs behind. The fetch's
+// back-dated rule stands on it (main's fetchURL): an item's row is dated no
+// earlier than the item's pub's day, so an item dated after the feed's oldest
+// row's day was never stored and evicted. The dead-feed purge needs none: a
+// dead feed is never fetched, and ids are never reused (D5). A window row only
+// lives longer for it, as a later deletion of it waits for its raised day.
+// No writer leaves a NULL day (StampSeen and SetSeenWindow always write one);
+// one would raise nothing. The invariant covers the evictions made since the
+// raise was deployed, with no migration: a feed that lost rows before it may
+// keep an older window row, so a horizon raised, or a pool switched back on,
+// for such a feed can admit a stored item served again with its old pub.
+// Deploy precondition: every live feed runs the default pool, so check that
+// no feed has dedup_days overridden before the deploy.
+func (t *Tx) evictUnflagged(ctx context.Context, feedID int, query string, args ...any) error {
+	rows, err := t.tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	var newest sql.NullInt64
+	for rows.Next() {
+		var day sql.NullInt64
+		if err := rows.Scan(&day); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if day.Valid && (!newest.Valid || day.Int64 > newest.Int64) {
+			newest = day
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !newest.Valid {
+		return nil
+	}
+	_, err = t.tx.ExecContext(ctx, seenRaiseSQL, feedID, newest.Int64)
 	return err
 }

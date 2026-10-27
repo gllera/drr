@@ -1222,9 +1222,28 @@ preview or `--ai live`.
   out as bare text and a container's wrapper was dropped; a selector that names a container
   (`div.entry`, `article`) now stores the container too. A match inside an earlier match is not
   repeated. Matches that hold neither text nor media (a container the page has not filled yet)
-  count as a page with no article found. A replay across this release lists
+  count as a page with no article found (see the next point). A replay across this release lists
   every article of a feed with a `selector=` as changed: that is this change, not a regression
   (see Release check).
+- **A page that fails for a while is tried again.** In `drr serve`'s scheduled fetches, when
+  `#readability` cannot read an item's page for a reason that may pass (a network error, a
+  timeout, HTTP 429 or 5xx, an empty answer or a page with no article found), the item is held
+  back instead of stored with the feed's text: nothing of it is stored or remembered, so the next
+  fetch takes it in again and reads the page then, if the item is still in the feed. One that has
+  left the feed by then is not stored at all: that is the cost of a hold. An item is held at most
+  3 times, all within 6 hours of its first hold; after that the next fetch stores the feed's text
+  with its excerpt note, as before, as does the first fetch 6 hours or more after the first hold
+  on a feed checked less often. The count lives in the process's memory, so a restart starts it
+  again. A 403, 404 or 410, a non-page, a challenge page and a selector that matches nothing are
+  the page's own answer and keep the feed's text at once, and `drr fetch`, `drr_fetch`, the
+  reader's fetch button and previews never hold an item. An item dated before the newest post
+  drr already stored (a post the site back-dated) is not held either. On a feed with its dedup
+  pool off (`dedup_days -1`) an undated item may be held, but a dated one only when it is the
+  newest item, dated after every other new item and after the newest post stored before. A hold
+  keeps the feed's previous validators, so an external ingest that keeps a cursor in its `etag` is
+  asked again from that cursor (a partial answer or a feed URL just found by discovery starts over
+  instead). The flight recorder lists a held item as `held`, with its note; a `#digest` feed's
+  edition has no page to fetch and is never held.
 - **`#readability source=content`** reads the page from the item's content instead of fetching
   its link. For a site that refuses drr's client, an external step that can read the page (one
   that goes through a proxy, say) puts the whole page in the content, and this step extracts the
@@ -1251,7 +1270,7 @@ the way to test a pipe or recipe change on recorded pages. It is on by default a
   fetches: URL, status, type (at most 200 bytes of it), redirect, error and the body, up to 32 MiB), the AI answers of
   `#ai` steps, the output of shell steps and of an external ingest, the outcome of each
   `#selfhost` URL, and per item its entry as built, its processing notes, the step that dropped
-  it and a hash of its result. What `#strip` removed is not recorded: a replay runs the step
+  it (`held` for an item held back for the next fetch) and a hash of its result. What `#strip` removed is not recorded: a replay runs the step
   again and lists it. **Never recorded:** media bytes, request headers, environments,
   a command's stderr, the API key or any secret; a feed URL's password, and one in a redirect's `Location`, is redacted.
 - **Who records.** Only the scheduled cycles of `drr serve`, and only after the feed's commit,

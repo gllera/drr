@@ -158,21 +158,31 @@ func (cp *fetchCapture) after(ci *capturedItem, i *mod.RawItem, droppedBy string
 	rec := &cp.rec.Items[ci.idx]
 	rec.Notes = slices.Clone(i.Notes)
 	rec.Dropped, rec.Hash = itemOutcome(i, droppedBy, err)
-	if err == nil {
+	if err == nil && !i.Held {
 		ci.content = i.Content
 	}
 }
 
+// heldOutcome is a recording's outcome for an item a step held back for the
+// next fetch (D186): never stored, so it has no article and no
+// coverage. A replay holds it again (replayHolder), so the recorded pipe
+// reproduces it.
+const heldOutcome = "held"
+
 // itemOutcome is what a recording keeps of a processed item, and what a
 // replay compares with (D176): dropped names the step that dropped it
-// (processItemBy's droppedBy, "item" when none is named) or is "error: …"
-// when the pipe failed on it; hash is the sha256 of its post-pipe title and
-// content, "" for an item that failed.
+// (processItemBy's droppedBy, "item" when none is named), is heldOutcome
+// for an item a step held (D186) or is "error: …" when the pipe
+// failed on it; hash is the sha256 of its post-pipe title and content (where
+// the pipe stopped, for a held one), "" for an item that failed.
 func itemOutcome(i *mod.RawItem, droppedBy string, err error) (dropped, hash string) {
 	if err != nil {
 		return "error: " + errText(err), ""
 	}
-	if i.Drop {
+	switch {
+	case i.Held:
+		dropped = heldOutcome
+	case i.Drop:
 		dropped = cmp.Or(droppedBy, "item")
 	}
 	sum := sha256.Sum256([]byte(i.Title + "\x00" + i.Content))

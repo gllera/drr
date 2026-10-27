@@ -67,7 +67,11 @@ func (o *TraceShowCmd) Run() error {
 	if s.Error != "" {
 		fmt.Fprintln(stdout, "error:", s.Error)
 	}
-	if s.Dropped != "" {
+	switch s.Dropped {
+	case "":
+	case heldOutcome:
+		fmt.Fprintln(stdout, "held for the next fetch")
+	default:
 		fmt.Fprintln(stdout, "dropped by", s.Dropped)
 	}
 	if s.Diff != "" {
@@ -184,6 +188,8 @@ func changeText(i replayedItem) string {
 		return "now fails (" + i.Dropped + ")"
 	case i.Dropped != i.RecordedDropped && i.Dropped != "":
 		return "now dropped by " + i.Dropped
+	case i.RecordedDropped == heldOutcome && i.Dropped == "":
+		return "was held, now kept"
 	case i.Dropped != i.RecordedDropped:
 		return "was dropped by " + i.RecordedDropped + ", now kept"
 	}

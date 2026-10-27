@@ -39,6 +39,11 @@ type FetchCmd struct {
 	// (D176): only `drr serve`'s scheduled loop sets it, so an
 	// on-demand cycle (drr_fetch, the reader's button) and the CLI never do.
 	record bool
+	// holds is the budget under which the cycles this command runs hold an
+	// item whose #readability page fetch failed for a reason that may pass
+	// (D186, fetch_hold.go): only `drr serve`'s scheduled loop sets
+	// it (procHolds), so every other cycle stores the fallback at once.
+	holds *holdBudget
 
 	// lastAttempt records, per feed id, the cycle time at which this process
 	// last selected that feed — the clock the failure backoff below counts

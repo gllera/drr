@@ -266,13 +266,20 @@ func TestPlanStepTwoStatements(t *testing.T) {
 }
 
 // SetSeenWindow's clear, capSeen's count and SeenWindowSum walk only the
-// feed's rows by the seen primary key (D92).
+// feed's rows by the seen primary key (D92), as do a live feed's three
+// evictions and the window rows' raise after them (D185).
 func TestPlanSeenWindow(t *testing.T) {
 	t.Parallel()
+	byFeed := `SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`
 	runPlanRows(t, planStore(t), []planRow{
-		{"window clear", seenWindowClearSQL, []any{1, "[1]"}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
-		{"cap count", seenCapCountSQL, []any{1}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
-		{"window sum", seenWindowSumSQL, []any{1}, wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\?\)`)},
+		{"window clear", seenWindowClearSQL, []any{1, "[1]"}, wantPlan(byFeed)},
+		{"cap count", seenCapCountSQL, []any{1}, wantPlan(byFeed)},
+		{"window sum", seenWindowSumSQL, []any{1}, wantPlan(byFeed)},
+		{"age pass", seenAgeSQL, []any{1, 100}, wantPlan(byFeed)},
+		{"pool-disabled purge", seenPurgeSQL, []any{1}, wantPlan(byFeed)},
+		{"flood cap", seenCapSQL, []any{1, 1, SeenFeedCap},
+			wantPlan(`SEARCH seen USING PRIMARY KEY \(feed_id=\? AND hash=\?\)`, byFeed).withTemp()},
+		{"window raise", seenRaiseSQL, []any{1, 100}, wantPlan(byFeed)},
 	})
 }
 

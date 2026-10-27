@@ -665,3 +665,80 @@ func TestEvictSeenCapExemptsWindowRows(t *testing.T) {
 		t.Errorf("%d rows, want %d (cap + the two window rows)", len(got), SeenFeedCap+2)
 	}
 }
+
+// D185: each eviction of a live feed's unflagged rows raises the
+// feed's window rows dated before the newest day it deleted to that day, so
+// no row of a live feed goes whose day is later than any row the feed keeps:
+// the floor of the fetch's back-dated items. A window row that keeps its day
+// while the pool is off (SetSeenWindow keeps an existing row's day, and no
+// stamp re-dates it) is how one comes to be older than an unflagged row.
+func TestEvictionsRaiseWindowRowsToTheNewestDeletedDay(t *testing.T) {
+	s := openT(t, Options{})
+	aged := addFeed(t, s, "https://a.example/aged") // H = 30
+	off := addFeed(t, s, "https://a.example/off", func(f *NewFeed) { f.DedupDays = DedupDisabled })
+	capped := addFeed(t, s, "https://a.example/capped", func(f *NewFeed) { f.DedupDays = 10000 })
+	quiet := addFeed(t, s, "https://a.example/quiet") // nothing to delete: nothing raised
+
+	setWindow(t, s, aged, 50, 0xa0)
+	stamp(t, s, aged, 60, 0xa1)
+	stamp(t, s, aged, 65, 0xa2) // the newest the age pass deletes on day 100 (< 70)
+	stamp(t, s, aged, 80, 0xa3) // kept
+	setWindow(t, s, off, 10, 0xb0)
+	stamp(t, s, off, 40, 0xb1) // the purge deletes every unflagged row
+	setWindow(t, s, quiet, 75, 0xd0)
+	stamp(t, s, quiet, 90, 0xd1)
+	evict(t, s, 100)
+
+	mustWrite(t, s, func(tx *Tx) error {
+		if err := tx.SetSeenWindow(ctx, capped, []uint32{1 << 31}, 1); err != nil {
+			return err
+		}
+		hashes := make([]uint32, SeenFeedCap)
+		for i := range hashes {
+			hashes[i] = uint32(i)
+		}
+		if err := tx.StampSeen(ctx, capped, hashes, 100); err != nil {
+			return err
+		}
+		if err := tx.StampSeen(ctx, capped, []uint32{10_000}, 99); err != nil { // the cap's one
+			return err
+		}
+		return tx.EvictSeenCap(ctx, capped)
+	})
+
+	got := seenRows(t, s, aged, off, capped, quiet)
+	for _, c := range []struct {
+		name string
+		feed int
+		h    uint32
+		want seenRow
+	}{
+		{"age pass", aged, 0xa0, seenRow{65, true}},
+		{"age pass keeps", aged, 0xa3, seenRow{80, false}},
+		{"pool-disabled purge", off, 0xb0, seenRow{40, true}},
+		{"flood cap", capped, 1 << 31, seenRow{99, true}},
+		{"no deletion", quiet, 0xd0, seenRow{75, true}},
+		{"no deletion keeps", quiet, 0xd1, seenRow{90, false}},
+	} {
+		if r, ok := got[c.feed][c.h]; !ok || r != c.want {
+			t.Errorf("%s: row %#x = %+v (present %v), want %+v", c.name, c.h, r, ok, c.want)
+		}
+	}
+	for _, gone := range []struct {
+		feed int
+		h    uint32
+	}{{aged, 0xa1}, {aged, 0xa2}, {off, 0xb1}, {capped, 10_000}} {
+		if _, ok := got[gone.feed][gone.h]; ok {
+			t.Errorf("feed %d's row %#x survived its eviction", gone.feed, gone.h)
+		}
+	}
+	// The invariant itself: every feed's oldest row is at least as new as the
+	// newest row it lost.
+	for feed, lost := range map[int]int64{aged: 65, off: 40, capped: 99} {
+		for h, r := range got[feed] {
+			if r.day < lost {
+				t.Errorf("feed %d keeps row %#x at day %d, older than the day-%d row it lost", feed, h, r.day, lost)
+			}
+		}
+	}
+}

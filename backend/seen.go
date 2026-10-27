@@ -25,8 +25,15 @@ import (
 // horizon keeps none of them; a feed's session trims only its own flood cap,
 // EvictSeenCap, D75) and GATED PER FEED (DedupDays == -1 turns them off and
 // purges them). Flagged rows are neither: no age pass, purge or flood cap
-// touches them while the feed lives, and the classification consults them
-// with the pool on or off. On a dateless feed (no pubDate ⇒ Watermark stays 0
+// deletes them while the feed lives (each only raises their day to the newest
+// it deleted, D185: engine.Tx's evictUnflagged), and the
+// classification consults them with the pool on or off.
+//
+// The oldest day of a feed's rows bounds its back-dated items (D185,
+// Feed.fetchURL): no row of a live feed ever went whose day is later than
+// the oldest day of the rows it still has, and an item's row is dated no
+// earlier than the item's pub, so an unpooled item dated after that day was
+// never stored under its GUID. On a dateless feed (no pubDate ⇒ Watermark stays 0
 // ⇒ no watermark floor) either gap in the unflagged rows would re-ingest the
 // whole window; the flagged ones cover both. Pinned by
 // TestFetchDatelessWindowDedupedAfterPoolHorizon and
@@ -76,10 +83,13 @@ type seenPool struct {
 	// win is each feed's window fingerprint, kept as load fills m: a guard
 	// record reads its feed's in O(1), never a scan of m.
 	win map[int]windowSum
+	// oldest is each feed's oldest row day, flagged or not, kept as load
+	// fills m (D185): the floor of the feed's back-dated items.
+	oldest map[int]uint16
 }
 
 func newSeenPool() *seenPool {
-	return &seenPool{m: map[uint64]seenEntry{}, win: map[int]windowSum{}}
+	return &seenPool{m: map[uint64]seenEntry{}, win: map[int]windowSum{}, oldest: map[int]uint16{}}
 }
 
 // seenKey packs a feed id and a u32 hash into the pool's map key. drr's feed
@@ -129,10 +139,20 @@ func (p *seenPool) window(feedID int) windowSum {
 	return p.win[feedID]
 }
 
-// load copies one seen row into the pool as it is, and counts a flagged one
-// into its feed's window fingerprint: how seenSnapshot fills the pool from
-// the seen rows, each row once (LoadSeen's rows are distinct by the primary
-// key).
+// oldestDay is the day of the feed's oldest row as the snapshot read it,
+// flagged or not; ok is false for a feed with no row (D185).
+func (p *seenPool) oldestDay(feedID int) (day uint16, ok bool) {
+	if p == nil {
+		return 0, false
+	}
+	day, ok = p.oldest[feedID]
+	return day, ok
+}
+
+// load copies one seen row into the pool as it is, counts a flagged one
+// into its feed's window fingerprint and keeps its feed's oldest day: how
+// seenSnapshot fills the pool from the seen rows, each row once (LoadSeen's
+// rows are distinct by the primary key).
 func (p *seenPool) load(feedID int, h uint32, day uint16, window bool) {
 	if p == nil {
 		return
@@ -142,5 +162,8 @@ func (p *seenPool) load(feedID int, h uint32, day uint16, window bool) {
 		w := p.win[feedID]
 		w.add(h)
 		p.win[feedID] = w
+	}
+	if d, ok := p.oldest[feedID]; !ok || day < d {
+		p.oldest[feedID] = day
 	}
 }

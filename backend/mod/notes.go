@@ -16,7 +16,7 @@ import (
 // text.
 type Note struct {
 	Step   string `json:"step" jsonschema:"the pipe step that wrote the note, e.g. #readability"`
-	Kind   string `json:"kind" jsonschema:"what happened: excerpt, truncated, ai-failed, strip-held or selfhost-kept"`
+	Kind   string `json:"kind" jsonschema:"what happened: excerpt, truncated, ai-failed, strip-held, selfhost-kept or held"`
 	Reason string `json:"reason" jsonschema:"a short fixed phrase saying why; no URL and no raw error text"`
 }
 
@@ -27,6 +27,7 @@ const (
 	NoteAIFailed     = "ai-failed"     // an #ai step failed; the article stays as it was
 	NoteStripHeld    = "strip-held"    // a #strip step held back its removal
 	NoteSelfhostKept = "selfhost-kept" // a #selfhost step kept a remote reference
+	NoteHeld         = "held"          // a step held the item back for the next fetch (D186)
 )
 
 const (

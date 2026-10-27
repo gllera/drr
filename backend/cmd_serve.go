@@ -196,7 +196,7 @@ func (o *ServeCmd) Run() error {
 		client := newFetchClient(globals.Workers)
 		loop.Go(func() {
 			defer client.CloseIdleConnections()
-			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter, record: true}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
+			(&FetchCmd{Interval: o.Interval, feedFilter: o.feedFilter, record: true, holds: procHolds}).fetchLoop(ctx, client) //nolint:errcheck // always nil when Interval > 0
 		})
 		fmt.Printf("drr at http://%s  (%s; store: %s, fetching every %s)\n", ln.Addr(), what, globals.Store, o.Interval)
 	} else {

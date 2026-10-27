@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sync"
@@ -356,6 +357,9 @@ type fetchRun struct {
 	// record is set only by `drr serve`'s scheduled cycles: with a sink
 	// installed they capture each fetch (D176).
 	record bool
+	// holds is set only by `drr serve`'s scheduled cycles: the budget under
+	// which fetchURL holds an item back (D186, fetch_hold.go).
+	holds *holdBudget
 }
 
 func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
@@ -548,13 +552,15 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 		return nil, nil
 	}
 
-	// Back-dated items below Watermark are not recovered (single-cursor
-	// limitation), and watermark-second or dateless items that disappear
-	// from the feed and reappear are re-ingested as duplicates (snapshot
-	// semantics over carry-over). The stale-response guard below removes the
-	// common flap — a stale cache copy predating every watermark item — but a
-	// response that keeps one watermark sibling while dropping another still
-	// re-ingests the dropped one.
+	// With the pool off, back-dated items below Watermark are not recovered
+	// (single-cursor limitation); with it on, they are within the horizon
+	// (backdated, below). Watermark-second or dateless items that disappear
+	// from the feed and reappear are re-ingested as duplicates when the pool
+	// no longer holds them (snapshot semantics over carry-over). The
+	// stale-response guard below removes the common flap — a stale cache copy
+	// predating every watermark item — but a response that keeps one
+	// watermark sibling while dropping another still re-ingests the dropped
+	// one.
 	priorWatermark := c.Watermark
 
 	maxPub := priorWatermark
@@ -573,8 +579,64 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// the seen pool is active (the store default rides run.dedupDays so this
 	// resolves during the lock-free fan-out); the title axis additionally needs
 	// DedupTitle and a titled feed.
-	poolOn := c.dedupDays(run.dedupDays) > 0
+	horizon := c.dedupDays(run.dedupDays)
+	poolOn := horizon > 0
 	dtOn := poolOn && c.DedupTitle && !c.NoTitle
+	// backdated is the earliest pub a new item below Watermark may carry and
+	// still be a candidate (D185): a site that publishes a post
+	// dated before its newest one. Pool off, none may (math.MaxInt64): the
+	// window is the feed's only memory, and it holds the last response alone.
+	// Pool on, an item no row remembers (GUID, or folded title on the title
+	// axis) is new when its pub is within the horizon (fetchedAt − horizon
+	// days), on a UTC day after the day of the feed's oldest row, and before
+	// the pub of an item of this response that a row does remember
+	// (newestSeen, applied after the pass).
+	//
+	// The oldest-row bound proves the item was never stored under this GUID
+	// (or folded title): a stored item has a row from the fetch that stored
+	// it, dated that session's day, no earlier than the day of the pub it was
+	// stored with (pubs are clamped to fetchedAt below), and re-dated by
+	// every later stamp; while the row lives the item is seen. A live feed's
+	// row goes only by the age pass, the pool-disabled purge or the flood cap
+	// (engine.Tx.EvictSeen, EvictSeenCap), and each leaves the feed's
+	// remaining rows at the deleted rows' days or later (the age pass and the
+	// cap delete the oldest unflagged rows, and all three raise the window
+	// rows to the newest day they deleted, the engine's evictUnflagged). So a
+	// stored item whose row went, served again under its GUID with the pub
+	// it was stored with, is dated on the oldest remaining row's day or
+	// before, and stays skipped. That covers the flood cap, which deletes
+	// rows within the horizon, a horizon lowered and raised again, and a pool
+	// switched off and on, for evictions since the raise was deployed. An
+	// item whose pub moved since it was stored (re-dated, or dated in the
+	// future then, so stored at its fetch time) is a re-promotion once its
+	// row is gone, as one re-dated above Watermark always was. A feed with no
+	// row has had no window, so nothing below a Watermark to recover either.
+	//
+	// The rows prove nothing about a post the site now serves under another
+	// GUID: a site that changes its GUIDs (link-derived ones change with the
+	// link) serves its whole window as new. With the title axis off, the
+	// newestSeen bound keeps such a response to what main stored: it holds no
+	// item a row remembers, so nothing below Watermark is admitted, and the
+	// posts at or above it are stored again as before. With it on, a post
+	// whose folded title a row remembers is seen, so an older post whose
+	// title changed too, or that has none, may be admitted. It does not cover one post whose GUID alone
+	// changed (a link-derived GUID after a slug edit) served beside a
+	// remembered newer post: that post is admitted and stored a second time,
+	// within the horizon and after the oldest row's day, unless the title axis
+	// (dedup_title) remembers its folded title. Its cost: a back-dated post in
+	// a response with no remembered item dated after it stays lost, as before.
+	//
+	// Every fetch re-dates the rows of every item it serves, so the oldest
+	// row is the last day an item was served before it left the response: a
+	// feed whose items never leave it (a full archive, a podcast) keeps every
+	// row at the last fetch's day and admits no back-dated post on any day.
+	backdated := int64(math.MaxInt64)
+	var newestSeen int64
+	if poolOn {
+		if d, ok := run.seen.oldestDay(c.id); ok {
+			backdated = max(run.fetchedAt-int64(horizon)*86400, (int64(d)+1)*86400)
+		}
+	}
 	// The record's window and stamps, built as the pass meets each first
 	// occurrence and handed to the feed only at the successful tail: guids is
 	// every first-occurrence GUID (the next window, seenWindow, for every
@@ -596,6 +658,10 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	type candidate struct {
 		item *mod.RawItem
 		pub  int64
+		// gi is the item's index in guids, and si and ns where its stamps
+		// sit in stamps (ns 0 with the pool off): a held item's are taken
+		// out at the tail (D186).
+		gi, si, ns int
 	}
 	candidates := make([]candidate, 0, len(result.Items))
 	for _, i := range result.Items {
@@ -655,6 +721,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			seen = pooled || (titled && run.seen.has(c.id, th))
 		}
 		if seen {
+			newestSeen = max(newestSeen, pubUnix)
 			// A GUID we have already seen — in the feed's window or the
 			// persistent pool: keep deduping it, but do NOT let a publisher
 			// re-dating an existing post raise Watermark. Otherwise a
@@ -664,15 +731,30 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			// GUID long after it left the window.
 			continue
 		}
-		// Only newly-seen items advance the watermark.
+		// Only newly-seen items advance the watermark; a back-dated one sits
+		// below it, so it never does (D185).
 		if pubUnix > maxPub {
 			maxPub = pubUnix
 		}
-		if pubUnix != 0 && pubUnix < priorWatermark {
+		if pubUnix != 0 && pubUnix < priorWatermark && pubUnix < backdated {
 			continue
 		}
-		candidates = append(candidates, candidate{i, pubUnix})
+		cand := candidate{item: i, pub: pubUnix, gi: len(guids) - 1}
+		if poolOn {
+			cand.ns = 1
+			if titled {
+				cand.ns = 2
+			}
+			cand.si = len(stamps) - cand.ns
+		}
+		candidates = append(candidates, cand)
 	}
+	// A back-dated candidate needs an item of this response, remembered by a
+	// row, dated after it (D185, backdated above): a response of
+	// posts served under new GUIDs has none.
+	candidates = slices.DeleteFunc(candidates, func(cand candidate) bool {
+		return cand.pub != 0 && cand.pub < priorWatermark && cand.pub >= newestSeen
+	})
 
 	// Stale-response guard: a 200 whose newest dated item sits strictly below
 	// the watermark is a stale copy of the feed (a flappy CDN cache serving an
@@ -700,14 +782,62 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// Second pass: run the module pipeline for the items committed to ingestion.
 	// Asset self-hosting (the "#"-marker upload) is deferred to uploadAssets below
 	// so it can run concurrently across the feed's items.
+	//
+	// In drr serve's scheduled cycles (run.holds) a step may hold an item
+	// back for the next fetch (D186): #readability's page fetch
+	// failed for a reason that may pass. Only an item the next fetch is sure
+	// to take in again may be held: a dateless one, or one dated at or above
+	// the prior Watermark, which the tail keeps the Watermark at or below. A
+	// back-dated one (D185) is not, since the horizon, the oldest
+	// row's day and the remembered newer item move under it; it stores the
+	// fallback as before. Pool off, a dated one must be dated strictly above
+	// the prior Watermark and every other candidate (one that ties stores its
+	// fallback): the window is that feed's only memory, so the tail puts the
+	// Watermark one second past every post stored before or beside a held
+	// one, where a stale copy that takes such a post out of the window cannot
+	// make the fresh copy after it store the post again, and that Watermark
+	// must not pass the held one. A preview holds nothing, nor does a #digest
+	// feed, whose edition (no link, so never a page to fetch) is paid for
+	// once.
+	holdCtx := ctx
+	if run.holds != nil && !run.preview && ingestName != ingest.Digest {
+		holdCtx = mod.WithHolder(ctx, feedHolder{b: run.holds, feed: c.id})
+	}
+	// newestCandidate is the newest candidate's pub, and atNewest how many
+	// candidates carry it.
+	var newestCandidate int64
+	atNewest := 0
+	for _, cand := range candidates {
+		switch {
+		case cand.pub > newestCandidate:
+			newestCandidate, atNewest = cand.pub, 1
+		case cand.pub == newestCandidate:
+			atNewest++
+		}
+	}
+	holdable := func(pub int64) bool {
+		switch {
+		case pub == 0:
+			return true
+		case poolOn:
+			return pub >= priorWatermark
+		default:
+			return pub > priorWatermark && pub == newestCandidate && atNewest == 1
+		}
+	}
 	var items []*Item
+	var held []candidate
 	for _, cand := range candidates {
 		i := cand.item
 		var rec *capturedItem
 		if c.trace != nil {
 			rec = c.trace.before(i)
 		}
-		droppedBy, err := processItemBy(ctx, pipe, i, result.Lang)
+		pctx := ctx
+		if holdable(cand.pub) {
+			pctx = holdCtx
+		}
+		droppedBy, err := processItemBy(pctx, pipe, i, result.Lang)
 		if rec != nil {
 			c.trace.after(rec, i, droppedBy, err)
 		}
@@ -719,6 +849,13 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			// this item. It stays in the window, so it is not retried next
 			// fetch.
 			slog.Warn("dropping item: pipeline error", "url", c.URL, "link", i.Link, "err", err)
+			continue
+		}
+		// A held item is left out whole: not stored, so neither summarized
+		// nor queued for a summary (D156, D158), and its GUID and stamps are
+		// taken out of the record at the tail.
+		if i.Held {
+			held = append(held, cand)
 			continue
 		}
 		// A pipeline step may deliberately drop an item by setting i.Drop=true
@@ -760,6 +897,64 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	if len(items) > 0 {
 		c.LastNew = run.fetchedAt
 	}
+	// The held items (D186) leave the record whole, so the next
+	// fetch takes each in again as new: their GUIDs leave the window and
+	// their GUID and title stamps leave the pool's stamps (by index: a title
+	// hash may be another item's too). The Watermark is the newest of the
+	// prior Watermark and the other candidates' pubs, then no later than the
+	// oldest held one's pub. A held item is dated at or above the prior
+	// Watermark (or dateless), so the Watermark stays at or above the prior
+	// one. Pool on, a stored post at the Watermark keeps its own seen row, so
+	// nothing more is needed. Pool off, the window is the only memory: the
+	// Watermark is one second past that newest pub, so after a hold cycle
+	// every item stored before or beside a held one is dated strictly below
+	// it, and a stored post that a stale copy takes out of the window is
+	// skipped when the fresh copy brings it back, never stored twice. A held
+	// item there is dated strictly above the prior Watermark and every other
+	// candidate (or dateless), so the cap moves nothing.
+	//
+	// The prior validators are kept: this response's are not saved (a 304 to
+	// them would hide the held items, even when every item of the response
+	// was held), nor are they cleared. They name the copy of the last fetch
+	// that held nothing, in which no held item was new, so a server now
+	// serving one answers 200; a 304 means the feed went back to that copy,
+	// and the item comes in with its next change. An external ingest that
+	// keeps its state in the etag (a cursor) gets its prior state back and
+	// sends the batch since then again, the held item with it, instead of
+	// starting over. Two cases clear them instead, so the next fetch asks
+	// unconditionally: a partial response, from any ingest (one whose cursor
+	// would otherwise be saved past the held item), and a response
+	// auto-discovery fetched from another URL, the prior validators being
+	// the old URL's (ingest's feedFetch does not forward them either).
+	watermark := maxPub
+	if len(held) > 0 {
+		watermark = priorWatermark
+		for _, cand := range candidates {
+			if !cand.item.Held {
+				watermark = max(watermark, cand.pub)
+			}
+		}
+		if !poolOn {
+			watermark++
+		}
+		skipGUID, skipStamp := make(map[int]bool, len(held)), make(map[int]bool, 2*len(held))
+		for _, cand := range held {
+			if cand.pub != 0 {
+				watermark = min(watermark, cand.pub)
+			}
+			skipGUID[cand.gi] = true
+			for k := range cand.ns {
+				skipStamp[cand.si+k] = true
+			}
+		}
+		guids = withoutIndexes(guids, skipGUID)
+		stamps = withoutIndexes(stamps, skipStamp)
+		if result.Partial || result.ResolvedURL != "" {
+			result.ETag, result.LastModified = "", ""
+		} else {
+			result.ETag, result.LastModified = c.ETag, c.LastModified
+		}
+	}
 	// A partial response (parse stopped at a malformed mid-feed element) keeps
 	// the prior Watermark — the same preservation NotModified and the
 	// stale-response guard apply. Advancing it would let a first-subscribe
@@ -769,7 +964,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// prefix items ingested above are the window (and, pool on, pooled), so the
 	// refetch dedups them and ingests only the remainder.
 	if !result.Partial {
-		c.Watermark = maxPub
+		c.Watermark = watermark
 	}
 	// Commit the window and the pool stamps only here — past the all-nil and
 	// stale-response guards' early returns — so a transient stale/empty copy

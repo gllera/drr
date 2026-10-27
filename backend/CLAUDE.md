@@ -48,7 +48,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `.` (main) | The CLI (kong), `drr serve` and its routes, the MCP server, the fetch cycle, and the store session (`db.go`) the commands use over the engine. Tour: `doc.go` |
 | `engine/` | The whole storage layer (D74): `drr.db` and every SQL statement, the write protocol, the read side, read state, expiry, asset accounting and the `assets/` tree, `store check`/`--repair`, FTS5's merge rounds, backup and vacuum. The schema is `backend/engine/testdata/schema.sql` (D100). Tour: `engine/doc.go` |
 | `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
-| `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), and the processing notes of the steps that fall back (`notes.go`, D172). Tour: `mod/doc.go` |
+| `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), the processing notes of the steps that fall back (`notes.go`, D172), and the `Holder` a step holds an item under (`hold.go`, D186). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
 | `doctor/` | `CoverageOf` (D176): a stored article against the story readability extracts from its page, for the flight recorder's coverage reports and a replay's. Pure: no store, no network. Tour: `doctor/doc.go` |
 | `trace/` | `traces.db`, the flight recorder's own disposable store (D176): what a fetch took in from outside (HTTP exchanges through a recording or replaying transport, AI answers, shell and ingest stdout, `#selfhost` outcomes, items with their notes), retention and reads. Own schema, never in `drr.db`. Tour: `trace/doc.go` |
@@ -78,7 +78,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `fetch_select.go` (`filterDue`, one due test for the backoff and, under `gapActive`, a feed's
   `check_minutes` gap, D135), `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`),
   `fetch_cache.go`, `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`,
-  `progress.go`, `cmd_fetch.go`.
+  `progress.go`, `cmd_fetch.go`, `fetch_hold.go` (serve's hold budget, D186).
 - **HTTP** — `cmd_serve.go` (the mux, `hostGuard`, the admin routes), `command_authority.go` (D114);
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
@@ -232,6 +232,39 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `WithoutCancel` (or cancelled, its estimate and an attempt counted), and the ledger, attempts and
   seed writes run in short sessions of their own, before the feed's, so they stand when its record
   is discarded or cut.
+- **A back-dated post is stored only when no copy stored under its GUID can exist**
+  (D185): with the seen pool on, an unseen item dated below Watermark is a candidate
+  when its pub is within the horizon, on a UTC day after the feed's oldest seen row
+  (`seenPool.oldestDay`) and before the pub of an item of the same response that a row remembers
+  (`newestSeen`), and it never moves Watermark; with the pool off none is. The proof rests on the
+  rows: every eviction of a live feed's unflagged rows (the age pass, the pool-disabled purge, the
+  flood cap) deletes with `RETURNING day` and raises the feed's window rows to the newest day it
+  deleted (`engine.Tx.evictUnflagged`), so no row of a live feed goes whose day is later than a
+  row it keeps (for evictions since that was deployed). The rows say nothing of a post served
+  under a new GUID. When every GUID changes and `dedup_title` is off, the response holds no
+  remembered item, so the remembered-newer bound admits nothing below Watermark (with it on, a
+  post whose title it remembers is seen, and may admit an older one whose title changed too or
+  that has none). One post whose GUID alone changed (a link-derived GUID after a slug edit),
+  served beside a remembered newer post, is stored again unless `dedup_title` remembers its
+  title. The bound also leaves a back-dated post beside no remembered newer one lost, as before.
+  A new `DELETE` of `seen` rows of a live feed goes through `evictUnflagged`.
+- **A held item leaves the record whole** (D186): only `drr serve`'s scheduled loop
+  carries a hold budget (`FetchCmd.holds`, `procHolds`: 3 holds per feed and GUID, all within
+  6 h of the first, after which every ask is refused; process memory only), so the CLI, MCP, the
+  on-demand fetch, previews and `#digest`
+  feeds hold nothing. Under it a fetching `#readability` whose page failed for a reason that may
+  pass (`readabilityFailure`) marks the item `Held` and its pipe stops; `fetchURL` then stores
+  nothing of it, takes its GUID out of the window and its stamps out of the pool, and sets the
+  Watermark to the newest of the prior Watermark and the other candidates (one second past it on
+  a pool-off feed), capped at the held item's pub. It also keeps the prior validators: it
+  neither saves this response's (a 304 would hide the item) nor clears them (an external ingest
+  keeps its cursor), except that a partial response, from any ingest, or one auto-discovery
+  fetched from another URL clears them. So the next fetch takes the item in again, if it is
+  still in the feed. Only a dateless item or one dated at or above the prior Watermark is offered
+  a hold (a back-dated one stores its fallback). On a pool-off feed a dated item must be strictly
+  above the prior Watermark and every other candidate, so after each hold cycle every post stored
+  before or beside the held one is strictly below the Watermark there. A replay holds exactly
+  what its recording held (`held`).
 - **A feed's alerts follow its commits** (D12, D104): only a session that committed owes its
   alert, delivered after the worker has given back its slots, and `runFetch` returns once its
   alerts are out, so with one cycle at a time a feed's next cycle cannot overtake them. Alerts of
