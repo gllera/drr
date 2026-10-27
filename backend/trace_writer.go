@@ -490,10 +490,11 @@ func (w *traceWriter) warn(what string, err error) {
 // wrote records a write that succeeded: the next failure WARNs at once.
 func (w *traceWriter) wrote() { w.warnedAt, w.failures = time.Time{}, 0 }
 
+// hasReadability reports whether pipe fetches its items' pages itself: a
+// #readability that reads the content a step before left records no page,
+// so its samples get a reference page too (D179).
 func hasReadability(pipe []string) bool {
-	return slices.ContainsFunc(pipe, func(s string) bool {
-		return stepName(s) == "readability"
-	})
+	return slices.ContainsFunc(pipe, mod.ReadabilityReadsLink)
 }
 
 func isHTTPLink(link string) bool {

@@ -292,15 +292,16 @@ type readabilityRequest struct {
 }
 
 // readabilityRequests is the request settings of each #readability step of
-// pipe, in order. A step that does not parse is left out: the pipe it is in
-// does not compile.
+// pipe that fetches its item's page, in order: one with source=content asks
+// for none (D179). A step that does not parse is left out: the
+// pipe it is in does not compile.
 func readabilityRequests(pipe []string) []readabilityRequest {
 	var out []readabilityRequest
 	for _, tok := range pipe {
-		name, p, err := mod.ParseStep(tok)
-		if err != nil || name != "#readability" {
+		if !mod.ReadabilityReadsLink(tok) {
 			continue
 		}
+		_, p, _ := mod.ParseStep(tok)
 		ua, uerr := p.String("ua", mod.ReadabilityUserAgent)
 		timeout, terr := p.Duration("timeout", mod.ReadabilityTimeout)
 		if uerr != nil || terr != nil {
@@ -313,9 +314,9 @@ func readabilityRequests(pipe []string) []readabilityRequest {
 
 // readabilityAsksOtherwise reports whether a #readability of pipe asks for
 // its pages with other request settings (ua, timeout) than the
-// recorded run's step at the same position: its n-th #readability against
-// the recorded pipe's n-th, so a step moved by one put before it is the same
-// step (D176, replay M1). An exchange is recorded by method and URL
+// recorded run's step at the same position: its n-th fetching #readability
+// against the recorded pipe's n-th, so a step moved by one put before it is
+// the same step (D176, replay M1). An exchange is recorded by method and URL
 // alone, so its answer is the old request's: a timeout that a longer one would
 // not have hit, a refusal another ua might not have met. A step with no
 // recorded counterpart is not compared: what it reads is not recorded, or is

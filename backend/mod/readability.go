@@ -62,6 +62,19 @@ import (
 // link and its images are typically root-relative. A page whose tree could
 // amplify (pageAmplifies, D110) is refused before dom.Parse builds it, and
 // the item keeps its content.
+//
+// "source" names where the page comes from: "link" (the default) fetches it,
+// "content" reads the item's content instead, the page a step before put
+// there (D179): an external step that reads a page drr's client is
+// refused, through a proxy say, hands the whole page on, and this step
+// extracts the article from it with the same selector or heuristic. Nothing
+// is fetched, so timeout=, maxbody= and ua= are refused beside it; the
+// references resolve against the item's link, so a content without one keeps
+// as it is, noted "no link". The content is a string, already decoded, so it
+// is parsed with html.Parse behind Amplifies, not dom.Parse's charset guess
+// behind pageAmplifies. A fallback keeps the content as the step before left
+// it: after a step that returns the whole page, the whole page.
+//   ["srr-gtproxy", "#readability source=content selector=article.post", "#default"]
 
 const (
 	// readabilityTimeout is the default per-article fetch budget (override with
@@ -93,7 +106,21 @@ const (
 // constructor accepts: the flight recorder's replay says of each whether it
 // changes the request (D176), and its test fails on one it has not
 // classified.
-func ReadabilityParams() []string { return []string{"timeout", "maxbody", "ua", "selector"} }
+func ReadabilityParams() []string { return []string{"timeout", "maxbody", "ua", "selector", "source"} }
+
+// ReadabilityReadsLink reports whether a pipe token is a #readability that
+// fetches its item's link, not one that reads the content a step before left
+// (source=content, D179). The flight recorder asks it: only such a
+// step records the item's page, and only its request settings are compared
+// in a replay. A token that does not compile reads nothing.
+func ReadabilityReadsLink(token string) bool {
+	name, p, err := ParseStep(token)
+	if err != nil || name != "#readability" {
+		return false
+	}
+	source, err := p.String("source", "link")
+	return err == nil && source == "link"
+}
 
 func init() {
 	RegisterRemoteMarkup("readability", func(p Params) (Processor, error) {
@@ -118,6 +145,45 @@ func init() {
 		if err := p.only(ReadabilityParams()...); err != nil {
 			return nil, err
 		}
+		source, err := p.String("source", "link")
+		if err != nil {
+			return nil, err
+		}
+		// keep is a fallback: the item keeps its content, noted.
+		keep := func(ctx context.Context, i *RawItem, err error) error {
+			// A done fetch context (shutdown, abort) is not a failed
+			// extraction: stop, so the cycle records nothing (D102). The
+			// step's own timeout is not that and still warns and keeps.
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			i.AddNote("#readability", NoteExcerpt, readabilityReason(err))
+			// No link and no article are the quiet cases: a note, no WARN.
+			if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) {
+				slog.Log(ctx, LogLevel(ctx), "readability extraction failed; keeping original content",
+					"link", i.Link, "err", err, "feed", logFeed(ctx))
+			}
+			return nil
+		}
+		switch source {
+		case "link":
+		case "content":
+			for _, k := range []string{"timeout", "maxbody", "ua"} {
+				if _, ok := p[k]; ok {
+					return nil, fmt.Errorf("parameter %s has no effect with source=content, which fetches nothing", k)
+				}
+			}
+			return func(ctx context.Context, i *RawItem) error {
+				content, err := readableContent(i.Content, i.Link, sel)
+				if err != nil {
+					return keep(ctx, i, err)
+				}
+				i.Content = content
+				return nil
+			}, nil
+		default:
+			return nil, fmt.Errorf("parameter source=%q: want link or content", source)
+		}
 		// The process's one SSRF-guarded client (safeClient): the Link comes
 		// from attacker-controlled feed content, so dials to
 		// private/loopback/link-local addresses are refused. The per-call
@@ -131,19 +197,7 @@ func init() {
 			defer cancel()
 			content, truncated, err := fetchReadable(tctx, httpClientFrom(ctx, client), i.Link, maxBody, ua, sel)
 			if err != nil {
-				// A done fetch context (shutdown, abort) is not a failed
-				// extraction: stop, so the cycle records nothing (D102). The
-				// step's own timeout is not that and still warns and keeps.
-				if cerr := ctx.Err(); cerr != nil {
-					return cerr
-				}
-				i.AddNote("#readability", NoteExcerpt, readabilityReason(err))
-				// No link and no article are the quiet cases: a note, no WARN.
-				if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) {
-					slog.Log(ctx, LogLevel(ctx), "readability extraction failed; keeping original content",
-						"link", i.Link, "err", err, "feed", logFeed(ctx))
-				}
-				return nil
+				return keep(ctx, i, err)
 			}
 			i.Content = content
 			if truncated {
@@ -266,11 +320,40 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	if resp.Request != nil && resp.Request.URL != nil {
 		base = resp.Request.URL
 	}
+	if content, err = extractReadable(doc, page, base, sel); err != nil {
+		return "", false, err
+	}
+	return content, truncated, nil
+}
+
+// readableContent is source=content's extraction (D179): the
+// article of the page content holds, its references resolved against link.
+// content is text already, so it is parsed as it stands, once Amplifies has
+// passed it (D110).
+func readableContent(content, link string, sel cascadia.SelectorGroup) (string, error) {
+	base, ok := ParseHTTPURL(link)
+	if !ok {
+		return "", errNoLink
+	}
+	if Amplifies(content) {
+		return "", fmt.Errorf("content refused: %w", ErrAmplifies)
+	}
+	doc, err := html.Parse(strings.NewReader(content))
+	if err != nil {
+		return "", err
+	}
+	return extractReadable(doc, []byte(content), base, sel)
+}
+
+// extractReadable is the extraction both sources share over doc, the parsed
+// page, whose references resolve against base (D109): a challenge page is
+// refused, then sel's matches or the heuristic are the article, and an empty
+// one is errNoArticle.
+func extractReadable(doc *html.Node, page []byte, base *url.URL, sel cascadia.SelectorGroup) (content string, err error) {
 	AbsolutizeNodes([]*html.Node{doc}, base, true)
 	if isChallenge(doc, page) {
-		return "", false, errChallenge
+		return "", errChallenge
 	}
-
 	if sel != nil {
 		content, err = extractSelector(doc, sel)
 	} else {
@@ -280,12 +363,12 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 		}
 	}
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if content == "" {
-		return "", false, errNoArticle
+		return "", errNoArticle
 	}
-	return content, truncated, nil
+	return content, nil
 }
 
 // sniffLen is how much of an untyped body http.DetectContentType reads.

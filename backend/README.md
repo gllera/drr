@@ -376,7 +376,7 @@ A pipe is compiled before any item runs through it (D125): an unknown built-in o
 
 - `#sanitize` — HTML sanitization (bluemonday)
 - `#minify` — HTML minification (tdewolff/minify)
-- `#readability` — fetches an item's `Link` and replaces `Content` with the extracted article body (for teaser-only feeds; fail-open)
+- `#readability` — fetches an item's `Link` and replaces `Content` with the extracted article body (for teaser-only feeds; fail-open); with `source=content` it extracts from the page an earlier step put in `Content` and fetches nothing
 - `#filter` — content-based item dropping (see [below](#filter))
 - `#dedupmedia` — removes duplicate copies of the same image/video/audio within an article (WordPress featured-image-in-feed dupes, `-WxH` size variants, wp.com Photon proxies), keeping the richest copy and pruning emptied wrappers; inline emoji/spacer glyphs are exempt; place before `#sanitize` (e.g. `["#dedupmedia", "#default"]`) so its glyph heuristics see class/style attributes
 - `#unlazy` — recovers lazy-loaded images before the sanitizer discards them: promotes `data-src`-style attributes to `src` on `<img>`/`<video>`/`<audio>`, fills a missing/placeholder `src` from the best `srcset` candidate, and unwraps `<noscript>` image fallbacks (dropping redundant ones); place before `#sanitize`, essential in pipes using `#readability`

@@ -1034,3 +1034,145 @@ func TestReadabilityChallengePage(t *testing.T) {
 		t.Errorf("a page without challenge markers was refused: %v", item.Notes)
 	}
 }
+
+// contentPage is a whole page as a step before #readability put it in the
+// item (a proxy's answer): relative references, chrome around the story.
+var contentPage = strings.Replace(readabilityArticleHTML, "<h1>The Real Headline</h1>",
+	`<h1>The Real Headline</h1><p><a href="/other">other</a> <img src="pic.jpg"></p>`, 1)
+
+// noFetch is an origin that fails the test when anything asks it for a page.
+func noFetch(t *testing.T) string {
+	t.Helper()
+	allowPrivateForTest(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("source=content fetched %s", r.URL)
+		http.Error(w, "x", http.StatusTeapot)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// D179: source=content extracts from the item's own content, the
+// page a step before put there, and asks the origin for nothing.
+func TestReadabilitySourceContentExtractsWithoutFetching(t *testing.T) {
+	link := noFetch(t) + "/post/1"
+	item := &RawItem{GUID: 1, Content: contentPage, Link: link}
+	if err := Process(context.Background(), "#readability source=content", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !strings.Contains(item.Content, "substantial paragraph") || strings.Contains(item.Content, "navigation chrome") {
+		t.Errorf("content = %.300q, want the story alone", item.Content)
+	}
+	if len(item.Notes) != 0 {
+		t.Errorf("notes = %v, want none", item.Notes)
+	}
+}
+
+// D179: selector= picks from the content, whose references
+// resolve against the item's link, as a fetched page's do against its URL.
+func TestReadabilitySourceContentSelectorAbsolutizesAgainstTheLink(t *testing.T) {
+	item := &RawItem{GUID: 1, Content: contentPage, Link: noFetch(t) + "/a/post"}
+	if err := Process(context.Background(), "#readability source=content selector=article", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	base := strings.TrimSuffix(item.Link, "/a/post")
+	for _, want := range []string{`href="` + base + `/other"`, `src="` + base + `/a/pic.jpg"`, "The Real Headline"} {
+		if !strings.Contains(item.Content, want) {
+			t.Errorf("content lacks %q: %.400q", want, item.Content)
+		}
+	}
+	if strings.Contains(item.Content, "<article") || strings.Contains(item.Content, "navigation chrome") {
+		t.Errorf("content = %.300q, want the article's inner HTML", item.Content)
+	}
+}
+
+// D179: the fallbacks keep the content as the step before left it
+// and note why, as a fetch's do.
+func TestReadabilitySourceContentNotesTheReason(t *testing.T) {
+	challenge := `<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><p>` +
+		strings.Repeat("Checking your browser before accessing the site. ", 20) +
+		`</p><script src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"></script></body></html>`
+	amplifying := string(amplifyingPages(t)["500 distinct b"])
+	tests := []struct {
+		name, token, content, link, want string
+	}{
+		{"selector miss", "#readability source=content selector=div.nope", contentPage, "https://example.com/a", "selector matched nothing"},
+		{"no article", "#readability source=content", "<html><body></body></html>", "https://example.com/a", "no article found"},
+		{"no link", "#readability source=content", contentPage, "", "no link"},
+		{"ftp link", "#readability source=content", contentPage, "ftp://example.com/a", "no link"},
+		{"challenge", "#readability source=content", challenge, "https://example.com/a", "challenge page"},
+		{"amplifying", "#readability source=content", amplifying, "https://example.com/a", "page refused by the parser guard"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			item := &RawItem{GUID: 1, Content: tc.content, Link: tc.link}
+			if err := Process(context.Background(), tc.token, item); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if item.Content != tc.content {
+				t.Errorf("content = %.120q, want it as it came", item.Content)
+			}
+			if want := []Note{{"#readability", NoteExcerpt, tc.want}}; !reflect.DeepEqual(item.Notes, want) {
+				t.Errorf("notes = %v, want %v", item.Notes, want)
+			}
+		})
+	}
+}
+
+// D179: source takes link (the default) or content, and the
+// fetch's own parameters have no meaning beside content: a configuration
+// error, not a silent no-op.
+func TestReadabilitySourceParam(t *testing.T) {
+	for _, token := range []string{
+		"#readability source=",
+		"#readability source=page",
+		"#readability source=content timeout=5s",
+		"#readability source=content maxbody=1MiB",
+		`#readability source=content ua="Mozilla/5.0 (X11)"`,
+	} {
+		if _, err := Compile([]string{token}); err == nil {
+			t.Errorf("%q compiled, want a configuration error", token)
+		}
+	}
+	for _, token := range []string{
+		"#readability source=link timeout=5s",
+		"#readability source=content",
+		"#readability source=content selector=article",
+	} {
+		if _, err := Compile([]string{token}); err != nil {
+			t.Errorf("%q: %v", token, err)
+		}
+	}
+}
+
+// D179: an explicit source=link fetches the page as the default does.
+func TestReadabilitySourceLinkFetches(t *testing.T) {
+	allowPrivateForTest(t)
+	srv := pageServer(t, "text/html; charset=utf-8", []byte(readabilityArticleHTML))
+	item := &RawItem{GUID: 1, Content: "<p>teaser</p>", Link: srv.URL}
+	if err := Process(context.Background(), "#readability source=link", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if !strings.Contains(item.Content, "substantial paragraph") {
+		t.Errorf("content = %.120q, want the fetched story", item.Content)
+	}
+}
+
+// D179: ReadsLink tells a step that fetches its item's page from
+// one that reads the content; a token that does not parse reads nothing.
+func TestReadabilityReadsLink(t *testing.T) {
+	for token, want := range map[string]bool{
+		"#readability":                           true,
+		"#readability source=link":               true,
+		"#readability selector=article":          true,
+		"#readability source=content":            false,
+		"#readability source=content selector=a": false,
+		"#strip select=a":                        false,
+		"#readability source=":                   false,
+		"srr-gtproxy":                            false,
+	} {
+		if got := ReadabilityReadsLink(token); got != want {
+			t.Errorf("ReadabilityReadsLink(%q) = %t, want %t", token, got, want)
+		}
+	}
+}

@@ -316,6 +316,26 @@ func TestReferencePageFetched(t *testing.T) {
 	}
 }
 
+// D179: a #readability that reads the content a step before left
+// fetches no page, so a sample of its feed gets a reference page, as one of a
+// feed without #readability does.
+func TestReferencePageForContentReadability(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = rw.Write([]byte(refPage))
+	}))
+	defer srv.Close()
+	f := newTW(t)
+	f.w.refBase = http.DefaultTransport
+	f.start(t)
+	pipe := []string{"#readability source=content selector=article", "#default"}
+	f.w.submit(mkCap(1, f.at(), true, pipe, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}), nil)
+	f.flush(t)
+	if rows := f.rows(t, 1, "sample"); len(rows) != 1 || rows[0].Coverage == nil {
+		t.Fatalf("rows = %+v, want one sample with a coverage", rows)
+	}
+}
+
 func TestReferenceFailureRecorded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	link := srv.URL + "/gone"

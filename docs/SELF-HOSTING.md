@@ -1171,6 +1171,15 @@ preview or `--ai live`.
   excerpt note ("not a web page", "challenge page"), as for any other failed fetch. An answer with
   no type, `text/plain` or `application/octet-stream` is sniffed, so a page served untyped is
   still read.
+- **`#readability source=content`** reads the page from the item's content instead of fetching
+  its link. For a site that refuses drr's client, an external step that can read the page (one
+  that goes through a proxy, say) puts the whole page in the content, and this step extracts the
+  article from it with the same `selector=` or heuristic, resolving its references against the
+  item's link: `["srr-gtproxy", "#readability source=content selector=article.post", "#default"]`.
+  Nothing is fetched, so `timeout=`, `maxbody=` and `ua=` are refused beside it. A fallback keeps
+  the content as the step before left it, with its excerpt note: after a step that returned the
+  whole page, a selector that matches nothing stores the whole page, sanitized. `#strip` after it
+  removes what the selector keeps but should not.
 - **The guard** applies only when the strip would remove words. It keeps the article whole, adds a
   `strip-held` note and logs a WARN when the removal exceeds the larger of 25 % of the article's
   words and 40 words, or would leave fewer than 20 words, and also when it would leave neither text
@@ -1218,8 +1227,8 @@ the way to test a pipe or recipe change on recorded pages. It is on by default a
   a whole first batch), a *note* (an item whose fetch had a fallback note, at most 3 per feed
   per UTC day) and a *keep* (`drr trace keep` or `drr_keep_traces`: the next N items of a feed).
   A keep outranks a note, a note a sample. Pruning runs daily.
-- **Reference pages.** For a sampled item of a Summarize feed without `#readability` that was
-  stored (not one dropped by `#filter` or otherwise left out), the writer also fetches the item's page once, in the background, with `#readability`'s client and limits,
+- **Reference pages.** For a sampled item of a Summarize feed without a `#readability` that
+  fetches its page (one with `source=content` fetches none) that was stored (not one dropped by `#filter` or otherwise left out), the writer also fetches the item's page once, in the background, with `#readability`'s client and limits,
   and keeps it next to the item when it is a page as `#readability` reads one (an HTML type, or
   no type, `text/plain` or `application/octet-stream` and a body that sniffs as HTML; of anything
   else only the status and type). It feeds the coverage report, which is made from the
@@ -1250,8 +1259,9 @@ the way to test a pipe or recipe change on recorded pages. It is on by default a
   candidate the update would refuse (a second `#strip` in the pipe) is refused up front with the
   update's message.
 
-  Of a `#readability` step's parameters (`timeout`, `maxbody`, `ua` and `selector`), `ua` and
-  `timeout` change its request: a step whose `ua` or `timeout` differ from the recorded run's
+  Of a `#readability` step's parameters (`timeout`, `maxbody`, `ua`, `selector` and `source`),
+  `ua` and `timeout` change its request, and a step with `source=content` makes none, so only
+  the steps that fetch are paired: a step whose `ua` or `timeout` differ from the recorded run's
   step at the same position lists each page it reads as not recorded ("the page under other
   request settings: <url>") and claims no `same`; nor does an item whose AI answers came from the
   live engine. A larger `maxbody` is handled by its cut: a page whose fetch stopped at its

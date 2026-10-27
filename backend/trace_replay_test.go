@@ -619,6 +619,8 @@ func TestReplayComparesEveryReadabilityRequestSetting(t *testing.T) {
 		"maxbody": {"1MiB", false},
 		// It picks from the page; the request is the same.
 		"selector": {"div.post", false},
+		// It reads the item's content and asks for no page (D179).
+		"source": {"content", false},
 	}
 	if got, want := slices.Sorted(slices.Values(mod.ReadabilityParams())), slices.Sorted(maps.Keys(params)); !slices.Equal(got, want) {
 		t.Fatalf("#readability takes %q, the replay classifies %q: say whether the new parameter changes the request", got, want)
@@ -631,6 +633,21 @@ func TestReplayComparesEveryReadabilityRequestSetting(t *testing.T) {
 		if got := readabilityAsksOtherwise(cand, []string{"#readability", "#sanitize"}); got != p.compared {
 			t.Errorf("%s=%s: compared %t, want %t", name, p.value, got, p.compared)
 		}
+	}
+}
+
+// D179: a #readability with source=content asks for no page, so
+// the comparison pairs the steps that do: the candidate's first fetching
+// step is the recording's first, whatever reads the content before it.
+func TestReplayComparesOnlyTheStepsThatFetch(t *testing.T) {
+	recorded := []string{`#readability ua="Mozilla/5.0 (X11)"`, "#sanitize"}
+	same := []string{"#readability source=content", `#readability ua="Mozilla/5.0 (X11)"`, "#sanitize"}
+	if readabilityAsksOtherwise(same, recorded) {
+		t.Errorf("%q against %q: compared the content step with the fetching one", same, recorded)
+	}
+	other := []string{"#readability source=content", "#readability", "#sanitize"}
+	if !readabilityAsksOtherwise(other, recorded) {
+		t.Errorf("%q against %q: the fetching step's other ua went unseen", other, recorded)
 	}
 }
 
