@@ -1677,8 +1677,19 @@ body.srr-playing .srr-snackbar {
    margin: 0 0 1rem;
    hyphens: manual;
 }
-.srr-page-error-open {
-   color: inherit;
+/* The line is the content's first child, so `.srr-content > :first-child`
+   no longer reaches the article's own first element: give the element right
+   after it the same flush top, as a pane's first child has
+   (`.srr-content > .srr-pane > :first-child`). The gap under the line is then
+   its own margin over a body as over a summary pane. Content only: the
+   headline's box is not touched. */
+.srr-content > .srr-page-error + * {
+   margin-top: 0;
+}
+/* Scoped under .srr-content (0,2,0) so it outranks the prose link rule
+   `.srr-content a` (0,1,1), which would paint the link in full ink. */
+.srr-content .srr-page-error-open {
+   color: var(--muted);
    text-decoration: underline;
 }
 /* A digest edition's action (D167): after the body, one press marks
