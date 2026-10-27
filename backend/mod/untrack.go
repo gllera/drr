@@ -19,8 +19,14 @@ import (
 //     identify the reader or campaign, never the resource. Other parameters
 //     keep their order and encoding verbatim; non-http(s) URLs are never
 //     touched;
-//   - the WordPress trailer: a final "The post X appeared first on Y" block
-//     is removed (matched only as the last element of the article).
+//   - the WordPress trailer: a final "The post X appeared first on Y" block,
+//     or its Spanish forms "La entrada X aparece primero en Y.", "La entrada X
+//     se publicó primero en Y." and "La noticia X fue publicada originalmente
+//     en Y por Z." (D180), is removed — matched only as the last
+//     block of the article, also inside the elements that wrap it (never a
+//     wrapper whole; see removeWPTrailer), by the whole block's text,
+//     case-insensitively. Wrappers the removal empties are pruned, and an
+//     <hr> it leaves as the last element goes with it.
 //
 // Takes no parameters. Pure CPU, never fails an item: unparseable content
 // passes through untouched, an untouched item returns verbatim (no
@@ -46,9 +52,9 @@ var trackingParams = map[string]bool{
 var (
 	// trackerPixelRe matches beacon endpoints regardless of declared size.
 	trackerPixelRe = regexp.MustCompile(`(?i)(?:feedburner\.com/~r/.+/~4/|pixel\.wp\.com/|stats\.wordpress\.com/[bg]\.gif|list-manage\.com/track/open|google-analytics\.com/(?:collect|__utm\.gif)|facebook\.com/tr\b|b\.scorecardresearch\.com/|pixel\.quantserve\.com/|ad\.doubleclick\.net/|mc\.yandex\.ru/watch/)`)
-	// wpTrailerRe matches the WordPress syndication trailer, whitespace
-	// collapsed, as the whole text of a trailing block.
-	wpTrailerRe = regexp.MustCompile(`(?i)^the post .+ (?:appeared first|first appeared) on .+$`)
+	// wpTrailerRe matches the WordPress syndication trailer (English and the
+	// Spanish forms), whitespace collapsed, as the whole text of a trailing block.
+	wpTrailerRe = regexp.MustCompile(`(?i)^(?:the post .+ (?:appeared first|first appeared) on .+|la entrada .+ (?:aparece primero|se publicó primero) en .+|la noticia .+ fue publicada originalmente en .+ por .+)$`)
 )
 
 // untrackAttrs lists the URL-bearing attributes cleaned per element.
@@ -188,23 +194,66 @@ func stripTrackingParams(raw string) (string, bool) {
 	return base + "?" + strings.Join(kept, "&") + frag, true
 }
 
-// removeWPTrailer drops a final "The post X appeared first on Y" block — the
-// WordPress syndication footer. Only the last element child of the body is
-// considered; the phrase mid-article is left alone.
-func removeWPTrailer(body *html.Node) bool {
+// lastElement is the body's last child that is not a blank text node.
+func lastElement(body *html.Node) *html.Node {
 	last := body.LastChild
 	for last != nil && last.Type == html.TextNode && strings.TrimSpace(last.Data) == "" {
 		last = last.PrevSibling
 	}
+	return last
+}
+
+// removeWPTrailer drops a final WordPress syndication footer ("The post X
+// appeared first on Y" or a Spanish form), the wrappers that removal empties
+// and the <hr> that then ends the article. The footer is the article's last
+// block: the deepest block element on the chain of last elements down from
+// the body (its last element, that one's last element, and so on), else the
+// body's last element when no block is on the chain. So a footer inside the
+// element that wraps the article is found (a #readability selector= keeps
+// its container, D182; D180), and a block that holds
+// another block is a wrapper, never matched whole: its text, the whole
+// story's, may start with the phrase and hold the rest further on. The phrase
+// mid-article is left alone. Linear: one walk down the chain, then one pass
+// over the candidate.
+func removeWPTrailer(body *html.Node) bool {
+	last := lastElement(body)
 	if last == nil || last.Type != html.ElementNode {
 		return false
 	}
-	txt := strings.Join(strings.Fields(nodeText(last)), " ")
+	trailer := last
+	for n := last; n != nil && n.Type == html.ElementNode; n = lastElement(n) {
+		if isBlockAtom(n.DataAtom) {
+			trailer = n
+		}
+	}
+	if holdsBlock(trailer) {
+		return false // the article ends with loose text inside a wrapper
+	}
+	txt := strings.Join(strings.Fields(nodeText(trailer)), " ")
 	if !wpTrailerRe.MatchString(txt) {
 		return false
 	}
-	body.RemoveChild(last)
+	n := trailer.Parent
+	n.RemoveChild(trailer)
+	for n != body && !hasRealContent(n) {
+		up := n.Parent
+		up.RemoveChild(n)
+		n = up
+	}
+	if hr := lastElement(n); hr != nil && isHr(hr) {
+		n.RemoveChild(hr)
+	}
 	return true
+}
+
+// holdsBlock reports whether a block element lies under n.
+func holdsBlock(n *html.Node) bool {
+	for d := range descend(n) {
+		if d != n && d.Type == html.ElementNode && isBlockAtom(d.DataAtom) {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeText concatenates the text nodes under n.

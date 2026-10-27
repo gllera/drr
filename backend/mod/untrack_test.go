@@ -138,6 +138,117 @@ func TestUntrackWPTrailerTrailingWhitespaceNode(t *testing.T) {
 	}
 }
 
+// The Spanish WordPress trailers are removed like the English one (D180).
+func TestUntrackSpanishTrailersRemoved(t *testing.T) {
+	for name, trailer := range map[string]string{
+		"aparece": `<p>La entrada <a href="https://example.com/p">Un titulo</a> aparece primero en <a href="https://example.com">Example Site</a>.</p>`,
+		"publico": `<p>La entrada Un titulo se publicó primero en Example Site.</p>`,
+		"noticia": `<p>La noticia Un titulo fue publicada originalmente en Example Site por Ana Perez.</p>`,
+		"upper":   `<p>LA ENTRADA Un titulo APARECE PRIMERO EN Example Site.</p>`,
+		"wrapped": `<div><span>La entrada Un titulo</span> aparece primero en <a href="https://example.com">Example Site</a>.</div>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runMod(t, "#untrack", "<p>cuerpo</p>"+trailer)
+			if got != "<p>cuerpo</p>" {
+				t.Fatalf("Spanish trailer should be removed, got %q", got)
+			}
+		})
+	}
+}
+
+// A sentence that merely contains the phrase, or a trailer that is not the last
+// element, is body text and stays.
+func TestUntrackSpanishTrailerKept(t *testing.T) {
+	for name, in := range map[string]string{
+		"midsentence": `<p>cuerpo</p><p>Dice que la entrada aparece primero en la portada, y luego baja.</p>`,
+		"notlast":     `<p>La entrada Un titulo aparece primero en Example Site.</p><p>mas cuerpo</p>`,
+		"noticia":     `<p>La noticia Un titulo fue publicada originalmente en Example Site por Ana.</p><p>mas</p>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := runMod(t, "#untrack", in); got != in {
+				t.Fatalf("got %q, want it verbatim %q", got, in)
+			}
+		})
+	}
+}
+
+// An <hr> left last by the removal goes too, for the Spanish and the English
+// trailer alike; an <hr> elsewhere stays.
+func TestUntrackTrailerTakesItsHr(t *testing.T) {
+	for name, in := range map[string]string{
+		"es":     `<p>cuerpo</p><hr><p>La noticia Un titulo fue publicada originalmente en Example Site por Ana.</p>`,
+		"en":     `<p>cuerpo</p><hr/><p>The post Title appeared first on Example Site.</p>`,
+		"spaced": "<p>cuerpo</p>\n<hr>\n<p>La entrada X aparece primero en Y.</p>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := runMod(t, "#untrack", in)
+			if strings.Contains(got, "<hr") || !strings.Contains(got, "<p>cuerpo</p>") {
+				t.Fatalf("trailer and its hr should go, got %q", got)
+			}
+		})
+	}
+	in := `<p>a</p><hr><p>b</p><p>La entrada X aparece primero en Y.</p>`
+	if got := runMod(t, "#untrack", in); got != `<p>a</p><hr/><p>b</p>` {
+		t.Fatalf("an hr before body must stay, got %q", got)
+	}
+	// no trailer: a final hr is untouched
+	if got := runMod(t, "#untrack", `<p>a</p><hr>`); got != `<p>a</p><hr>` {
+		t.Fatalf("lone hr must stay, got %q", got)
+	}
+}
+
+// A #readability selector= keeps its container (D182), so the
+// trailer sits inside the single element that wraps the article, or several
+// (D180): it goes with its <hr> there, innermost first, so a
+// wrapper whose own text reads like a trailer keeps the story; a wrapper the
+// removal empties goes too. The phrase mid-wrapper stays.
+func TestUntrackTrailerInsideAWrapper(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"container": {
+			"<div id=\"content_wrapper\"><p>cuerpo</p><hr><p>La entrada X aparece primero en Example Site.</p>\n</div>",
+			"<div id=\"content_wrapper\"><p>cuerpo</p>\n</div>",
+		},
+		"nested wrappers": {
+			`<article><div class="entry"><p>body</p><p>The post X appeared first on Example Site.</p></div></article>`,
+			`<article><div class="entry"><p>body</p></div></article>`,
+		},
+		"a wrapper whose text reads like a trailer": {
+			`<div><p>La entrada al museo es gratis los domingos.</p><p>La entrada X aparece primero en Example Site.</p></div>`,
+			`<div><p>La entrada al museo es gratis los domingos.</p></div>`,
+		},
+		"a wrapper holding only the trailer": {
+			`<div class="entry"><p>The post X appeared first on Example Site.</p></div>`,
+			``,
+		},
+		"the trailer alone": {
+			`<p>The post X appeared first on Example Site.</p>`,
+			``,
+		},
+		"the last of several wrappers": {
+			`<p>intro</p><div><p>The post X appeared first on Example Site.</p></div>`,
+			`<p>intro</p>`,
+		},
+		"an hr outside the wrapper it empties": {
+			`<div class="a"><p>body</p></div><hr><div class="b"><p>La entrada X aparece primero en Example Site.</p></div>`,
+			`<div class="a"><p>body</p></div>`,
+		},
+		"mid-wrapper": {
+			`<div><p>La entrada X aparece primero en Example Site.</p><p>mas cuerpo</p></div>`,
+			`<div><p>La entrada X aparece primero en Example Site.</p><p>mas cuerpo</p></div>`,
+		},
+		"a wrapper ending in loose text": {
+			`<div><p>La entrada al museo es gratis. </p><p>Aparece primero en la lista.</p> fin</div>`,
+			`<div><p>La entrada al museo es gratis. </p><p>Aparece primero en la lista.</p> fin</div>`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := runMod(t, "#untrack", c.in); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // TestTrackerHintsAreNecessary pins the pre-filter's one obligation: every
 // string trackerPixelRe accepts must contain a hint, or matchesTrackerPixel
 // would silently stop recognising a tracker the pattern still lists. The corpus
