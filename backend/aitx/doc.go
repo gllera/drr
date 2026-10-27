@@ -11,7 +11,7 @@
 //
 // The files, in the order an article goes through them:
 //   - spec.go parses the YAML spec (prompt, fields, template, the optional
-//     title and the optional use, with size caps and the name rules) and
+//     title, use and dedup, with size caps and the name rules) and
 //     holds each use's system preamble; schema.go builds the strict
 //     JSON schema from the fields; render.go parses the template and the title
 //     template (both with the pct helper), dry-runs them and executes them.
@@ -32,6 +32,12 @@
 //     hyphens, and code values found with their whitespace exact but for
 //     no-break spaces) and renders it; a summary drops a value that fails its
 //     check instead of the answer.
+//   - dedup.go (D184) checks a rewrite's dedup: paths against the
+//     fields and makes the card's dedup key from a checked answer: the
+//     transform's name and each path's value (a price as its cents, the
+//     currency ignored, other text folded as the store folds a title), hashed
+//     to an int64, none for a null value or a list answer of other than one
+//     item.
 //   - A digest (D159) reads a window of articles, not one:
 //     window.go numbers them and lays out the text the model reads, and
 //     digest.go checks the answer strictly (every ref the number of one of

@@ -345,6 +345,12 @@ type RawItem struct {
 	// StripKeepBytes (keepRemoved). Hidden from the wire like Notes. A held
 	// strip and a removal of no words leave it nil.
 	Stripped []string `json:"-"`
+	// DedupKey is the dedup key of the #ai card the item holds (D184,
+	// aitx's Transform.dedupKey), nil without one: the feed's write session
+	// stores it with the article and marks a copy of another feed's recent
+	// deal read (not a repost of its own feed's). Hidden from the wire like
+	// Notes, so no external step can forge or drop it.
+	DedupKey *int64 `json:"-"`
 }
 
 // RawField is one element of a parsed feed entry: text content, attributes,

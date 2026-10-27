@@ -267,7 +267,7 @@ type recordingRewriter struct {
 	cap *fetchCapture
 }
 
-func (r recordingRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, string, bool) {
+func (r recordingRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (mod.Card, bool) {
 	title, content := i.Title, i.Content
 	res, t := r.rewriteResult(ctx, name, i)
 	if ctx.Err() == nil {

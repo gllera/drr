@@ -34,6 +34,7 @@ var migrations = []migration{
 	{version: 10, from: 9, up: addClosedBranches},
 	{version: 11, from: 10, up: addSummarize},
 	{version: 12, from: 11, up: addSummaryQueue},
+	{version: 13, from: 12, up: addDedupKeys},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -54,7 +55,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
 // tables), 8 (category_sources), 9 (ai_transforms), 10 (categories.closed),
-// 11 (feeds.sm) and 12 (summary_queue, ai_batches), so the golden is schema 12.
+// 11 (feeds.sm), 12 (summary_queue, ai_batches) and 13 (dedup_keys), so the
+// golden is schema 13.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -132,6 +134,18 @@ CREATE TABLE summary_queue(article_id INTEGER PRIMARY KEY, feed_id INTEGER NOT N
 CREATE INDEX summary_queue_batch ON summary_queue(batch) WHERE batch IS NOT NULL;
 CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
   spec TEXT NOT NULL, reserved INTEGER NOT NULL) WITHOUT ROWID;`)
+	return err
+}
+
+// addDedupKeys is migration 13 (D184): the cross-feed dedup
+// keys, one row per article whose #ai card had one, indexed by hash and
+// fetched_at for "the same hash, recently". Schema 12's articles get no
+// rows: a deal stored before the migration marks no later copy read.
+func addDedupKeys(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+CREATE TABLE dedup_keys(article_id INTEGER PRIMARY KEY, hash INTEGER NOT NULL, feed_id INTEGER NOT NULL,
+  fetched_at INTEGER NOT NULL);
+CREATE INDEX dedup_keys_hash ON dedup_keys(hash, fetched_at);`)
 	return err
 }
 

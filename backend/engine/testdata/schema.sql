@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 12, application_id 0x64727200
+-- user_version 13, application_id 0x64727200
 
 -- table ai_batches
 CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
@@ -197,6 +197,22 @@ CREATE TABLE category_sources(src TEXT PRIMARY KEY, category INTEGER NOT NULL) W
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|src|TEXT|1||1|0
 --   1|category|INTEGER|1||0|0
+
+-- table dedup_keys
+CREATE TABLE dedup_keys(article_id INTEGER PRIMARY KEY, hash INTEGER NOT NULL, feed_id INTEGER NOT NULL,
+  fetched_at INTEGER NOT NULL);
+-- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
+--   0|article_id|INTEGER|0||1|0
+--   1|hash|INTEGER|1||0|0
+--   2|feed_id|INTEGER|1||0|0
+--   3|fetched_at|INTEGER|1||0|0
+
+-- index dedup_keys_hash on dedup_keys
+CREATE INDEX dedup_keys_hash ON dedup_keys(hash, fetched_at);
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|hash|0|BINARY|1
+--   1|3|fetched_at|0|BINARY|1
+--   2|-1||0|BINARY|0
 
 -- table feeds
 CREATE TABLE feeds(

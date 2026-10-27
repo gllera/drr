@@ -102,7 +102,8 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 		applied       bool
 		effective     = stamp
 		out           feedCommit
-		digestAttempt int // the attempt an edition not stored counted (D159)
+		digestAttempt int                // the attempt an edition not stored counted (D159)
+		copies        []engine.DedupCopy // the copies stored read (D184)
 	)
 	if err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
 		tx := db.Tx()
@@ -139,6 +140,11 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					if err := tx.QueueSummaries(ctx, int64(a.feed.id), effective, queued); err != nil {
 						return err
 					}
+				}
+				// So do the dedup rows, and a copy of another feed's deal
+				// is stored read (D184).
+				if copies, err = recordDedup(ctx, tx, a.feed.id, effective, a.items, r.IDs); err != nil {
+					return err
 				}
 			}
 			day := effective / 86400
@@ -186,6 +192,7 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	if dd := rec.feed.digestDone; applied && dd != nil {
 		digestCommitted(ctx, rec.feed, dd, digestAttempt, rec.priorState.Watermark)
 	}
+	logCopies(rec.feed, copies)
 
 	res.raiseFloor(effective)
 	if applied {
@@ -265,6 +272,11 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 			return err
 		}
 		if _, err := tx.Expire(ctx, r.Stamp, engine.ExpireBudget); err != nil {
+			return err
+		}
+		// The dedup rows past their window go as expiry does: one budgeted
+		// pass a cycle (D184).
+		if _, err := tx.PruneDedupKeys(ctx, r.Stamp, engine.ExpireBudget); err != nil {
 			return err
 		}
 		db.sweep = true

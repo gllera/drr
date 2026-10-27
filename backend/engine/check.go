@@ -443,6 +443,9 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	if err := t.checkSummaryQueue(ctx, r); err != nil {
 		return err
 	}
+	if err := t.checkDedupKeys(ctx, r); err != nil {
+		return err
+	}
 	assets, err := t.assetRecounts(ctx)
 	if err != nil {
 		return err
@@ -496,6 +499,19 @@ func (t *Tx) checkSummaryQueue(ctx context.Context, r *Report) error {
 		if n > 0 {
 			r.errorf(c.format, n)
 		}
+	}
+	return nil
+}
+
+// checkDedupKeys is check's dedup part (D184): a dedup row whose
+// article is gone, which dropArticles never leaves.
+func (t *Tx) checkDedupKeys(ctx context.Context, r *Report) error {
+	n, err := t.count(ctx, orphanDedupSQL)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		r.errorf("%d dedup_keys rows name an article that does not exist", n)
 	}
 	return nil
 }
@@ -789,6 +805,10 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 	if _, err := affected(`UPDATE summary_queue SET batch = NULL
 WHERE batch IS NOT NULL AND batch NOT IN (SELECT id FROM ai_batches)`,
 		"released %d summary_queue rows whose batch is not in ai_batches"); err != nil {
+		return nil, err
+	}
+	if _, err := affected(`DELETE FROM dedup_keys WHERE article_id NOT IN (SELECT id FROM articles)`,
+		"deleted %d dedup_keys rows whose article does not exist"); err != nil {
 		return nil, err
 	}
 	if _, err := affected(repairOrphanSourcesSQL, "deleted %d category_sources rows whose branch or feed does not exist or whose key has no known prefix"); err != nil {

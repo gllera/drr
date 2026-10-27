@@ -338,12 +338,12 @@ type feedRewriter struct {
 	feed any
 }
 
-// Rewrite returns the item's card and its title, or ok false when the item
-// stays as it is.
+// Rewrite returns the item's card, its title and its dedup key, or ok
+// false when the item stays as it is.
 // A failure is one WARN naming the feed, the item's link, the transform and
 // the reason (spec §5.4); a call the cancellation cut logs nothing, since the
 // step then cuts the whole fetch (D102).
-func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, string, bool) {
+func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (mod.Card, bool) {
 	res, t := r.rewriteResult(ctx, name, i)
 	return r.settle(ctx, name, t, i, res)
 }
@@ -361,21 +361,21 @@ func (r feedRewriter) rewriteResult(ctx context.Context, name string, i *mod.Raw
 }
 
 // settle logs and notes a failed answer and returns what #ai takes of it.
-func (r feedRewriter) settle(ctx context.Context, name string, t *aitx.Transform, i *mod.RawItem, res aitx.Result) (string, string, bool) {
+func (r feedRewriter) settle(ctx context.Context, name string, t *aitx.Transform, i *mod.RawItem, res aitx.Result) (mod.Card, bool) {
 	if t == nil {
 		slog.Log(ctx, mod.LogLevel(ctx), "ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", "no-transform")
 		i.AddNote(mod.AIStep, mod.NoteAIFailed, "no-transform")
-		return "", "", false
+		return mod.Card{}, false
 	}
 	if ctx.Err() != nil {
-		return "", "", false
+		return mod.Card{}, false
 	}
 	if res.Outcome == aitx.Failed {
 		slog.Log(ctx, mod.LogLevel(ctx), "ai transform kept the article", "feed", r.feed, "link", i.Link, "transform", name, "reason", res.Reason, "err", res.Err)
 		i.AddNote(mod.AIStep, mod.NoteAIFailed, res.Reason)
 	}
 	if res.Outcome != aitx.Rewritten {
-		return "", "", false
+		return mod.Card{}, false
 	}
-	return res.Content, res.Title, true
+	return mod.Card{Content: res.Content, Title: res.Title, DedupKey: res.DedupKey}, true
 }

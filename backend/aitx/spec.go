@@ -132,6 +132,9 @@ type Transform struct {
 	// show up in it. titleTmpl is nil without one.
 	title     string
 	titleTmpl *texttemplate.Template
+	// dedup is the dedup: paths in their order (D184), nil
+	// without the key: the answer fields a card's dedup key is made of.
+	dedup []dedupPath
 	// digest is the sha256 of the spec Parse read (Digest).
 	digest [sha256.Size]byte
 }
@@ -166,8 +169,9 @@ func (t *Transform) System() string {
 func (t *Transform) IsDigest() bool { return t.Use == UseDigest }
 
 // Parse reads a transform's YAML spec: the keys prompt, fields and template,
-// each required, and title (D151) and use (D156; rewrite when
-// absent), optional; no other. Fields keep the file's order.
+// each required, and title (D151), use (D156; rewrite when
+// absent) and dedup (D184; a rewrite's only), optional; no
+// other. Fields keep the file's order.
 func Parse(name string, spec []byte) (*Transform, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err
@@ -183,7 +187,7 @@ func Parse(name string, spec []byte) (*Transform, error) {
 		return nil, fmt.Errorf("transform %q: spec must be a mapping with prompt, fields and template", name)
 	}
 	t := &Transform{Name: name, Use: UseRewrite, digest: sha256.Sum256(spec)}
-	var fieldsNode *yaml.Node
+	var fieldsNode, dedupNode *yaml.Node
 	seen := map[string]bool{}
 	top := doc.Content[0]
 	for i := 0; i+1 < len(top.Content); i += 2 {
@@ -219,8 +223,10 @@ func Parse(name string, spec []byte) (*Transform, error) {
 				return nil, fmt.Errorf("transform %q: %w", name, err)
 			}
 			t.Use = u
+		case "dedup":
+			dedupNode = v
 		default:
-			return nil, fmt.Errorf("transform %q: unknown key %q (only use, prompt, fields, template and title)", name, k)
+			return nil, fmt.Errorf("transform %q: unknown key %q (only use, prompt, fields, template, title and dedup)", name, k)
 		}
 	}
 	if t.Use == UseSummary && t.title != "" {
@@ -243,6 +249,11 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	// lines, and with it the article's whole card.
 	if c := codeField(fields); c != "" && t.Use != UseSummary {
 		return nil, fmt.Errorf("transform %q: field %q: code fields are for summaries (use: summary)", name, c)
+	}
+	if dedupNode != nil {
+		if t.dedup, err = parseDedup(t.Use, dedupNode, fields); err != nil {
+			return nil, fmt.Errorf("transform %q: %w", name, err)
+		}
 	}
 	t.Fields = fields
 	t.schema = buildSchema(fields, t.IsDigest())

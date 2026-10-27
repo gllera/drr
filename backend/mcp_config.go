@@ -167,7 +167,7 @@ func mcpRemoveRecipe(ctx context.Context, _ *mcp.CallToolRequest, in removeByNam
 
 type transformOut struct {
 	Name string `json:"name" jsonschema:"The transform's name, the one a pipe step #ai name=<name> refers to."`
-	Spec string `json:"spec" jsonschema:"The stored specification, YAML: prompt, fields, template, an optional title and an optional use."`
+	Spec string `json:"spec" jsonschema:"The stored specification, YAML: prompt, fields, template, an optional title, an optional use and an optional dedup."`
 }
 
 type listTransformsIn struct{}

@@ -82,7 +82,9 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   values, and the template renders the card (`data-drr` hooks the reader styles) and an optional title
   template its new title (D151). Failure leaves the
   article as it was; a process without the key skips the feeds that use `#ai` and moves none of
-  their state. Settings are configuration only. Setup: `docs/SELF-HOSTING.md` "AI transforms".
+  their state. A transform's `dedup:` fields key its card (D184; schema 13), and an
+  article whose key another feed stored in the last 7 days, and its own feed did not, is stored
+  read, so a lane shows each deal once. Settings are configuration only. Setup: `docs/SELF-HOSTING.md` "AI transforms".
 - **Article summaries** (D156; schema 12, which adds the summary queue and the batch ledger, D158; `feeds.sm` is schema 11): a per-feed Summarize setting (`feeds.sm`; the
   feed editor, `drr feed add|upd --summarize`, MCP, config export) makes the fetch write an AI
   summary of each new article through the stored `summary` transform (`use: summary`) and the

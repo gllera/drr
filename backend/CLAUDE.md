@@ -94,7 +94,11 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (the checked writes and `validateTransformRefs`), `cmd_transform.go` (`drr transform
   ls|show|set|rm`), `mod/ai.go` (the `#ai` step); the fetch cycle's half is `skipAIFeeds` and the
   snapshot's `engine`/`transforms` in `fetch_loop.go`, the preview's is `previewPageOf`, and the
-  engine's `engine/transforms.go` is the `ai_transforms` table (schema 9).
+  engine's `engine/transforms.go` is the `ai_transforms` table (schema 9). The cross-feed dedup
+  (D184; schema 13): `aitx/dedup.go` (the `dedup:` paths and the card's key),
+  `RawItem.DedupKey` set by `mod/ai.go`, `fetch_dedup.go` (`recordDedup` in `commitFeed`'s
+  session, `logCopies`), `PruneDedupKeys` in `closeCycle`, and `engine/dedup.go` (`dedup_keys`,
+  `addDedupKeys`).
 - **Article summaries** (D156) — `summarize.go` (`summaryRun`, run by the feed worker's
   `work` after `runFeedFetch`: the calls, the per-feed deadline and breaker, the process's
   breaker `summaryTrip`, the warn-once reasons, the `"s"` sanitized by `mod.Sanitize`), the
@@ -366,6 +370,18 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   opus-5-5 rejects `off`, `-timeout` previews only, `-daily-tokens`, `-max-input`, hidden
   `-base-url`), never over `/api/*` or `/mcp`; the key is `ai-key-file`'s. No network call runs
   inside a write transaction.
+- **A deal another feed stored is stored read** (D184; schema 13, `dedup_keys`): a
+  rewrite transform's optional `dedup:` names answer fields (top-level, or through one list, whose
+  answer must hold exactly one item); the card's key (`RawItem.DedupKey`, hidden from the wire, so
+  no external step forges it) is the first 8 bytes of the SHA-256 of the transform's name and the
+  values, a price as its cents (the currency ignored), other text folded; a null value, a kept
+  article or another item count gives none. A keyed article's row is written in its own COMMIT and deleted
+  with it (`dropArticles`); in the same session an article whose hash a row of **another** feed
+  holds with `fetched_at` within `engine.DedupWindow` (7 days), and no row of **its own** feed
+  holds within it, is stored read through `MarkRead` (relative counters, `rgen`), so the first copy
+  stays unread and a feed's own repost within the window is never marked, even when another feed
+  has the deal. Every copy is stored, one INFO line per mark; the cycle end prunes rows past the
+  window, `ExpireBudget` at a time. Nothing changes for a transform without `dedup:`.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,

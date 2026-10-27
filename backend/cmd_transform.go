@@ -10,7 +10,7 @@ import (
 )
 
 // `drr transform` — the AI transforms (D140): named specs (prompt,
-// fields, template) that a `#ai name=<transform>` pipe step runs. Shaped like
+// fields, template; title, use and dedup optional) that a `#ai name=<transform>` pipe step runs. Shaped like
 // `drr watch`: ls / show / set / rm, every mutation one write scope.
 type TransformGroup struct {
 	Ls   TransformLsCmd   `cmd:"" help:"List the transform names, one per line."`

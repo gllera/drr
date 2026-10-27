@@ -265,6 +265,10 @@ type Item struct {
 	// queueSummary marks an item of a batch-mode ticked feed to be queued for
 	// a summary in its feed's session (D158).
 	queueSummary bool
+	// dedupKey is the item's #ai dedup key (mod.RawItem.DedupKey,
+	// D184), nil without one: its feed's write session stores it
+	// with the article (recordDedup).
+	dedupKey *int64
 	// digestWindow is a #digest edition's window ids (D167), set by
 	// its feed's write session from the feed's digestDone (markEdition),
 	// stored as the member's "dw"; nil on every other item.
@@ -734,6 +738,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			Published: cand.pub,
 			Lang:      i.Lang,
 			guid:      i.GUID,
+			dedupKey:  i.DedupKey,
 		})
 	}
 

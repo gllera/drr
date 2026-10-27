@@ -49,14 +49,16 @@ const (
 // the card's title on Rewritten (D151), empty otherwise and when
 // the transform made none: the article keeps its own title then. Dropped is
 // the card's Dropped on Rewritten (D156): the values a summary's
-// checks took out, for the caller to log.
+// checks took out, for the caller to log. DedupKey is the card's on
+// Rewritten (D184), nil otherwise.
 type Result struct {
-	Content string
-	Title   string
-	Dropped int
-	Outcome Outcome
-	Reason  string // the failure reason, when Failed
-	Err     error  // the cause, when Failed
+	Content  string
+	Title    string
+	Dropped  int
+	DedupKey *int64
+	Outcome  Outcome
+	Reason   string // the failure reason, when Failed
+	Err      error  // the cause, when Failed
 }
 
 // TransformStats counts one transform's calls and their outcomes.
@@ -438,7 +440,7 @@ func (e *Engine) judge(t *Transform, doc *Doc, content string, msg *anthropic.Me
 	e.mu.Lock()
 	e.bump(t.Name, func(s *TransformStats) { s.Rewritten++ })
 	e.mu.Unlock()
-	return Result{Content: card.Content, Title: card.Title, Dropped: card.Dropped, Outcome: Rewritten}
+	return Result{Content: card.Content, Title: card.Title, Dropped: card.Dropped, DedupKey: card.DedupKey, Outcome: Rewritten}
 }
 
 // stopFailure is the failure msg's stop reason makes, a nil err when the

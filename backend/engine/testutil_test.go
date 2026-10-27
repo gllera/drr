@@ -323,8 +323,9 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 // against articles both ways (D77), and each category row's counters (the
 // sentinel and gone rows included) against its hits, with no hit naming a
 // missing row or article, every hit mirroring its article's read flag and no
-// sorts row naming a missing article (D136). It returns one line
-// per violation.
+// sorts row naming a missing article (D136), and no dedup row naming a
+// missing article or disagreeing with its feed or fetched_at (D184).
+// It returns one line per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
 	var bad []string
@@ -369,6 +370,12 @@ func recountSQL(t *testing.T, s *Store) []string {
 			 FROM category_hits h LEFT JOIN articles a ON a.id = h.article_id WHERE a.id IS NULL OR h.read <> a.read`,
 			`SELECT 'sorts row ' || article_id || ' has no article' FROM category_sorts
 			 WHERE article_id NOT IN (SELECT id FROM articles)`,
+			// A dedup row goes with its article and names its feed and
+			// fetched_at (D184).
+			`SELECT 'dedup row ' || k.article_id || ' feed/fetched_at ' || k.feed_id || '/' || k.fetched_at
+			   || ' vs article ' || coalesce(a.feed_id || '/' || a.fetched_at, 'none')
+			 FROM dedup_keys k LEFT JOIN articles a ON a.id = k.article_id
+			 WHERE a.id IS NULL OR a.feed_id <> k.feed_id OR a.fetched_at <> k.fetched_at`,
 		} {
 			rows, err := tx.tx.QueryContext(ctx, q)
 			if err != nil {

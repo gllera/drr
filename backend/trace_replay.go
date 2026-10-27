@@ -946,7 +946,7 @@ type tapeRewriter struct {
 	label   string
 }
 
-func (r tapeRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (string, string, bool) {
+func (r tapeRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (mod.Card, bool) {
 	fr := feedRewriter{run: r.run, feed: r.label}
 	t := r.run.transforms[name]
 	if res, ok := r.recorded(aiTraceKey(name, t, i.Title, i.Content)); ok {
@@ -957,7 +957,7 @@ func (r tapeRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) 
 		return fr.Rewrite(ctx, name, i)
 	}
 	r.missing("ai " + name)
-	return "", "", false
+	return mod.Card{}, false
 }
 
 // recorded is the next recorded answer for key, as the engine gave it.

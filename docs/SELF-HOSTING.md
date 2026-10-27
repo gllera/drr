@@ -194,7 +194,7 @@ link, date and language are never changed, and the title only by a transform's `
 (D151).
 
 **Writing a transform.** A transform is a YAML file with three required keys, `prompt`, `fields`
-and `template`, an optional `title`, and a name (`a-z`, `0-9`, `_`, `-`, up to 64, starting with a
+and `template`, an optional `title` and an optional `dedup` (below), and a name (`a-z`, `0-9`, `_`, `-`, up to 64, starting with a
 letter or digit):
 
 ```yaml
@@ -240,6 +240,42 @@ null, and one list item with its optional fields null) is refused, so one is nev
 answer that renders to nothing (`keep: false` with an empty list) leaves the article as it was
 (`empty`). Put all static markup inside the `range`: a wrapper outside it renders a non-empty,
 textless body when the answer has no offers, which the `empty` guard cannot catch.
+
+**One deal, one unread card.** Deal sites repost one another's deals, so the same product at the
+same price often reaches the reader from two or three feeds within a day or two. A rewrite
+transform may name, under `dedup`, the answer fields that identify a deal (D184):
+
+```yaml
+fields:
+  offers:
+    list:
+      key: text?        # brand and model or reference, lowercase
+      product: text
+      price: text?
+      # …
+dedup: [offers.key, offers.price]
+```
+
+The YAML comment is for you, not the model: the model sees a field's name and type only, so say
+what `key` holds in `prompt:` (for example "key: the product's brand and model or reference,
+lowercase, no colour or size unless part of the model; null when the offer is not one product").
+
+Each card then gets a key: the transform's name and those fields' values, each folded as search
+folds a title (lowercase, accents removed, everything but letters and digits dropped) and a value
+shaped like a price (digits with `.` or `,`, and at most one currency sign or word such as `€`,
+`$` or `EUR`) read as its cents first, so `44,99 €`, `44.99€` and `44,99` are one price, and so
+are `1.299 €` and `1299,00 €` (a separator followed by exactly three digits groups thousands, one
+followed by one or two is the decimal point). The price key ignores the currency, so two otherwise
+identical deals in different currencies would match. When a feed stores a card
+whose key a card of **another** feed got in the last 7 days, the new article is stored read, with
+one INFO line naming the feed, the article and the earlier one: every copy is kept, the first stays
+unread, and a lane shows each deal once. A feed's own repost within those 7 days (a deal back in
+stock) stays unread, even when another feed has the deal too, and so does the second of two posts
+of one deal that a feed brings in one fetch. A path is a
+top-level field or `<list>.<field>`, every path through the same list, and only a rewrite
+transform takes `dedup`; `drr transform set` and `drr_set_transform` refuse anything else. A card
+whose list holds other than exactly one item (a post with several offers), a kept article and a
+named value that is null or empty get no key. Nothing changes for a transform without `dedup`.
 
 ```bash
 drr transform set deals -f deals.yaml   # add or replace (-f - reads stdin)
@@ -870,7 +906,8 @@ taken before the upgrade to schema 5 for one, with an error naming the tag
 `docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
 
 Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135). Schema 11 adds `feeds.sm`, whether a
-feed's new articles are summarized (D156); schema 12 adds the summary queue and the batch ledger (D158).
+feed's new articles are summarized (D156); schema 12 adds the summary queue and the batch ledger (D158);
+schema 13 adds the deal keys of a transform's `dedup` (D184).
 
 A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.

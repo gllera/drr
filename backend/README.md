@@ -35,7 +35,7 @@ so a mistyped `-o` cannot conjure an empty store. A `drr.db` from an older drr i
 oldest schema this drr opens is version 5: a `drr.db` below it (a backup from before schema 5) is
 refused by every command; a drr built from the tag `drr-schema-chain-final` migrates it with
 `drr store migrate`, and this drr opens the result. Schema 6 adds `feeds.cm`, a feed's
-`check_minutes` (D135); schema 11 adds `feeds.sm`, the Summarize setting (D156); schema 12 adds `summary_queue` and `ai_batches`, the summary queue and the batch ledger (D158).
+`check_minutes` (D135); schema 11 adds `feeds.sm`, the Summarize setting (D156); schema 12 adds `summary_queue` and `ai_batches`, the summary queue and the batch ledger (D158); schema 13 adds `dedup_keys`, the deal keys that store a copy of another feed's deal read (D184).
 SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
 share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
 HTTP 409).

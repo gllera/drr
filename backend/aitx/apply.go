@@ -36,10 +36,13 @@ func fail(reason, format string, a ...any) *Failure {
 // title then. Dropped is how many values a summary's checks took out
 // (D156): an optional value nulled counts one, and so does a list
 // item dropped for a required one, failing or blank; a rewrite's is always 0.
+// DedupKey is the card's dedup key (D184, Transform.dedupKey),
+// nil when the transform declares no dedup: or the answer makes none.
 type Card struct {
-	Content string
-	Title   string
-	Dropped int
+	Content  string
+	Title    string
+	Dropped  int
+	DedupKey *int64
 }
 
 // Apply checks answer (the model's JSON) against the transform's fields and
@@ -113,8 +116,9 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 		data[f.Name] = nv
 	}
 	if k {
-		return Card{}, true, nil
+		return Card{}, true, nil // a kept article has no key (D184)
 	}
+	key := t.dedupKey(data)
 	out, e := t.render(data)
 	if e != nil {
 		return Card{}, false, &Failure{Reason: "template", Err: e}
@@ -126,7 +130,7 @@ func (t *Transform) Apply(d *Doc, answer []byte) (card Card, keep bool, err erro
 	if e != nil {
 		return Card{}, false, &Failure{Reason: "template", Err: fmt.Errorf("title: %w", e)}
 	}
-	return Card{Content: out, Title: title, Dropped: dropped}, false, nil
+	return Card{Content: out, Title: title, Dropped: dropped, DedupKey: key}, false, nil
 }
 
 // blankText reports a required text field whose value v (checked) is empty

@@ -251,3 +251,36 @@ func TestConfigImportRefusesSummaryTransformInPipe(t *testing.T) {
 		t.Fatalf("as a rewrite: %v", err)
 	}
 }
+
+// D184: dedup: is checked when the transform is written, by `drr
+// transform set` and drr_set_transform alike: a good path list is stored as
+// written; a path naming no declared field, and dedup: on a summary, are
+// refused (errValidation over the CLI) with the path or the use named, and
+// nothing is stored.
+func TestTransformSetChecksDedup(t *testing.T) {
+	setupTestDB(t)
+	good := testTransformSpec + "dedup: [offers.product, offers.price]\n"
+	if err := transformSet(t, "deals", good); err != nil {
+		t.Fatalf("set with dedup: %v", err)
+	}
+	err := transformSet(t, "broken", testTransformSpec+"dedup: [offers.nope]\n")
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "offers.nope") {
+		t.Fatalf("set with an unknown path = %v, want errValidation naming it", err)
+	}
+	summary := "use: summary\nprompt: Summarize.\nfields:\n  lead: text\ntemplate: '<p>{{.lead}}</p>'\ndedup: [lead]\n"
+	if err := transformSet(t, "summary", summary); !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "use: summary") {
+		t.Fatalf("set of a summary with dedup = %v, want errValidation naming the use", err)
+	}
+
+	cs := mcpSessionWith(t, addConfigTools)
+	if e := callConfig(t, cs, "drr_set_transform", map[string]any{"name": "other", "spec": testTransformSpec + "dedup: [offers]\n"}, nil); !strings.Contains(e, "names a list") {
+		t.Fatalf("drr_set_transform with a list path = %q, want the refusal", e)
+	}
+	var list listTransformsOut
+	if e := callConfig(t, cs, "drr_list_transforms", map[string]any{}, &list); e != "" {
+		t.Fatal(e)
+	}
+	if len(list.Transforms) != 1 || list.Transforms[0].Name != "deals" || list.Transforms[0].Spec != good {
+		t.Fatalf("stored transforms = %+v, want deals alone, as written", list.Transforms)
+	}
+}

@@ -14,7 +14,9 @@ import (
 // operations — appends with shared, own and feed-supplied assets, expiry with
 // small budgets, marks, saves and unsaves, feed additions, feed deletions in
 // small budgeted batches with appends to the feed between them (D77), watch
-// rule set/change/rm, dd changes, sweeps and heals, sort verdicts and misses
+// rule set/change/rm, dd changes, dedup keys recorded with half the appends
+// (marking other feeds' recent copies read) and pruned (D184),
+// sweeps and heals, sort verdicts and misses
 // over a small category tree with re-descriptions that move its version, and
 // budgeted branch deletions with sorts, expiry and marks between their
 // batches (D136) — with the SQL-only recount after every operation
@@ -107,6 +109,7 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 		return out
 	}
 
+	dedupCopies := 0 // the articles RecordDedupKeys stored read
 	// appendTo is one fetch session's append to feed.
 	appendTo := func(feed int) error {
 		now += rng.N(int64(3)) * day / 2 // sometimes the same second (D43)
@@ -142,7 +145,18 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = tx.Append(ctx, now, arts, got)
+			r, err := tx.Append(ctx, now, arts, got)
+			if err != nil || rng.IntN(2) == 0 {
+				return err
+			}
+			// A deal feed's session: dedup keys from a small set, so other
+			// feeds' recent copies are marked read in it (D184).
+			keys := make([]DedupKey, len(r.IDs))
+			for i, id := range r.IDs {
+				keys[i] = DedupKey{ID: id, Hash: int64(rng.IntN(4))}
+			}
+			copies, err := tx.RecordDedupKeys(ctx, feed, r.Stamp, keys)
+			dedupCopies += len(copies)
 			return err
 		})
 	}
@@ -241,6 +255,9 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 			})
 		}},
 		{"dd", 2, func() error { return s.Write(ctx, func(tx *Tx) error { return tx.SetDedupDays(ctx, rng.IntN(5)) }) }},
+		{"prune dedup keys", 3, func() error {
+			return s.Write(ctx, func(tx *Tx) error { _, err := tx.PruneDedupKeys(ctx, now, 1+rng.IntN(5)); return err })
+		}},
 		{"seen", 5, func() error {
 			feed := feeds[rng.IntN(len(feeds))]
 			return s.Write(ctx, func(tx *Tx) error {
@@ -357,6 +374,9 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	}
 	if deletedBranches == 0 {
 		t.Error("the walk deleted no category: it no longer exercises the budgeted deletion")
+	}
+	if dedupCopies == 0 {
+		t.Error("the walk stored no dedup copy read: it no longer exercises the mark at insert")
 	}
 	for q, what := range map[string]string{
 		`SELECT count(*) FROM category_hits WHERE category >= 0`: "branch hits",

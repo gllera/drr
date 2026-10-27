@@ -58,8 +58,9 @@
 // articles with its gate slot given back, D156) and then commits it at
 // once in its own short write session (fetch_commit.go's commitFeed, whose
 // applyFetched guards discard a whole record, D92's window fingerprint among
-// them); and closeCycle, the cycle-end session (stamp, seen eviction, one
-// budgeted expiry), its one asset sweep, the removal of the cache sources the
+// them, and which stores read a deal another feed stored, fetch_dedup.go,
+// D184); and closeCycle, the cycle-end session (stamp, seen
+// eviction, one budgeted expiry and dedup-row prune), its one asset sweep, the removal of the cache sources the
 // cycle's committed records consumed (removeCycleSources, fetch_cache.go,
 // D90), then the merge rounds and the daily sweeps (D89).
 // fetch_select.go picks the feeds and cmd_fetch.go holds the command.
