@@ -464,7 +464,7 @@ func TestCompileRejectsBadParamsPerBuiltin(t *testing.T) {
 		"#ai":          {"x=1", "name=", "name=a extra=1"},
 		"#readability": {"timeout=nope", "timeout=0s", "maxbody=-1", "maxbody=8XB", "ua=", "selector=[", "timout=30s"},
 		"#sanitize":    {"x=1"},
-		"#strip":       {"x=1", "select=", "select=p[", "block=/(/", "block=x", "select=p foo=1"},
+		"#strip":       {"x=1", "select=", "select=p[", "block=/(/", "block=x", "select=p foo=1", "select=p max=0", "select=p max=101", "select=p max=x", "select=p max=35%", "select=p max=2.5", "max=30"},
 		"#selfhost":    {"timeout=-1s", "maxbody=lots", "maxbody=0", "x=1"},
 		"#unlazy":      {"x=1"},
 		"#untrack":     {"x=1"},

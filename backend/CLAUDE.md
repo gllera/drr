@@ -158,7 +158,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   cycle-end session; FTS5 merges in rounds of their own (`mergeFTSRounds`, D78), never inside a
   feed's or the cycle end's COMMIT. `store check --repair` and `drr store vacuum` are the
   operator's long writes.
-- **`#strip` keeps the article whole** (D174): when a removal of words exceeds the guard it adds
+- **`#strip` keeps the article whole** (D174, D181): when a removal of words exceeds the guard (the cap's 25 % is `max=<N>`; the 20-word floor does not apply while media remains) it adds
   the `strip-held` note and changes nothing, and a pipe holds one `#strip` (refused when a feed or
   recipe is written, with "a pipe holds at most one #strip"). `#readability` reads only a web page
   (D172): a non-page answer or a challenge page keeps the feed's text with an excerpt note, and two

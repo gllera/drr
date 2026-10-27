@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
@@ -28,9 +29,15 @@ import (
 // parent) is removed by its parts, text nodes and inline elements. A block
 // that is empty or holds media is skipped by block=: it never takes an image.
 //
+// max=<N> (an integer percent, 1-100, default 25) is the feed's own allowance
+// (D181): the guard's cap below takes N % where it takes 25 %.
+//
 // A guard keeps the article whole, notes strip-held and logs a WARN when the
-// removals would take more than max(25 % of the words, 40 words), leave fewer
-// than 20, or leave neither text nor media. Afterwards the ancestors a removal
+// removals would take more than max(N % of the words, 40 words), leave fewer
+// than 20 words and no media, or leave neither text nor media. An article that
+// still holds media after the removal (an image, a video: the notion of media
+// the "neither text nor media" rule uses) is not held by the 20-word floor, so
+// a short caption under its picture or video can lose a footer. Afterwards the ancestors a removal
 // emptied go (never a table part or a list item), and an <hr> left first or
 // last, also inside wrappers. Compile refuses a second #strip in one pipe, so
 // the guard sees all of an article's removals at once.
@@ -39,8 +46,9 @@ import (
 // per article (D176): the StripKeepMax removals with the most words, each
 // rendered without what a reader of the list does not need (keepRemoved).
 const (
-	stripAllowance = 40 // words a removal may always take
-	stripMinLeft   = 20 // words an article must keep
+	stripAllowance  = 40 // words a removal may always take
+	stripMinLeft    = 20 // words an article must keep, unless it keeps media
+	stripDefaultPct = 25 // the cap's default share of the article's words
 
 	StripKeepMax   = 8    // removals kept on an item (Stripped), the most-worded
 	StripKeepBytes = 4000 // bytes kept of one removal
@@ -48,7 +56,7 @@ const (
 
 func init() {
 	RegisterDOM("strip", func(p Params) (DOMProcessor, error) {
-		if err := p.only("select", "block"); err != nil {
+		if err := p.only("select", "block", "max"); err != nil {
 			return nil, err
 		}
 		var sel cascadia.SelectorGroup
@@ -76,13 +84,20 @@ func init() {
 		if sel == nil && re == nil {
 			return nil, errors.New("needs select= or block=")
 		}
+		pct := stripDefaultPct
+		if m, ok := p["max"]; ok {
+			var err error
+			if pct, err = strconv.Atoi(m); err != nil || pct < 1 || pct > 100 {
+				return nil, fmt.Errorf("parameter max=%q: must be an integer percent from 1 to 100", m)
+			}
+		}
 		return func(ctx context.Context, i *RawItem, body *html.Node) (bool, error) {
-			return stripBody(ctx, i, body, sel, re), nil
+			return stripBody(ctx, i, body, sel, re, pct), nil
 		}, nil
 	})
 }
 
-func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.SelectorGroup, re *regexp.Regexp) bool {
+func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.SelectorGroup, re *regexp.Regexp, pct int) bool {
 	if body == nil {
 		return false
 	}
@@ -132,8 +147,9 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 	}
 	before := Words(subtreeText(body))
 	switch {
-	// A removal of no words (an ad image) is never held, however short the post...
-	case removed > 0 && (removed > max(before/4, stripAllowance) || before-removed < stripMinLeft):
+	// A removal of no words (an ad image) is never held, however short the post;
+	// the floor does not hold an article that keeps media (D181)...
+	case removed > 0 && (removed > max(before*pct/100, stripAllowance) || before-removed < stripMinLeft && !hasMedia(body, gone)):
 		i.AddNote("#strip", NoteStripHeld, fmt.Sprintf("would remove %d of %d words", removed, before))
 		slog.Log(ctx, LogLevel(ctx), "strip: held, article kept whole", "link", i.Link, "removed", removed, "words", before, "feed", logFeed(ctx))
 		return false
@@ -362,6 +378,28 @@ func hasContent(n *html.Node, skip map[*html.Node]bool) bool {
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if hasContent(c, skip) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMedia reports whether n holds media outside the nodes in skip: the media
+// half of hasContent, with the same notion of media and of what to skip.
+func hasMedia(n *html.Node, skip map[*html.Node]bool) bool {
+	if skip[n] {
+		return false
+	}
+	if n.Type == html.ElementNode {
+		if isSkippedAtom(n.DataAtom) {
+			return false
+		}
+		if isMediaAtom(n.DataAtom) {
+			return true
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if hasMedia(c, skip) {
 			return true
 		}
 	}

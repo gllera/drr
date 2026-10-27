@@ -1137,6 +1137,7 @@ preview or `--ai live`.
 ```
 #strip select="div.share, a[href^='https://ads.example.com/']"
 #strip block="/^the post .* first appeared on .*$/i"
+#strip select="div.faq" max=35
 ```
 
 - `select=` removes every element that a CSS selector group matches, with the same engine as
@@ -1150,6 +1151,12 @@ preview or `--ai live`.
   "Follow us on X" as well as "Follow us"). It skips blocks that hold media. Loose text sitting
   between blocks (text nodes and inline elements with no wrapping block) is removed as one run,
   under the same rule and guard.
+- `max=<N>` is the feed's own allowance for the guard below: an integer percent from 1 to 100
+  (default 25; no `%` sign) that replaces the 25 % of the cap. Use it for a feed whose boilerplate
+  is a known, larger share of its articles (a long FAQ block, a description made mostly of link
+  dumps), after reading what `drr preview` removes. A value outside 1-100, or a non-integer, is
+  refused when the feed or recipe is saved, and `max=` alone, with no `select=` or `block=`, is
+  refused as a step that removes nothing.
 - A step takes at most one `select=` (one selector group) and one `block=` (one regex; join
   alternatives with `|`). A pipe holds at most one `#strip`, counting the feed's own pipe and its
   recipe's together, and this is refused when the feed or recipe is saved, not only at fetch.
@@ -1182,8 +1189,9 @@ preview or `--ai live`.
   removes what the selector keeps but should not.
 - **The guard** applies only when the strip would remove words. It keeps the article whole, adds a
   `strip-held` note and logs a WARN when the removal exceeds the larger of 25 % of the article's
-  words and 40 words, or would leave fewer than 20 words, and also when it would leave neither text
-  nor media (an `img` selector on an image-only post). A removal of zero words from an article
+  words (`max=` percent) and 40 words, or would leave fewer than 20 words and no media (an article
+  that keeps an image, video or audio element may be short: a footer under a captioned video goes),
+  and also when it would leave neither text nor media (an `img` selector on an image-only post). A removal of zero words from an article
   that keeps its text or media still proceeds, so the guard does not catch a selector that removes
   some story images: read the previewed articles. When a site changes its boilerplate the rule stops
   matching and the old block returns; read the feed's articles after a site redesign.
