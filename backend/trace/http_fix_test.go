@@ -309,6 +309,27 @@ func TestRecordedTypeIsCapped(t *testing.T) {
 	}
 }
 
+// D188: a cut keeps the charset the header names, which a replay's
+// mod.ParsePage reads as the fetch did: one past the cut, or cut through, is
+// recorded after the media type.
+func TestRecordedTypeKeepsItsCharset(t *testing.T) {
+	junk := "text/html; junk=" + strings.Repeat("é", 100)
+	// A cut to "charset=iso-8859-1" or "utf-8" would name a charset the
+	// fetch never read.
+	ascii := "text/html; junk=" + strings.Repeat("a", 300)
+	for _, tc := range []struct{ long, want string }{
+		{junk + "; charset=windows-1250", "windows-1250"},
+		{junk[:MaxType-len("; charset=windows-")] + "; charset=windows-1250", "windows-1250"},
+		{ascii[:MaxType-len("; charset=iso-8859-1")] + "; charset=iso-8859-15x", ""},
+		{ascii[:MaxType-len("; charset=utf-8")] + "; charset=utf-8x", ""},
+	} {
+		typ := capType(tc.long)
+		if len(typ) > MaxType || !utf8.ValidString(typ) || !strings.HasPrefix(typ, "text/html") || mod.HeaderCharset(typ) != tc.want {
+			t.Errorf("capType = %d bytes %q, want text/html with charset %q in at most %d bytes", len(typ), typ, tc.want, MaxType)
+		}
+	}
+}
+
 // excerptReason is the reason of the first excerpt note, "" when there is none.
 func excerptReason(notes []mod.Note) string {
 	for _, n := range notes {

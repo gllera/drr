@@ -124,8 +124,8 @@ func holdsAny(sentences []string, set map[string]struct{}) bool {
 // with the given Content-Type header ("" when unknown; mod.ParsePage decides
 // how it and the page's meta decode the page). Words are counted with
 // mod.Words over folded sentences on both sides. It reports false when the
-// page is refused (mod.PageAmplifies), cannot be parsed, or holds no block
-// with a stored sentence.
+// page is refused (mod.ParsePage's parser guard, as #readability's), cannot be
+// parsed, or holds no block with a stored sentence.
 //
 // The story span is the set of page blocks holding a sentence of
 // go-readability's extraction of the page (D176, replay I3): the page
@@ -139,9 +139,6 @@ func holdsAny(sentences []string, set map[string]struct{}) bool {
 // plain rule (§9.4): the first to the last held block. Blocks keep document
 // order, so the report is deterministic.
 func CoverageOf(page []byte, contentType, link, stored string) (Coverage, bool) {
-	if mod.PageAmplifies(page) {
-		return Coverage{}, false
-	}
 	doc, err := mod.ParsePage(page, contentType)
 	if err != nil {
 		return Coverage{}, false

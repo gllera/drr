@@ -80,7 +80,7 @@ func absolutizeNodes(nodes []*html.Node, base *url.URL, page, noscript bool) boo
 }
 
 // absolutizeNoscript resolves a page's <noscript> fallback in page mode. The
-// parser keeps the payload as one raw text node (scripting on, as dom.Parse
+// parser keeps the payload as one raw text node (scripting on, as ParsePage
 // and #unlazy both parse), so the element walk never reaches the <img> inside
 // it. #unlazy matches a fallback against the image it duplicates by file
 // identity, host included (mediaFileID), so a fallback left relative beside its

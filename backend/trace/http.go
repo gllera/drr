@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -72,12 +73,30 @@ func (e *replayedError) Unwrap() error {
 func keyOf(req *http.Request) string { return req.Method + " " + req.URL.Redacted() }
 
 // capType is a Content-Type cut to MaxType bytes without splitting a
-// character.
+// character. A cut names the charset the header names, none included, which
+// a replay's mod.ParsePage reads as the fetch did (D188): when the
+// cut would name another, the media type is kept with that charset alone.
 func capType(v string) string {
 	if len(v) <= MaxType {
 		return v
 	}
-	n := MaxType
+	cut := cutAt(v, MaxType)
+	if cs := mod.HeaderCharset(v); mod.HeaderCharset(cut) != cs {
+		mt, _, _ := strings.Cut(v, ";")
+		if mt = strings.TrimSpace(mt); cs == "" {
+			return cutAt(mt, MaxType)
+		}
+		param := "; charset=" + cs
+		return cutAt(mt, MaxType-len(param)) + param
+	}
+	return cut
+}
+
+// cutAt is v cut to at most n bytes without splitting a character.
+func cutAt(v string, n int) string {
+	if len(v) <= n {
+		return v
+	}
 	for n > 0 && !utf8.RuneStart(v[n]) {
 		n--
 	}

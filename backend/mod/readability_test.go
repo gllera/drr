@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,7 +19,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/andybalholm/cascadia"
+	"github.com/gogs/chardet"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/unicode"
 )
@@ -670,13 +673,19 @@ func TestReadabilityCancelledContextReturnsErr(t *testing.T) {
 }
 
 // amplifyingPages are pages whose tree could amplify (D110): as their bytes
-// show, and only once dom.Parse has decoded them, removed their soft hyphens
-// and normalized them, which turns a '<', U+00AD, 'b' into a tag. All but the
-// first are viewsOnly: a scan of their bytes passes them.
+// show, and only once ParsePage has decoded them in the charset it picks,
+// removed their soft hyphens and normalized them, which turns a '<', U+00AD,
+// 'b' into a tag. All but the first are viewsOnly: a scan of their bytes
+// passes them. The single-byte and EUC-KR pages declare their charset: left
+// to the guess, their bytes read as Big5 and Shift_JIS, where they hold no tag
+// (D188).
 func amplifyingPages(t *testing.T) map[string][]byte {
 	t.Helper()
 	page := func(body string) string {
 		return "<!DOCTYPE html><html><head><title>T</title></head><body><article>" + body + "</article></body></html>"
+	}
+	declared := func(label, body string) string {
+		return strings.Replace(page(body), "<head>", `<head><meta charset="`+label+`">`, 1)
 	}
 	utf16, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().String(page(pile(500, 32<<10, boldID)))
 	if err != nil {
@@ -692,10 +701,10 @@ func amplifyingPages(t *testing.T) map[string][]byte {
 		// whose comment would swallow the tags after them.
 		"500 distinct b behind ISO-2022-JP": []byte(page("\x1b$B<!--\x1b(B" + pile(500, 32<<10, boldID))),
 		// The single-byte charsets' soft hyphen, and EUC-KR's.
-		"500 distinct b behind Latin-1 soft hyphens": []byte(page(pile(500, 64<<10, func(i int) string {
+		"500 distinct b behind Latin-1 soft hyphens": []byte(declared("iso-8859-1", pile(500, 64<<10, func(i int) string {
 			return fmt.Sprintf("<\xadb id=\"%d\">", i)
 		}))),
-		"500 distinct b behind EUC-KR soft hyphens": []byte(page(pile(500, 64<<10, func(i int) string {
+		"500 distinct b behind EUC-KR soft hyphens": []byte(declared("euc-kr", pile(500, 64<<10, func(i int) string {
 			return fmt.Sprintf("<\xa1\xa9b id=\"%d\">", i)
 		}))),
 	}
@@ -709,8 +718,8 @@ var viewsOnly = []string{
 }
 
 // TestReadabilityRefusesAnAmplifyingPage (D110): #readability refuses such a
-// page before dom.Parse builds its tree, keeping the item's content, at a cost
-// linear in the page.
+// page before its tree is built, keeping the item's content, at a cost linear
+// in the page.
 func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
 	for name, page := range amplifyingPages(t) {
 		t.Run(name, func(t *testing.T) {
@@ -731,19 +740,21 @@ func TestReadabilityRefusesAnAmplifyingPage(t *testing.T) {
 	}
 }
 
-// TestPageAmplifiesReadsThePageAsDomParseDoes (D110): the viewsOnly pages pass
-// a scan of their bytes, so only the decoded views flag them; ordinary pages in
-// other encodings pass every view.
-func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
+// TestParsePageRefusesAnAmplifyingPage (D110, D188): ParsePage
+// picks one reading of the page and scans exactly the text it then parses, so
+// neither caller scans first. The viewsOnly pages pass a scan of their bytes,
+// so only their decoded text flags them; ordinary pages in other encodings
+// parse.
+func TestParsePageRefusesAnAmplifyingPage(t *testing.T) {
 	pages := amplifyingPages(t)
 	for name, page := range pages {
-		if !pageAmplifies(page) {
-			t.Errorf("%s: pageAmplifies = false, want true", name)
+		if doc, err := ParsePage(page, "text/html"); !errors.Is(err, ErrAmplifies) || doc != nil {
+			t.Errorf("%s: ParsePage = %v, %v; want ErrAmplifies", name, doc != nil, err)
 		}
 	}
 	for _, name := range viewsOnly {
 		if page := pages[name]; scanTree(bytes.NewReader(page), len(page)).reason != "" {
-			t.Errorf("%s: its bytes alone flag it, so it no longer tests a decoded view", name)
+			t.Errorf("%s: its bytes alone flag it, so it no longer tests a decoded reading", name)
 		}
 	}
 	latin1, err := charmap.ISO8859_1.NewEncoder().String(readabilityArticleHTML + "<p>Teléfono rebajado, envío gratis.\u00ad</p>")
@@ -755,18 +766,17 @@ func TestPageAmplifiesReadsThePageAsDomParseDoes(t *testing.T) {
 		"latin1": latin1,
 		"ascii":  readabilityArticleHTML,
 	} {
-		if pageAmplifies([]byte(page)) {
-			t.Errorf("%s: an ordinary page flagged", name)
+		if _, err := ParsePage([]byte(page), "text/html"); err != nil {
+			t.Errorf("%s: an ordinary page refused: %v", name, err)
 		}
 	}
 }
 
-// TestParsePageScansTheHeaderDecodedText (D110, D176): a charset
-// named by the header is a reading PageAmplifies never makes. 40 distinct <b
-// id> in UTF-16LE without a byte order mark pass a scan of the bytes and of
-// every view dom.Parse's guess could give, yet decode to markup that
-// amplifies: ParsePage scans the decoded text and refuses it. The same page
-// without the tags parses.
+// TestParsePageScansTheHeaderDecodedText (D110, D176): a charset named
+// by the header is a reading no scan of the bytes makes. 40 distinct <b id> in
+// UTF-16LE without a byte order mark pass a scan of the bytes, yet decode to
+// markup that amplifies: ParsePage scans the decoded text and refuses it. The
+// same page without the tags parses.
 func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
 	const ctype = "text/html; charset=utf-16le"
 	enc := func(markup string) []byte {
@@ -782,8 +792,8 @@ func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
 	}
 	markup := "<html><body><p>A story sentence long enough to count.</p>" + bold.String() + "</body></html>"
 	page := enc(markup)
-	if !Amplifies(markup) || PageAmplifies(page) {
-		t.Fatalf("probe: Amplifies(markup) = %v, PageAmplifies(page) = %v; want true, false", Amplifies(markup), PageAmplifies(page))
+	if bytesFlag := scanTree(bytes.NewReader(page), len(page)).reason != ""; !Amplifies(markup) || bytesFlag {
+		t.Fatalf("probe: Amplifies(markup) = %v, a scan of the bytes flags = %v; want true, false", Amplifies(markup), bytesFlag)
 	}
 	if doc, err := ParsePage(page, ctype); !errors.Is(err, ErrAmplifies) || doc != nil {
 		t.Fatalf("ParsePage = %v, %v; want ErrAmplifies", doc, err)
@@ -794,11 +804,14 @@ func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
 	}
 }
 
-// TestParsePageHeaderCharsetGivesWayToAUTF8Meta (D176, replay M3): a
-// header charset WHATWG reads as windows-1252 over bytes that are valid UTF-8
-// gives way to a meta that declares utf-8, the first meta charset of the head
-// deciding; every other page keeps the header's reading.
-func TestParsePageHeaderCharsetGivesWayToAUTF8Meta(t *testing.T) {
+// TestParsePageLatin1HeaderGivesWayToUTF8 (D176, replay M3; D188):
+// a charset WHATWG reads as windows-1252, named by the header or a meta,
+// over bytes that are mostly UTF-8 above 0x7F is contradicted by them and
+// gives way to the next source; Latin-1 is a common server default. A meta
+// counts as Chrome reads it: any in the first 1024 bytes, past them only in
+// the head. Bytes that are not mostly UTF-8 keep the header's reading, as
+// does every other header charset.
+func TestParsePageLatin1HeaderGivesWayToUTF8(t *testing.T) {
 	const story = "<p>El Banco de España publicó el informe.</p>"
 	const utf8Text, latin1Text = "El Banco de España publicó", "El Banco de EspaÃ±a publicÃ³"
 	latin1 := func(s string) string { // every rune of s is below U+0100
@@ -815,19 +828,263 @@ func TestParsePageHeaderCharsetGivesWayToAUTF8Meta(t *testing.T) {
 		{"http-equiv", `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>` + story,
 			"text/html; charset=windows-1252", utf8Text},
 		{"a latin1 label", `<html><head><meta charset="utf8"></head><body>` + story, "text/html; charset=latin1", utf8Text},
-		{"no meta", `<html><head><title>x</title></head><body>` + story, "text/html; charset=ISO-8859-1", latin1Text},
-		{"meta windows-1252", `<html><head><meta charset="windows-1252"></head><body>` + story, "text/html; charset=ISO-8859-1", latin1Text},
-		{"the first meta decides", `<html><head><meta charset="windows-1252"><meta charset="utf-8"></head><body>` + story,
-			"text/html; charset=ISO-8859-1", latin1Text},
-		{"a meta after the head", `<html><head></head><body><meta charset="utf-8">` + story, "text/html; charset=ISO-8859-1", latin1Text},
-		{"a meta in the body", `<html><body><meta charset="utf-8">` + story, "text/html; charset=ISO-8859-1", latin1Text},
+		{"no meta", `<html><head><title>x</title></head><body>` + story, "text/html; charset=ISO-8859-1", utf8Text},
+		// D188: a meta that names windows-1252 too is contradicted
+		// by the bytes as the header is.
+		{"meta windows-1252", `<html><head><meta charset="windows-1252"></head><body>` + story, "text/html; charset=ISO-8859-1", utf8Text},
+		{"a meta in the body", `<html><body><meta charset="windows-1252">` + story, "text/html; charset=ISO-8859-1", utf8Text},
+		// D188: a stray byte does not make UTF-8 text Latin-1.
+		{"a stray byte", `<html><head></head><body>` + story + "<p>\x93cita</p>", "text/html; charset=ISO-8859-1", utf8Text},
 		{"Latin-1 bytes", latin1(`<html><head><meta charset="utf-8"></head><body>` + story), "text/html; charset=ISO-8859-1", utf8Text},
+		// D188: only windows-1252 gives way to UTF-8 text; a few
+		// ISO-8859-2 letters can pair into valid UTF-8.
 		{"another header charset", `<html><head><meta charset="utf-8"></head><body>` + story, "text/html; charset=iso-8859-2", "El Banco de EspaĂąa"},
+		{"ISO-8859-2 letters that pair as UTF-8", "<p>G\xd3\xa3KA</p>", "text/html; charset=iso-8859-2", "GÓŁKA"},
+		{"Latin-1 bytes with a Latin-1 meta", latin1(`<html><head><meta charset="windows-1252"></head><body>` + story), "text/html; charset=ISO-8859-1", utf8Text},
 	} {
 		doc, err := ParsePage([]byte(tc.page), tc.ctype)
 		if err != nil || !strings.Contains(subtreeText(doc), tc.want) {
 			t.Errorf("%s: %q, %v; want %q", tc.name, subtreeText(doc), err, tc.want)
 		}
+	}
+}
+
+// TestParsePageReadsTheDeclaredCharset (D187, D188): a page is
+// decoded in the charset pageCharset picks: its byte order mark, else the
+// header's charset, else its meta's as Chrome reads one, a label the bytes
+// contradict skipped, else UTF-8 for UTF-8 text and an escape-free 7-bit page,
+// else the guess, else windows-1252. The guess alone read a short UTF-8 page
+// with three accented letters as Latin-1.
+func TestParsePageReadsTheDeclaredCharset(t *testing.T) {
+	const story = "<p>El Banco de España publicó el informe anual sobre la economía.</p>"
+	const storyText = "El Banco de España publicó el informe anual sobre la economía."
+	const deal = "<p>Precio: 44,99 € y “envío” gratis — oferta de hoy.</p>"
+	const dealText = "Precio: 44,99 € y “envío” gratis — oferta de hoy."
+	cp1252 := func(s string) string {
+		out, err := charmap.Windows1252.NewEncoder().String(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// The guess misreads a short Czech page; its meta must decide.
+	const czech = "Příliš žluťoučký kůň úpěl ďábelské ódy."
+	cp1250 := func(s string) string {
+		out, err := charmap.Windows1250.NewEncoder().String(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// The guess finds no charset at all in a short Polish page.
+	const polishText = "Zażółć gęślą jaźń."
+	latin2 := func(s string) string {
+		out, err := charmap.ISO8859_2.NewEncoder().String(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	polish := latin2("<html><body><p>" + polishText + "</p></body></html>")
+	polishAs1252, err := charmap.Windows1252.NewDecoder().String(latin2(polishText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := "<p>" + strings.Repeat("El teléfono baja de precio: está rebajado, además el envío es gratis en España. ", 8) + "</p>"
+	for _, tc := range []struct {
+		name, page, ctype, want string
+	}{
+		{"the header", "<html><body>" + story, "text/html; charset=utf-8", storyText},
+		{"meta charset", `<html><head><meta charset="utf-8"></head><body>` + story, "text/html", storyText},
+		{"http-equiv", `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body>` + story, "", storyText},
+		{"undeclared valid UTF-8", "<html><head></head><body><div>" + story + "</div></body></html>", "text/html", storyText},
+		{"a byte order mark before the header", "\ufeff<html><body>" + story, "text/html; charset=windows-1252", storyText},
+		{"meta windows-1252", cp1252(`<html><head><meta charset="windows-1252"></head><body>` + deal), "text/html", dealText},
+		{"header windows-1252", cp1252("<html><body>" + deal), "text/html; charset=windows-1252", dealText},
+		{"the header before the meta", cp1252(`<html><head><meta charset="utf-8"></head><body>` + deal), "text/html; charset=windows-1252", dealText},
+		{"a meta's UTF-16 is UTF-8", `<html><head><meta charset="utf-16le"></head><body>` + story, "text/html", storyText},
+		{"an unknown meta label is skipped", `<html><head><meta charset="bogus"><meta charset="windows-1252"></head><body>` + cp1252(deal), "text/html", dealText},
+		{"an unknown header label is skipped", `<html><head><meta charset="windows-1252"></head><body>` + cp1252(deal), "text/html; charset=bogus", dealText},
+		{"a body meta past 1024 bytes is not read", cp1252("<html><body>" + long + long + "<meta charset=\"utf-8\">" + long), "text/html", "El teléfono baja de precio"},
+		{"undeclared Latin-1 is guessed", cp1252("<html><body>" + long), "text/html", "El teléfono baja de precio"},
+		{"a page cut inside a character", "<html><body>" + story + "<p>€"[:len("<p>€")-1], "text/html", storyText},
+		// D188: a label WHATWG maps to its replacement encoding
+		// decodes the whole page to one U+FFFD, so it counts as no label.
+		{"a replacement meta is skipped", `<html><head><meta charset="iso-2022-kr"></head><body><div>` + story + "</div></body></html>", "text/html", storyText},
+		{"a replacement header is skipped", "<html><head></head><body><div>" + story + "</div></body></html>", "text/html; charset=hz-gb-2312", storyText},
+		// D188: UTF-8 is assumed only over a byte above 0x7F; a
+		// 7-bit page, ISO-2022-JP's escapes say, is the guess's.
+		{"undeclared ISO-2022-JP is guessed", "<html><body><p>\x1b$B$3$s$K$A$O\x1b(B</p></body></html>", "text/html", "こんにちは"},
+		// D188: a meta's content is read as a browser reads it.
+		{"http-equiv without a type", cp1250(`<html><head><meta http-equiv="content-type" content="charset=windows-1250"></head><body>` + "<p>" + czech + "</p>"), "text/html", czech},
+		{"http-equiv single-quoted", cp1250(`<html><head><meta http-equiv="Content-Type" content="text/html; charset='windows-1250'"></head><body>` + "<p>" + czech + "</p>"), "text/html", czech},
+		{"http-equiv with a double semicolon", cp1250(`<html><head><meta http-equiv="Content-Type" content="text/html;; charset=windows-1250"></head><body>` + "<p>" + czech + "</p>"), "text/html", czech},
+		{"http-equiv with a parameter after", cp1250(`<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1250; foo"></head><body>` + "<p>" + czech + "</p>"), "text/html", czech},
+		// D188: the head ends where the parser ends it, at a tag or
+		// text that belongs to the body, not only at </head> or <body>.
+		{"a title before the meta", cp1252(`<html><head><title>Oferta</title><meta charset="windows-1252"></head><body>` + deal), "text/html", dealText},
+		{"a meta past 1024 bytes after the head ended", "<html><p>Hola</p>" + strings.Repeat(story, 15) + `<meta charset="windows-1252">`, "text/html", storyText},
+		// D188: as Chrome reads a meta, any meta in the first 1024
+		// bytes counts, wherever it stands.
+		{"a meta after a stray tag", latin2(`<html><head><img src="/px.gif"><meta charset="iso-8859-2"></head><body><p>` + polishText + "</p>"), "text/html", polishText},
+		// D188: the header's charset is read as a browser reads it.
+		{"a header with a bare parameter", cp1250("<html><body><p>" + czech + "</p></body></html>"), "text/html; foo; charset=windows-1250", czech},
+		// D188: a utf-8 header over bytes that are not UTF-8 gives
+		// way to a meta that names another charset.
+		{"a utf-8 header over Latin-1 bytes", cp1252(`<html><head><meta charset="iso-8859-1"></head><body>` + story), "text/html; charset=utf-8", storyText},
+		// D188: a page the guess cannot place is windows-1252, never
+		// an error (dom.Parse failed it "Charset not detected").
+		{"an undetectable page is windows-1252", polish, "text/html", polishAs1252},
+		// D188: a UTF-8 label the bytes contradict gives way to the
+		// next source, and a stray byte does not contradict it.
+		{"a stray byte keeps a utf-8 header", `<html><head><meta charset="iso-8859-1"></head><body>` + story + "<p>\x93cita</p>", "text/html; charset=utf-8", storyText},
+		{"a utf-8 header over Latin-1 bytes, no meta", cp1252("<html><body>" + long), "text/html; charset=utf-8", "El teléfono baja de precio"},
+		{"a utf-8 meta over Latin-1 bytes", cp1252(`<html><head><meta charset="utf-8"></head><body>` + long), "text/html", "El teléfono baja de precio"},
+		{"a windows-1252 meta over UTF-8 text", `<html><head><meta charset="windows-1252"></head><body>` + story, "text/html", storyText},
+		// D188: the header's parameters are parsed as WHATWG parses
+		// a MIME type's.
+		{"charset inside another parameter's name", polish, "text/html; x-charset=koi8-r; bad; charset=iso-8859-2", polishText},
+		{"an unterminated quoted header charset", polish, `text/html; charset="iso-8859-2`, polishText},
+		{"a quoted header charset with an escape", polish, `text/html; charset="iso\-8859-2"`, polishText},
+		// D188: as Chrome reads a meta's attributes, the first of
+		// charset and content that names a charset decides.
+		{"the first of two metas", cp1250(`<html><head><meta charset="windows-1250"><meta charset="iso-8859-2"></head><body><p>` + czech + "</p>"), "text/html", czech},
+		// D188: a meta the bytes contradict gives way to the next.
+		{"a contradicted meta, then the page's", cp1250(`<html><head><meta charset="utf-8"><meta http-equiv="Content-Type" content="text/html; charset=windows-1250"></head><body><p>` + czech + "</p>"), "text/html", czech},
+		// D188: a meta's attributes as Chrome reads them: the first
+		// of each name, and a charset attribute of spaces is a charset.
+		{"a duplicate http-equiv", cp1250(`<html><head><meta http-equiv="refresh" http-equiv="Content-Type" content="text/html; charset=koi8-r"><meta charset="windows-1250"></head><body><p>` + czech + "</p>"), "text/html", czech},
+		{"a charset attribute of spaces", cp1250(`<html><head><meta charset=" " content="text/html; charset=koi8-r" http-equiv="Content-Type"><meta charset="windows-1250"></head><body><p>` + czech + "</p>"), "text/html", czech},
+		// D188: the parameter's name is compared in ASCII.
+		{"a parameter named with a long s", polish, "text/html; char\u017fet=koi8-r; charset=iso-8859-2", polishText},
+		{"a meta's content before its charset", cp1250(`<html><head><meta content="text/html; charset=windows-1250" charset="koi8-r" http-equiv="Content-Type"></head><body><p>` + czech + "</p>"), "text/html", czech},
+	} {
+		doc, err := ParsePage([]byte(tc.page), tc.ctype)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if text := subtreeText(doc); !strings.Contains(text, tc.want) || strings.ContainsRune(text, '\ufeff') {
+			t.Errorf("%s: %q; want %q", tc.name, text, tc.want)
+		}
+	}
+}
+
+// TestPageCharsetReadsATieTheSameWay (D188): chardet rates this
+// short Czech page windows-1252 and windows-1250 alike, and its DetectBest
+// answered either from one call to the next; pageCharset answers windows-1252
+// every time.
+func TestPageCharsetReadsATieTheSameWay(t *testing.T) {
+	page, err := charmap.Windows1250.NewEncoder().String("<html><head><img src=\"/px.gif\"></head><body><p>Příliš žluťoučký kůň úpěl ďábelské ódy.</p>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		if got, _ := pageCharset([]byte(page), "text/html"); got != "windows-1252" {
+			t.Fatalf("pageCharset = %q, want windows-1252", got)
+		}
+	}
+}
+
+// TestBestGuess (D188): the guess is chardet's most confident
+// answer drr decodes, whatever order the answers come in; a tie goes to
+// windows-1252, then to the first name, and an answer of confidence 10 or
+// less, chardet's "probably not ours", is no evidence.
+func TestBestGuess(t *testing.T) {
+	for _, tc := range []struct {
+		results []chardet.Result
+		want    string
+	}{
+		{[]chardet.Result{{Charset: "windows-1250", Confidence: 30}, {Charset: "ISO-8859-1", Confidence: 30}}, "windows-1252"},
+		{[]chardet.Result{{Charset: "Shift_JIS", Confidence: 40}, {Charset: "Big5", Confidence: 40}}, "big5"},
+		{[]chardet.Result{{Charset: "ISO-2022-KR", Confidence: 100}, {Charset: "ISO-8859-2", Confidence: 50}}, "iso-8859-2"},
+		{[]chardet.Result{{Charset: "Shift_JIS", Confidence: 10}, {Charset: "Big5", Confidence: 10}, {Charset: "GB18030", Confidence: 10}}, ""},
+		{[]chardet.Result{{Charset: "UTF-32LE", Confidence: 100}}, ""},
+		{nil, ""},
+	} {
+		for range 2 {
+			if got := bestGuess(tc.results); got != tc.want {
+				t.Errorf("bestGuess(%v) = %q, want %q", tc.results, got, tc.want)
+			}
+			slices.Reverse(tc.results)
+		}
+	}
+}
+
+// TestUsableCharsetFiltersTheGuess (D188): of the charsets
+// chardet can answer, those with no WHATWG decoder (UTF-32, the EBCDIC ones) and
+// those WHATWG maps to its replacement encoding, which decodes a whole page to
+// one U+FFFD, are unusable, so the guess falls back to windows-1252; every
+// usable answer is a name charset.Lookup takes.
+func TestUsableCharsetFiltersTheGuess(t *testing.T) {
+	// D188: as WHATWG's "get an encoding", ASCII spaces only.
+	if got := usableCharset(" UTF-8\t"); got != "utf-8" {
+		t.Errorf("usableCharset(%q) = %q, want utf-8", " UTF-8\t", got)
+	}
+	for _, name := range []string{"ISO-2022-KR", "ISO-2022-CN", "UTF-32BE", "UTF-32LE", "IBM420_ltr", "IBM420_rtl", "IBM424_ltr", "IBM424_rtl", "", "bogus", "utf-8\u00a0", "\u212aoi8-r"} {
+		if got := usableCharset(name); got != "" {
+			t.Errorf("usableCharset(%q) = %q, want none", name, got)
+		}
+	}
+	for _, name := range []string{"Big5", "EUC-JP", "EUC-KR", "GB18030", "ISO-2022-JP", "ISO-8859-1", "ISO-8859-2", "ISO-8859-5",
+		"ISO-8859-6", "ISO-8859-7", "ISO-8859-8", "ISO-8859-8-I", "ISO-8859-9", "KOI8-R", "Shift_JIS", "UTF-16BE", "UTF-16LE", "UTF-8",
+		"windows-1250", "windows-1251", "windows-1252", "windows-1253", "windows-1254", "windows-1255", "windows-1256"} {
+		got := usableCharset(name)
+		if e, _ := charset.Lookup(got); got == "" || e == nil {
+			t.Errorf("usableCharset(%q) = %q, want a name charset.Lookup takes", name, got)
+		}
+	}
+}
+
+// TestReadabilityReadsTheDeclaredCharset (D187): #readability decodes
+// the page it fetched as ParsePage does, so a short UTF-8 page that says so is
+// not guessed Latin-1, and a header's UTF-16 reading, which no scan of the bytes
+// makes, is scanned by the parser guard before the tree is built (D110).
+func TestReadabilityReadsTheDeclaredCharset(t *testing.T) {
+	page := `<html><head><meta charset="utf-8"></head><body><div class="entry-content">` +
+		"<p>El Banco de España publicó el informe anual sobre la economía.</p></div></body></html>"
+	for _, ctype := range []string{"text/html; charset=utf-8", "text/html"} {
+		link, _ := redirectedPage(t, []byte(page), ctype)
+		item := &RawItem{GUID: 1, Title: "T", Content: "<p>teaser</p>", Link: link}
+		if err := Process(context.Background(), "#readability selector=div.entry-content", item); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if !strings.Contains(item.Content, "El Banco de España publicó") {
+			t.Errorf("%s: %q", ctype, item.Content)
+		}
+	}
+
+	// The heuristic path, under a replacement label (D188): the
+	// label is skipped, never an article of one U+FFFD.
+	article := strings.Replace(readabilityArticleHTML, "<head>", `<head><meta charset="iso-2022-kr">`, 1)
+	for _, ctype := range []string{"text/html", "text/html; charset=hz-gb-2312"} {
+		link, _ := redirectedPage(t, []byte(article), ctype)
+		item := &RawItem{GUID: 3, Title: "T", Content: "<p>teaser</p>", Link: link}
+		if err := Process(context.Background(), "#readability", item); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if !strings.Contains(item.Content, "substantial paragraph") || strings.ContainsRune(item.Content, '\ufffd') {
+			t.Errorf("replacement label under %q: %.200q", ctype, item.Content)
+		}
+	}
+
+	var bold strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&bold, `<b id="%d">`, i)
+	}
+	utf16, err := unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM).NewEncoder().Bytes(
+		[]byte(`<html><body><div class="c"><p>A story sentence long enough to count.</p>` + bold.String() + "</div></body></html>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := redirectedPage(t, utf16, "text/html; charset=utf-16le")
+	item := &RawItem{GUID: 2, Title: "T", Content: "<p>teaser</p>", Link: link}
+	if err := Process(context.Background(), "#readability selector=div.c", item); err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	want := []Note{{"#readability", NoteExcerpt, "page refused by the parser guard"}}
+	if item.Content != "<p>teaser</p>" || !reflect.DeepEqual(item.Notes, want) {
+		t.Errorf("UTF-16LE page: content %q, notes %v; want the teaser and %v", item.Content, item.Notes, want)
 	}
 }
 

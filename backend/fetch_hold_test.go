@@ -723,8 +723,6 @@ func TestHeldDealIsStoredWithItsKey(t *testing.T) {
 	f := &Feed{Pipe: []string{"#readability selector=article", "#ai name=deals", "#default"}}
 	site := newHoldFeed(t, f)
 	putTransform(t, "deals", dedupTestSpec)
-	// An ASCII price: dom.Parse guesses a page's charset from its bytes, and
-	// takes a short page holding one € for a single-byte one.
 	api := newFakeMessages(t, replyMessage("end_turn", `{"keep":false,"offers":[{"product":"Lamp LED","price":"10,83 EUR","link":"l1"}]}`))
 	useAIKey(t, api.srv.URL)
 	site.post("lamp", time.Now().Add(-time.Hour))

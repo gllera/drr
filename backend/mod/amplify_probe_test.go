@@ -25,8 +25,8 @@ import (
 // It prints the most formatting elements each document holds active at once
 // and the clone units it spends per byte, both over the whole document, as
 // quantiles and maxima, how many each candidate limit would flag, and the
-// current guard's verdicts (mod.Amplifies for bodies, pageAmplifies for
-// pages). Bodies are named by article id, files by name, never by link. It is
+// current guard's verdicts (mod.Amplifies; a page is measured as the text
+// mod.ParsePage scans, read without a header). Bodies are named by article id, files by name, never by link. It is
 // a measurement, never a gate.
 func TestHTMLAmplifyProbe(t *testing.T) {
 	dir := os.Getenv("DRR_HTML_PROBE")
@@ -126,16 +126,19 @@ func probeReport(t *testing.T, what string, docs iter.Seq[probeDoc], pages bool)
 	var rows []probeRow
 	total := 0
 	for d := range docs {
-		reason, active, clones := mod.ProbeTree(d.src)
-		r := probeRow{name: d.name, size: len(d.src), reason: reason, active: active, clones: clones,
-			ratio: float64(clones) / float64(max(len(d.src), 1))}
-		if pages {
-			r.flagged = mod.PageAmplifies(d.src)
-		} else {
-			r.flagged = mod.Amplifies(string(d.src))
+		src := d.src
+		if pages { // the text ParsePage scans, read without a header
+			var err error
+			if src, err = mod.DecodePage(d.src, ""); err != nil {
+				t.Logf("%s: decode: %v; left out", d.name, err)
+				continue
+			}
 		}
+		reason, active, clones := mod.ProbeTree(src)
+		r := probeRow{name: d.name, size: len(src), reason: reason, active: active, clones: clones,
+			ratio: float64(clones) / float64(max(len(src), 1)), flagged: mod.Amplifies(string(src))}
 		rows = append(rows, r)
-		total += len(d.src)
+		total += len(src)
 	}
 	if len(rows) == 0 {
 		t.Logf("%s: none", what)

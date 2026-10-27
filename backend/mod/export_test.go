@@ -14,6 +14,11 @@ func ProbeTree(content []byte) (reason string, active, clones int64) {
 	return v.reason, v.active, v.clones
 }
 
+// DecodePage is the text ParsePage scans and parses, for the probe.
+func DecodePage(page []byte, contentType string) ([]byte, error) {
+	return decodePage(page, contentType)
+}
+
 // The limits Amplifies applies, for the probe.
 const (
 	MaxActiveFormatting = maxActiveFormatting

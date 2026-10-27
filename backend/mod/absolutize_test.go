@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-shiori/dom"
 	"golang.org/x/net/html"
 )
 
@@ -143,14 +142,14 @@ func TestAbsolutizeNodesPageNestedNoscript(t *testing.T) {
 		t.Errorf("nested:\n got %q\nwant %q", got, want)
 	}
 
-	// The bound, on #readability's own call: a dom.Parse'd page of 400 nested
+	// The bound, on #readability's own call: a ParsePage'd page of 400 nested
 	// fallbacks (~11 KB) costs two parses, about 130 allocations whatever the
 	// depth. Descending re-parsed every level: some 15,000 here, growing with
 	// the depth.
 	base, _ := url.Parse("https://example.com/p/1")
 	page := strings.Repeat(`<noscript><img src="/x.jpg">`, 400)
 	allocs := testing.AllocsPerRun(3, func() {
-		doc, err := dom.Parse(strings.NewReader(page))
+		doc, err := ParsePage([]byte(page), "text/html")
 		if err != nil {
 			t.Fatal(err)
 		}

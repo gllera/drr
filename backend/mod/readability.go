@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ import (
 	"github.com/andybalholm/cascadia"
 	"github.com/go-shiori/dom"
 	readability "github.com/go-shiori/go-readability"
+	"github.com/gogs/chardet"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 	"golang.org/x/net/html/charset"
@@ -62,14 +64,14 @@ import (
 // network path, a misconfigured pipe should surface immediately.
 //   #readability timeout=30s ua="Mozilla/5.0 (compatible; drr/1.0)" selector=div.entry-content
 //
-// Both paths parse the page with dom.Parse, which detects its charset, and
-// resolve its relative references against the page's FINAL URL, after any
+// Both paths parse the page with ParsePage, which decodes it in the charset a
+// browser would pick (D187), and resolve its relative references against the page's FINAL URL, after any
 // redirect, before extracting (AbsolutizeNodes with page=true, D109): the
 // always-on absolutizer ran on the feed's markup before this step replaced it,
 // and the reader drops a reference left same-origin — a deal page's outbound
 // link and its images are typically root-relative. A page whose tree could
-// amplify (pageAmplifies, D110) is refused before dom.Parse builds it, and
-// the item keeps its content.
+// amplify is refused by ParsePage before its tree is built (D110), and the
+// item keeps its content.
 //
 // "source" names where the page comes from: "link" (the default) fetches it,
 // "content" reads the item's content instead, the page a step before put
@@ -79,9 +81,9 @@ import (
 // is fetched, so timeout=, maxbody= and ua= are refused beside it; the
 // references resolve against the item's link, so a content without one keeps
 // as it is, noted "no link". The content is a string, already decoded, so it
-// is parsed with html.Parse behind Amplifies, not dom.Parse's charset guess
-// behind pageAmplifies. A fallback keeps the content as the step before left
-// it: after a step that returns the whole page, the whole page.
+// is parsed with html.Parse behind Amplifies, not decoded by ParsePage. A
+// fallback keeps the content as the step before left it: after a step that
+// returns the whole page, the whole page.
 //   ["srr-gtproxy", "#readability source=content selector=article.post", "#default"]
 
 const (
@@ -352,10 +354,7 @@ func fetchReadable(ctx context.Context, client *http.Client, link string, maxBod
 	if int64(len(page)) > maxBody {
 		page, truncated = page[:maxBody], true
 	}
-	if pageAmplifies(page) {
-		return "", false, fmt.Errorf("page refused: %w", ErrAmplifies)
-	}
-	doc, err := dom.Parse(bytes.NewReader(page))
+	doc, err := ParsePage(page, ctype)
 	if err != nil {
 		return "", false, err
 	}
@@ -528,154 +527,409 @@ func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error)
 	return strings.TrimSpace(b.String()), nil
 }
 
-// ParsePage parses a fetched page for the coverage report (D176). A
-// charset in contentType (the HTTP header) decodes the page first, as a browser
-// does, unless the page's own meta overrides it (headerCharset); without one
-// the page goes through dom.Parse, exactly as #readability reads it (BOM, meta
-// charset or a guess). The caller has refused a page
-// PageAmplifies flags, which covers dom.Parse's readings; a header's charset
-// is a reading that scan never made (UTF-16 without a byte order mark, say),
-// so the decoded text is scanned itself before html.Parse builds it, and a
-// text that could amplify is refused with ErrAmplifies (D110).
+// ParsePage parses a fetched page, contentType its HTTP header, as
+// #readability reads it, for #readability and the coverage report (D176): the
+// text decodePage makes of it, refused before its tree is built when the tree
+// could amplify (D110). The scan reads exactly the text html.Parse then
+// reads, so neither caller scans first (D188).
 func ParsePage(page []byte, contentType string) (*html.Node, error) {
-	if _, params, err := mime.ParseMediaType(contentType); err == nil && params["charset"] != "" {
-		if e, _ := charset.Lookup(headerCharset(page, params["charset"])); e != nil {
-			out, _, err := transform.Bytes(transform.Chain(e.NewDecoder(), runes.Remove(runes.In(softHyphen)), norm.NFC), page)
-			if err == nil {
-				if scanTree(bytes.NewReader(out), len(out)).reason != "" {
-					return nil, fmt.Errorf("page refused: %w", ErrAmplifies)
-				}
-				return html.Parse(bytes.NewReader(out))
-			}
+	text, err := decodePage(page, contentType)
+	if err != nil {
+		return nil, err
+	}
+	if scanTree(bytes.NewReader(text), len(text)).reason != "" {
+		return nil, fmt.Errorf("page refused: %w", ErrAmplifies)
+	}
+	return html.Parse(bytes.NewReader(text))
+}
+
+// decodePage is page decoded in the charset pageCharset picks (D187), its
+// soft hyphens removed and its text NFC-normalized, as dom.Parse did. A
+// decoding error is the page's, as it was dom.Parse's.
+func decodePage(page []byte, contentType string) ([]byte, error) {
+	label, bom := pageCharset(page, contentType)
+	e, _ := charset.Lookup(label)
+	text, _, err := transform.Bytes(transform.Chain(e.NewDecoder(), runes.Remove(runes.In(softHyphen)), norm.NFC), page[bom:])
+	return text, err
+}
+
+// softHyphen is U+00AD alone, the character dom.Parse removed.
+var softHyphen = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0xad, Hi: 0xad, Stride: 1}}}
+
+// pageCharset is the charset page decodes in, always one charset.Lookup
+// takes, and the length of the byte order mark it starts with, in a browser's
+// order (D187, after WHATWG's encoding sniffing; D188): the byte
+// order mark; else the header's charset (HeaderCharset); else the page's meta
+// charset (metaCharsetOf); else UTF-8 for UTF-8 text and for a 7-bit page with
+// no escape, which reads the same in every ASCII-compatible charset; else
+// chardet's guess (guessCharset); else windows-1252, a browser's default here.
+// dom.Parse's guess alone decided before: it ignored every declaration and
+// read a short UTF-8 page with three accented letters as Latin-1.
+//
+// A declared charset the bytes contradict is skipped for the next source
+// (D176, replay M3; D188): windows-1252 (ISO-8859-1, latin1 …,
+// a common server default) over UTF-8 text, and UTF-8 over bytes that are
+// not, as textOf tells them; a browser would show the one as mojibake and the
+// other as U+FFFD. Another charset stands: a few legacy letters can pair into
+// valid UTF-8 ("ÓŁ" in ISO-8859-2), and no server default makes it likely
+// that the declaration is wrong.
+func pageCharset(page []byte, contentType string) (label string, bom int) {
+	switch {
+	case bytes.HasPrefix(page, []byte("\xef\xbb\xbf")):
+		return "utf-8", 3
+	case bytes.HasPrefix(page, []byte{0xfe, 0xff}):
+		return "utf-16be", 2
+	case bytes.HasPrefix(page, []byte{0xff, 0xfe}):
+		return "utf-16le", 2
+	}
+	text := -1 // textOf(page), read only when a rule needs it
+	textIs := func(kind int) bool {
+		if text < 0 {
+			text = textOf(page)
+		}
+		return text == kind
+	}
+	stands := func(label string) bool {
+		switch label {
+		case "":
+			return false
+		case "windows-1252":
+			return !textIs(utf8Text)
+		case "utf-8":
+			return !textIs(otherText)
+		}
+		return true
+	}
+	if label := HeaderCharset(contentType); stands(label) {
+		return label, 0
+	}
+	if label := metaCharsetOf(page, stands); label != "" {
+		return label, 0
+	}
+	if textIs(utf8Text) || textIs(asciiText) && bytes.IndexByte(page, 0x1b) < 0 {
+		return "utf-8", 0
+	}
+	if label := guessCharset(page); label != "" {
+		return label, 0
+	}
+	return "windows-1252", 0
+}
+
+// guessCharset is chardet's guess at page's charset (bestGuess), "" when it
+// has none.
+func guessCharset(page []byte) string {
+	results, err := chardet.NewHtmlDetector().DetectAll(page)
+	if err != nil {
+		return ""
+	}
+	return bestGuess(results)
+}
+
+// bestGuess is the most confident of chardet's results among the charsets
+// drr decodes (usableCharset), "" when there is none (D188).
+// chardet's recognizers run concurrently, and its DetectBest, which dom.Parse
+// called, took whichever of equally confident answers arrived first: a short
+// Czech page read as windows-1252 or windows-1250 from one call to the next.
+// A tie goes to windows-1252, a browser's default here, then to the first name
+// in order. A confidence of 10 or less is no evidence: chardet's multi-byte
+// recognizers answer 10 for text that is "probably not ours".
+func bestGuess(results []chardet.Result) string {
+	best, confidence := "", 10
+	for _, r := range results {
+		label := usableCharset(r.Charset)
+		if label == "" || r.Confidence < confidence || r.Confidence == confidence && best == "" {
+			continue
+		}
+		if r.Confidence > confidence || label == "windows-1252" || best != "windows-1252" && label < best {
+			best, confidence = label, r.Confidence
 		}
 	}
-	return dom.Parse(bytes.NewReader(page))
+	return best
 }
 
-// headerCharset is the header's charset label for page, save that a label
-// WHATWG reads as windows-1252 (ISO-8859-1, latin1, windows-1252 …) over bytes
-// that are valid UTF-8 and whose meta declares utf-8 gives way to utf-8
-// (D176, replay M3): Latin-1 is a common server default, not the
-// page's encoding, and #readability, which reads no header, gets the page
-// right. Bytes that are not UTF-8, and a page whose meta declares nothing or
-// another charset, keep the header's reading.
-func headerCharset(page []byte, label string) string {
-	if _, name := charset.Lookup(label); name == "windows-1252" && utf8.Valid(page) && metaDeclaresUTF8(page) {
-		return "utf-8"
+// usableCharset is label's WHATWG name, "" for a label no browser knows and
+// for one WHATWG maps to its replacement encoding (iso-2022-kr, hz-gb-2312 …),
+// which would turn the article into one U+FFFD (D188). Of chardet's
+// answers, UTF-32, the EBCDIC ones and ISO-2022-KR and -CN are unusable. As
+// WHATWG's "get an encoding", only ASCII spaces around it are trimmed and its
+// case folds in ASCII: charset.Lookup alone would take a label ending in a
+// no-break space, or spelt with a Kelvin sign.
+func usableCharset(label string) string {
+	label = strings.Trim(label, htmlSpaces)
+	for i := range len(label) {
+		if label[i] >= utf8.RuneSelf {
+			return ""
+		}
 	}
-	return label
+	if _, name := charset.Lookup(label); name != "replacement" {
+		return name
+	}
+	return ""
 }
 
-// metaDeclaresUTF8 reports whether the first charset a meta tag of the page's
-// head declares, as <meta charset> or in <meta http-equiv="Content-Type"
-// content>, is utf-8. The scan ends at the head's end or the body's start.
-func metaDeclaresUTF8(page []byte) bool {
-	z := html.NewTokenizer(bytes.NewReader(page))
-	for {
-		switch z.Next() {
-		case html.ErrorToken:
-			return false
-		case html.EndTagToken:
-			if name, _ := z.TagName(); atom.Lookup(name) == atom.Head {
-				return false
+// htmlSpaces are the ASCII whitespace WHATWG trims: space, tab, LF, FF, CR.
+const htmlSpaces = " \t\n\f\r"
+
+// What a page's bytes are, to textOf.
+const (
+	asciiText = iota // no byte above 0x7F
+	utf8Text         // mostly UTF-8 above 0x7F
+	otherText        // mostly not
+)
+
+// textOf is what page's bytes are above 0x7F (D188): UTF-8 text
+// when they are valid UTF-8, or when its characters outnumber the bytes that
+// are not one, so a stray byte (a Windows quote pasted into a UTF-8 page) does
+// not make the page Latin-1. A character cut short at the end, where maxbody=
+// may have cut it, does not count.
+func textOf(page []byte) int {
+	i := slices.IndexFunc(page, func(b byte) bool { return b >= utf8.RuneSelf })
+	if i < 0 {
+		return asciiText
+	}
+	page = page[i:]
+	for j := len(page) - 1; j >= 0 && j >= len(page)-utf8.UTFMax; j-- {
+		if utf8.RuneStart(page[j]) {
+			if !utf8.FullRune(page[j:]) {
+				page = page[:j]
 			}
-		case html.StartTagToken, html.SelfClosingTagToken:
+			break
+		}
+	}
+	if utf8.Valid(page) {
+		return utf8Text
+	}
+	chars, stray := 0, 0
+	for i := 0; i < len(page); {
+		if page[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRune(page[i:])
+		if r == utf8.RuneError && n == 1 {
+			stray++
+		} else {
+			chars++
+		}
+		i += n
+	}
+	if chars > stray {
+		return utf8Text
+	}
+	return otherText
+}
+
+// HeaderCharset is the WHATWG name of the charset a Content-Type header
+// names, "" when it names none drr decodes (usableCharset). The header is
+// parsed as a browser parses a MIME type's parameters (WHATWG's "parse a MIME
+// type", D188): split at each ';' outside a quoted string, a
+// parameter without '=' or with an empty value skipped, a quoted value read
+// to its closing quote or the end with '\' taking the next character as it
+// is, an unquoted one to the next ';' less trailing spaces; the first
+// charset parameter counts, its name compared in ASCII. The media type
+// itself is not checked.
+func HeaderCharset(contentType string) string {
+	const spaces = " \t\n\r" // HTTP whitespace
+	s := contentType
+	i := strings.IndexByte(s, ';')
+	for i >= 0 {
+		s = strings.TrimLeft(s[i+1:], spaces)
+		i = strings.IndexAny(s, ";=")
+		if i < 0 {
+			return ""
+		}
+		name := s[:i]
+		if s[i] == ';' {
+			continue
+		}
+		s = s[i+1:]
+		var value string
+		if strings.HasPrefix(s, `"`) {
+			var b strings.Builder
+			s = s[1:]
+			for s != "" {
+				j := strings.IndexAny(s, `"\`)
+				if j < 0 {
+					b.WriteString(s)
+					s = ""
+					break
+				}
+				b.WriteString(s[:j])
+				if s[j] == '"' {
+					s = s[j+1:]
+					break
+				}
+				if j+1 == len(s) { // a backslash at the end is itself
+					b.WriteByte('\\')
+					s = ""
+					break
+				}
+				b.WriteByte(s[j+1])
+				s = s[j+2:]
+			}
+			value = b.String()
+			i = strings.IndexByte(s, ';')
+		} else {
+			if i = strings.IndexByte(s, ';'); i >= 0 {
+				value = s[:i]
+			} else {
+				value = s
+			}
+			if value = strings.TrimRight(value, spaces); value == "" {
+				continue
+			}
+		}
+		if equalASCIIFold(name, "charset") {
+			return usableCharset(value)
+		}
+	}
+	return ""
+}
+
+// equalASCIIFold reports whether s is lower, which is lower-case ASCII, with
+// ASCII letters compared without case.
+func equalASCIIFold(s, lower string) bool {
+	return len(s) == len(lower) && indexASCIIFold(s, lower) == 0
+}
+
+// metaPrescan is how many bytes of a page metaCharsetOf reads wherever its
+// metas stand: Chrome's kBytesToCheckUnconditionally.
+const metaPrescan = 1024
+
+// metaCharsetOf is the charset the page's first meta tag that declares one
+// drr decodes, and that stands, names, as <meta charset> or in <meta
+// http-equiv="Content-Type" content>, "" when none does; a meta whose charset
+// the bytes contradict is passed over as one drr does not decode is
+// (D188). It reads metas as Chrome does
+// (HTMLMetaCharsetParser; D188): any in the first 1024 bytes, and
+// past them only while the page is still in its head, which a start tag of an
+// element the head does not hold ends, as does an end tag but of one it holds
+// (</head> and </html> end it); text does not, and a tag in the text of a
+// title, script, style or noscript is none. As a browser reads a meta, UTF-16
+// is UTF-8 (the meta was read as ASCII, so the bytes are not UTF-16) and
+// x-user-defined is windows-1252 (D187).
+func metaCharsetOf(page []byte, stands func(string) bool) string {
+	z := html.NewTokenizer(bytes.NewReader(page))
+	inHead, read := true, 0
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			return ""
+		}
+		read += len(z.Raw())
+		if tt == html.StartTagToken || tt == html.SelfClosingTagToken || tt == html.EndTagToken {
 			name, more := z.TagName()
-			switch atom.Lookup(name) {
-			case atom.Body:
-				return false
-			case atom.Meta:
-				if label := metaCharset(z, more); label != "" {
-					_, enc := charset.Lookup(label)
-					return enc == "utf-8"
+			a := atom.Lookup(name)
+			if a == atom.Meta && tt != html.EndTagToken {
+				enc := usableCharset(metaCharset(z, more))
+				switch {
+				case strings.HasPrefix(enc, "utf-16"):
+					enc = "utf-8"
+				case enc == "x-user-defined":
+					enc = "windows-1252"
+				}
+				if enc != "" && stands(enc) {
+					return enc
 				}
 			}
+			switch a {
+			case atom.Script, atom.Noscript, atom.Style, atom.Link, atom.Meta, atom.Object, atom.Title, atom.Base:
+			case atom.Html, atom.Head:
+				inHead = inHead && tt != html.EndTagToken
+			default:
+				inHead = false
+			}
+		}
+		if !inHead && read >= metaPrescan {
+			return ""
 		}
 	}
 }
 
 // metaCharset is the charset label the meta tag z is on declares, "" when
-// it declares none.
+// it declares none, read as Chrome's EncodingFromMetaAttributes reads it
+// (D188): the first of a charset attribute and a content
+// attribute naming a charset decides, a charset attribute of spaces
+// included, the content only beside http-equiv="Content-Type". The
+// tokenizer keeps the first of attributes of one name, as Chrome's does.
 func metaCharset(z *html.Tokenizer, more bool) string {
-	var label, equiv, content string
+	var label string
+	var fromContent, pragma bool
 	for more {
 		var k, v []byte
 		k, v, more = z.TagAttr()
 		switch string(k) {
-		case "charset":
-			label = strings.TrimSpace(string(v))
 		case "http-equiv":
-			equiv = strings.ToLower(strings.TrimSpace(string(v)))
+			pragma = equalASCIIFold(string(v), "content-type")
+		case "charset":
+			if label == "" {
+				label = string(v)
+			}
 		case "content":
-			content = string(v)
+			if label == "" {
+				label = contentCharset(string(v))
+				fromContent = label != ""
+			}
 		}
 	}
-	if label == "" && equiv == "content-type" {
-		if _, params, err := mime.ParseMediaType(content); err == nil {
-			label = params["charset"]
-		}
+	if fromContent && !pragma {
+		return ""
 	}
 	return label
 }
 
-// PageAmplifies is pageAmplifies for callers outside the package
-// (D176): the coverage report refuses the pages #readability refuses.
-func PageAmplifies(page []byte) bool { return pageAmplifies(page) }
-
-// pageAmplifies is Amplifies over a fetched page as dom.Parse reads it
-// (D110). dom.Parse does not parse the page's bytes: it guesses their
-// charset (chardet), decodes them, removes soft hyphens and NFC-normalizes the
-// text, and each step can make markup the bytes do not show: '<', U+00AD, 'b'
-// is a tag once the soft hyphen goes, U+0338 after '<', '>' or '=' composes
-// it away, U+212A (KELVIN SIGN) becomes 'K', and a UTF-16 or ISO-2022-JP page
-// shows no tag to a scan of its bytes. The guess cannot be had without
-// chardet, so the page is scanned as its bytes and as each reading the guess
-// could give it that moves its markup; any flag refuses the page.
-//
-// The other decodings chardet can pick are ASCII-compatible and stateless: a
-// byte below 0x80 decodes as itself, and a multibyte character can swallow
-// only a letter or '@[\]^_`{|}~' after its lead byte, never a delimiter. Their
-// markup is the bytes' or less, save for those three runes, and the only one
-// any of them yields is the soft hyphen: byte 0xAD in the single-byte ones,
-// which one view without those bytes covers, and A1 A9 in EUC-KR.
-func pageAmplifies(page []byte) bool {
-	views := [][]byte{page}
-	if bytes.IndexByte(page, 0xad) >= 0 {
-		views = append(views, bytes.ReplaceAll(page, []byte{0xad}, nil))
-	}
-	for _, d := range pageDecodings {
-		if !d.applies(page) {
+// contentCharset is the charset a meta's content names, read as WHATWG's
+// "extracting a character encoding from a meta element" reads it, as a
+// browser does (D188): after the first "charset" (any case) that an
+// '=' follows, past spaces, a value in matching quotes, or up to a space or
+// ';'. mime.ParseMediaType refused "charset=x" without a type, a quoted 'x',
+// ";;" and a parameter without a value.
+func contentCharset(content string) string {
+	for s := content; ; {
+		i := indexASCIIFold(s, "charset")
+		if i < 0 {
+			return ""
+		}
+		s = strings.TrimLeft(s[i+len("charset"):], htmlSpaces)
+		if !strings.HasPrefix(s, "=") {
 			continue
 		}
-		e, _ := charset.Lookup(d.label)
-		// A decoding error ends what the parser reads: scan the text before it.
-		view, _, _ := transform.Bytes(transform.Chain(e.NewDecoder(), norm.NFD, runes.Remove(runes.In(softHyphen)), norm.NFC), page)
-		views = append(views, view)
-	}
-	for _, v := range views {
-		if scanTree(bytes.NewReader(v), len(v)).reason != "" {
-			return true
+		s = strings.TrimLeft(s[1:], htmlSpaces)
+		switch {
+		case s == "":
+			return ""
+		case s[0] == '"' || s[0] == '\'':
+			if j := strings.IndexByte(s[1:], s[0]); j >= 0 {
+				return s[1 : 1+j]
+			}
+			return ""
 		}
+		if j := strings.IndexAny(s, htmlSpaces+";"); j >= 0 {
+			return s[:j]
+		}
+		return s
 	}
-	return false
 }
 
-// softHyphen is U+00AD alone, the character dom.Parse removes.
-var softHyphen = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0xad, Hi: 0xad, Stride: 1}}}
+// indexASCIIFold is the index of the first instance of lower, which is
+// lower-case ASCII, in s, ASCII letters compared without case; -1 if none.
+func indexASCIIFold(s, lower string) int {
+	for i := 0; i+len(lower) <= len(s); i++ {
+		j := 0
+		for j < len(lower) && lowerASCII(s[i+j]) == lower[j] {
+			j++
+		}
+		if j == len(lower) {
+			return i
+		}
+	}
+	return -1
+}
 
-// pageDecodings are the readings pageAmplifies decodes in full, each where
-// its trigger shows in the bytes: UTF-8 behind the soft hyphen, U+0338 or
-// U+212A, UTF-16 behind its byte order mark (the only way chardet picks it),
-// ISO-2022-JP behind an escape, EUC-KR behind its soft hyphen.
-var pageDecodings = []struct {
-	label   string
-	applies func(page []byte) bool
-}{
-	{"UTF-8", func(p []byte) bool {
-		return bytes.Contains(p, []byte("\u00ad")) || bytes.Contains(p, []byte("\u0338")) || bytes.Contains(p, []byte("\u212a"))
-	}},
-	{"UTF-16BE", func(p []byte) bool { return bytes.HasPrefix(p, []byte{0xfe, 0xff}) }},
-	{"UTF-16LE", func(p []byte) bool { return bytes.HasPrefix(p, []byte{0xff, 0xfe}) }},
-	{"ISO-2022-JP", func(p []byte) bool { return bytes.IndexByte(p, 0x1b) >= 0 }},
-	{"EUC-KR", func(p []byte) bool { return bytes.Contains(p, []byte{0xa1, 0xa9}) }},
+// lowerASCII is c with an ASCII capital letter made lower case.
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }

@@ -99,7 +99,7 @@ func TestCoverageRefusedPage(t *testing.T) {
 	}
 }
 
-// The header's charset is a reading PageAmplifies never makes (D110,
+// The header's charset is a reading no scan of the bytes makes (D110,
 // D176): 40 distinct <b id> in UTF-16LE without a byte order mark pass
 // a scan of the bytes, yet decode to markup that amplifies, so CoverageOf gives
 // false; the same page without them is scored.
@@ -117,8 +117,8 @@ func TestCoverageRefusesAPageThatAmplifiesOnceDecoded(t *testing.T) {
 		fmt.Fprintf(&bold, `<b id="%d">`, i)
 	}
 	markup := "<html><body><article>" + paras(1, 3) + "</article>" + bold.String() + "</body></html>"
-	if !mod.Amplifies(markup) || mod.PageAmplifies(enc(markup)) {
-		t.Fatal("probe: want the markup to amplify and its UTF-16LE bytes to pass PageAmplifies")
+	if !mod.Amplifies(markup) || mod.Amplifies(string(enc(markup))) {
+		t.Fatal("probe: want the markup to amplify and its UTF-16LE bytes to pass a scan")
 	}
 	if c, ok := CoverageOf(enc(markup), ctype, covLink, paras(1, 3)); ok {
 		t.Fatalf("CoverageOf = %+v, true; want false for a page that amplifies once decoded", c)
@@ -394,22 +394,17 @@ func m3Page(meta string) []byte {
 	return []byte(`<html><head>` + meta + `<title>Depósitos</title></head><body><article>` + m3Story + `</article></body></html>`)
 }
 
-// A UTF-8 page that says so in a meta tag, served under a Latin-1 header (a
-// common server default): the header gives way (D176, replay M3), as
-// #readability's own reading ignores it. A UTF-8 page whose meta says nothing
-// or names another charset, and a page whose bytes are not UTF-8, keep the
-// header's reading (mod.ParsePage's rule, TestParsePageHeaderCharsetGivesWayToAUTF8Meta).
+// A UTF-8 page served under a Latin-1 header (a common server default): the
+// header gives way, as a meta naming Latin-1 does, since the bytes contradict
+// both (D176, replay M3; D188), as #readability reads it. A page
+// whose bytes are not UTF-8 keeps the header's reading (mod.ParsePage's
+// rule, TestParsePageLatin1HeaderGivesWayToUTF8).
 func TestCoverageMetaUTF8UnderLatin1Header(t *testing.T) {
-	for _, meta := range []string{`<meta charset="utf-8">`, `<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">`} {
+	for _, meta := range []string{"", `<meta charset="utf-8">`, `<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">`, `<meta charset="windows-1252">`} {
 		for _, ct := range []string{"text/html; charset=ISO-8859-1", "text/html; charset=windows-1252"} {
 			if c, ok := CoverageOf(m3Page(meta), ct, covLink, m3Story); !ok || c.Share != 1 {
 				t.Errorf("%s under %q: %+v %v, want the whole page held", meta, ct, c, ok)
 			}
-		}
-	}
-	for _, meta := range []string{"", `<meta charset="windows-1252">`} {
-		if c, ok := CoverageOf(m3Page(meta), "text/html; charset=ISO-8859-1", covLink, m3Story); ok {
-			t.Errorf("UTF-8 bytes, meta %q, under ISO-8859-1: %+v, want the header's reading (no sentence held)", meta, c)
 		}
 	}
 	if c, ok := CoverageOf(latin1Page(`<meta charset="utf-8">`), "text/html; charset=ISO-8859-1", covLink, latin1Story); !ok || c.Share != 1 {
