@@ -57,8 +57,8 @@ import (
 // would run them:
 //
 //   - a Pipe alone becomes the feed's own pipe over its current recipe, which
-//     {pipe} keeps: on a feed whose recipe holds #readability, a candidate
-//     ["#readability", "#default"] holds #readability twice, which the
+//     {pipe} keeps: on a feed whose recipe holds #strip, a candidate
+//     ["#strip select=p", "#default"] holds #strip twice, which the
 //     update refuses, and so does a run of recordings (checkCandidate);
 //   - a Recipe alone runs under the feed's own pipe, which {recipe} keeps: a
 //     feed's own ["#embed", "#enclosure", "#default"] replays over the
@@ -252,7 +252,7 @@ func (c replayCandidate) keepsRecordedIngest() bool {
 }
 
 // updateRefusal is what the write applying c would refuse of the pipe it
-// leaves: a second #readability or #strip in the feed's effective pipe, by
+// leaves: a second #strip in the feed's effective pipe, by
 // the write's own check and message (stripOnePerFeed, which drr_update_feed
 // runs, and drr_add_feed for a deleted feed written again; D176). A
 // recipe that does not exist is effective's refusal, as it is the write's
@@ -387,7 +387,7 @@ func prepareReplay(rec *trace.Recording, fetchID int64, cand replayCandidate, re
 
 // checkCandidate refuses a candidate before any recording runs: what the
 // update applying it would refuse of its pipe (updateRefusal: a second
-// #readability or #strip, with the update's message), and what the run would
+// #strip, with the update's message), and what the run would
 // refuse: an unknown recipe, a pipe that does not compile, a transform it
 // names that does not exist, a store-reading ingest, a bad ai mode or an
 // unusable live engine. The pipe depends on the feed it resolves over, so the
@@ -436,7 +436,7 @@ func checkCandidate(cand replayCandidate, feeds []replayFeed, recipes map[string
 // ingest's input missing fails the whole replay (errors.Is
 // mod.ErrNotRecorded). recipes and transforms are the store's,
 // read by the caller; ai is "recorded" (or empty) or "live", which needs the
-// process's AI engine. A #digest or #checkup ingest reads the store and is
+// process's AI engine. A #digest ingest reads the store and is
 // never recorded, and a pipe naming an unknown transform is refused, as a
 // fetch and a preview refuse it.
 //

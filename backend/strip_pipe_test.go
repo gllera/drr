@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,11 +106,9 @@ func TestStripDefaultRecipeWriteChecksFeedsWithoutRecipe(t *testing.T) {
 	}
 }
 
-// A second #readability in an effective pipe re-fetches the page and, when it
-// fails, flags a good article as the feed's text (D172): refused on the
-// paths the one-#strip rule covers, naming where the other one is.
-func TestRefuseTwoReadabilityInAPipe(t *testing.T) {
-	const msg = "a pipe holds at most one #readability"
+// D178: a pipe may hold #readability twice, on every write path, where
+// a second #strip is still refused with the plain message.
+func TestTwoReadabilityAccepted(t *testing.T) {
 	setup := func(t *testing.T) {
 		t.Helper()
 		setupEmptyDB(t)
@@ -117,33 +116,78 @@ func TestRefuseTwoReadabilityInAPipe(t *testing.T) {
 			t.Fatalf("recipe with one #readability: %v", err)
 		}
 	}
-	want := func(t *testing.T, err error, parts ...string) {
+	stored := func(t *testing.T, title string, want ...string) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), msg) {
-			t.Fatalf("err = %v, want %q", err, msg)
-		}
-		for _, p := range parts {
-			if !strings.Contains(err.Error(), p) {
-				t.Errorf("err = %v, want it to name %q", err, p)
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			fs, err := db.Feeds(ctx)
+			if err != nil {
+				return err
 			}
+			for _, f := range fs {
+				if f.Title == title {
+					if !slices.Equal(f.Pipe, want) {
+						t.Errorf("%s pipe = %q, want %q", title, f.Pipe, want)
+					}
+					return nil
+				}
+			}
+			t.Errorf("feed %q not stored", title)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	feedPipe := []string{"#readability", "#strip select=x", "#default"}
+	feedPipe := []string{"#readability", "#default"}
+	storedRecipePipe := func(t *testing.T, name string, want ...string) {
+		t.Helper()
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			recipes, err := db.Recipes(ctx)
+			if err != nil {
+				return err
+			}
+			if got := recipes[name].Pipe; !slices.Equal(got, want) {
+				t.Errorf("recipe %q pipe = %q, want %q", name, got, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	storedRecipeOf := func(t *testing.T, title string) string {
+		t.Helper()
+		var got string
+		if err := withDB(false, func(ctx context.Context, db *DB) error {
+			fs, err := db.Feeds(ctx)
+			if err != nil {
+				return err
+			}
+			for _, f := range fs {
+				if f.Title == title {
+					got = f.Recipe
+					return nil
+				}
+			}
+			t.Errorf("feed %q not stored", title)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 
 	t.Run("saveFeed", func(t *testing.T) {
 		setup(t)
-		want(t, stripSaveFeed("one", "readability", feedPipe...), `recipe "readability"`)
-		if err := stripSaveFeed("two", "readability", "#readability", "#strip select=x"); err != nil {
-			t.Fatalf("a pipe that replaces the recipe's: %v", err)
+		if err := stripSaveFeed("one", "readability", feedPipe...); err != nil {
+			t.Fatalf("own pipe over a recipe holding one: %v", err)
 		}
+		stored(t, "one", feedPipe...)
 	})
 	t.Run("own pipe holds two", func(t *testing.T) {
 		setupEmptyDB(t)
-		err := stripSaveFeed("dbl", "", "#readability", "#readability", "#sanitize")
-		want(t, err, "the feed's own pipe holds two")
-		if strings.Contains(err.Error(), "recipe") {
-			t.Errorf("err = %v, must not blame a recipe that has none", err)
+		if err := stripSaveFeed("dbl", "", "#readability", "#readability", "#sanitize"); err != nil {
+			t.Fatal(err)
 		}
+		stored(t, "dbl", "#readability", "#readability", "#sanitize")
 	})
 	t.Run("drr_update_feed", func(t *testing.T) {
 		setup(t)
@@ -151,8 +195,13 @@ func TestRefuseTwoReadabilityInAPipe(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := "readability"
-		_, _, err := mcpUpdateFeed(context.Background(), nil, updateFeedIn{ID: 0, Recipe: &r})
-		want(t, err, `recipe "readability"`)
+		if _, _, err := mcpUpdateFeed(context.Background(), nil, updateFeedIn{ID: 0, Recipe: &r}); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedRecipeOf(t, "one"); got != "readability" {
+			t.Errorf("recipe after the update = %q, want readability", got)
+		}
+		stored(t, "one", feedPipe...)
 	})
 	t.Run("recipe write", func(t *testing.T) {
 		setup(t)
@@ -162,20 +211,88 @@ func TestRefuseTwoReadabilityInAPipe(t *testing.T) {
 		if err := stripSaveFeed("own", "plain", "#readability", "#default"); err != nil {
 			t.Fatal(err)
 		}
-		want(t, stripSetRecipe("plain", "#readability", "#default"), `feed `, `"own"`)
+		if err := stripSetRecipe("plain", "#readability", "#default"); err != nil {
+			t.Fatal(err)
+		}
+		storedRecipePipe(t, "plain", "#readability", "#default")
+		stored(t, "own", feedPipe...)
 	})
 	t.Run("default write", func(t *testing.T) {
 		setup(t)
-		want(t, stripSetRecipe("default", "#readability", "#sanitize"), `recipe "readability"`)
+		if err := stripSetRecipe("default", "#readability", "#sanitize"); err != nil {
+			t.Fatal(err)
+		}
+		storedRecipePipe(t, "default", "#readability", "#sanitize")
 	})
 	t.Run("feed apply", func(t *testing.T) {
 		setup(t)
 		doc := `{"title":"F","url":"https://example.com/f","recipe":"readability","pipe":["#readability","#strip select=x","#default"]}`
-		want(t, applyFromString(t, doc), `recipe "readability"`)
+		if err := applyFromString(t, doc); err != nil {
+			t.Fatal(err)
+		}
+		stored(t, "F", "#readability", "#strip select=x", "#default")
+		if got := storedRecipeOf(t, "F"); got != "readability" {
+			t.Errorf("recipe after the apply = %q, want readability", got)
+		}
 	})
 	t.Run("import", func(t *testing.T) {
 		setupEmptyDB(t)
 		doc := `{"version":1,"recipes":{"readability":{"pipe":["#readability","#default"]}},"feeds":[{"title":"F","url":"https://example.com/f","recipe":"readability","pipe":["#readability","#default"]}]}`
-		want(t, importDoc(doc))
+		if err := importDoc(doc); err != nil {
+			t.Fatal(err)
+		}
+		storedRecipePipe(t, "readability", "#readability", "#default")
+		stored(t, "F", feedPipe...)
+		if got := storedRecipeOf(t, "F"); got != "readability" {
+			t.Errorf("recipe after the import = %q, want readability", got)
+		}
 	})
+	t.Run("two strip still refused", func(t *testing.T) {
+		setupEmptyDB(t)
+		if err := stripSetRecipe("s", "#strip select=p", "#default"); err != nil {
+			t.Fatal(err)
+		}
+		const msg = "a pipe holds at most one #strip"
+		errs := map[string]error{
+			"saveFeed":  stripSaveFeed("one", "s", "#strip select=p", "#default"),
+			"own pipe":  stripSaveFeed("two", "", "#strip select=p", "#strip select=p"),
+			"recipe":    stripSetRecipe("t", "#strip select=p", "#strip select=p"),
+			"feedApply": applyFromString(t, `{"title":"F","url":"https://example.com/f","recipe":"s","pipe":["#strip select=p","#default"]}`),
+		}
+		for name, err := range errs {
+			if err == nil || !strings.Contains(err.Error(), msg) {
+				t.Errorf("%s: err = %v, want %q", name, err, msg)
+			}
+		}
+	})
+}
+
+// An import document is judged recipe by recipe against the stored ones
+// (D174): recipe r, which expands #default, over a stored default that holds
+// a #strip, holds two and is refused, and nothing is stored.
+func TestImportRefusesRecipeWithSecondStrip(t *testing.T) {
+	setupEmptyDB(t)
+	if err := stripSetRecipe("default", "#strip select=div.a", "#sanitize"); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"version":1,"recipes":{"r":{"pipe":["#strip select=p","#default"]}}}`
+	err := importDoc(doc)
+	if err == nil || !strings.Contains(err.Error(), "a pipe holds at most one #strip") {
+		t.Fatalf("import err = %v, want the one-#strip refusal", err)
+	}
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		recipes, err := db.Recipes(ctx)
+		if err != nil {
+			return err
+		}
+		if _, ok := recipes["r"]; ok {
+			t.Errorf("recipe r stored despite the refusal: %q", recipes["r"].Pipe)
+		}
+		if got := recipes[defaultRecipeName].Pipe; !slices.Equal(got, []string{"#strip select=div.a", "#sanitize"}) {
+			t.Errorf("default after the refusal = %q", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }

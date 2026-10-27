@@ -612,33 +612,6 @@ func TestAIInputHashIsTheSummaryKeys(t *testing.T) {
 	}
 }
 
-// D177: what #strip removed from the item travels to its record.
-func TestCaptureRecordsStripped(t *testing.T) {
-	cp := &fetchCapture{items: map[uint32]*capturedItem{}}
-	i := &mod.RawItem{GUID: 1, Title: "t", Content: "c", Stripped: []string{"<p>cut</p>"}}
-	ci := cp.before(i)
-	cp.after(ci, i, "", nil)
-	i.Stripped[0] = "changed"
-	if got := cp.rec.Items[0].Stripped; len(got) != 1 || got[0] != "<p>cut</p>" {
-		t.Fatalf("stripped = %q", got)
-	}
-}
-
-// D176 (final Minor 9): what #strip removed (up to StripKeepMax ×
-// StripKeepBytes, 32 KB an item) is held in memory with the capture, so the
-// writer's queue budget counts it.
-func TestHeldBytesCountsStripped(t *testing.T) {
-	held := func(stripped []string) int64 {
-		cp := &fetchCapture{items: map[uint32]*capturedItem{}}
-		i := &mod.RawItem{GUID: 1, Title: "t", Content: "c", Stripped: stripped}
-		cp.after(cp.before(i), i, "", nil)
-		return cp.heldBytes()
-	}
-	if d := held([]string{strings.Repeat("a", 3000), strings.Repeat("b", 1000)}) - held(nil); d != 4000 {
-		t.Fatalf("Stripped adds %d held bytes, want 4000", d)
-	}
-}
-
 // D176 (recorder M2): the recording transport is one net/http does
 // not know, for which a client's Timeout takes another path. A feed request
 // that times out, awaiting headers or reading the body, fails with the same

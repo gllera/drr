@@ -1998,10 +1998,9 @@ func TestGrantSecretsResolvesRecipeAxis(t *testing.T) {
 	}
 }
 
-// D172: a #readability page that cannot be read leaves the feed's text
-// in the stored article, with the reason as its "pe"; a page that reads leaves
-// none.
-func TestFetchStoresPageError(t *testing.T) {
+// D172: a #readability page that cannot be read leaves the feed's text in the
+// stored article; a page that reads replaces it.
+func TestFetchReadabilityKeepsFeedTextOnBlockedPage(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
 	pages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2028,10 +2027,10 @@ func TestFetchStoresPageError(t *testing.T) {
 
 	got := articlesByFeed(t)[f.id]
 	blocked, fine := got[pages.URL+"/blocked"], got[pages.URL+"/fine"]
-	if blocked.PageError != "HTTP 403" || !strings.Contains(blocked.Content, "Feed text blocked") {
-		t.Errorf("blocked post: PageError %q, content %q; want HTTP 403 and the feed's text", blocked.PageError, blocked.Content)
+	if !strings.Contains(blocked.Content, "Feed text blocked") {
+		t.Errorf("blocked post: content %q; want the feed's text", blocked.Content)
 	}
-	if fine.PageError != "" || strings.Contains(fine.Content, "Feed text") {
-		t.Errorf("readable post: PageError %q, content %q; want no error and the page's text", fine.PageError, fine.Content)
+	if strings.Contains(fine.Content, "Feed text") {
+		t.Errorf("readable post: content %q; want the page's text", fine.Content)
 	}
 }

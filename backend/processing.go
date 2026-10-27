@@ -228,10 +228,6 @@ func validFeedURL(raw string) bool {
 		_, err := parseDigestURL(raw)
 		return err == nil
 	}
-	if isCheckupURL(raw) { // a #checkup feed's parameters, not a location (D175)
-		_, err := parseCheckupURL(raw)
-		return err == nil
-	}
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme != "" && u.Host != ""
 }

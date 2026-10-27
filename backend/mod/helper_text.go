@@ -1,7 +1,6 @@
 package mod
 
 import (
-	"net/url"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -9,7 +8,7 @@ import (
 )
 
 // The one notion of "block" and of "words" for #strip (its guard and its
-// block= match) and for the content checks (D174, D173): two
+// block= match) and for the recorder's coverage score (D174, D176): two
 // readers that counted differently would disagree on what a strip removed.
 
 // Block is one innermost block-level run of an article body.
@@ -24,11 +23,10 @@ type Block struct {
 	Parts []*html.Node
 	// Text is the block's whole text, whitespace collapsed and trimmed.
 	Text string
-	// Images holds the alt of every <img> in the block (empty when it has none).
+	// Images holds the alt of every <img> in the block (empty when it has
+	// none): #strip's guard reads its count, and Blocks drops a block with
+	// neither text nor an image.
 	Images []string
-	// Hosts holds the hostnames of the block's absolute <a href>s: the
-	// signature of a block with no text.
-	Hosts []string
 }
 
 func isBlockAtom(a atom.Atom) bool {
@@ -61,10 +59,10 @@ func isSeparatorAtom(a atom.Atom) bool {
 	return false
 }
 
-// NodeText is the collapsed text of n's subtree, without script, style,
+// subtreeText is the collapsed text of n's subtree, without script, style,
 // noscript and template. Block elements, <br>, table parts and lists
 // separate words.
-func NodeText(n *html.Node) string {
+func subtreeText(n *html.Node) string {
 	var b strings.Builder
 	writeText(&b, n)
 	return strings.Join(strings.Fields(b.String()), " ")
@@ -204,8 +202,7 @@ func collectRefs(n *html.Node, b *Block) {
 		if isSkippedAtom(n.DataAtom) {
 			return
 		}
-		switch n.DataAtom {
-		case atom.Img:
+		if n.DataAtom == atom.Img {
 			alt := ""
 			for _, a := range n.Attr {
 				if a.Key == "alt" {
@@ -213,15 +210,6 @@ func collectRefs(n *html.Node, b *Block) {
 				}
 			}
 			b.Images = append(b.Images, alt)
-		case atom.A:
-			for _, a := range n.Attr {
-				if a.Key != "href" {
-					continue
-				}
-				if u, err := url.Parse(strings.TrimSpace(a.Val)); err == nil && u.Host != "" && u.Hostname() != "" {
-					b.Hosts = append(b.Hosts, u.Hostname())
-				}
-			}
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {

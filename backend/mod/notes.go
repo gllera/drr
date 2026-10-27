@@ -9,8 +9,8 @@ import (
 // Note records why a pipe step fell back on an item: #readability kept the
 // feed's excerpt, #ai left the article as it was, and so on (D172).
 // Notes travel with the item (RawItem.Notes) and never reach a shell step.
-// The fetch stores only PageError(notes) in the article; a later plan records
-// the rest.
+// The flight recorder saves them and a preview returns them; drr.db stores
+// none.
 //
 // A note's Reason is a fixed phrase, never a URL, a query or an error's raw
 // text.
@@ -51,17 +51,6 @@ func (i *RawItem) AddNote(step, kind, reason string) {
 		reason = string([]rune(reason)[:maxNoteReason-1]) + "…"
 	}
 	i.Notes = append(i.Notes, Note{Step: step, Kind: kind, Reason: reason})
-}
-
-// PageError is the reason of the first NoteExcerpt note, "" when there is
-// none: the one note the fetch stores in the article.
-func PageError(notes []Note) string {
-	for _, n := range notes {
-		if n.Kind == NoteExcerpt {
-			return n.Reason
-		}
-	}
-	return ""
 }
 
 type logFeedKey struct{}

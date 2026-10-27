@@ -692,7 +692,7 @@ func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
 		t.Fatalf("ParsePage = %v, %v; want ErrAmplifies", doc, err)
 	}
 	doc, err := ParsePage(enc("<html><body><p>A story sentence long enough to count.</p></body></html>"), ctype)
-	if err != nil || !strings.Contains(NodeText(doc), "A story sentence") {
+	if err != nil || !strings.Contains(subtreeText(doc), "A story sentence") {
 		t.Fatalf("ordinary UTF-16LE page: %v", err)
 	}
 }
@@ -728,8 +728,8 @@ func TestParsePageHeaderCharsetGivesWayToAUTF8Meta(t *testing.T) {
 		{"another header charset", `<html><head><meta charset="utf-8"></head><body>` + story, "text/html; charset=iso-8859-2", "El Banco de EspaĂąa"},
 	} {
 		doc, err := ParsePage([]byte(tc.page), tc.ctype)
-		if err != nil || !strings.Contains(NodeText(doc), tc.want) {
-			t.Errorf("%s: %q, %v; want %q", tc.name, NodeText(doc), err, tc.want)
+		if err != nil || !strings.Contains(subtreeText(doc), tc.want) {
+			t.Errorf("%s: %q, %v; want %q", tc.name, subtreeText(doc), err, tc.want)
 		}
 	}
 }

@@ -46,7 +46,7 @@
         "last_ok": 0,
         "fail_streak": 0,
         "last_new": 1699999950,
-        "cb": 206,
+        "cb": 190,
         "ab": 0
       }
     },
@@ -263,8 +263,7 @@
           "f": 2,
           "a": 1700000300,
           "t": "Apple late",
-          "c": "\u003cp\u003elate2\u003c/p\u003e",
-          "pe": "HTTP 403"
+          "c": "\u003cp\u003elate2\u003c/p\u003e"
         }
       }
     ]
@@ -326,7 +325,7 @@
             "last_ok": 0,
             "fail_streak": 0,
             "last_new": 1699999950,
-            "cb": 206,
+            "cb": 190,
             "ab": 0,
             "total": 3,
             "unread": 3
@@ -1398,18 +1397,6 @@
     },
     {
       "method": "GET",
-      "url": "/api/article/13?i=INSTANCE",
-      "status": 200,
-      "response": {
-        "f": 2,
-        "a": 1700000300,
-        "t": "Apple late",
-        "c": "\u003cp\u003elate2\u003c/p\u003e",
-        "pe": "HTTP 403"
-      }
-    },
-    {
-      "method": "GET",
       "url": "/api/article/5?i=INSTANCE",
       "status": 410,
       "response": {
@@ -1984,7 +1971,7 @@
             "last_ok": 0,
             "fail_streak": 0,
             "last_new": 1699999950,
-            "cb": 206,
+            "cb": 190,
             "ab": 0,
             "total": 3,
             "unread": 1

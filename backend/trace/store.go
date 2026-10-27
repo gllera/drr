@@ -67,7 +67,6 @@ type ItemRec struct {
 	Title, Link   string
 	Item          []byte
 	Notes         []mod.Note
-	Stripped      []string // what #strip removed, document order (D177)
 	Dropped, Hash string
 	Why           string
 	Until         int64
@@ -97,26 +96,6 @@ type ItemRow struct {
 	Dropped, Why string
 	Until        int64
 	Coverage     *float64
-}
-
-// CoverageRow is a coverage report of a stored article; Report is inflated.
-type CoverageRow struct {
-	Article int64
-	Share   float64
-	Report  []byte
-}
-
-// NoteRow is a stored article's notes, or an unstored item's (Article nil).
-type NoteRow struct {
-	Article *int64
-	Notes   []mod.Note
-}
-
-// StripRow is what #strip removed from a stored article (D177).
-type StripRow struct {
-	Article  int64
-	Title    string
-	Stripped []string
 }
 
 // Stats describes the file. Kept is the pending keep requests: the sum of

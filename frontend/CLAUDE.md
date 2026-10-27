@@ -68,7 +68,7 @@ it.
 ### The surfaces
 
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
-projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts` (an article with `pe`, the reason its page could not be used, shows the page-error line above its panes, `pageErrorLine`, D172; an article with a summary, `s` in its member, opens on
+projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts` (an article with a summary, `s` in its member, opens on
 its summary pane, `summarizedContent`; the kicker's Summary toggle and `r` flip it, D156),
 `digest-read.ts` (a digest edition's "Mark the N articles of this digest read" after its body, `dw` in
 its member: its done state and Undo, over the outbox's id-set op, D167),

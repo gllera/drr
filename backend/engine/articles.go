@@ -352,15 +352,3 @@ func (t *Tx) Body(ctx context.Context, id int64) ([]byte, Located, error) {
 	}
 	return nil, Missing, nil
 }
-
-// ArticleTitle returns an article's title from its row, with no body read, so
-// an article whose member will not decode still has one (D175); ok is
-// false when no row has that id.
-func (t *Tx) ArticleTitle(ctx context.Context, id int64) (string, bool, error) {
-	var title string
-	err := t.tx.QueryRowContext(ctx, `SELECT coalesce(title, '') FROM articles WHERE id = ?`, id).Scan(&title)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	return title, err == nil, err
-}

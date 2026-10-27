@@ -291,16 +291,12 @@ func TestTracesReplayRefusesNewCommandOverHTTP(t *testing.T) {
 	}
 }
 
-// A candidate the update would refuse is refused up front, with the update's
-// own message (D176, D172): a pipe-only candidate replays over
-// the feed's current recipe, so on a feed on recipe readability
-// ["#readability", "#default"] holds #readability twice, which
-// drr_update_feed refuses; the replay refuses it too, by fetch and by feed,
-// rather than replay the second read as not recorded: request. A second
-// #strip is the write's refusal too, not the pipe's compile error. The feed
-// is unchanged, and naming the default recipe with the pipe, the
-// one-#readability fix, replays clean.
-func TestTracesReplayRefusesWhatTheUpdateRefuses(t *testing.T) {
+// D178: a pipe-only candidate replays over the feed's current recipe, so
+// on a feed on recipe readability ["#readability", "#default"] holds
+// #readability twice, which the update accepts: the replay runs it, by fetch
+// and by feed, and returns results. A second #strip is still refused up front
+// with the update's own message (D176, D174), and the feed is unchanged.
+func TestReplayAcceptsSecondReadability(t *testing.T) {
 	const recipe = "readability"
 	f := recordReplayWith(t, nil, replayPosts[:1], false, nil, func(f *Feed) {
 		if err := withDB(true, func(ctx context.Context, db *DB) error {
@@ -318,16 +314,12 @@ func TestTracesReplayRefusesWhatTheUpdateRefuses(t *testing.T) {
 	cand := []string{"#readability", "#default"}
 	c := cpCaller{t, mcpSessionWith(t, addTraceTools, addMCPTools)}
 
-	upd := c.refused("drr_update_feed", map[string]any{"id": feedID, "pipe": cand})
-	if !strings.Contains(upd, "at most one #readability") || !strings.Contains(upd, `recipe "readability"`) {
-		t.Fatalf("applying the pipe: %q, want the one-#readability refusal", upd)
-	}
 	for _, args := range []map[string]any{
 		{"fetch_ids": []int64{id}, "pipe": cand},
 		{"feed_id": feedID, "since": "2000-01-01", "pipe": cand},
 	} {
-		if got := c.refused("drr_replay", args); got != upd {
-			t.Errorf("replay %v refused %q, want the update's %q", args, got, upd)
+		if m := c.ok("drr_replay", args); len(arr(m, "articles")) == 0 {
+			t.Errorf("replay %v returned no articles: %v", args, m)
 		}
 	}
 	strip := map[string]any{"recipe": "stripped", "pipe": []string{"#strip select=img", "#default"}}
@@ -671,38 +663,9 @@ func TestReplayCaps(t *testing.T) {
 	}
 }
 
-// Replay I2 (D176): the checks say how many kept items they looked at
-// (checked) and, under doctor.MinSample, that they did not run (not_checked),
-// in a replay and in a preview alike, so "no findings" over 2 items never
-// reads as a clean fix.
-func TestReplayChecksSmallSample(t *testing.T) {
-	f := recordReplay(t, []string{"#default"}, replayPosts, false)
-	id := recordTraces(t, f)
-	c := traceCaller(t)
-	m := c.ok("drr_replay", map[string]any{"fetch_ids": []int64{id}})
-	if m["checked"] != float64(3) || m["not_checked"] != nil {
-		t.Fatalf("3 kept: checked %v, not_checked %v", m["checked"], m["not_checked"])
-	}
-	m = c.ok("drr_replay", map[string]any{"fetch_ids": []int64{id}, "pipe": []string{"#filter drop_title=/Notes/", "#default"}})
-	if m["checked"] != float64(2) || m["not_checked"] != "2 kept, the checks need 3" || m["checks"] != nil {
-		t.Fatalf("2 kept: checked %v, not_checked %v, checks %v", m["checked"], m["not_checked"], m["checks"])
-	}
-
-	feeds := newAIFeeds(t)
-	feeds.set("/two", rssOf(`<item><title>a</title><link>https://e.example/a</link><guid>a</guid><description>short a</description></item>`,
-		`<item><title>b</title><link>https://e.example/b</link><guid>b</guid><description>short b</description></item>`))
-	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/two")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out.Checked != 2 || out.NotChecked != "2 kept, the checks need 3" || out.Checks != nil {
-		t.Fatalf("preview of 2: checked %d, not_checked %q, checks %+v", out.Checked, out.NotChecked, out.Checks)
-	}
-}
-
 // stripPosts are four posts whose shared footer a #strip removes, and the
-// third post's long paragraph too: story text no other post shares
-// (D177). Its words run past 300 runes.
+// third post's long paragraph too (D177): a removal whose words run past 300
+// runes, for the cut.
 func stripPosts() []replayPost {
 	story := func(n int) string {
 		var b strings.Builder
@@ -724,39 +687,24 @@ func stripPosts() []replayPost {
 	return posts
 }
 
-// D177 in a replay: the checks carry the stripped check over the
-// kept items, its samples the stored articles, and each article says what
-// #strip removed from it, as text cut to 300 runes.
-func TestReplayChecksStripDrift(t *testing.T) {
+// D174 in a replay: each article says what #strip removed from it, as text
+// cut to 300 runes.
+func TestReplayListsStripped(t *testing.T) {
 	f := recordReplay(t, []string{"#strip select=div.ft", "#default"}, stripPosts(), false)
 	id := recordTraces(t, f)
-	var third trace.ItemRec
-	for _, it := range f.rec.Items {
-		if it.Title == "Post 2" {
-			third = it
-		}
-	}
-	if third.Article == nil || len(third.Stripped) != 2 {
-		t.Fatalf("recorded third item = %+v, want Post 2 stored with two removals", third)
-	}
 	c := traceCaller(t)
 	m := c.ok("drr_replay", map[string]any{"fetch_ids": []int64{id}})
-
-	var drift decoded
-	for _, x := range arr(m, "checks") {
-		if x.(decoded)["check"] == "stripped" {
-			drift = x.(decoded)
-		}
+	if got := len(arr(m, "articles")); got != 4 {
+		t.Fatalf("replayed %d articles, want the 4 posts", got)
 	}
-	if drift == nil || drift["count"] != float64(1) || drift["of"] != float64(4) || !slices.Equal(arr(drift, "samples"), []any{float64(*third.Article)}) {
-		t.Fatalf("checks = %v, want stripped 1 of 4 naming article %d", m["checks"], *third.Article)
-	}
+	var sawLong bool
 	for _, a := range arr(m, "articles") {
 		a := a.(decoded)
 		s := arr(a, "stripped")
 		want := 1
 		if a["title"] == "Post 2" {
 			want = 2
+			sawLong = true
 		}
 		if len(s) != want || !strings.HasPrefix(s[0].(string), "Subscribe to the weekly letter") {
 			t.Errorf("%v stripped = %q, want %d entries, the footer first", a["title"], s, want)
@@ -767,91 +715,8 @@ func TestReplayChecksStripDrift(t *testing.T) {
 			}
 		}
 	}
-}
-
-// The stripped check reads only the kept articles #strip removed something
-// from, and needs doctor.MinSample of them like the others (D177):
-// with enough kept articles but fewer with removals, not_checked says that
-// check did not run, rather than its silence reading as no drift.
-func TestReplayChecksStripSampleTooSmall(t *testing.T) {
-	posts := stripPosts()
-	for n := range 2 { // the first two posts lose their footer: nothing to strip
-		posts[n].desc, _, _ = strings.Cut(posts[n].desc, `<div class="ft">`)
-	}
-	f := recordReplay(t, []string{"#strip select=div.ft", "#default"}, posts, false)
-	id := recordTraces(t, f)
-	m := traceCaller(t).ok("drr_replay", map[string]any{"fetch_ids": []int64{id}})
-	if m["checked"] != float64(4) || m["not_checked"] != "2 with removals, the stripped check needs 3" {
-		t.Fatalf("4 kept, 2 with removals: checked %v, not_checked %v", m["checked"], m["not_checked"])
-	}
-	for _, x := range arr(m, "checks") {
-		if x.(decoded)["check"] == "stripped" {
-			t.Fatalf("checks = %v, want no stripped check over 2 samples", m["checks"])
-		}
-	}
-}
-
-// Replay M2 and checkup M1 (D173): a check's samples are stored
-// article ids, never the 0 a sample with no id defaults to. A preview's
-// articles are stored nowhere, so its findings name none; a replay's are its
-// items' stored articles, an item the fetch did not store left out.
-func TestPreviewAndReplaySampleIDs(t *testing.T) {
-	const footer = "<p>Follow us on the example network for more news every day</p>"
-	setupTestDB(t)
-	allowLoopback(t)
-	feeds := newAIFeeds(t)
-	var items []string
-	for i := range 4 {
-		items = append(items, fmt.Sprintf(`<item><title>t%d</title><link>https://e.example/%d</link><guid>g%d</guid><description>&lt;p&gt;short text %d&lt;/p&gt;%s</description></item>`,
-			i, i, i, i, strings.NewReplacer("<", "&lt;", ">", "&gt;").Replace(footer)))
-	}
-	feeds.set("/a", rssOf(items...))
-	_, out, err := mcpPreviewFeed(ctx, nil, previewFeedIn{URL: feeds.url("/a")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := checkNames(out.Checks); !slices.Equal(got, []string{"thin", "repeated"}) {
-		t.Fatalf("preview checks = %+v, want thin and repeated", out.Checks)
-	}
-	for _, x := range out.Checks {
-		if len(x.Samples) != 0 {
-			t.Errorf("preview %s samples = %v, want none", x.Check, x.Samples)
-		}
-	}
-
-	posts := make([]replayPost, 4)
-	for n := range posts {
-		posts[n] = replayPost{fmt.Sprintf("t%d", n), fmt.Sprintf("/gone/%d", n), fmt.Sprintf("<p>short text %d</p>", n) + footer}
-	}
-	f := recordReplay(t, []string{"#filter drop_title=/t1/", "#default"}, posts, false)
-	id := recordTraces(t, f)
-	stored := map[float64]bool{}
-	for _, it := range f.rec.Items {
-		if it.Article != nil {
-			stored[float64(*it.Article)] = true
-		}
-	}
-	if len(stored) != 3 {
-		t.Fatalf("stored articles %v, want 3 (t1 dropped)", stored)
-	}
-	m := traceCaller(t).ok("drr_replay", map[string]any{"fetch_ids": []int64{id}, "pipe": []string{"#default"}})
-	checks := arr(m, "checks")
-	if len(checks) != 2 {
-		t.Fatalf("replay checks = %v, want thin and repeated", checks)
-	}
-	for _, x := range checks {
-		x := x.(decoded)
-		samples := arr(x, "samples")
-		if len(samples) == 0 {
-			t.Errorf("replay %v: no samples, want stored articles", x["check"])
-		}
-		seen := map[float64]bool{}
-		for _, s := range samples {
-			if !stored[s.(float64)] || seen[s.(float64)] {
-				t.Errorf("replay %v samples = %v, want distinct stored articles of %v", x["check"], samples, stored)
-			}
-			seen[s.(float64)] = true
-		}
+	if !sawLong {
+		t.Error("Post 2, whose long removal is listed, was not replayed")
 	}
 }
 
@@ -895,7 +760,7 @@ func TestTracesReplayCheckResolvesPerFeed(t *testing.T) {
 // a pipe-only candidate over the recording of a feed drr.db no longer holds
 // runs its recorded #feed, so default's ingest reading the store refuses
 // nothing; the check used to resolve the feed over an empty recording, whose
-// ingest fell through to default's #checkup, and refused what the run replays.
+// ingest fell through to default's #digest, and refused what the run replays.
 func TestTracesReplayChecksADeletedFeedAsTheRunDoes(t *testing.T) {
 	f := recordReplay(t, []string{"#default"}, replayPosts[:2], false)
 	id := recordTraces(t, f)
@@ -903,7 +768,7 @@ func TestTracesReplayChecksADeletedFeedAsTheRunDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		return db.PutRecipe(ctx, defaultRecipeName, Recipe{Ingest: "#checkup", Pipe: []string{"#sanitize"}})
+		return db.PutRecipe(ctx, defaultRecipeName, Recipe{Ingest: "#digest", Pipe: []string{"#sanitize"}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +897,7 @@ func TestReplayDescriptionStatesTheResolution(t *testing.T) {
 	for _, want := range []string{
 		`recipe "" is the default recipe, pipe [] clears the feed's own pipe and ingest "" its own ingest`,
 		"a deleted feed replays its recorded ingest unless the candidate names an ingest or a recipe",
-		"A candidate drr_update_feed would refuse (two #readability or two #strip in its effective pipe) is refused with the update's message",
+		"A candidate drr_update_feed would refuse (two #strip in its effective pipe) is refused with the update's message",
 	} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("drr_replay's description lacks %q:\n%s", want, desc)

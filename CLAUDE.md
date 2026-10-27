@@ -103,17 +103,13 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   settings are configuration only (own cap and model, same `ai-key-file`); at most 2 paid
   attempts a day per feed, failures through the fail streak and `notify-after`; previews are live
   calls. Setup: `docs/SELF-HOSTING.md` section 10.
-- **The feed doctor** (D173, D174, D175, D176, D177): content
-  checks over a Summarize feed's stored articles (thin, repeated block, duplicate titles; fallback
-  notes, coverage against the story readability extracts from the page, and `stripped`, a `#strip`
-  removal no other article shares, from the flight recorder), the `#strip` step, the weekly
-  `#checkup` feed, and a fix procedure Claude follows over MCP, stated in the server's
-  instructions so every session asks the operator first. `#readability` reads only a web page, and
-  a pipe holds one `#readability` and one `#strip`. **The flight recorder** is `traces.db` beside
-  `drr.db`: `drr serve`'s scheduled cycles record what each fetch took in from outside, and
-  `drr trace` and the `drr_*_trace*`/`drr_replay` tools replay it through a candidate with no
-  request. Disposable: a damaged file is set aside at runtime, and a doctor call over an
-  unreadable one answers without it; `docs/SELF-HOSTING.md` section 11.
+- **`#strip` and the flight recorder** (D172, D174, D176): the `#strip` step removes
+  boilerplate from an article's content, with a guard that keeps the article whole when a rule
+  would remove too much. `#readability` reads only a web page, and a pipe holds one `#strip`.
+  **The flight recorder** is `traces.db` beside `drr.db`: `drr serve`'s scheduled cycles record what
+  each fetch took in from outside, and `drr trace` and the `drr_*_trace*`/`drr_replay` tools replay
+  it through a candidate with no request. Disposable: a damaged file is set aside at runtime;
+  `docs/SELF-HOSTING.md` section 11.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
   a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -119,10 +118,6 @@ func TestAddReference(t *testing.T) {
 	if len(got.Inputs) != 2 || got.Inputs[1].Kind != "reference" || got.Inputs[1].GUID != 9 || string(got.Inputs[1].Body) != "page" {
 		t.Fatalf("inputs = %+v", got.Inputs)
 	}
-	rows, err := s.CoverageSince(ctx, 1, 0)
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("no article, no coverage row: %v %v", rows, err)
-	}
 	a := int64(0)
 	r2 := rec(1, 20, "x")
 	r2.Items = []ItemRec{item(1, 100, "sample")}
@@ -131,12 +126,8 @@ func TestAddReference(t *testing.T) {
 	if err := s.AddReference(ctx, id2, 1, Input{Key: "k"}, &cov, []byte("rep")); err != nil {
 		t.Fatal(err)
 	}
-	rows, err = s.CoverageSince(ctx, 1, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || rows[0].Article != 0 || rows[0].Share != 0.9 || string(rows[0].Report) != "rep" {
-		t.Fatalf("rows = %+v", rows)
+	if x := get(t, s, id2).Items[0]; x.Coverage == nil || *x.Coverage != 0.9 || string(x.Report) != "rep" {
+		t.Fatalf("item = %+v", x)
 	}
 	if err := s.AddReference(ctx, id2, 99, Input{Key: "k"}, nil, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown item = %v", err)
@@ -444,10 +435,6 @@ func TestListAndQueries(t *testing.T) {
 	if rows = list(ListQuery{Limit: 2}); len(rows) != 2 {
 		t.Fatalf("limit = %+v", rows)
 	}
-	notes, err := s.NotesSince(ctx, 1, 0)
-	if err != nil || len(notes) != 1 || notes[0].Notes[0].Step != "#ai" {
-		t.Fatalf("notes = %v %v", notes, err)
-	}
 }
 
 // Two fetches at the same time list the later-recorded one first.
@@ -544,123 +531,6 @@ func TestStatsAndDropped(t *testing.T) {
 	}
 	if st.Fetches != 1 || st.Items != 1 || st.Oldest != 100 || st.Bytes <= 0 || st.DroppedByDay["2026-10-26"] != 5 || st.DroppedByDay["2026-10-27"] != 1 {
 		t.Fatalf("stats = %+v", st)
-	}
-}
-
-// D177: what #strip removed is stored with the item and listed for
-// the stripped check; only a stored, undropped item is listed.
-func TestStrippedRoundTrip(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openW(t)
-	r := rec(1, 100, "a")
-	kept, dropped, unstored := item(1, 900, ""), item(2, 900, ""), item(3, 900, "")
-	kept.Article, dropped.Article = new(int64(10)), new(int64(11))
-	kept.Title = "Kept"
-	kept.Stripped = []string{`<div class="ad">buy now</div>`, "<p>x</p>"}
-	dropped.Dropped = "#filter"
-	dropped.Stripped = []string{"<p>gone</p>"}
-	unstored.Stripped = []string{"<p>unstored</p>"}
-	r.Items = []ItemRec{kept, dropped, unstored, item(4, 900, "")}
-	id := write(t, s, r)
-
-	got := get(t, s, id)
-	if !slices.Equal(got.Items[0].Stripped, kept.Stripped) || len(got.Items[3].Stripped) != 0 {
-		t.Fatalf("Get stripped = %q / %q", got.Items[0].Stripped, got.Items[3].Stripped)
-	}
-	rows, err := s.StrippedSince(ctx, 1, 0, 10)
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("StrippedSince = %+v %v", rows, err)
-	}
-	if rows[0].Article != 10 || rows[0].Title != "Kept" || !slices.Equal(rows[0].Stripped, kept.Stripped) {
-		t.Fatalf("row = %+v", rows[0])
-	}
-	if rows, err = s.StrippedSince(ctx, 2, 0, 10); err != nil || len(rows) != 0 {
-		t.Fatalf("other feed = %+v %v", rows, err)
-	}
-}
-
-// StrippedSince reads at most limit rows, the newest (D177): the
-// window's other rows are never read or parsed.
-func TestStrippedSinceLimit(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openW(t)
-	for i, at := range []int64{100, 200} {
-		r := rec(1, at, "a")
-		it := item(uint32(i+1), 900, "")
-		it.Article = new(int64(i + 1))
-		it.Stripped = []string{"<p>x</p>"}
-		r.Items = []ItemRec{it}
-		write(t, s, r)
-	}
-	rows, err := s.StrippedSince(ctx, 1, 0, 1)
-	if err != nil || len(rows) != 1 || rows[0].Article != 2 {
-		t.Fatalf("rows = %+v %v, want only the newest (article 2)", rows, err)
-	}
-}
-
-func TestStrippedSinceSkipsABadRow(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openW(t)
-	r := rec(1, 100, "a")
-	a, b := item(1, 900, ""), item(2, 900, "")
-	a.Article, b.Article = new(int64(1)), new(int64(2))
-	a.Stripped, b.Stripped = []string{"<p>a</p>"}, []string{"<p>b</p>"}
-	r.Items = []ItemRec{a, b}
-	write(t, s, r)
-	if _, err := s.db.Exec("UPDATE items SET stripped='{' WHERE guid = 1"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.StrippedSince(ctx, 1, 0, 10)
-	if err != nil || len(rows) != 1 || rows[0].Article != 2 {
-		t.Fatalf("rows = %+v %v", rows, err)
-	}
-}
-
-// A row whose notes do not parse is skipped, never an error: one bad row must
-// not blind the doctor to the rest.
-func TestNotesSinceSkipsABadRow(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openW(t)
-	r := rec(1, 100, "a")
-	a, b := item(1, 900, ""), item(2, 900, "")
-	a.Article = new(int64(5))
-	a.Notes = []mod.Note{{Step: "#x", Kind: "k", Reason: "r"}}
-	b.Notes = []mod.Note{{Step: "#y", Kind: "k", Reason: "r"}}
-	r.Items = []ItemRec{a, b}
-	write(t, s, r)
-	if _, err := s.db.Exec("UPDATE items SET notes='{' WHERE guid = 2"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.NotesSince(ctx, 1, 0)
-	if err != nil || len(rows) != 1 || rows[0].Notes[0].Step != "#x" || rows[0].Article == nil || *rows[0].Article != 5 {
-		t.Fatalf("rows = %+v %v", rows, err)
-	}
-}
-
-func TestCoverageSinceSkipsABadReport(t *testing.T) {
-	ctx := context.Background()
-	s, _ := openW(t)
-	r := rec(1, 100, "a")
-	a, b := item(1, 900, ""), item(2, 900, "")
-	cov := 0.5
-	for _, x := range []*ItemRec{&a, &b} {
-		x.Coverage = &cov
-	}
-	a.Report, b.Report = []byte(`{"missing":[]}`), []byte(`{"missing":["m"]}`)
-	a.Article, b.Article = new(int64(1)), new(int64(2))
-	r.Items = []ItemRec{a, b}
-	write(t, s, r)
-	if _, err := s.db.Exec("UPDATE blobs SET data = x'00' WHERE sha = (SELECT report FROM items WHERE guid = 2)"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.CoverageSince(ctx, 1, 0)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("rows = %+v %v", rows, err)
-	}
-	for _, c := range rows {
-		if (c.Article == 2) != (c.Report == nil) {
-			t.Fatalf("row = %+v, want a nil report only for article 2", c)
-		}
 	}
 }
 

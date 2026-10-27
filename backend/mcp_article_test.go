@@ -288,28 +288,3 @@ func TestGetArticleSummary(t *testing.T) {
 		t.Errorf("summary key present without a summary: %s", b)
 	}
 }
-
-// D172: the stored page error is the article's page_error; an article
-// without one leaves the key out.
-func TestGetArticlePageError(t *testing.T) {
-	articleTestStore(t,
-		Item{Title: "Blocked", Content: "<p>Feed text</p>", PageError: "HTTP 403"},
-		Item{Title: "Fine", Content: "<p>Page text</p>"},
-	)
-	for _, tc := range []struct {
-		id   int64
-		want string
-	}{{0, "HTTP 403"}, {1, ""}} {
-		_, out, err := mcpGetArticle(ctx, nil, getArticleIn{ID: tc.id})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if out.PageError != tc.want {
-			t.Errorf("article %d: page_error = %q, want %q", tc.id, out.PageError, tc.want)
-		}
-		b, _ := jsonx.Marshal(out)
-		if has := strings.Contains(string(b), `"page_error"`); has != (tc.want != "") {
-			t.Errorf("article %d: page_error key present = %v in %s", tc.id, has, b)
-		}
-	}
-}

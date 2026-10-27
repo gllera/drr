@@ -216,37 +216,3 @@ func TestMemberDigestWindow(t *testing.T) {
 		t.Errorf("after a summary's re-encode dw = %v, %v; want %v", got.DigestWindow, err, ad.DigestWindow)
 	}
 }
-
-// D172: the page error rides its member as "pe", absent when empty, and
-// survives a summary's re-encode.
-func TestMemberPageError(t *testing.T) {
-	b, err := EncodeMember(ArticleData{FeedID: 1, FetchedAt: 2, Content: "<p>x</p>"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), `"pe"`) {
-		t.Errorf("member without a page error holds pe: %s", b)
-	}
-	b, err = EncodeMember(ArticleData{FeedID: 1, FetchedAt: 2, Content: "<p>x</p>", PageError: "HTTP 403"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), `"pe":"HTTP 403"`) {
-		t.Errorf("member lacks pe: %s", b)
-	}
-}
-
-func TestSummarizedMemberKeepsPageError(t *testing.T) {
-	ad := ArticleData{FeedID: 3, FetchedAt: 1700000000, Content: "<p>body</p>", PageError: "HTTP 403"}
-	out, _, _, err := SummarizedMember(prepT(t, ad).Member, "<p>sum</p>")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _, err := decodeMember(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PageError != "HTTP 403" || got.Summary != "<p>sum</p>" {
-		t.Errorf("decoded = %+v, want pe kept and the summary added", got)
-	}
-}

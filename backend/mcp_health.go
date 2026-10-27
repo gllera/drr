@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"drr/doctor"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -54,7 +53,6 @@ func feedStatus(errText string, failStreak int, lastOK, now int64) (status, seve
 type feedHealthIn struct {
 	IncludeHealthy bool  `json:"include_healthy,omitzero" jsonschema:"Also list the healthy feeds. Off by default: only feeds that are failing, stale or never fetched are listed. The counts always cover every selected feed."`
 	FeedIDs        []int `json:"feed_ids,omitempty" jsonschema:"Only these feed ids (counts included). Omit for every feed. Ids come from drr_overview."`
-	Content        bool  `json:"content,omitzero" jsonschema:"Also check each feed: for text feeds (Summarize on) their recent articles for thin bodies, a block repeated across articles and duplicate titles, and their recorded coverage; for every feed the processing notes (excerpt, truncated, ai-failed, strip-held, selfhost-kept) and what #strip removed (stripped: text no other article's removals share) in the last 7 days' recordings. Reads the store and traces.db only."`
 }
 
 type feedHealthCounts struct {
@@ -77,13 +75,6 @@ type feedHealthFeed struct {
 	LastNew    int64  `json:"last_new" jsonschema:"Unix seconds when the feed last stored a new article; 0 when never."`
 	Total      int    `json:"total" jsonschema:"Stored articles of this feed."`
 	Unread     int    `json:"unread" jsonschema:"Unread stored articles of this feed."`
-	// Content is set only with content: true (D173).
-	Content             []doctor.Finding `json:"content,omitempty" jsonschema:"Content findings: thin, repeated, duplicates, coverage, stripped, and fallback note kinds; only with content: true."`
-	ContentWaitingSince int64            `json:"content_waiting_since,omitzero" jsonschema:"Unix seconds of the feed's last config change when too few articles have arrived since to judge it (changed, waiting for new articles); only with content: true."`
-	// The sample's dates: a quiet feed is judged on old articles (spec §4,
-	// checkup M5).
-	SampleFrom int64 `json:"sample_from,omitzero" jsonschema:"Unix seconds when the oldest article the thin, repeated and duplicates checks sampled was stored; only with content: true, for a Summarize feed with a sample."`
-	SampleTo   int64 `json:"sample_to,omitzero" jsonschema:"Unix seconds when the newest sampled article was stored; with sample_from it dates the sample, which for a quiet feed may be old."`
 }
 
 type feedHealthOut struct {
@@ -93,8 +84,6 @@ type feedHealthOut struct {
 	// Unsortable is the store's, whatever the feeds selected (the
 	// categories design §4, D136).
 	Unsortable int64 `json:"unsortable" jsonschema:"Articles the category sorter gave up on: the model gave no usable verdict for them 3 times (drr category sort --again tries them again). 0 without categories."`
-	// Traces is tracesState's note (D176).
-	Traces string `json:"traces,omitempty" jsonschema:"Set when the checks over the recordings (fallback notes, coverage, stripped) could not judge the last day: traces.db unreadable or holding no recording (they did not run), or nothing recorded since a date (the recorder stopped; they judged only what came before). Absent when they ran over a live recorder, and without content."`
 }
 
 // feedHealth is the drr_feed_health report at the clock now: the overview's
@@ -113,16 +102,6 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 		}
 		// The overview read the store's count in this session (viewOfSorting).
 		out.Unsortable = ov.Sorting.Unsortable
-		var acks []checkupAck
-		var trs *doctorTraceReads
-		if in.Content {
-			if acks, err = checkupAcks(ctx, db); err != nil {
-				return err
-			}
-			// Opened once per call, closed before it returns (D176).
-			trs = openDoctorTraces(ctx, globals.Store)
-			defer trs.close()
-		}
 		unread := make(map[int]int, len(st.Feeds))
 		for _, f := range st.Feeds {
 			unread[f.ID] = f.Unread
@@ -142,20 +121,7 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 			default:
 				out.Counts.Healthy++
 			}
-			var content feedContent
-			if in.Content {
-				feed, err := db.FeedByID(ctx, f.ID)
-				if err != nil {
-					return err
-				}
-				if content, err = feedContentFindings(ctx, db, trs.store(), feed, now); err != nil {
-					return err
-				}
-				trs.saw(content)
-				markAcknowledged(content.Findings, feed, acks)
-			}
-			if status == healthOK && !in.IncludeHealthy &&
-				len(content.Findings) == 0 && content.WaitingSince == 0 {
+			if status == healthOK && !in.IncludeHealthy {
 				continue
 			}
 			out.Feeds = append(out.Feeds, feedHealthFeed{
@@ -163,12 +129,7 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 				Status: status, Severity: sev, Error: f.Error,
 				FailStreak: f.FailStreak, LastOK: f.LastOK, LastNew: f.LastNew,
 				Total: f.Total, Unread: unread[f.ID],
-				Content: content.Findings, ContentWaitingSince: content.WaitingSince,
-				SampleFrom: content.Sample[0], SampleTo: content.Sample[1],
 			})
-		}
-		if in.Content {
-			_, _, out.Traces = trs.state(now)
 		}
 		return nil
 	})
@@ -203,7 +164,7 @@ func addHealthTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_feed_health",
 		Title:       "Feed health",
-		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy, or with content when they have a content finding. With content, each Summarize feed's 10 newest articles (those after its last config change) are also checked for thin bodies, a block repeated across articles and duplicate titles, its recorded coverage against the pages is checked (median under 0.8), and every feed's processing notes in the last 7 days of recordings (traces.db) are checked for fallbacks, and what #strip removed for text no other article's removals share (stripped: likely story text), with no outbound request. A sampled feed carries its sample's dates (sample_from, sample_to), and traces says when the recordings could not be judged (traces.db unreadable, none, or the recorder stopped). unsortable counts the articles the category sorter gave up on. Reads the store, and with content traces.db — no outbound requests, nothing is modified." + mcpTraceWarning,
+		Description: "List the feeds that are failing or stale, graded like the reader's feed manager: error (the last fetch failed, or 3+ in a row; crit), stale (no successful fetch for 3+ days, warn; 14+ days, crit), never_fetched (no successful fetch and no error; warn). Each feed carries its error, fail streak, last success, last new article, article total and unread count; counts per status cover every selected feed. Healthy feeds are listed only with include_healthy. unsortable counts the articles the category sorter gave up on. Reads the store only — no outbound requests, nothing is modified.",
 		Annotations: readOnlyTool(false),
 	}, mcpFeedHealth)
 }

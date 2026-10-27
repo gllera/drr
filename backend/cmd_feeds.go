@@ -109,7 +109,7 @@ func printJSON(v any) error {
 func validateIngest(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if strings.HasPrefix(name, "#") && !ingest.IsBuiltin(name) {
-		return "", fmt.Errorf("unknown built-in ingest %q (the built-ins are %q, %q and %q; a non-# value is a shell command)", name, ingest.Builtin, ingest.Digest, ingest.Checkup)
+		return "", fmt.Errorf("unknown built-in ingest %q (the built-ins are %q and %q; a non-# value is a shell command)", name, ingest.Builtin, ingest.Digest)
 	}
 	return name, nil
 }
@@ -185,9 +185,6 @@ func normalizeFeed(ch *Feed, refs pipeRefs) error {
 	if err := validateDigestFeed(ch, refs); err != nil {
 		return err
 	}
-	if err := validateCheckupFeed(ch, refs); err != nil {
-		return err
-	}
 	return validateSecretScopes(ch.Secrets)
 }
 
@@ -235,7 +232,7 @@ type AddCmd struct {
 	URL     string   `short:"u" required:"" help:"Feed RSS url."`
 	Tag     string   `short:"g" optional:"" help:"Feed tag."`
 	Recipe  string   `short:"r" optional:"" help:"Recipe name (must exist). Empty inherits 'default'."`
-	Ingest  string   `short:"i" optional:"" help:"Feed-level ingest override: built-in ('#feed', '#digest', '#checkup') or shell command. Empty inherits the recipe's."`
+	Ingest  string   `short:"i" optional:"" help:"Feed-level ingest override: built-in ('#feed', '#digest') or shell command. Empty inherits the recipe's."`
 	Pipe    []string `short:"p" sep:"none" optional:"" help:"Feed-level pipeline step; repeat -p per step. Overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant."`
 	Expire  int      `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`

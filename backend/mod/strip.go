@@ -35,9 +35,9 @@ import (
 // last, also inside wrappers. Compile refuses a second #strip in one pipe, so
 // the guard sees all of an article's removals at once.
 //
-// What a strip removed is kept on the item as Stripped, for the flight
-// recorder and the checks: the StripKeepMax removals with the most words, each
-// rendered without what no check reads (keepRemoved).
+// What a strip removed is kept on the item as Stripped, which replay lists
+// per article (D176): the StripKeepMax removals with the most words, each
+// rendered without what a reader of the list does not need (keepRemoved).
 const (
 	stripAllowance = 40 // words a removal may always take
 	stripMinLeft   = 20 // words an article must keep
@@ -126,11 +126,11 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 		if inRun[m] {
 			words[k] = runWords[m] // zero but on a run's first part
 		} else {
-			words[k] = Words(NodeText(m))
+			words[k] = Words(subtreeText(m))
 		}
 		removed += words[k]
 	}
-	before := Words(NodeText(body))
+	before := Words(subtreeText(body))
 	switch {
 	// A removal of no words (an ad image) is never held, however short the post...
 	case removed > 0 && (removed > max(before/4, stripAllowance) || before-removed < stripMinLeft):
@@ -166,8 +166,8 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 // keepRemoved renders, for Stripped, the StripKeepMax removals with the most
 // words (ties in document order), in document order; a removal of no words is
 // never kept, and a loose run (its parts, consecutive in matches) is one
-// removal. It runs before the removal. Check 6 needs the removal that holds
-// story text, so a run of short labels before it must not crowd it out
+// removal. It runs before the removal. The removal that holds story text is the
+// one worth listing, so a run of short labels before it must not crowd it out
 // (D177, final review I2).
 func keepRemoved(matches []*html.Node, words []int, inRun map[*html.Node]bool) []string {
 	type removal struct {
@@ -212,10 +212,11 @@ func keepRemoved(matches []*html.Node, words []int, inRun map[*html.Node]bool) [
 
 // keptCopy is n as Stripped keeps it, nil for a node it leaves out
 // (D177, final review I2): without inline SVG, script, style,
-// noscript, template and comments, which hold no text a check reads and can
+// noscript, template and comments, which hold no story text and can
 // fill StripKeepBytes before any (a container opening on a 5.6 KB SVG kept
-// none), and without the attributes but the ones the repeated-block signer
-// reads (Block's Images and Hosts: an alt, an href). It stops copying once
+// none), and without the attributes but an alt and an href: the replay lists
+// what was removed, and an image's alt and a link's href show what a removed
+// image or link was. It stops copying once
 // the copy's names and text reach budget bytes: its render, which escaping
 // only lengthens, would pass the cap there anyway.
 func keptCopy(n *html.Node, budget *int) *html.Node {

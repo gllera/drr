@@ -94,9 +94,9 @@ func redactedURL(raw string) string {
 }
 
 // capturable reports whether a fetch with this ingest is recorded: a #digest
-// or #checkup edition is drr's own ingest, with no outside input to replay.
+// edition is drr's own ingest, with no outside input to replay.
 func capturable(ingestName string) bool {
-	return ingestName != ingest.Digest && ingestName != ingest.Checkup
+	return ingestName != ingest.Digest
 }
 
 func (cp *fetchCapture) addInput(in trace.Input) {
@@ -157,7 +157,6 @@ func (cp *fetchCapture) after(ci *capturedItem, i *mod.RawItem, droppedBy string
 	defer cp.mu.Unlock()
 	rec := &cp.rec.Items[ci.idx]
 	rec.Notes = slices.Clone(i.Notes)
-	rec.Stripped = slices.Clone(i.Stripped) // D177
 	rec.Dropped, rec.Hash = itemOutcome(i, droppedBy, err)
 	if err == nil {
 		ci.content = i.Content
@@ -225,8 +224,7 @@ func (cp *fetchCapture) content(guid uint32) (content, link string, ok bool) {
 }
 
 // heldBytes is what the capture holds in memory: its inputs' bodies, its
-// items' entries, what #strip removed from them (up to 32 KB an item, final
-// Minor 9) and their post-pipe contents. The writer's queue is bounded by it
+// items' entries and their post-pipe contents. The writer's queue is bounded by it
 // (recorder M7).
 func (cp *fetchCapture) heldBytes() int64 {
 	cp.mu.Lock()
@@ -237,9 +235,6 @@ func (cp *fetchCapture) heldBytes() int64 {
 	}
 	for _, it := range cp.rec.Items {
 		n += len(it.Item)
-		for _, s := range it.Stripped {
-			n += len(s)
-		}
 	}
 	for _, ci := range cp.items {
 		n += len(ci.content)

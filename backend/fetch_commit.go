@@ -102,10 +102,7 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 		applied       bool
 		effective     = stamp
 		out           feedCommit
-		digestAttempt int     // the attempt an edition not stored counted (D159)
-		appendedIDs   []int64 // the ids Append gave a.items, in order
-		checkupStored bool    // a #checkup edition was appended
-		checkupMoved  bool    // a #checkup checkpoint moved
+		digestAttempt int // the attempt an edition not stored counted (D159)
 	)
 	if err := withDBCtx(context.WithoutCancel(ctx), true, func(ctx context.Context, db *DB) error {
 		tx := db.Tx()
@@ -124,7 +121,7 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 				if err != nil {
 					return err
 				}
-				effective, out.appended, appendedIDs = r.Stamp, len(r.IDs), r.IDs
+				effective, out.appended = r.Stamp, len(r.IDs)
 				if rec.feed.trace != nil {
 					for i, it := range a.items {
 						out.stored = append(out.stored, storedItem{it.guid, r.IDs[i]})
@@ -178,16 +175,6 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 					return err
 				}
 			}
-			// A #checkup edition commits with its checkpoint, which moves
-			// whether or not the edition was stored, so a dropped one is not
-			// built again every cycle; a failed fetch moves nothing
-			// (D175).
-			if cd := rec.feed.checkupDone; cd != nil && rec.feed.FetchError == "" {
-				if checkupStored, err = commitCheckup(ctx, tx, a.feed.id, cd, a.items, appendedIDs); err != nil {
-					return err
-				}
-				checkupMoved = true
-			}
 			// Only a record the guards kept owes its alert, and only once
 			// its COMMIT succeeds: a failed one returns below with none.
 			out.alerts = notifyAlertsFor(&rec)
@@ -198,10 +185,6 @@ func (o *FetchCmd) commitFeed(ctx context.Context, res *fetchResults, pools *fet
 	}
 	if dd := rec.feed.digestDone; applied && dd != nil {
 		digestCommitted(ctx, rec.feed, dd, digestAttempt, rec.priorState.Watermark)
-	}
-
-	if cd := rec.feed.checkupDone; applied && checkupMoved {
-		checkupCommitted(rec.feed, cd, checkupStored)
 	}
 
 	res.raiseFloor(effective)

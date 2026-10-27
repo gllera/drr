@@ -671,23 +671,3 @@ func TestListArticlesPlans(t *testing.T) {
 		`SEARCH b USING INTEGER PRIMARY KEY \(rowid=\?\) LEFT-JOIN`)})
 	runPlanRows(t, s, rows)
 }
-
-// ArticleTitle reads the row, so a member that will not decode still has one.
-func TestArticleTitleSurvivesAnUnreadableMember(t *testing.T) {
-	s := openT(t, Options{})
-	feed := addFeed(t, s, "https://a.example/f")
-	r := phase(t, s, 1000, feed, "broken")
-	corruptBody(t, s, r.IDs[0])
-	var title string
-	var ok, okMissing bool
-	mustRead(t, s, func(tx *Tx) (err error) {
-		if title, ok, err = tx.ArticleTitle(ctx, r.IDs[0]); err != nil {
-			return err
-		}
-		_, okMissing, err = tx.ArticleTitle(ctx, 999)
-		return err
-	})
-	if !ok || title != "broken" || okMissing {
-		t.Errorf("title %q ok %v, ok for a missing id %v; want %q true false", title, ok, okMissing, "broken")
-	}
-}

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// D176: the line diff a replay and the feed doctor's step view show.
+// D176: the line diff a replay and a trace step show.
 
 func TestLineDiff(t *testing.T) {
 	if d := lineDiff("a", "b", "x\ny\n", "x\ny\n"); d != "" {

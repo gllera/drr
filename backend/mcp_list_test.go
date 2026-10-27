@@ -367,30 +367,3 @@ func TestListExcerptPrefersSummary(t *testing.T) {
 		t.Errorf("row = %+v", a)
 	}
 }
-
-// D172: a listing carries each article's page_error, with no extra read.
-func TestListArticlesPageError(t *testing.T) {
-	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
-	f := &Feed{Title: "Chat", URL: "https://c.example/f", Tag: "chat"}
-	seedFeed(t, db, f)
-	putArticles(t,
-		&Item{Feed: f, Title: "Blocked", Content: "<p>a</p>", Link: "l1", PageError: "HTTP 403"},
-		&Item{Feed: f, Title: "Fine", Content: "<p>b</p>", Link: "l2"})
-
-	_, out, err := mcpListArticles(ctx, nil, listArticlesIn{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, a := range out.Articles {
-		got[a.Title] = a.PageError
-		b, _ := jsonx.Marshal(a)
-		if has := strings.Contains(string(b), `"page_error"`); has != (a.PageError != "") {
-			t.Errorf("%s: page_error key present = %v in %s", a.Title, has, b)
-		}
-	}
-	if got["Blocked"] != "HTTP 403" || got["Fine"] != "" {
-		t.Errorf("page errors = %v", got)
-	}
-}

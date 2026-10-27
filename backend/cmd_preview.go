@@ -27,7 +27,7 @@ type PreviewCmd struct {
 	Summarize bool     `name:"summarize" help:"Also write the summaries the feed would get; spends API calls. Without it a preview never summarizes, a stored feed's Summarize tick included."`
 	Recipe    string   `short:"r" default:"default" help:"Preview as if the feed used this recipe."`
 	Pipe      []string `short:"p" sep:"none" help:"Ad-hoc pipeline override (repeat -p per step), like a feed-level pipe: overrides the recipe's pipe; #default expands to the recipe's effective pipe."`
-	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed', '#digest', '#checkup') or shell command. Overrides the recipe's ingest. A '#digest' preview is one live Claude API call at the full price, counted against digest-daily-tokens."`
+	Ingest    string   `short:"i" help:"Ad-hoc ingest override, like a feed-level ingest: built-in ('#feed', '#digest') or shell command. Overrides the recipe's ingest. A '#digest' preview is one live Claude API call at the full price, counted against digest-daily-tokens."`
 	Secrets   []string `name:"secrets" sep:"none" help:"Ad-hoc secret-scope grant override (repeat per scope), like a feed-level grant: overrides the recipe's."`
 	Addr      string   `short:"a" default:"localhost:8080" env:"DRR_PREVIEW_ADDR" help:"Address to listen on."`
 	Day       string   `name:"day" placeholder:"YYYY-MM-DD" help:"Replay the #digest edition of this past UTC day: due at the URL's at on that day, over the articles fetched in the 24 hours up to then, with the feed's previous edition as of then. Only with the #digest ingest; one live call, like any digest preview."`
@@ -303,13 +303,6 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 		// --day replays a digest edition (D165): refused before any
 		// fetch on another ingest.
 		return nil, refuse("--day replays a %s edition: the preview's ingest is %q (pass -i %s)", ingest.Digest, name, ingest.Digest)
-	} else if name == ingest.Checkup {
-		// A checkup is previewed from the store, writing nothing
-		// (D175).
-		result, err = (&Feed{URL: rawURL}).fetchCheckup(ctx, &fetchRun{preview: true})
-		if err != nil {
-			err = fmt.Errorf("ingest %q: %w", ingest.Checkup, err)
-		}
 	} else {
 		result, err = previewFetch(ctx, recipes, recipeName, ingestOverride, rawURL)
 	}
@@ -330,7 +323,7 @@ func renderPreview(ctx context.Context, recipes map[string]Recipe, recipeName st
 			pub = i.Published.Unix()
 		}
 		articles = append(articles, &Item{Title: i.Title, Content: i.Content, Link: i.Link, Published: pub,
-			PageError: mod.PageError(i.Notes), notes: i.Notes, stripped: i.Stripped})
+			notes: i.Notes})
 	}
 	return articles, nil
 }

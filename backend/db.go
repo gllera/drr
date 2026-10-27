@@ -362,19 +362,6 @@ func (db *DB) AddFeed(ctx context.Context, c *Feed) error {
 // operator's (upsertView: `feed upd`, `feed apply`, the admin API, the MCP
 // tools, `store import`) and a fetch session's (applyFetched).
 //
-// A change of what the fetch runs also records the checkpoint cfg-<id> at
-// the store's last article id, in the same transaction: the feed doctor's
-// content checks count only articles stored after a feed's last config
-// change (D173). That is the effective ingest or pipe, resolved over
-// the session's recipes as the fetch resolves them (a recipe of "" made
-// "default", a pipe of ["#default"] over the recipe or a move between two
-// recipes of the same content changes neither, checkup M11), dedup-title, or
-// the URL (a teaser feed swapped for a full-text one is judged on the new
-// articles, checkup M12; a discovery repoint, the fetch's own save, marks
-// before that fetch's articles). A save that re-sends a value changes
-// nothing, so the patch (which names only real differences) decides. Every
-// edit path reaches this one method.
-//
 // A URL change writes the url column and nothing else: the feed's seen rows,
 // window and pool, stay (D92, decision C). Most repoints are the same source
 // at a new address — http to https, feedburner to the origin, a moved feed,
@@ -392,63 +379,7 @@ func (db *DB) SaveFeed(ctx context.Context, base, cur *Feed) error {
 	if !changed {
 		return nil
 	}
-	if err := db.tx.UpdateFeed(ctx, cur.id, p); err != nil {
-		return err
-	}
-	mark := p.URL != nil || p.DedupTitle != nil
-	if !mark && (p.Recipe != nil || p.Ingest != nil || p.Pipe != nil) {
-		recipes, err := db.sessionRecipes(ctx)
-		if err != nil {
-			return err
-		}
-		was, is := base.effective(recipes), cur.effective(recipes)
-		mark = was.Ingest != is.Ingest || !slices.Equal(was.Pipe, is.Pipe)
-	}
-	if mark {
-		return db.markConfigChange(ctx, cur.id)
-	}
-	return nil
-}
-
-// markConfigChange records cfg-<feed> at the last article id (D173),
-// inside the session's write transaction.
-func (db *DB) markConfigChange(ctx context.Context, feedID int) error {
-	last, err := db.tx.LastID(ctx)
-	if err != nil {
-		return err
-	}
-	_, _, err = db.tx.SetCheckpoint(ctx, cfgCheckpointName(feedID), last, time.Now().Unix())
-	return err
-}
-
-// markRecipeUsers marks exactly the feeds whose effective ingest or pipe a
-// recipe write changed (D173): each feed's own ingest and pipe over
-// its recipe, resolved as the fetch does (effectiveRecipe), before the write
-// (the session's recipes as they stood, before) and after it. Whichever
-// recipe changed: a change of default marks the feeds on a recipe that
-// expands #default and not a feed whose own pipe skips it, and a feed that
-// names a recipe the store does not hold runs on default like one with none.
-// Called after the write, so the session's recipes map is the new one.
-func (db *DB) markRecipeUsers(ctx context.Context, before map[string]Recipe) error {
-	after, err := db.sessionRecipes(ctx)
-	if err != nil {
-		return err
-	}
-	feeds, err := db.tx.Feeds(ctx)
-	if err != nil {
-		return err
-	}
-	for _, f := range feeds {
-		own := Recipe{Ingest: f.Ingest, Pipe: f.Pipe}
-		was, is := effectiveRecipe(before, f.Recipe, own), effectiveRecipe(after, f.Recipe, own)
-		if was.Ingest == is.Ingest && slices.Equal(was.Pipe, is.Pipe) {
-			continue
-		}
-		if err := db.markConfigChange(ctx, f.ID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return db.tx.UpdateFeed(ctx, cur.id, p)
 }
 
 // Recipes returns the stored recipes, with the reserved `default` recipe
@@ -496,30 +427,14 @@ func (db *DB) PutRecipe(ctx context.Context, name string, r Recipe) error {
 	if old, ok := cur[name]; ok && recipeEqual(old, r) {
 		return nil
 	}
-	db.recipes = nil // cur stays the map as it was: nothing edits it
-	if err := db.tx.PutRecipe(ctx, name, r); err != nil {
-		return err
-	}
-	return db.markRecipeUsers(ctx, cur)
+	db.recipes = nil
+	return db.tx.PutRecipe(ctx, name, r)
 }
 
-// DeleteRecipe deletes a stored recipe; an absent one is a no-op. The feeds
-// that used it fall back to default, so those whose effective ingest or pipe
-// that changes are marked (D173).
+// DeleteRecipe deletes a stored recipe; an absent one is a no-op.
 func (db *DB) DeleteRecipe(ctx context.Context, name string) error {
-	cur, err := db.sessionRecipes(ctx)
-	if err != nil {
-		return err
-	}
-	_, existed := cur[name]
-	db.recipes = nil // cur stays the map as it was: nothing edits it
-	if err := db.tx.DeleteRecipe(ctx, name); err != nil {
-		return err
-	}
-	if !existed {
-		return nil
-	}
-	return db.markRecipeUsers(ctx, cur)
+	db.recipes = nil
+	return db.tx.DeleteRecipe(ctx, name)
 }
 
 // DedupDays is the stored store-wide dedup default (settings dd); 0 means

@@ -11,13 +11,13 @@ import (
 
 func TestWordsAcrossTableCellsAndLists(t *testing.T) {
 	body := parseBodyHTML(`<table><tr><td>a</td><td>b</td></tr></table>`)
-	if got := NodeText(body); got != "a b" || Words(got) != 2 {
+	if got := subtreeText(body); got != "a b" || Words(got) != 2 {
 		t.Fatalf("table: %q", got)
 	}
 	if bs := Blocks(body); len(bs) != 1 || bs[0].Text != "a b" {
 		t.Fatalf("table block: %+v", bs)
 	}
-	if got := NodeText(parseBodyHTML(`<ul><li>x</li></ul>y`)); got != "x y" {
+	if got := subtreeText(parseBodyHTML(`<ul><li>x</li></ul>y`)); got != "x y" {
 		t.Fatalf("list: %q", got)
 	}
 	// D174: an outer li whose nested li holds the text keeps its own run.
@@ -77,7 +77,7 @@ func TestBlocksInnermost(t *testing.T) {
 	if got, want := blockTexts(bs), []string{"a b", "c", "d"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("texts = %q, want %q", got, want)
 	}
-	if !reflect.DeepEqual(bs[2].Images, []string{"Ad"}) || !reflect.DeepEqual(bs[2].Hosts, []string{"ads.example.com"}) {
+	if !reflect.DeepEqual(bs[2].Images, []string{"Ad"}) {
 		t.Fatalf("last block = %+v", bs[2])
 	}
 	if bs[0].Node == nil || bs[0].Node.Data != "p" {
@@ -99,13 +99,6 @@ func TestBlocksLooseText(t *testing.T) {
 	}
 }
 
-func TestBlocksHostsOnlyAbsolute(t *testing.T) {
-	bs := Blocks(parseBodyHTML(`<p><a href="/rel">x</a><a href="https://h.example.com:8080/p">y</a><a href="http://[bad">z</a></p>`))
-	if len(bs) != 1 || !reflect.DeepEqual(bs[0].Hosts, []string{"h.example.com"}) {
-		t.Fatalf("got %+v", bs)
-	}
-}
-
 func TestBlocksEmptyAndNil(t *testing.T) {
 	if got := Blocks(nil); len(got) != 0 {
 		t.Fatalf("nil: %v", got)
@@ -123,10 +116,10 @@ func TestWords(t *testing.T) {
 
 func TestNodeTextSkipsScript(t *testing.T) {
 	body := parseBodyHTML(`<p>a</p><script>x y z</script><style>q</style><noscript>n</noscript><p>b <i>c</i></p>`)
-	if got, want := NodeText(body), "a b c"; got != want {
+	if got, want := subtreeText(body), "a b c"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	if got := Words(NodeText(body)); got != 3 {
+	if got := Words(subtreeText(body)); got != 3 {
 		t.Fatalf("words %d", got)
 	}
 }

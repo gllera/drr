@@ -24,26 +24,9 @@ func (db *DB) Transforms(ctx context.Context) ([]engine.Transform, error) {
 }
 
 // PutTransform stores one validated transform and reports whether anything
-// changed. The session commits when its function returns nil. A change marks
-// cfg-<id> of every feed whose effective pipe names the transform, as a
-// recipe change marks its feeds: a fix for ai-failed is often the transform,
-// and its feeds are judged on what it writes next (D173, checkup M12).
-// No feed names a transform it may delete, so a delete marks nothing.
+// changed. The session commits when its function returns nil.
 func (db *DB) PutTransform(ctx context.Context, name, spec string) (bool, error) {
-	changed, err := db.Tx().PutTransform(ctx, name, spec)
-	if err != nil || !changed {
-		return changed, err
-	}
-	feeds, _, err := transformRefs(ctx, db, name)
-	if err != nil {
-		return changed, err
-	}
-	for _, id := range feeds {
-		if err := db.markConfigChange(ctx, id); err != nil {
-			return changed, err
-		}
-	}
-	return changed, nil
+	return db.Tx().PutTransform(ctx, name, spec)
 }
 
 // DeleteTransform removes a transform; an unknown name is fs.ErrNotExist.

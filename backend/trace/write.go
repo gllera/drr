@@ -96,7 +96,6 @@ type itemRow struct {
 	rec          ItemRec
 	item, report any
 	notes        string
-	stripped     string
 }
 
 // Write stores a recording in one transaction and returns its fetch id.
@@ -131,9 +130,6 @@ func (s *Store) Write(ctx context.Context, r *Recording) (int64, error) {
 		if row.notes, err = marshal(it.Notes, "[]"); err != nil {
 			return 0, err
 		}
-		if row.stripped, err = marshal(it.Stripped, "[]"); err != nil {
-			return 0, err
-		}
 		items[i] = row
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -160,9 +156,9 @@ func (s *Store) Write(ctx context.Context, r *Recording) (int64, error) {
 	}
 	for _, it := range items {
 		x := it.rec
-		if _, err := tx.ExecContext(ctx, `INSERT INTO items(fetch, guid, article, title, link, item, notes, stripped, dropped, hash, why, until, coverage, report)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, int64(x.GUID), x.Article, x.Title, x.Link, it.item, it.notes, it.stripped, x.Dropped, x.Hash, x.Why, x.Until, x.Coverage, it.report); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO items(fetch, guid, article, title, link, item, notes, dropped, hash, why, until, coverage, report)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, int64(x.GUID), x.Article, x.Title, x.Link, it.item, it.notes, x.Dropped, x.Hash, x.Why, x.Until, x.Coverage, it.report); err != nil {
 			return 0, err
 		}
 	}

@@ -219,10 +219,6 @@ type Feed struct {
 	// feed's write session, which moves the checkpoint, closes the batch and
 	// clears the attempts in the edition's COMMIT.
 	digestDone *digestDone
-	// checkupDone is the same carrier for a #checkup feed's edition
-	// (D175): set by fetchCheckup, read by the write session, which
-	// moves the checkpoint in the edition's COMMIT.
-	checkupDone *checkupDone
 	// trace is this fetch's capture (D176), nil unless `drr serve`
 	// records: procTraces set, not a preview, an ingest with outside inputs.
 	trace *fetchCapture
@@ -258,13 +254,9 @@ type Item struct {
 	// feed's worker when the feed summarizes (summaryRun.summarize,
 	// D156), stored as the member's "s".
 	Summary string
-	// PageError is #readability's excerpt reason (D172), stored as the
-	// member's "pe"; notes are all the item's processing notes, which a
-	// preview returns and a later plan records, and stripped is what #strip
-	// removed (mod.RawItem.Stripped), which a preview's checks read.
-	PageError string
-	notes     []mod.Note
-	stripped  []string
+	// notes are all the item's processing notes, which a preview returns
+	// (renderPreview sets them, drr_preview_feed reads them); drr.db stores none.
+	notes []mod.Note
 	// guid is the item's dedup GUID hash (mod.RawItem.GUID), set by the
 	// fetch: with the feed's id it names the article in the process's
 	// summary cache (summaryKey, D157). Zero on an item no fetch
@@ -300,7 +292,6 @@ func (it *Item) articleData(fetchedAt int64) engine.ArticleData {
 		Lang:         it.Lang,
 		Summary:      it.Summary,
 		DigestWindow: it.digestWindow,
-		PageError:    it.PageError,
 	}
 }
 
@@ -367,7 +358,6 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 	c.newItems = c.newItems[:0]
 	c.cut = false
 	c.digestDone = nil
-	c.checkupDone = nil
 	c.trace = nil
 	// Expose the run's shared asset cache dir to pipeline mods (e.g. #selfhost)
 	// via context, so a built-in can download media into it and emit upload
@@ -497,9 +487,6 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	switch ingestName {
 	case ingest.Digest:
 		result, err = c.fetchDigest(ctx, run)
-	case ingest.Checkup:
-		// Likewise drr's own (D175): a code-written edition.
-		result, err = c.fetchCheckup(ctx, run)
 	default:
 		client := run.client
 		if c.trace != nil {
@@ -747,8 +734,6 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			Published: cand.pub,
 			Lang:      i.Lang,
 			guid:      i.GUID,
-			PageError: mod.PageError(i.Notes),
-			notes:     i.Notes,
 		})
 	}
 

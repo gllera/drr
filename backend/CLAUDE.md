@@ -50,7 +50,7 @@ untagged binary serves the stub page instead of the reader), `go doc ./engine` f
 | `aitx/` | The AI transform engine (D140): parses a transform's YAML spec into a JSON schema and a checked template, compacts an article to text with link and image ids, calls the Claude API, holds the daily token cap and the counters, checks the answer and renders the card. No store access. Tour: `aitx/doc.go` |
 | `mod/` | The content pipeline: the built-in modules, compiled once per fetch into stateless steps (D125), external steps, the subprocess environment and secret scopes, and the HTML parse guard (`amplify.go`, D110), and the processing notes of the steps that fall back (`notes.go`, D172). Tour: `mod/doc.go` |
 | `ingest/` | Ingest strategies: the built-in `#feed` parser and discovery, and the external-command protocol |
-| `doctor/` | The feed doctor's content checks (D173): thin, repeated block, duplicate titles, the fallback notes, `StripDrift` (check 6, D177) and `LowCoverage` over samples handed in, and `CoverageOf` (a stored article against the story readability extracts from its page, D176). Pure: no store, no network. Tour: `doctor/doc.go` |
+| `doctor/` | `CoverageOf` (D176): a stored article against the story readability extracts from its page, for the flight recorder's coverage reports and a replay's. Pure: no store, no network. Tour: `doctor/doc.go` |
 | `trace/` | `traces.db`, the flight recorder's own disposable store (D176): what a fetch took in from outside (HTTP exchanges through a recording or replaying transport, AI answers, shell and ingest stdout, `#selfhost` outcomes, items with their notes), retention and reads. Own schema, never in `drr.db`. Tour: `trace/doc.go` |
 | `internal/jsonx/` | encoding/json/v2 set to behave as encoding/json did (D96): `Marshal`, `MarshalIndent` and `Encode` write v1's bytes, `Unmarshal` and `NewDecoder` read with v1's leniency; `jsonx_test.go` pins both against v1's captured output |
 | `internal/secretfile/` | The one read of a key or token file (D91): a file others may read or write is refused and the value trimmed; each caller (`aitx.LoadKey`, `loadMCPToken`) checks the value's shape |
@@ -116,27 +116,16 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `commitDigest` inside `commitFeed`'s session, and `skipDigestFeeds`, which `fetch_loop.go`'s
   snapshot calls) and `engine/digest.go` (the attempts row and the seed's `LastIDFetchedBy`). The
   reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
-- **The feed doctor** (D173, D174, D175, D177) — `doctor.go` (`feedContentFindings`: a
-  Summarize feed's newest 10 articles after its `cfg-<id>` checkpoint, `markAcknowledged`; the
-  checkpoint is written wherever the effective (ingest, pipe) or `dedup_title` changes, on a URL
-  change and on a write of a transform the effective pipe names; check 6, `stripped`, reads the
-  recorder's removals, the newest `doctor.StripDriftMaxSample` only), `mcp_health.go`'s
-  `content: true` and `mcp_tools.go`'s preview `checks`; the `#checkup` feed is `checkup_source.go`
-  (the `checkup:` URL, its `ok=` list and due instant), `checkup_fetch.go` (`fetchCheckup`, run
-  inside the fetch by any process, and the `checkup-<id>` checkpoint), `checkup_report.go` (the
-  store read that builds the edition) and `checkup_render.go` (its HTML); `#strip` is `mod/strip.go`
-  (linear time, its prune and edge `<hr>` trim included; it keeps its most-worded removals on
-  `RawItem.Stripped`, `keepRemoved`).
-  Operator's guide: `docs/SELF-HOSTING.md` section 11.
+- **`#strip`** (D174) — `mod/strip.go` (linear time, its prune and edge `<hr>` trim
+  included; it keeps its most-worded removals on `RawItem.Stripped`, `keepRemoved`, which a replay
+  lists as `stripped`). Operator's guide: `docs/SELF-HOSTING.md` section 11.
 - **The flight recorder** (D176) — `trace_capture.go` (the per-fetch capture: the recording
   transport and the `mod.Recorder` on the fetch's context, the item outcomes and hashes, handed over
   only after the feed's commit), `trace_writer.go` (the serve-owned writer goroutine: a queue that
   drops and counts when full, the keep/note/sample retention, reference pages, coverage at write,
   the hourly tick and daily prune), `trace_replay.go` (`replayFetch`: a recording through the
   recorded pipe or a candidate, answered by a `mod.Tape`), `linediff.go` (the bounded step diffs),
-  `mcp_traces.go` and `cmd_trace.go` (`drr trace ls|show|replay|keep|export|stats`), and in
-  `doctor.go` the reads of fallbacks, coverage and removals for checks 4-6 (`doctorTraceReads`,
-  `tracesState`). The writer sets a damaged file aside at runtime and starts a fresh one
+  `mcp_traces.go` and `cmd_trace.go` (`drr trace ls|show|replay|keep|export|stats`). The writer sets a damaged file aside at runtime and starts a fresh one
   (`trace.Corrupt`, `QuickCheck`), keeps the newest `traces.db.broken-*` set only, drops and
   counts a capture or a reference page that panics (backstops no test reaches), holds at most
   256 MiB of queued bodies (`maxQueuedBytes`) and WARNs a store that fails otherwise at most
@@ -169,21 +158,14 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   cycle-end session; FTS5 merges in rounds of their own (`mergeFTSRounds`, D78), never inside a
   feed's or the cycle end's COMMIT. `store check --repair` and `drr store vacuum` are the
   operator's long writes.
-- **The feed doctor reads, it never writes or fetches** (D173): the content checks and the
-  checkup read the store outside write sessions and never call the network or run a command; the
-  only state they keep is the checkpoints `cfg-<feed id>` (the last config change, after which
-  only newer articles count) and `checkup-<feed id>` (the last edition, which moves even when the
-  edition was dropped, so no drop makes the next cycle build it again). `#strip` keeps the article
-  whole when a removal of words exceeds the guard, and a pipe holds one `#strip` and one
-  `#readability` (refused when a feed or recipe is written; `mod.Compile` still accepts a stored
-  pipe with two). `#readability` reads only a web page: a non-page answer or a challenge page
-  keeps the feed's text with an excerpt note. Checks 4 to 6 read `traces.db` (the last 7 days of
-  notes, the sampled pages' coverage, `#strip`'s removals), only for items after the `cfg-<id>`
-  checkpoint; an unreadable, empty or stopped recorder means "not checked", never a finding, and
-  never "all fine": `doctorTraceReads` ends at the first failed read (`TracesFailed`) and the
-  call answers over the store alone, with `tracesState`'s note.
+- **`#strip` keeps the article whole** (D174): when a removal of words exceeds the guard it adds
+  the `strip-held` note and changes nothing, and a pipe holds one `#strip` (refused when a feed or
+  recipe is written, with "a pipe holds at most one #strip"). `#readability` reads only a web page
+  (D172): a non-page answer or a challenge page keeps the feed's text with an excerpt note, and two
+  `#readability` in a pipe are accepted. The recorder is read by `drr trace` and the MCP trace tools
+  only; an unreadable, empty or stopped recorder answers without it, never as a finding.
 - **Only serve records, after the feed's commit, never waiting** (D176): the CLI, MCP, the
-  on-demand fetch, previews and `#digest`/`#checkup` feeds carry no recorder; a capture is handed
+  on-demand fetch, previews and `#digest` feeds carry no recorder; a capture is handed
   to the writer only once the feed's session committed, `submit` never blocks (a full queue drops
   and counts), and a recorder that fails to open leaves serve running without it. `traces.db` is
   disposable and never read by anything that must work without it.
@@ -427,8 +409,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `SRR_NOTIFY_*` for the notify hook, and secret names inside `secrets:` scopes.
   `TestExportedEnvNamesKeepSRRPrefix` pins all three. Every configuration *input* is `DRR_*`.
 - **Processing notes** (D172): `#readability`, `#ai` and `#selfhost` note their fallbacks on the item
-  (`mod.Note`, `RawItem.AddNote`, hidden from the wire); the fetch stores only the excerpt reason,
-  `ArticleData.PageError` (`"pe"`), which the reader shows as one line over the article.
+  (`mod.Note`, `RawItem.AddNote`, hidden from the wire); a preview returns them and the recorder
+  saves them, and they are never stored in `drr.db`.
 - **No production identifiers** (D40): tests and fixtures use `example.com`-style hosts.
 
 ## Configuration
@@ -501,8 +483,7 @@ masked.
   the Claude API: tests never reach the real one), `categorize_test.go`, `cmd_category_test.go`,
   `category_scope_test.go`, `category_sources_surfaces_test.go`, `serve_categories_test.go`, `mcp_categories_test.go`; the plan gate and `perfdb` cover the
   category statements and write ceilings.
-- **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`), `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`) and
-  `TestDoctorProbe` (`DRR_DOCTOR_PROBE`, `_BEFORE`, `_STRIP`; `doctor_probe_test.go`, the corpus run)
+- **Probes.** `TestFTSMergeProbe` (`DRR_FTS_PROBE`), `TestHTMLAmplifyProbe` (`DRR_HTML_PROBE`)
   measure over a copy of a data dir and are skipped without their variable: measurements, never
   gates.
 

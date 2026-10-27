@@ -7,7 +7,7 @@ import (
 )
 
 // The line diff (D176): a replay's against its stored article
-// (replayStored), and the feed doctor's step-by-step view. A longest common
+// (replayStored), and a trace step's (before and after the step). A longest common
 // subsequence over the lines between the texts' common head and tail; a
 // middle past diffMaxCells line pairs is given as one change rather than
 // spend its table.

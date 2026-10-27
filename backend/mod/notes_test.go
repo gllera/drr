@@ -43,16 +43,6 @@ func TestAddNoteCaps(t *testing.T) {
 	}
 }
 
-func TestPageError(t *testing.T) {
-	if got := PageError(nil); got != "" {
-		t.Fatalf("PageError(nil) = %q", got)
-	}
-	notes := []Note{{"#ai", NoteAIFailed, "api"}, {"#readability", NoteExcerpt, "timeout"}}
-	if got := PageError(notes); got != "timeout" {
-		t.Fatalf("PageError = %q, want timeout", got)
-	}
-}
-
 func TestLogFeed(t *testing.T) {
 	ctx := context.Background()
 	if logFeed(ctx) != nil {

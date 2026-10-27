@@ -32,7 +32,6 @@ CREATE TABLE items (
 	link     TEXT NOT NULL,
 	item     TEXT NOT NULL, -- blob sha
 	notes    TEXT NOT NULL, -- JSON
-	stripped TEXT NOT NULL, -- JSON array of what #strip removed (D177)
 	dropped  TEXT NOT NULL,
 	hash     TEXT NOT NULL,
 	why      TEXT NOT NULL, -- ''|sample|note|keep

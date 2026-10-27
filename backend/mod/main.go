@@ -340,7 +340,7 @@ type RawItem struct {
 	// them untouched.
 	Notes []Note `json:"-"`
 	// Stripped is the HTML of the StripKeepMax removals of #strip with the
-	// most words, in document order (D174, D177): each without
+	// most words, in document order (D174), which replay lists: each without
 	// inline SVG, scripts, styles and attributes but href and alt, cut to
 	// StripKeepBytes (keepRemoved). Hidden from the wire like Notes. A held
 	// strip and a removal of no words leave it nil.

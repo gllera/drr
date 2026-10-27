@@ -122,7 +122,7 @@ func TestReplayedErrorsKeepTheirReason(t *testing.T) {
 				if err := mod.Process(ctx, "#readability", item); err != nil {
 					t.Fatal(err)
 				}
-				return mod.PageError(item.Notes)
+				return excerptReason(item.Notes)
 			}
 			var got []Input
 			live := reason(&http.Client{Transport: RecordingTransport(failingBase{tc.err}, func(in Input) { got = append(got, in) })})
@@ -307,4 +307,14 @@ func TestRecordedTypeIsCapped(t *testing.T) {
 	if len(typ) > MaxType || len(typ) < MaxType-1 || !utf8.ValidString(typ) || !strings.HasPrefix(long, typ) {
 		t.Fatalf("type = %d bytes %q, want the header cut to %d bytes on a character boundary", len(typ), typ, MaxType)
 	}
+}
+
+// excerptReason is the reason of the first excerpt note, "" when there is none.
+func excerptReason(notes []mod.Note) string {
+	for _, n := range notes {
+		if n.Kind == mod.NoteExcerpt {
+			return n.Reason
+		}
+	}
+	return ""
 }

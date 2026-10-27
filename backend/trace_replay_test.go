@@ -540,7 +540,7 @@ func TestReplayTimeoutNote(t *testing.T) {
 	items := []replayPost{{"Slow post", "/slow/0", "<p>The excerpt of the slow post.</p>"}}
 	f := recordReplay(t, []string{"#readability timeout=200ms", "#default"}, items, false)
 	want := f.rec.Items[0].Notes
-	if mod.PageError(want) != "timeout" {
+	if excerptReason(want) != "timeout" {
 		t.Fatalf("recorded notes = %+v, want an excerpt note for a timeout", want)
 	}
 	f.closeServers()
@@ -567,7 +567,7 @@ func TestReplayRequestSettingsChanged(t *testing.T) {
 	f := recordReplay(t, []string{"#readability timeout=200ms", "#default"}, posts, false)
 	f.closeServers()
 	for _, it := range f.rec.Items {
-		if mod.PageError(it.Notes) == "" {
+		if excerptReason(it.Notes) == "" {
 			t.Fatalf("recorded %q notes %+v, want an excerpt note", it.Title, it.Notes)
 		}
 	}
@@ -745,7 +745,7 @@ func TestReplayDeletedFeedKeepsTheRecordedIngest(t *testing.T) {
 	notRecorded(t, `recipe ""`, candidateOf(new(""), nil, nil), "#feed")
 }
 
-// Ruling 8: a #digest or #checkup ingest reads the store, and replays nothing.
+// Ruling 8: a #digest ingest reads the store, and replays nothing.
 func TestReplayRefusesStoreIngests(t *testing.T) {
 	setupTestDB(t)
 	for _, tc := range []struct {
@@ -753,7 +753,7 @@ func TestReplayRefusesStoreIngests(t *testing.T) {
 		cand replayCandidate
 	}{
 		{trace.Recording{Ingest: "#digest", URL: "digest:?lang=English"}, replayCandidate{}},
-		{trace.Recording{Ingest: "#feed", URL: "https://example.com/feed"}, replayCandidate{Set: true, Ingest: "#checkup"}},
+		{trace.Recording{Ingest: "#feed", URL: "https://example.com/feed"}, replayCandidate{Set: true, Ingest: "#digest"}},
 	} {
 		if _, err := replayWith(&tc.rec, tc.cand, "", nil); !errors.Is(err, errValidation) {
 			t.Errorf("ingest %q, candidate %q: err = %v, want a refusal", tc.rec.Ingest, tc.cand.Ingest, err)
@@ -985,7 +985,7 @@ func TestReplayCandidateResolves(t *testing.T) {
 func TestReplayCheckRefusesWhatTheRunRefuses(t *testing.T) {
 	rec := &trace.Recording{Ingest: "#feed", URL: "https://example.com/feed", Pipe: []string{"#sanitize"}}
 	recipes := map[string]Recipe{
-		defaultRecipeName: {Ingest: "#checkup", Pipe: []string{"#sanitize"}},
+		defaultRecipeName: {Ingest: "#digest", Pipe: []string{"#sanitize"}},
 		"digest":          {Ingest: "#digest"},
 		"cmd":             {Ingest: "cat items.json"},
 		"rss":             {Ingest: "#feed"},
@@ -1348,4 +1348,14 @@ func TestReplayLogsAtDebug(t *testing.T) {
 			t.Errorf("no DEBUG %q under the replay's label in %+v", msg, lines)
 		}
 	}
+}
+
+// excerptReason is the reason of the first excerpt note, "" when there is none.
+func excerptReason(notes []mod.Note) string {
+	for _, n := range notes {
+		if n.Kind == mod.NoteExcerpt {
+			return n.Reason
+		}
+	}
+	return ""
 }

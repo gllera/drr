@@ -11,7 +11,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"drr/doctor"
 	"drr/internal/jsonx"
 	"drr/mod"
 )
@@ -62,28 +61,6 @@ func truncateRunes(s string, maxRunes int) (string, bool) {
 	return s, false
 }
 
-// checksNotRun is why a preview's or a replay's content checks over the kept
-// articles arts found nothing because they did not run: under
-// doctor.MinSample articles, none ran (D173); with enough of them but
-// some and fewer #strip removed something from, the stripped check did not,
-// since it reads only those (doctor.Content, D177). "" when every
-// check that had something to read ran.
-func checksNotRun(arts []doctor.Article) string {
-	if len(arts) < doctor.MinSample {
-		return fmt.Sprintf("%d kept, the checks need %d", len(arts), doctor.MinSample)
-	}
-	stripped := 0
-	for _, a := range arts {
-		if len(a.Stripped) > 0 {
-			stripped++
-		}
-	}
-	if stripped > 0 && stripped < doctor.MinSample {
-		return fmt.Sprintf("%d with removals, the stripped check needs %d", stripped, doctor.MinSample)
-	}
-	return ""
-}
-
 // mcpCommandRule closes the description of every tool that takes an ingest or
 // a pipe (D114): over /mcp such a shell command must already be stored.
 const mcpCommandRule = " Over HTTP (/mcp), an ingest or a pipe step that does not start with # must be a shell command this store already holds on a feed or a recipe: a new one is refused, and only the CLI can add it."
@@ -126,7 +103,6 @@ type mcpArticle struct {
 	Excerpt          string `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
 	ExcerptTruncated bool   `json:"excerpt_truncated,omitzero" jsonschema:"True when the excerpt left text out of the article."`
 	Content          string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
-	PageError        string `json:"page_error,omitempty" jsonschema:"Why drr could not use the article's page, so it holds the feed's own text (HTTP 403, timeout, …). Absent otherwise, and on articles stored before drr recorded it."`
 }
 
 type listArticlesOut struct {
@@ -219,7 +195,6 @@ func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, 
 			Lang:      a.Lang,
 			Read:      a.Read,
 			Saved:     a.Saved,
-			PageError: a.PageError,
 		}
 		if ch := feeds[a.FeedID]; ch != nil {
 			m.FeedTitle = ch.Title
@@ -296,7 +271,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 type previewFeedIn struct {
 	URL             string   `json:"url" jsonschema:"Feed or page URL to fetch and process. PERFORMS AN OUTBOUND REQUEST to this URL (and, depending on the pipeline, to the article pages it links)."`
 	Recipe          string   `json:"recipe,omitempty" jsonschema:"Preview as if the feed used this named recipe. Omit for the reserved default recipe. Names come from drr_overview's recipes. To try a pipe change on a stored feed, pass that feed's recipe here with the pipe: a preview takes no feed id, so #default would otherwise expand against the default recipe, while drr_update_feed with a pipe keeps the feed's. Likewise, to try a recipe change on a feed with its own pipe, pass that pipe with the recipe: drr_update_feed with a recipe keeps it."`
-	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command. A \"#digest\" preview (url digest:<tags>?lang=…) SPENDS: it is one live Claude API call at the full price, counted against digest-daily-tokens, over the last 24 hours of the feeds the URL names (digest:<tag or feed id>,…; none: every feed); it stores nothing."`
+	Ingest          string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or \"#digest\", or an external shell command. A \"#digest\" preview (url digest:<tags>?lang=…) SPENDS: it is one live Claude API call at the full price, counted against digest-daily-tokens, over the last 24 hours of the feeds the URL names (digest:<tag or feed id>,…; none: every feed); it stores nothing."`
 	Pipe            []string `json:"pipe,omitempty" jsonschema:"Ad-hoc processing pipeline override with feed-level semantics (replaces the recipe's pipe), one step per entry. Built-ins start with # (#sanitize, #minify, #readability, #ai, #strip, #filter, #dedupmedia, #unlazy, #embed, #enclosure, #untrack, #selfhost); #default expands inline to the recipe's effective pipe; anything else is a shell command."`
 	Secrets         []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's): drr.yaml secret scopes whose vars the external commands may see. Values are scope NAMES, never secret values."`
 	Limit           int      `json:"limit,omitzero" jsonschema:"Maximum articles to return from the preview. Default 5. The whole feed is still fetched and processed; this bounds the reply only."`
@@ -317,9 +292,6 @@ type previewArticleOut struct {
 type previewFeedOut struct {
 	Articles   []previewArticleOut `json:"articles" jsonschema:"The previewed articles, in the order the source produced them, at most limit of them."`
 	Total      int                 `json:"total" jsonschema:"How many articles the fetch+pipeline produced in total, before limit was applied."`
-	Checks     []doctor.Finding    `json:"checks,omitempty" jsonschema:"Checks 1, 2 and 4 (thin, repeated block, fallbacks) and the stripped check (#strip removing text no other article's removals share) over every previewed article, before limit and truncation. A previewed article is stored nowhere, so a finding names no sample."`
-	Checked    int                 `json:"checked,omitzero" jsonschema:"How many previewed articles the checks looked at."`
-	NotChecked string              `json:"not_checked,omitempty" jsonschema:"Why the checks found nothing because they did not run: \"‹n› kept, the checks need 3\", or \"‹n› with removals, the stripped check needs 3\" when only the stripped check did not (it reads the articles #strip removed something from). Absent when they ran."`
 	SummaryOff string              `json:"summary_off,omitempty" jsonschema:"Why nothing was summarized although summaries were wanted (no AI key, no stored summary transform, the summary engine stopped by a configuration error, with the error when the preview's own call met it, summaries paused after API failures until the time it names, the daily token cap reached); absent otherwise."`
 }
 
@@ -341,13 +313,6 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 	}
 
 	out := previewFeedOut{Articles: []previewArticleOut{}, Total: len(page.Items), SummaryOff: page.SummaryOff}
-	// The content checks see every previewed article, before the limit
-	// (D173). None is stored, so no finding names a sample.
-	arts := make([]doctor.Article, len(page.Items))
-	for n, i := range page.Items {
-		arts[n] = doctor.Article{ID: -1, Title: i.Title, Link: i.Link, Content: i.Content, Notes: i.notes, Stripped: i.stripped}
-	}
-	out.Checks, out.Checked, out.NotChecked = doctor.Content(ctx, arts), len(arts), checksNotRun(arts)
 	for _, i := range page.Items {
 		if len(out.Articles) >= limit {
 			break
@@ -371,7 +336,7 @@ func mcpPreviewFeed(ctx context.Context, _ *mcp.CallToolRequest, in previewFeedI
 type resolveFeedIn struct {
 	URL     string   `json:"url" jsonschema:"Feed or homepage URL to probe. PERFORMS AN OUTBOUND REQUEST to this URL. A homepage advertising a feed via <link rel=alternate> folds to that feed's URL."`
 	Recipe  string   `json:"recipe,omitempty" jsonschema:"Probe through this named recipe's ingest strategy. Omit for the reserved default recipe."`
-	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command."`
+	Ingest  string   `json:"ingest,omitempty" jsonschema:"Ad-hoc ingest override with feed-level semantics (wins over the recipe's): the built-in \"#feed\" or \"#digest\", or an external shell command."`
 	Secrets []string `json:"secrets,omitempty" jsonschema:"Ad-hoc secret-scope grant override with feed-level semantics (wins over the recipe's). Scope NAMES from drr.yaml's secrets section, never values."`
 }
 
@@ -406,7 +371,7 @@ type addFeedIn struct {
 	URL          string   `json:"url" jsonschema:"Feed URL. PERFORMS AN OUTBOUND REQUEST: subscribe-time discovery probes it, so a homepage URL is folded to the feed it advertises and an unreachable/unparseable URL rejects the add."`
 	Tag          string   `json:"tag,omitempty" jsonschema:"Tag for grouping. Hierarchical with \"/\" (e.g. \"news/tech\"). Omit for untagged."`
 	Recipe       string   `json:"recipe,omitempty" jsonschema:"Name of an existing recipe to process this feed with. Omit for the reserved default recipe; an unknown name is rejected."`
-	Ingest       string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\", \"#digest\" or \"#checkup\", or an external shell command."`
+	Ingest       string   `json:"ingest,omitempty" jsonschema:"Feed-level ingest override on top of the recipe: the built-in \"#feed\" or \"#digest\", or an external shell command."`
 	Pipe         []string `json:"pipe,omitempty" jsonschema:"Feed-level processing pipeline override on top of the recipe, one step per entry. #default expands inline to the recipe's effective pipe."`
 	Secrets      []string `json:"secrets,omitempty" jsonschema:"Feed-level secret-scope grant override on top of the recipe: drr.yaml secret scopes whose vars this feed's external commands may see. Scope NAMES, never values. No grant anywhere means no secrets."`
 	NoTitle      bool     `json:"no_title,omitzero" jsonschema:"Mark as a titleless microblog-style feed; the reader then hides the per-article heading."`
@@ -748,7 +713,7 @@ func addMCPTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_update_feed",
 		Title:       "Update a feed",
-		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then. A feed-doctor fix is applied only after the operator has seen the change and the replay or preview and said yes." + mcpCommandRule,
+		Description: "Change an existing feed's settings. MERGE SEMANTICS: only the fields you supply are changed, everything omitted is kept as-is. Destructive in that supplied fields overwrite stored values — and changing `url` additionally resets the feed's etag/watermark state (its dedup memory is kept). Changing `url` PERFORMS AN OUTBOUND REQUEST (subscribe-time discovery). Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then." + mcpCommandRule,
 		Annotations: &mcp.ToolAnnotations{
 			// Overwrites stored settings, so destructive; but re-applying the
 			// same arguments lands on the same state, so idempotent. Open-world

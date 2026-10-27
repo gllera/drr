@@ -66,7 +66,7 @@ func (o *RecipeShowCmd) Run() error {
 // with no pipeline until -p is set.
 type RecipeSetCmd struct {
 	Name    string   `arg:"" help:"Recipe name. 'default' is the reserved fallback recipe."`
-	Ingest  string   `short:"i" help:"Ingest strategy: built-in ('#feed', '#digest', '#checkup') or shell command. Empty inherits the default recipe (⇒ #feed)."`
+	Ingest  string   `short:"i" help:"Ingest strategy: built-in ('#feed', '#digest') or shell command. Empty inherits the default recipe (⇒ #feed)."`
 	Pipe    []string `short:"p" sep:"none" help:"Pipeline step; repeat -p per step (not comma-separated). #default expands to the default recipe's pipe (not allowed in 'default')."`
 	Secrets []string `name:"secrets" sep:"none" help:"Secret scope (drr.yaml secrets section) granted to this recipe's external commands; repeat per scope. No grant ⇒ no secrets."`
 }

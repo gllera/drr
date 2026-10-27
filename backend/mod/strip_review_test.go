@@ -252,7 +252,7 @@ func adLabelsAndBox(n int) (in, box string) {
 
 // D177 (final review I2): Stripped keeps the StripKeepMax
 // removals with the most words, ties in document order, in document order:
-// the removal check 6 needs is never crowded out by short labels before it.
+// the removal that holds story text is never crowded out by short labels before it.
 func TestStripKeepsTheMostWordedRemovals(t *testing.T) {
 	in, _ := adLabelsAndBox(0)
 	item, _ := stripItem(t, `#strip select="aside"`, in)

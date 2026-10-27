@@ -17,6 +17,31 @@ import (
 // (D176): shorter ones ("Read more.") match anywhere.
 const MinSentenceTokens = 4
 
+// maxBlockRunes bounds a block quoted in a Coverage.
+const maxBlockRunes = 200
+
+// body parses content into a body element; nil when it cannot be parsed.
+func body(content string) *html.Node {
+	nodes, err := mod.ParseBodyFragment(content)
+	if err != nil {
+		return nil
+	}
+	b := &html.Node{Type: html.ElementNode, DataAtom: atom.Body, Data: "body"}
+	for _, n := range nodes {
+		b.AppendChild(n)
+	}
+	return b
+}
+
+// cut shortens s to n runes, ending in an ellipsis when it cut.
+func cut(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
 // Coverage compares a stored article with the page it came from
 // (D176, spec 9.4). SpanWords counts the words of the story span.
 type Coverage struct {

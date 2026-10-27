@@ -34,7 +34,7 @@ import (
 // recipe's (a deleted feed's: the recorded one, unless the candidate names a
 // recipe), and one the recording did not run ends every item "not recorded:
 // ingest ‹ingest›"; a candidate the update would refuse (a second
-// #readability or #strip in the effective pipe) is refused with the update's
+// #strip in the effective pipe) is refused with the update's
 // message (checkCandidate); a candidate that adds a page fetch the recording
 // does not hold ends that item with "not recorded: request ‹url›", except a
 // sampled item's link, which its recorded reference page answers. Preview
@@ -405,7 +405,7 @@ type replayIn struct {
 	Pipe            *[]string `json:"pipe,omitzero" jsonschema:"Replay through this pipe, one step per entry, as a feed-level pipe over the recipe: #default expands to the recipe's effective pipe; pass an empty array to replay without the feed's own pipe (the recipe's), as drr_update_feed reads it. With no recipe named, the recipe is the feed's current one (default for a deleted feed), so the replay runs what drr_update_feed with this pipe would make the feed run; with a recipe, what drr_update_feed with both would. Omit recipe, pipe and ingest to replay the recorded pipe."`
 	Ingest          *string   `json:"ingest,omitzero" jsonschema:"Replay through this ingest; pass \"\" to replay without the feed's own (the recipe's), as drr_update_feed reads it. Omit for the feed's own, else its recipe's, as drr_update_feed would leave it (a deleted feed's: the recorded one, unless a recipe is named). An ingest the recording did not run ends every item with not recorded: ingest ‹ingest›."`
 	AI              string    `json:"ai,omitempty" jsonschema:"#ai steps: recorded (the default) answers from the recording and ends an item whose input has no recorded answer with not recorded: ai ‹name›; live calls the Claude API for such an input (SPENDS, the one request a replay may make; needs the server's AI key)."`
-	Limit           int       `json:"limit,omitzero" jsonschema:"Maximum articles returned. Default 20, at most 100. Fetches are replayed until this many are had, and checks cover everything replayed."`
+	Limit           int       `json:"limit,omitzero" jsonschema:"Maximum articles returned. Default 20, at most 100. Fetches are replayed until this many are had."`
 	MaxContentChars int       `json:"max_content_chars,omitzero" jsonschema:"Cut each article's content to this many characters (never mid-character). Default 4000; a negative value disables the cut."`
 }
 
@@ -467,9 +467,6 @@ type replayFailureOut struct {
 type replayOut struct {
 	Articles   []replayArticleOut `json:"articles" jsonschema:"The replayed articles, newest fetch first, in each fetch's order, at most limit of them."`
 	Total      int                `json:"total" jsonschema:"How many articles were replayed, before limit."`
-	Checks     []doctor.Finding   `json:"checks,omitempty" jsonschema:"Checks 1, 2 and 4 (thin, repeated block, fallbacks) and the stripped check (#strip removing text no other article's removals share) over every replayed article that was kept, before limit and truncation."`
-	Checked    int                `json:"checked,omitzero" jsonschema:"How many kept articles the checks looked at."`
-	NotChecked string             `json:"not_checked,omitempty" jsonschema:"Why the checks found nothing because they did not run: \"‹n› kept, the checks need 3\", or \"‹n› with removals, the stripped check needs 3\" when only the stripped check did not (it reads the articles #strip removed something from). Absent when they ran."`
 	Failed     []replayFailureOut `json:"failed,omitempty" jsonschema:"Recordings that could not be replayed at all, the first 50."`
 	FailedMore int                `json:"failed_more,omitzero" jsonschema:"How many more recordings failed than the 50 listed."`
 	Binary     string             `json:"binary" jsonschema:"This server's version: what replayed the recordings."`
@@ -608,27 +605,6 @@ func replayFetches(ctx context.Context, st *trace.Store, p replayPlan) (items []
 	return items, failed, nil
 }
 
-// contentChecks runs checks 1, 2 and 4 and the stripped check
-// (doctor.Content, as drr_preview_feed does) over the replayed items that were
-// kept, and says how many those were and why a check did not run
-// (checksNotRun). A finding's samples are the items'
-// stored articles; an item its fetch did not store is named nowhere
-// (D173).
-func contentChecks(ctx context.Context, items []replayedItem) ([]doctor.Finding, int, string) {
-	arts := make([]doctor.Article, 0, len(items))
-	for _, i := range items {
-		if i.Err != "" || i.Dropped != "" {
-			continue
-		}
-		id := int64(-1)
-		if i.Article != nil {
-			id = *i.Article
-		}
-		arts = append(arts, doctor.Article{ID: id, Title: i.Title, Link: i.Link, Content: i.Content, Notes: i.Notes, Stripped: i.Stripped})
-	}
-	return doctor.Content(ctx, arts), len(arts), checksNotRun(arts)
-}
-
 // replayStrippedRunes cuts each removed fragment's text in a replayed
 // article's stripped.
 const replayStrippedRunes = 300
@@ -664,7 +640,6 @@ func replay(ctx context.Context, plan replayPlan, maxChars int) (replayOut, erro
 		return out, err
 	}
 	out.Total = len(items)
-	out.Checks, out.Checked, out.NotChecked = contentChecks(ctx, items)
 	if len(failed) > replayFailedCap {
 		failed, out.FailedMore = failed[:replayFailedCap], len(failed)-replayFailedCap
 	}
@@ -808,7 +783,7 @@ func addTraceTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_replay",
 		Title:       "Replay recorded fetches through a candidate",
-		Description: "Run recorded fetches again through a candidate recipe, pipe or ingest, with every outside answer taken from the recording: it makes no request, runs no command and stores nothing, so it shows what a change would do to real articles. Name the fetches (fetch_ids) or a feed and a start (feed_id, since). Candidate: it resolves over the feed as drr.db holds it now, exactly as drr_update_feed with the same fields would apply it: a pipe alone keeps the feed's current recipe and expands #default against it (so on a feed whose recipe already runs #readability, #default brings a second one); a recipe alone keeps the feed's own pipe over the recipe (an own pipe without #default replays unchanged); both are the pipe over the recipe; the ingest is the feed's own, else its recipe's, and one the recording did not run ends every item \"not recorded: ingest ‹ingest›\"; omit all three to replay the recorded pipe (each article's same says whether it reproduced the recorded hash). As in drr_update_feed, recipe \"\" is the default recipe, pipe [] clears the feed's own pipe and ingest \"\" its own ingest, for the recipe's; a deleted feed replays its recorded ingest unless the candidate names an ingest or a recipe, whose ingest then applies as for any feed. A candidate drr_update_feed would refuse (two #readability or two #strip in its effective pipe) is refused with the update's message. For each article: the result, its notes, its coverage against the recorded page and a diff against the stored article; checks 1, 2 and 4 (thin, repeated block, fallbacks) and the stripped check cover all of them, with checked (how many kept articles they looked at) and not_checked (why the checks did not run, such as too few kept articles). A candidate that adds a page fetch the recording does not hold ends that item with error \"not recorded: request ‹url›\" (a sampled item's own link is answered by its recorded reference page); preview such a candidate live with drr_preview_feed. ai recorded (the default) answers #ai steps from the recording; ai live calls the Claude API for an input it lacks and SPENDS, the only request a replay may make." + mcpCommandRule + mcpTraceWarning,
+		Description: "Run recorded fetches again through a candidate recipe, pipe or ingest, with every outside answer taken from the recording: it makes no request, runs no command and stores nothing, so it shows what a change would do to real articles. Name the fetches (fetch_ids) or a feed and a start (feed_id, since). Candidate: it resolves over the feed as drr.db holds it now, exactly as drr_update_feed with the same fields would apply it: a pipe alone keeps the feed's current recipe and expands #default against it (so on a feed whose recipe already runs #readability, #default brings a second one); a recipe alone keeps the feed's own pipe over the recipe (an own pipe without #default replays unchanged); both are the pipe over the recipe; the ingest is the feed's own, else its recipe's, and one the recording did not run ends every item \"not recorded: ingest ‹ingest›\"; omit all three to replay the recorded pipe (each article's same says whether it reproduced the recorded hash). As in drr_update_feed, recipe \"\" is the default recipe, pipe [] clears the feed's own pipe and ingest \"\" its own ingest, for the recipe's; a deleted feed replays its recorded ingest unless the candidate names an ingest or a recipe, whose ingest then applies as for any feed. A candidate drr_update_feed would refuse (two #strip in its effective pipe) is refused with the update's message. For each article: the result, its notes, its coverage against the recorded page and a diff against the stored article. A candidate that adds a page fetch the recording does not hold ends that item with error \"not recorded: request ‹url›\" (a sampled item's own link is answered by its recorded reference page); preview such a candidate live with drr_preview_feed. ai recorded (the default) answers #ai steps from the recording; ai live calls the Claude API for an input it lacks and SPENDS, the only request a replay may make." + mcpCommandRule + mcpTraceWarning,
 		// Open-world true as drr_preview_feed states it: a static hint covers
 		// the worst input, ai live, which calls the API and spends.
 		Annotations: readOnlyTool(true),

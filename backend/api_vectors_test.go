@@ -160,10 +160,6 @@ var vecBatches = []struct {
 // (gone since) and 9, so GET /api/article/12 pins the wire's "dw".
 var vecWindows = map[int64][]int64{12: {0, 2, 5, 9}}
 
-// vecPageErrors are the members that carry the reason #readability could not
-// use their page (D172): GET /api/article/13 pins the wire's "pe".
-var vecPageErrors = map[int64]string{13: "HTTP 403"}
-
 // The script: GETs, then POSTs applied in order, then GETs that see them. A
 // header value's $ETAG is the ETag of the last response that carried one.
 var vecScript = []vectorRequest{
@@ -202,7 +198,6 @@ var vecScript = []vectorRequest{
 	{Method: "GET", URL: "/api/article/0?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/2?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/12?i=INSTANCE", Status: 200},
-	{Method: "GET", URL: "/api/article/13?i=INSTANCE", Status: 200},
 	{Method: "GET", URL: "/api/article/5?i=INSTANCE", Status: 410},
 	{Method: "GET", URL: "/api/article/14?i=INSTANCE", Status: 404},
 	{Method: "GET", URL: "/api/article/007?i=INSTANCE", Status: 400},
@@ -351,7 +346,7 @@ func buildVectorStore(t *testing.T, st *engine.Store) vectorStore {
 		preps := make([]*engine.Prepared, 0, len(b.arts))
 		for _, a := range b.arts {
 			ad := engine.ArticleData{FeedID: a.feed, FetchedAt: b.stamp, Published: a.published, Title: a.title, Content: a.content,
-				DigestWindow: vecWindows[id], PageError: vecPageErrors[id]}
+				DigestWindow: vecWindows[id]}
 			p, err := engine.Prepare(ad, gz)
 			if err != nil {
 				t.Fatal(err)
