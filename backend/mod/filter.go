@@ -22,6 +22,8 @@ import (
 //	keep_title=/regex/[i]   — drop when title does NOT match the regex
 //	drop_content=/regex/[i] — drop when content matches the regex
 //	keep_content=/regex/[i] — drop when content does NOT match the regex
+//	drop_link=/regex/[i]    — drop when the item's link matches the regex (D183)
+//	keep_link=/regex/[i]    — drop when the item's link does NOT match the regex
 //	min_words=N             — drop when the plain-text word count of content is below N
 //	keep_lang=en,es         — drop when the item's language (i.Lang — stamped
 //	                          by the always-on detection before the pipeline
@@ -34,17 +36,30 @@ import (
 // Regex syntax: /pattern/ or /pattern/i (the only supported flag is i).
 // A malformed regex or unrecognised param is a hard configuration error.
 //
-// NOTE: a pipeline token is split on whitespace before its parameters are parsed
-// (see compileStep), so a regex param value cannot contain a LITERAL space.
-// Use a whitespace metacharacter instead — drop_title=/breaking\s+news/ or
-// drop_title=/breaking[ ]news/ — NOT drop_title=/breaking news/, which is rejected
-// as a malformed parameter.
+// The link regexes see i.Link exactly as the ingest strategy produced it (a
+// feed's own <link>, absolute or not; no resolution or normalisation). An item
+// with an EMPTY link has nothing to match: drop_link keeps it, keep_link drops
+// it (a link that is not there does not match, so a keep rule fails it).
+//
+// Quoting: the parameter split is quote-aware (compileStep, splitParamFields).
+// Whitespace separates parameters except inside a double-quoted span, which
+// keeps its spaces; the quotes themselves are removed. So a regex holding a
+// LITERAL space is written with the value quoted, drop_title="/breaking news/",
+// or with a whitespace metacharacter, drop_title=/breaking\s+news/ or
+// drop_title=/breaking[ ]news/; unquoted, drop_title=/breaking news/ splits
+// into two fields and is rejected as a malformed parameter.
+//
+// For the same reason a literal double quote cannot appear in a regex value: a
+// balanced pair is removed, not refused (drop_title=/"best"/ is the regex
+// /best/), and an unbalanced one is refused as "unterminated quote in
+// parameters". Write the character as the regex escape \x22 instead, e.g.
+// drop_title=/\x22best\x22/.
 //
 // #filter does not touch GUID, Published, Title, Content, or Link.
 
 func init() {
 	Register("filter", func(p Params) (Processor, error) {
-		if err := p.only("drop_title", "keep_title", "drop_content", "keep_content", "min_words", "keep_lang"); err != nil {
+		if err := p.only("drop_title", "keep_title", "drop_content", "keep_content", "drop_link", "keep_link", "min_words", "keep_lang"); err != nil {
 			return nil, err
 		}
 		// Every present parameter is parsed here, once per Compile, before any
@@ -54,12 +69,14 @@ func init() {
 		// against an empty sentinel item, then the feed silently ingested
 		// nothing, forever, each item dropped with a warning. A compiled step
 		// cannot have that bug: it touches no string it has not compiled.
-		var dropTitle, keepTitle, dropContent, keepContent *regexp.Regexp
+		var dropTitle, keepTitle, dropContent, keepContent, dropLink, keepLink *regexp.Regexp
 		if err := assignRegexParams(p,
 			regexSpec{"drop_title", &dropTitle},
 			regexSpec{"keep_title", &keepTitle},
 			regexSpec{"drop_content", &dropContent},
 			regexSpec{"keep_content", &keepContent},
+			regexSpec{"drop_link", &dropLink},
+			regexSpec{"keep_link", &keepLink},
 		); err != nil {
 			return nil, err
 		}
@@ -82,6 +99,8 @@ func init() {
 			case keepTitle != nil && !keepTitle.MatchString(i.Title):
 			case dropContent != nil && dropContent.MatchString(i.Content):
 			case keepContent != nil && !keepContent.MatchString(i.Content):
+			case dropLink != nil && dropLink.MatchString(i.Link):
+			case keepLink != nil && !keepLink.MatchString(i.Link):
 			case minWords >= 0 && !hasMinWords(i.Content, minWords):
 			case langs != nil && !langAllowed(langs, i.Lang):
 			default:

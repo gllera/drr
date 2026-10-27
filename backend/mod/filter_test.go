@@ -49,9 +49,10 @@ func TestFilterDropTitle(t *testing.T) {
 }
 
 // TestFilterDropTitleWhitespaceMetachar verifies that a multi-word title is
-// matched via a whitespace metacharacter (\s), since a pipeline token is split
-// on whitespace before its params are parsed and a literal space cannot appear
-// in a regex param value.
+// matched via a whitespace metacharacter (\s), the unquoted way to match a
+// space: parameters are split on whitespace outside a quoted span, so an
+// unquoted regex value cannot hold a literal one (TestFilterQuotedValue has
+// the quoted way).
 func TestFilterDropTitleWhitespaceMetachar(t *testing.T) {
 	// Multi-word title with runs of whitespace → dropped via \s+.
 	item := makeFilterItem("breaking   news", "content")
@@ -444,5 +445,90 @@ func TestFilterKeepLangComposes(t *testing.T) {
 	}
 	if !item2.Drop {
 		t.Error("expected Drop=true (min_words) with keep_lang also present")
+	}
+}
+
+// TestFilterLink pins drop_link / keep_link (D183): match, no
+// match, the i flag, and the empty link (drop_link keeps it, keep_link drops
+// it).
+func TestFilterLink(t *testing.T) {
+	tests := []struct {
+		name, token, link string
+		drop              bool
+	}{
+		{"drop_link matches", "#filter drop_link=/\\/ofertas\\//", "https://example.com/ofertas/a", true},
+		{"drop_link no match", "#filter drop_link=/\\/ofertas\\//", "https://example.com/news/a", false},
+		{"drop_link case-sensitive", "#filter drop_link=/\\/ofertas\\//", "https://example.com/OFERTAS/a", false},
+		{"drop_link i flag", "#filter drop_link=/\\/ofertas\\//i", "https://example.com/OFERTAS/a", true},
+		{"drop_link empty link kept", "#filter drop_link=/./", "", false},
+		{"keep_link matches", "#filter keep_link=/\\/brands\\//", "https://example.com/brands/a", false},
+		{"keep_link no match", "#filter keep_link=/\\/brands\\//", "https://example.com/news/a", true},
+		{"keep_link i flag", "#filter keep_link=/\\/brands\\//i", "https://example.com/BRANDS/a", false},
+		{"keep_link empty link dropped", "#filter keep_link=/./", "", true},
+		{"relative link matched as given", "#filter keep_link=/^\\/brands\\//", "/brands/a", false},
+		{"quote via \\x22", `#filter drop_link=/\x22/`, `https://example.com/a"b`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			item := makeFilterItem("T", "c")
+			item.Link = tt.link
+			if err := runFilter(t, tt.token, item); err != nil {
+				t.Fatal(err)
+			}
+			if item.Drop != tt.drop {
+				t.Errorf("Drop = %v, want %v", item.Drop, tt.drop)
+			}
+			if item.Link != tt.link {
+				t.Errorf("Link mutated to %q", item.Link)
+			}
+		})
+	}
+}
+
+// TestFilterLinkInvalidRegexRefusedAtCompile: a bad link regex is a config
+// error when the pipe is compiled, even behind a condition that would fire.
+func TestFilterLinkInvalidRegexRefusedAtCompile(t *testing.T) {
+	for _, tok := range []string{
+		"#filter drop_link=/[/",
+		"#filter keep_link=x",
+		"#filter keep_link=//",
+		"#filter drop_link=/x/g",
+		"#filter drop_title=/x/ keep_link=/(/",
+	} {
+		if _, err := Compile([]string{tok}); err == nil {
+			t.Errorf("Compile(%q): expected a hard error", tok)
+		}
+	}
+}
+
+// TestFilterLiteralQuoteRefused pins the documented limitation: a literal `"`
+// in a regex value is an unterminated quote; \x22 is the workaround.
+func TestFilterLiteralQuoteRefused(t *testing.T) {
+	_, err := Compile([]string{`#filter drop_link=/a"b/`})
+	if err == nil || !strings.Contains(err.Error(), "unterminated quote in parameters") {
+		t.Errorf("Compile = %v, want an unterminated quote", err)
+	}
+}
+
+// TestFilterQuotedValue pins the quote-aware split the docs describe: a
+// quoted span keeps its spaces, so a regex may hold a literal space, and a
+// balanced pair of quotes is removed, not refused, so /"best"/ is /best/.
+func TestFilterQuotedValue(t *testing.T) {
+	for _, c := range []struct {
+		token, title string
+		drop         bool
+	}{
+		{`#filter drop_title="/breaking news/"`, "Breaking: breaking news today", true},
+		{`#filter drop_title="/breaking news/"`, "breakingnews", false},
+		{`#filter drop_title=/"best"/`, "the best deal", true},
+		{`#filter drop_title=/"best"/`, `the "fastest" deal`, false},
+	} {
+		item := makeFilterItem(c.title, "content")
+		if err := runFilter(t, c.token, item); err != nil {
+			t.Fatalf("%s: %v", c.token, err)
+		}
+		if item.Drop != c.drop {
+			t.Errorf("%s on %q: Drop = %v, want %v", c.token, c.title, item.Drop, c.drop)
+		}
 	}
 }
