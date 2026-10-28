@@ -53,18 +53,20 @@ def main():
     a.as_user_prefix = ["sudo", "-u", a.as_user] if a.as_user else []
     caps = {int(k): int(v) for k, v in (x.split("=") for x in a.feed_cap)}
     rng = random.Random(a.seed)
-    picked = []
+    picked, titles = [], set()
     for tag in a.tags:
         arts = read_tag(a, tag)
         rng.shuffle(arts)
         per, got = {}, 0
         for x in arts:
+            if per.get(x["f"], 0) >= caps.get(x["f"], a.per_feed) or x.get("t") in titles:
+                continue
             t = text(x["c"])
-            if (not (a.min_chars <= len(t) <= a.max_chars) or per.get(x["f"], 0) >= caps.get(x["f"], a.per_feed)
-                    or any(p["title"] == x["t"] for p in picked)):
+            if not (a.min_chars <= len(t) <= a.max_chars):
                 continue
             per[x["f"]] = per.get(x["f"], 0) + 1
             picked.append({"feed": x["f"], "tag": tag, "title": x["t"], "link": x["l"], "html": x["c"], "text": t})
+            titles.add(x["t"])
             got += 1
             if got == a.tag_count:
                 break

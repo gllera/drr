@@ -8,7 +8,8 @@ Coverage counts yes as 1, partial as 0.5 and no as 0 over every question.
 Tokens are an estimate (characters / 4 of the summary text), since the preview
 does not report them; judge noise is about 4 points, so compare variants only
 within one judging."""
-import argparse, html, json, os, re, statistics as st
+import argparse, statistics as st
+from common import html_text, lead_points, load, variant_articles
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--run", required=True, help="run directory")
@@ -18,25 +19,19 @@ ap.add_argument("judged", metavar="JUDGED", help="judgment file from judge.py")
 ap.add_argument("variants", metavar="VARIANT", nargs="+")
 a = ap.parse_args()
 
-
-def load(name):
-    with open(os.path.join(a.run, name)) as f:
-        return json.load(f)
-
-
-arts = load("arts.json")
-qs = load("questions.json")
-jd = {j["title"]: j for j in load(a.judged)}
+arts = load(a.run, "arts.json")
+qs = load(a.run, "questions.json")
+jd = {j["title"]: j for j in load(a.run, a.judged)}
 V = a.variants
-sums = {v: {x["title"]: x["summary"] for x in load(f"{v}.json")["result"]["structuredContent"]["articles"]} for v in V}
-clean = lambda s: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+sums = {v: {x["title"]: x["summary"] for x in variant_articles(a.run, v)} for v in V}
+clean = lambda s: html_text(s, " ")
 words = lambda s: len(clean(s).split())
 SCORE = {"yes": 1, "partial": .5, "no": 0}
 
 
 def parts(h):
-    lead = re.search(r'(?s)<p data-drr="lead">(.*?)</p>', h)
-    return (clean(lead.group(1)) if lead else ""), [clean(p) for p in re.findall(r"(?s)<li>(.*?)</li>", h)], "<img" in h
+    lead, pts = lead_points(h)
+    return (clean(lead) if lead is not None else ""), [clean(p) for p in pts], "<img" in h
 
 
 cost = lambda us: sum(u["usage"]["in"] * a.price_in / 1e6 + u["usage"]["out"] * a.price_out / 1e6 for u in us if "usage" in u)

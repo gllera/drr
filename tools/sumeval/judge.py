@@ -7,8 +7,9 @@ shuffled labels, so no variant is graded in a different light from another.
 Each VARIANT is RUN/VARIANT.json (run.py's output); OUT is written in RUN.
 Judge noise is about 4 points of coverage: compare variants only within one
 judging, never across two."""
-import argparse, concurrent.futures as cf, html, json, os, random, re
+import argparse, concurrent.futures as cf, json, os, random
 from claude import call, add_args
+from common import html_text, lead_points, load, variant_articles
 
 SYSTEM = """You grade summaries for a feed reader whose reader wants to skip the article and read only the summary. You get the article, its key questions with reference answers, and several summaries labelled S1, S2 and so on.
 For every summary, and for every question:
@@ -38,10 +39,8 @@ def schema(n):
 
 
 def summary_text(h):
-    lead = re.search(r'(?s)<p data-drr="lead">(.*?)</p>', h or "")
-    pts = re.findall(r"(?s)<li>(.*?)</li>", h or "")
-    clean = lambda s: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", s))).strip()
-    return "\n".join([clean(lead.group(1)) if lead else ""] + ["- " + clean(p) for p in pts])
+    lead, pts = lead_points(h or "")
+    return "\n".join([html_text(lead, "") if lead is not None else ""] + ["- " + html_text(p, "") for p in pts])
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -52,16 +51,9 @@ ap.add_argument("variants", metavar="VARIANT", nargs="+", help="variants to grad
 a = ap.parse_args()
 VARIANTS = a.variants
 
-
-def load(name):
-    with open(os.path.join(a.run, name)) as f:
-        return json.load(f)
-
-
-arts = load("arts.json")
-qs = {q["title"]: q for q in load("questions.json")}
-sums = {v: {x["title"]: x.get("summary", "") for x in load(f"{v}.json")["result"]["structuredContent"]["articles"]}
-        for v in VARIANTS}
+arts = load(a.run, "arts.json")
+qs = {q["title"]: q for q in load(a.run, "questions.json")}
+sums = {v: {x["title"]: x.get("summary", "") for x in variant_articles(a.run, v)} for v in VARIANTS}
 
 
 def one(i):

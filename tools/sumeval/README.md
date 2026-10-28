@@ -20,6 +20,7 @@ read from `--key-file` and never printed. Every path, the binary and every model
 | `judge.py OUT VARIANT...` | One call per article grades every variant's summary under shuffled labels (coverage per question, whether the lead states the main point, `unsupported` and `overstated` statements). Writes `RUN/OUT`. |
 | `report.py JUDGED VARIANT...` | Per variant: coverage, main-point coverage, lead, unsupported and overstated, summary length and size, and the per-article spread. |
 | `claude.py` | The shared call (structured output, key from the file). It pins the beta header `server-side-fallback-2026-07-01` and sends the refusal fallback as `extra_body={"fallbacks": "default"}`, a field the SDK's typed parameters may not have; if the beta is renamed or retired, the call fails until both are updated there. |
+| `common.py` | The shared reads of `judge.py` and `report.py`: a run dir's JSON files, a variant's articles in run.py's output, and the summary card's lead and points. |
 
 ## A comparison
 
