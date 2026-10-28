@@ -1709,66 +1709,68 @@ body.srr-playing .srr-snackbar {
    figures a quiet label | value table between hairlines, the links a footer.
    Scoped `.srr-pane[data-pane="summary"] [data-drr=…]` (0,3,0), which beats the
    prose element rules (`.srr-content p`, `& table`, `& th`: 0,1,1). */
-.srr-pane[data-pane="summary"] [data-drr="lead"] {
-   font-weight: 600;
-   margin: 0 0 1em;
-}
-.srr-pane[data-pane="summary"] [data-drr="summary"] > img {
-   display: block;
-   margin: 0 0 1em;
-}
-.srr-pane[data-pane="summary"] [data-drr="points"] {
-   margin: 0 0 1.25em;
-}
-.srr-pane[data-pane="summary"] [data-drr="points"] > li {
-   margin: 0 0 0.4em;
-}
-.srr-pane[data-pane="summary"] [data-drr="figures"] {
-   display: table;
-   width: 100%;
-   margin: 0 0 1.25em;
-   & :is(th, td) {
-      padding: 0.45rem 1rem 0.45rem 0;
-      border: 0;
-      border-top: 1px solid var(--faint);
-      background: none;
-      text-align: left;
-      vertical-align: top;
-   }
-   & tr:last-child > * {
-      border-bottom: 1px solid var(--faint);
-   }
-   /* The label column, whether the template writes it as <th> or <td>. */
-   & tr > :first-child {
-      width: 42%;
-      font-weight: 400;
-      color: var(--fg-2);
-   }
-   & tr > :not(:first-child) {
+.srr-pane[data-pane="summary"] {
+   & [data-drr="lead"] {
       font-weight: 600;
-      padding-right: 0;
+      margin: 0 0 1em;
    }
-}
-.srr-pane[data-pane="summary"] [data-drr="steps"] {
-   margin: 0 0 1.25em;
-}
-.srr-pane[data-pane="summary"] [data-drr="step"] {
-   margin: 0 0 0.75em;
-}
-.srr-pane[data-pane="summary"] [data-drr="step"] > [data-drr="code"] {
-   margin: 0.5em 0 0;
-}
-.srr-pane[data-pane="summary"] [data-drr="links"] {
-   font-size: 0.875em;
-   color: var(--fg-2);
-   margin: 1.25em 0 0;
-   padding: 0.75em 0 0;
-   border-top: 1px solid var(--faint);
-   &:is(ul, ol) {
-      list-style: none;
+   & [data-drr="summary"] > img {
+      display: block;
+      margin: 0 0 1em;
    }
-   & li {
-      margin: 0 0 0.35em;
+   & [data-drr="points"] {
+      margin: 0 0 1.25em;
+   }
+   & [data-drr="points"] > li {
+      margin: 0 0 0.4em;
+   }
+   & [data-drr="figures"] {
+      display: table;
+      width: 100%;
+      margin: 0 0 1.25em;
+      & :is(th, td) {
+         padding: 0.45rem 1rem 0.45rem 0;
+         border: 0;
+         border-top: 1px solid var(--faint);
+         background: none;
+         text-align: left;
+         vertical-align: top;
+      }
+      & tr:last-child > * {
+         border-bottom: 1px solid var(--faint);
+      }
+      /* The label column, whether the template writes it as <th> or <td>. */
+      & tr > :first-child {
+         width: 42%;
+         font-weight: 400;
+         color: var(--fg-2);
+      }
+      & tr > :not(:first-child) {
+         font-weight: 600;
+         padding-right: 0;
+      }
+   }
+   & [data-drr="steps"] {
+      margin: 0 0 1.25em;
+   }
+   & [data-drr="step"] {
+      margin: 0 0 0.75em;
+   }
+   & [data-drr="step"] > [data-drr="code"] {
+      margin: 0.5em 0 0;
+   }
+   & [data-drr="links"] {
+      font-size: 0.875em;
+      color: var(--fg-2);
+      margin: 1.25em 0 0;
+      padding: 0.75em 0 0;
+      border-top: 1px solid var(--faint);
+      &:is(ul, ol) {
+         list-style: none;
+      }
+      & li {
+         margin: 0 0 0.35em;
+      }
    }
 }
 

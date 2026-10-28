@@ -184,9 +184,11 @@ export function summaryShown(host: ParentNode): boolean | null {
 // into. A pane that hides while holding the focus (a link in the original,
 // then `r`) would drop it to <body>, out of the reader, so it goes to
 // `focusTo`, the toggle, instead — without a scroll, which the caller owns.
-export function toggleSummary(host: ParentNode, focusTo: HTMLElement): void {
+// Returns what summaryShown reads after the flip: whether the summary now
+// shows, or null on a host without one.
+export function toggleSummary(host: ParentNode, focusTo: HTMLElement): boolean | null {
    const shown = summaryShown(host)
-   if (shown === null) return
+   if (shown === null) return null
    const name = shown ? ORIGINAL : SUMMARY
    const active = document.activeElement
    let lost = false
@@ -196,6 +198,7 @@ export function toggleSummary(host: ParentNode, focusTo: HTMLElement): void {
       p.hidden = hide
    }
    if (lost) focusTo.focus({ preventScroll: true })
+   return !shown
 }
 
 const SUMMARY = "summary"

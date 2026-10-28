@@ -235,11 +235,7 @@ export function markLane(
    covers: (id: number, feed: number) => boolean,
 ): MarkLaneHandle {
    const flipped = resident.filter((c) => c.id <= upto && !c.read)
-   return track(
-      () => outbox.recordLane({ lane, upto }, (id, feed) => id <= upto && covers(id, feed)),
-      flipped,
-      resident,
-   )
+   return track(() => outbox.recordLane({ lane, upto }, covers), flipped, resident)
 }
 
 // Mark a digest edition's window read (D167): one id-set op, queued

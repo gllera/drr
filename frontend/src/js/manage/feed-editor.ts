@@ -377,6 +377,8 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    const advChips = h("span", { class: "adv-chips" })
    const drawAdvChips = () => advChips.replaceChildren(...advValues().map((t) => h("span", { class: "chip" }, t)))
    drawAdvChips()
+   const checkField = (input: HTMLInputElement, label: string, hint: string) =>
+      h("div", { class: "field" }, h("label", { class: "check" }, input, label), h("p", { class: "hint" }, hint))
    const adv = h(
       "details",
       { class: "adv", ontoggle: drawAdvChips },
@@ -396,11 +398,10 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
          checkChips,
          h("p", { class: "hint" }, "drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
       ),
-      h(
-         "div",
-         { class: "field" },
-         h("label", { class: "check" }, summarize, "Summarize new articles"),
-         h("p", { class: "hint" }, "Each new article gets an AI summary, shown first in the reader."),
+      checkField(
+         summarize,
+         "Summarize new articles",
+         "Each new article gets an AI summary, shown first in the reader.",
       ),
       h(
          "div",
@@ -423,18 +424,8 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       h(
          "div",
          { class: "field-duo" },
-         h(
-            "div",
-            { class: "field" },
-            h("label", { class: "check" }, noTitle, "Hide article titles"),
-            h("p", { class: "hint" }, "For microblog feeds without real titles."),
-         ),
-         h(
-            "div",
-            { class: "field" },
-            h("label", { class: "check" }, dedupTitle, "Also dedup by title"),
-            h("p", { class: "hint" }, "A re-post with a new guid but the same headline."),
-         ),
+         checkField(noTitle, "Hide article titles", "For microblog feeds without real titles."),
+         checkField(dedupTitle, "Also dedup by title", "A re-post with a new guid but the same headline."),
       ),
    )
    if (advValues().length) adv.open = true

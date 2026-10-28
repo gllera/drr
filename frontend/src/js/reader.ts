@@ -189,9 +189,10 @@ function scrollReaderTop() {
 
 // The kicker's Summary toggle (D168): pressed while the content
 // shows its summary. The root's srr-reader-summarized (paintMasthead) is what
-// shows it; this paints its state from the panes, the one place it lives.
-function paintSummaryToggle(): void {
-   el.summaryToggle.setAttribute("aria-pressed", String(summaryShown(el.content) === true))
+// shows it; this paints its state from the panes, the one place it lives
+// (`shown`, when the caller has just read them).
+function paintSummaryToggle(shown = summaryShown(el.content)): void {
+   el.summaryToggle.setAttribute("aria-pressed", String(shown === true))
 }
 
 // `r` and the kicker's Summary toggle (D156, D168): flip the
@@ -202,9 +203,9 @@ function paintSummaryToggle(): void {
 // the toggle and the pane's start are. A tap needs none of this — the toggle is
 // on screen to be tapped.
 export function flipSummary(): void {
-   if (summaryShown(el.content) === null) return
-   toggleSummary(el.content, el.summaryToggle)
-   paintSummaryToggle()
+   const shown = toggleSummary(el.content, el.summaryToggle)
+   if (shown === null) return
+   paintSummaryToggle(shown)
    if (el.summaryToggle.getBoundingClientRect().top < 0) scrollReaderTop()
 }
 
