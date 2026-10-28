@@ -99,7 +99,7 @@ func absolutizeNoscript(ns *html.Node, base *url.URL) bool {
 	if t == nil || t != ns.LastChild || t.Type != html.TextNode || !strings.Contains(t.Data, "<") {
 		return false
 	}
-	frag := parseBodyHTML(t.Data)
+	frag := ParseBodyHTML(t.Data)
 	if frag == nil || !absolutizeNodes([]*html.Node{frag}, base, true, false) {
 		return false
 	}

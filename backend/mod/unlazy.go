@@ -262,7 +262,7 @@ func unwrapNoscript(ns *html.Node, seen map[string]bool) bool {
 	if !strings.Contains(strings.ToLower(txt), "<img") {
 		return false
 	}
-	frag := parseBodyHTML(txt)
+	frag := ParseBodyHTML(txt)
 	if frag == nil {
 		return false
 	}

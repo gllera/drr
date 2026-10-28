@@ -171,8 +171,8 @@ func init() {
 			// No link, no article, not a page and an empty page are the
 			// quiet cases: a note, no WARN.
 			if !errors.Is(err, errNoLink) && !errors.Is(err, errNoArticle) && !errors.Is(err, errNotPage) && !errors.Is(err, errEmptyPage) {
-				slog.Log(ctx, LogLevel(ctx), "readability extraction failed; keeping original content",
-					"link", i.Link, "err", err, "feed", logFeed(ctx))
+				logFallback(ctx, "readability extraction failed; keeping original content",
+					"link", i.Link, "err", err)
 			}
 			return nil
 		}
@@ -264,22 +264,22 @@ func readabilityReason(err error) string {
 // web page, a challenge page, a selector that matched nothing, no link, a
 // blocked address, a page the parser guard refused, one that does not parse.
 func readabilityFailure(err error) (reason string, transient bool) {
-	var se statusError
-	var ne net.Error
-	var ue *url.Error
-	var oe *net.OpError
 	switch {
 	case errors.Is(err, errEmptyPage):
 		return errEmptyPage.Error(), true
 	case errors.Is(err, errNoArticle):
 		return errNoArticle.Error(), true
-	case errors.Is(err, errNoLink), errors.Is(err, errSelectorMiss),
-		errors.Is(err, errNotPage), errors.Is(err, errChallenge):
-		for _, e := range []error{errNoLink, errSelectorMiss, errNotPage, errChallenge} {
-			if errors.Is(err, e) {
-				return e.Error(), false
-			}
+	}
+	for _, e := range []error{errNoLink, errSelectorMiss, errNotPage, errChallenge} {
+		if errors.Is(err, e) {
+			return e.Error(), false
 		}
+	}
+	var se statusError
+	var ne net.Error
+	var ue *url.Error
+	var oe *net.OpError
+	switch {
 	case errors.As(err, &se):
 		return fmt.Sprintf("HTTP %d", int(se)), se == http.StatusTooManyRequests || se >= 500
 	case errors.Is(err, ErrSSRFGuard):
@@ -492,31 +492,19 @@ func isChallenge(doc *html.Node, page []byte) bool {
 // it usually means a typo'd selector or a site redesign), never a fallback to
 // the heuristic: selector= pins extraction precisely because the heuristic
 // picks the wrong block on that site. Matches that hold neither text nor
-// media (hasContent, #strip's notion: a container the page has not filled
+// media (holds, #strip's notion: a container the page has not filled
 // yet) are errNoArticle, as an empty extraction was before the whole match
 // was kept: rendered, a blank container is not empty HTML, and would replace
 // the feed's text with nothing.
 func extractSelector(doc *html.Node, sel cascadia.SelectorGroup) (string, error) {
-	matches := cascadia.QueryAll(doc, sel) // pre-order walk: document order
+	matches := outermost(cascadia.QueryAll(doc, sel)) // pre-order walk: document order
 	if len(matches) == 0 {
 		return "", errSelectorMiss
 	}
 	var b strings.Builder
-	accepted := make(map[*html.Node]bool, len(matches))
 	content := false
 	for _, n := range matches {
-		nested := false
-		for p := n.Parent; p != nil; p = p.Parent {
-			if accepted[p] {
-				nested = true
-				break
-			}
-		}
-		if nested {
-			continue
-		}
-		accepted[n] = true
-		content = content || hasContent(n, nil)
+		content = content || holds(n, nil, nil, true)
 		if err := html.Render(&b, n); err != nil {
 			return "", err
 		}

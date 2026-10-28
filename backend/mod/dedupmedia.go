@@ -247,13 +247,15 @@ func isMediaGlyph(n *html.Node) bool {
 }
 
 // pruneEmptyWrappers climbs from a removed node's parent, dropping wrappers
-// that no longer hold text or keep-worthy elements, stopping at stop.
-func pruneEmptyWrappers(n, stop *html.Node) {
+// that no longer hold text or keep-worthy elements, stopping at stop. It
+// returns the node it stopped at: stop, or the first wrapper it kept.
+func pruneEmptyWrappers(n, stop *html.Node) *html.Node {
 	for n != nil && n != stop && !hasRealContent(n) {
 		parent := n.Parent
 		parent.RemoveChild(n)
 		n = parent
 	}
+	return n
 }
 
 func hasRealContent(n *html.Node) bool {

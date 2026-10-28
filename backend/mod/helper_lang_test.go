@@ -27,7 +27,7 @@ const (
 // DetectLang is DetectLangNode over a content string, the form the tests
 // state their fixtures in.
 func DetectLang(title, content string) string {
-	return DetectLangNode(title, parseBodyHTML(content))
+	return DetectLangNode(title, ParseBodyHTML(content))
 }
 
 // DetectLang is the always-on stamp processItem applies: the ISO 639-1 code

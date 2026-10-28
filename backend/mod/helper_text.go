@@ -13,20 +13,18 @@ import (
 
 // Block is one innermost block-level run of an article body.
 type Block struct {
-	// Node is the block element, or the parent whose loose text this block is.
+	// Node is the block element, or the parent whose loose text this block is
+	// (D176).
 	Node *html.Node
-	// Loose is true when Node is the parent whose loose text this block is,
-	// false when Node is the block element itself (D176).
-	Loose bool
 	// Parts are the sibling nodes of a loose block (children of Node, in
-	// order), so #strip can remove the run; nil for an element block.
+	// order), so #strip can remove the run; nil for an element block, so a
+	// block is loose exactly when it has Parts.
 	Parts []*html.Node
 	// Text is the block's whole text, whitespace collapsed and trimmed.
 	Text string
-	// Images holds the alt of every <img> in the block (empty when it has
-	// none): #strip's guard reads its count, and Blocks drops a block with
-	// neither text nor an image.
-	Images []string
+	// Images counts the <img> elements in the block: Blocks drops a block
+	// with neither text nor an image.
+	Images int
 }
 
 func isBlockAtom(a atom.Atom) bool {
@@ -45,7 +43,13 @@ func isSkippedAtom(a atom.Atom) bool {
 }
 
 // Words counts whitespace-separated words, the count #filter min_words makes.
-func Words(text string) int { return len(strings.Fields(text)) }
+func Words(text string) int {
+	n := 0
+	for range strings.FieldsSeq(text) {
+		n++
+	}
+	return n
+}
 
 // isSeparatorAtom: elements that are not blocks for Blocks (a table stays one
 // block) but still set their text apart visually, so a word never fuses
@@ -59,13 +63,13 @@ func isSeparatorAtom(a atom.Atom) bool {
 	return false
 }
 
-// subtreeText is the collapsed text of n's subtree, without script, style,
+// subtreeWords counts the words of n's subtree, without script, style,
 // noscript and template. Block elements, <br>, table parts and lists
 // separate words.
-func subtreeText(n *html.Node) string {
+func subtreeWords(n *html.Node) int {
 	var b strings.Builder
 	writeText(&b, n)
-	return strings.Join(strings.Fields(b.String()), " ")
+	return Words(b.String())
 }
 
 func writeText(b *strings.Builder, n *html.Node) {
@@ -97,19 +101,20 @@ func writeText(b *strings.Builder, n *html.Node) {
 	}
 }
 
-// shape is what flow needs to know of a node, computed once for the whole
-// tree so Blocks is linear in the node count however deep the nesting.
+// shape is what annotate learns of a node on its way up.
 type shape struct {
 	content bool // text or an image outside the skipped subtrees
 	inner   bool // a block-level descendant holds content
 }
 
-// annotate fills shapes bottom-up and returns n's own.
-func annotate(n *html.Node, shapes map[*html.Node]shape) shape {
+// annotate records in inner, bottom-up, the nodes whose block-level
+// descendants hold content, the one thing flow asks of a node, and returns
+// n's shape. It runs once for the whole tree so Blocks is linear in the node
+// count however deep the nesting.
+func annotate(n *html.Node, inner map[*html.Node]bool) shape {
 	var sh shape
 	if n.Type == html.ElementNode {
 		if isSkippedAtom(n.DataAtom) {
-			shapes[n] = sh
 			return sh
 		}
 		sh.content = n.DataAtom == atom.Img
@@ -118,13 +123,15 @@ func annotate(n *html.Node, shapes map[*html.Node]shape) shape {
 		sh.content = true
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		cs := annotate(c, shapes)
+		cs := annotate(c, inner)
 		sh.content = sh.content || cs.content
 		if c.Type == html.ElementNode && (cs.inner || (isBlockAtom(c.DataAtom) && cs.content)) {
 			sh.inner = true
 		}
 	}
-	shapes[n] = sh
+	if sh.inner {
+		inner[n] = true
+	}
 	return sh
 }
 
@@ -138,14 +145,14 @@ func Blocks(body *html.Node) []Block {
 		return nil
 	}
 	var out []Block
-	shapes := map[*html.Node]shape{}
-	annotate(body, shapes)
-	flow(body, shapes, &out)
+	inner := map[*html.Node]bool{}
+	annotate(body, inner)
+	flow(body, inner, &out)
 	return out
 }
 
 // flow walks n's children, gathering loose inline runs into blocks.
-func flow(parent *html.Node, shapes map[*html.Node]shape, out *[]Block) {
+func flow(parent *html.Node, inner map[*html.Node]bool, out *[]Block) {
 	var loose []*html.Node
 	flush := func() {
 		if len(loose) > 0 {
@@ -164,12 +171,12 @@ func flow(parent *html.Node, shapes map[*html.Node]shape, out *[]Block) {
 			case c.Type != html.ElementNode || isSkippedAtom(c.DataAtom):
 			case isBlockAtom(c.DataAtom):
 				flush()
-				if shapes[c].inner {
-					flow(c, shapes, out)
+				if inner[c] {
+					flow(c, inner, out)
 				} else if b, ok := makeBlock(c, []*html.Node{c}); ok {
 					*out = append(*out, b)
 				}
-			case shapes[c].inner:
+			case inner[c]:
 				walk(c) // inline wrapper around blocks: transparent
 			default:
 				loose = append(loose, c)
@@ -181,38 +188,36 @@ func flow(parent *html.Node, shapes map[*html.Node]shape, out *[]Block) {
 }
 
 func makeBlock(node *html.Node, parts []*html.Node) (Block, bool) {
-	b := Block{Node: node, Loose: len(parts) != 1 || parts[0] != node}
-	if b.Loose {
+	b := Block{Node: node}
+	if len(parts) != 1 || parts[0] != node {
 		b.Parts = parts
 	}
 	var sb strings.Builder
 	for _, p := range parts {
 		writeText(&sb, p) // one builder: "a<b>b</b>c" stays one word
-		collectRefs(p, &b)
+		b.Images += countImages(p)
 	}
 	b.Text = strings.Join(strings.Fields(sb.String()), " ")
-	if b.Text == "" && len(b.Images) == 0 {
+	if b.Text == "" && b.Images == 0 {
 		return b, false
 	}
 	return b, true
 }
 
-func collectRefs(n *html.Node, b *Block) {
+// countImages counts the <img> elements under n, n included, outside the
+// skipped subtrees.
+func countImages(n *html.Node) int {
+	k := 0
 	if n.Type == html.ElementNode {
 		if isSkippedAtom(n.DataAtom) {
-			return
+			return 0
 		}
 		if n.DataAtom == atom.Img {
-			alt := ""
-			for _, a := range n.Attr {
-				if a.Key == "alt" {
-					alt = strings.TrimSpace(a.Val)
-				}
-			}
-			b.Images = append(b.Images, alt)
+			k++
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		collectRefs(c, b)
+		k += countImages(c)
 	}
+	return k
 }

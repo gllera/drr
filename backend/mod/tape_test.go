@@ -155,7 +155,7 @@ func TestSelfhostRecordsOutcomes(t *testing.T) {
 
 func TestSelfhostReplaysOutcomes(t *testing.T) {
 	const a, b = "https://example.com/a.jpg", "https://example.com/b.png"
-	marker := selfhostMarker(a)
+	marker := selfhostMarker(a, "/a.jpg")
 	tape := &fakeTape{selfhost: map[string][2]string{a: {marker, ""}}}
 	// No cache dir: a replay has none.
 	ctx := WithTape(context.Background(), tape)
@@ -193,7 +193,7 @@ func TestSelfhostReplayKeepsRecordedMiss(t *testing.T) {
 
 func TestShellStepReplayed(t *testing.T) {
 	item := &RawItem{GUID: 5, Title: "Original", Content: "c"}
-	in, err := StdinHash(item)
+	in, err := stdinHash(item)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestShellStepReplayed(t *testing.T) {
 		t.Errorf("title = %q, want the recorded stdout's", item.Title)
 	}
 	if len(tape.shellInputs) != 1 || tape.shellInputs[0] != in {
-		t.Errorf("tape asked with %v, want the item's StdinHash", tape.shellInputs)
+		t.Errorf("tape asked with %v, want the item's stdinHash", tape.shellInputs)
 	}
 }
 
@@ -225,7 +225,7 @@ func TestShellStepNotRecorded(t *testing.T) {
 func TestShellStepRecorded(t *testing.T) {
 	rec := &fakeRecorder{}
 	item := &RawItem{Title: "Original"}
-	want, err := StdinHash(item) // before the decode changes the item
+	want, err := stdinHash(item) // before the decode changes the item
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,16 +236,27 @@ func TestShellStepRecorded(t *testing.T) {
 		t.Errorf("recorded stdout = %q", got)
 	}
 	if len(rec.shellIn) != 1 || rec.shellIn[0] != want {
-		t.Errorf("recorded input hash %x, want StdinHash of the original item %x", rec.shellIn, want)
+		t.Errorf("recorded input hash %x, want stdinHash of the original item %x", rec.shellIn, want)
 	}
 }
 
 // The hash is of the bytes the command reads: the step saves its stdin.
+// stdinHash is the sha256 of exactly the JSON RunSubprocessJSON writes to a
+// command's stdin for v, so a recording and a replay key a shell step by the
+// same bytes.
+func stdinHash(v any) ([32]byte, error) {
+	buf, err := encodeStdin(v)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(buf.Bytes()), nil
+}
+
 func TestStdinHashIsTheWireBytes(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "stdin.json")
 	rec := &fakeRecorder{}
 	item := &RawItem{GUID: 3, Title: "A", Content: "<p>x & y</p>"}
-	want, _ := StdinHash(item)
+	want, _ := stdinHash(item)
 	if err := Process(WithRecorder(context.Background(), rec), "cat > '"+f+"'; echo '{}'", item); err != nil {
 		t.Fatalf("Process: %v", err)
 	}
@@ -254,10 +265,10 @@ func TestStdinHashIsTheWireBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := sha256.Sum256(wire); got != want || len(rec.shellIn) != 1 || rec.shellIn[0] != want {
-		t.Errorf("hash of the bytes the command read %x, StdinHash %x, recorded %x", got, want, rec.shellIn)
+		t.Errorf("hash of the bytes the command read %x, stdinHash %x, recorded %x", got, want, rec.shellIn)
 	}
-	b, _ := StdinHash(&RawItem{Title: "B"})
-	a, _ := StdinHash(&RawItem{Title: "A"})
+	b, _ := stdinHash(&RawItem{Title: "B"})
+	a, _ := stdinHash(&RawItem{Title: "A"})
 	if a == b {
 		t.Error("hash is not content-sensitive")
 	}

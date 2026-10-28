@@ -146,7 +146,7 @@ func TestStripBlockRegexIsWholeText(t *testing.T) {
 func TestStripHoldsAnEmptyingRemoval(t *testing.T) {
 	in := `<p><img src="https://example.com/a.png"></p><img src="https://example.com/b.png">`
 	_, want := stripItem(t, `#strip select=span.none`, in)
-	item, got := stripItem(t, `#strip select="img"`, in)
+	item, got := stripTaped(t, `#strip select="img"`, in)
 	if got != want || len(item.Notes) != 1 || item.Notes[0].Kind != NoteStripHeld || item.Stripped != nil {
 		t.Fatalf("got %q notes %+v", got, item.Notes)
 	}
@@ -200,17 +200,20 @@ func TestStripRecordsRemovedHTML(t *testing.T) {
 	// A kept removal carries no attribute a check does not read (final
 	// review I2): the class goes.
 	footer := `<footer class="f">` + words(10) + `</footer>`
-	item, _ := stripItem(t, `#strip select=footer.f`, story+footer)
+	item, _ := stripTaped(t, `#strip select=footer.f`, story+footer)
 	if !reflect.DeepEqual(item.Stripped, []string{"<footer>" + words(10) + "</footer>"}) {
 		t.Errorf("one removal: %q", item.Stripped)
 	}
+	if item, _ = stripItem(t, `#strip select=footer.f`, story+footer); item.Stripped != nil {
+		t.Errorf("a fetch, with no tape: %q", item.Stripped)
+	}
 
-	item, _ = stripItem(t, `#strip select=div.b`, "<p>"+words(15)+`</p><div class="b">`+words(45)+"</div>")
+	item, _ = stripTaped(t, `#strip select=div.b`, "<p>"+words(15)+`</p><div class="b">`+words(45)+"</div>")
 	if item.Stripped != nil {
 		t.Errorf("held: %q", item.Stripped)
 	}
 
-	item, _ = stripItem(t, `#strip select=img.ad`, story+`<img class="ad" src="https://example.com/ad.gif">`)
+	item, _ = stripTaped(t, `#strip select=img.ad`, story+`<img class="ad" src="https://example.com/ad.gif">`)
 	if item.Stripped != nil {
 		t.Errorf("zero words: %q", item.Stripped)
 	}
@@ -219,20 +222,20 @@ func TestStripRecordsRemovedHTML(t *testing.T) {
 	for i := range 10 {
 		in += `<p class="x">n` + string(rune('0'+i)) + `</p>`
 	}
-	item, _ = stripItem(t, `#strip select=p.x`, in)
+	item, _ = stripTaped(t, `#strip select=p.x`, in)
 	if len(item.Stripped) != StripKeepMax || item.Stripped[0] != `<p>n0</p>` || item.Stripped[7] != `<p>n7</p>` { // a tie: the first 8
 		t.Errorf("10 removals: %q", item.Stripped)
 	}
 
 	// select= and block= together: Stripped follows the document, not the lists.
 	first, second := `<p>Follow us now</p>`, "<footer>"+words(5)+"</footer>"
-	item, _ = stripItem(t, `#strip select=footer.f block="/^Follow us.*/"`, story+first+"<p>"+words(50)+`</p><footer class="f">`+words(5)+"</footer>")
+	item, _ = stripTaped(t, `#strip select=footer.f block="/^Follow us.*/"`, story+first+"<p>"+words(50)+`</p><footer class="f">`+words(5)+"</footer>")
 	if !reflect.DeepEqual(item.Stripped, []string{first, second}) {
 		t.Errorf("combined order: %q", item.Stripped)
 	}
 
 	big := `<div class="b">` + strings.Repeat("日本語 ", 1100) + "</div>"
-	item, _ = stripItem(t, `#strip select=div.b`, "<p>"+words(10000)+"</p>"+big)
+	item, _ = stripTaped(t, `#strip select=div.b`, "<p>"+words(10000)+"</p>"+big)
 	if len(item.Stripped) != 1 || len(item.Stripped[0]) > StripKeepBytes || len(item.Stripped[0]) < StripKeepBytes-3 || !utf8.ValidString(item.Stripped[0]) {
 		t.Errorf("10 kB removal: %d entries, %q", len(item.Stripped), item.Stripped)
 	}
@@ -255,7 +258,7 @@ func adLabelsAndBox(n int) (in, box string) {
 // the removal that holds story text is never crowded out by short labels before it.
 func TestStripKeepsTheMostWordedRemovals(t *testing.T) {
 	in, _ := adLabelsAndBox(0)
-	item, _ := stripItem(t, `#strip select="aside"`, in)
+	item, _ := stripTaped(t, `#strip select="aside"`, in)
 	if len(item.Stripped) != StripKeepMax {
 		t.Fatalf("%d kept, want %d: %q", len(item.Stripped), StripKeepMax, item.Stripped)
 	}
@@ -280,7 +283,7 @@ func TestStripKeepsTextPastInlineSVG(t *testing.T) {
 	if len(svg) < 5600 {
 		t.Fatalf("svg is %d bytes", len(svg))
 	}
-	item, _ := stripItem(t, `#strip select="div.promo"`, in)
+	item, _ := stripTaped(t, `#strip select="div.promo"`, in)
 	if want := []string{"<div>" + text + "</div>"}; !reflect.DeepEqual(item.Stripped, want) {
 		t.Fatalf("Stripped = %q, want %q", item.Stripped, want)
 	}
@@ -288,7 +291,7 @@ func TestStripKeepsTextPastInlineSVG(t *testing.T) {
 	in = "<p>" + words(300) + "</p>" + `<div class="promo" style="color:red" data-x="1"><script>var a = 1;</script><style>p{}</style>` +
 		`<noscript>no</noscript><template><p>t</p></template><a class="l" href="https://example.com/x" rel="nofollow">Read more today</a>` +
 		`<img class="i" src="https://example.com/a.png" alt="a chart"></div>`
-	item, _ = stripItem(t, `#strip select="div.promo"`, in)
+	item, _ = stripTaped(t, `#strip select="div.promo"`, in)
 	if want := []string{`<div><a href="https://example.com/x">Read more today</a><img alt="a chart"/></div>`}; !reflect.DeepEqual(item.Stripped, want) {
 		t.Fatalf("Stripped = %q, want %q", item.Stripped, want)
 	}

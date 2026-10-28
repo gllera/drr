@@ -16,7 +16,7 @@ func absolutize(t *testing.T, content, base string, page bool) (string, bool) {
 	if err != nil {
 		t.Fatalf("base %q: %v", base, err)
 	}
-	body := parseBodyHTML(content)
+	body := ParseBodyHTML(content)
 	if body == nil {
 		t.Fatalf("content did not parse: %q", content)
 	}

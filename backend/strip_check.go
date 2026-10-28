@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,38 +9,24 @@ import (
 )
 
 // One #strip per effective pipe (D174). mod.Compile refuses a second #strip at
-// every fetch; these checks refuse it when a pipe is WRITTEN, so a feed pipe
-// that expands #default over a recipe holding one is never stored just to fail
-// each cycle (the failure validatePipe exists to prevent). A pipe may hold any
-// number of #readability steps (D178).
-
-const stripStep = "#strip"
-
-var errOneStrip = errors.New("a pipe holds at most one #strip")
-
-func stripCount(pipe []string) int {
-	n := 0
-	for _, s := range pipe {
-		if mod.StepName(s) == stripStep {
-			n++
-		}
-	}
-	return n
-}
+// every fetch (mod.ErrOneStrip); these checks refuse it when a pipe is
+// WRITTEN, so a feed pipe that expands #default over a recipe holding one is
+// never stored just to fail each cycle (the failure validatePipe exists to
+// prevent). A pipe may hold any number of #readability steps (D178).
 
 // stripOnePerFeed checks a feed's effective pipe (its own over its recipe's,
 // #default expanded as a fetch does). recipes holds the recipe it names.
 func stripOnePerFeed(ch *Feed, recipes map[string]Recipe) error {
-	if stripCount(ch.effective(recipes).Pipe) <= 1 {
+	if mod.StripCount(ch.effective(recipes).Pipe) <= 1 {
 		return nil
 	}
-	if stripCount(ch.Pipe) > 1 {
-		return fmt.Errorf("%w (the feed's own pipe holds two)", errOneStrip)
+	if mod.StripCount(ch.Pipe) > 1 {
+		return fmt.Errorf("%w (the feed's own pipe holds two)", mod.ErrOneStrip)
 	}
-	if stripCount(ch.Pipe) > 0 {
-		return fmt.Errorf("%w (recipe %q already has one)", errOneStrip, inheritedRecipeName(recipes, ch.Recipe))
+	if mod.StripCount(ch.Pipe) > 0 {
+		return fmt.Errorf("%w (recipe %q already has one)", mod.ErrOneStrip, inheritedRecipeName(recipes, ch.Recipe))
 	}
-	return errOneStrip
+	return mod.ErrOneStrip
 }
 
 // inheritedRecipeName names the recipe a #default in a feed's pipe expands
@@ -61,13 +46,13 @@ func inheritedRecipeName(recipes map[string]Recipe, name string) string {
 // own pipe may expand #default over any recipe).
 func stripOnePerRecipe(name string, recipes map[string]Recipe, feeds map[int]*Feed, skip map[string]bool) error {
 	def := recipes[defaultRecipeName].Pipe
-	if name != defaultRecipeName && stripCount(resolvePipe(def, recipes[name].Pipe)) > 1 {
-		return fmt.Errorf("%w (recipe %q already has one)", errOneStrip, defaultRecipeName)
+	if name != defaultRecipeName && mod.StripCount(resolvePipe(def, recipes[name].Pipe)) > 1 {
+		return fmt.Errorf("%w (recipe %q already has one)", mod.ErrOneStrip, defaultRecipeName)
 	}
 	if name == defaultRecipeName {
 		for _, rn := range slices.Sorted(maps.Keys(recipes)) {
-			if rn != defaultRecipeName && stripCount(resolvePipe(def, recipes[rn].Pipe)) > 1 {
-				return fmt.Errorf("%w (recipe %q already has one)", errOneStrip, rn)
+			if rn != defaultRecipeName && mod.StripCount(resolvePipe(def, recipes[rn].Pipe)) > 1 {
+				return fmt.Errorf("%w (recipe %q already has one)", mod.ErrOneStrip, rn)
 			}
 		}
 	}
@@ -76,8 +61,8 @@ func stripOnePerRecipe(name string, recipes map[string]Recipe, feeds map[int]*Fe
 		if skip[f.URL] || (f.Recipe != name && name != defaultRecipeName) {
 			continue
 		}
-		if stripCount(f.Pipe) > 0 && stripCount(f.effective(recipes).Pipe) > 1 {
-			return fmt.Errorf("%w (feed %d %q already has one)", errOneStrip, id, f.Title)
+		if mod.StripCount(f.Pipe) > 0 && mod.StripCount(f.effective(recipes).Pipe) > 1 {
+			return fmt.Errorf("%w (feed %d %q already has one)", mod.ErrOneStrip, id, f.Title)
 		}
 	}
 	return nil

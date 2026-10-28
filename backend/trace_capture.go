@@ -109,7 +109,7 @@ func (cp *fetchCapture) Shell(token string, input [32]byte, stdout []byte) {
 }
 
 // shellTraceKey is a shell step's key in a recording: its token and the hash
-// of the exact stdin it was given (mod.StdinHash). A replay looks a step up by
+// of the exact stdin it was given (runExternal's sha256). A replay looks a step up by
 // the same key (D176).
 func shellTraceKey(token string, input [32]byte) string {
 	return token + " " + hex.EncodeToString(input[:])

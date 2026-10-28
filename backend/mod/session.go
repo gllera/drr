@@ -32,7 +32,7 @@ import (
 
 // DOMProcessor is a compiled built-in pipeline step that reads and mutates the
 // item's content as a parsed DOM instead of a string. body is the synthetic
-// <body> whose children are the content fragment (the shape parseBodyHTML
+// <body> whose children are the content fragment (the shape ParseBodyHTML
 // builds). Returning changed=true marks the session dirty, so the DOM is
 // rendered back into RawItem.Content at the next string boundary; returning
 // false leaves the content string untouched, byte for byte.
@@ -133,7 +133,7 @@ func (s *Session) DOM() *html.Node {
 	if s.hasChecked && s.i.Content == s.checked {
 		s.body = bodyOf(parseFragment(s.i.Content))
 	} else {
-		s.body = parseBodyHTML(s.i.Content)
+		s.body = ParseBodyHTML(s.i.Content)
 	}
 	s.src = s.i.Content
 	s.parsed = true

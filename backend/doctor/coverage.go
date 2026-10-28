@@ -20,28 +20,6 @@ const MinSentenceTokens = 4
 // maxBlockRunes bounds a block quoted in a Coverage.
 const maxBlockRunes = 200
 
-// body parses content into a body element; nil when it cannot be parsed.
-func body(content string) *html.Node {
-	nodes, err := mod.ParseBodyFragment(content)
-	if err != nil {
-		return nil
-	}
-	b := &html.Node{Type: html.ElementNode, DataAtom: atom.Body, Data: "body"}
-	for _, n := range nodes {
-		b.AppendChild(n)
-	}
-	return b
-}
-
-// cut shortens s to n runes, ending in an ellipsis when it cut.
-func cut(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}
-
 // Coverage compares a stored article with the page it came from
 // (D176, spec 9.4). SpanWords counts the words of the story span.
 type Coverage struct {
@@ -148,7 +126,7 @@ func CoverageOf(page []byte, contentType, link, stored string) (Coverage, bool) 
 		root = doc
 	}
 	pageBlocks := covBlocks(root)
-	storedBlocks := covBlocks(body(stored))
+	storedBlocks := covBlocks(mod.ParseBodyHTML(stored))
 	storedSet, pageSet := sentenceSet(storedBlocks), sentenceSet(pageBlocks)
 
 	// A block counts as held when any of its sentences is stored, so a
@@ -176,13 +154,13 @@ func CoverageOf(page []byte, contentType, link, stored string) (Coverage, bool) 
 			}
 		}
 		if !held[i] {
-			c.Missing = append(c.Missing, cut(b.text, maxBlockRunes))
+			c.Missing = append(c.Missing, mod.Ellipsize(b.text, maxBlockRunes))
 		}
 	}
 	c.Share = float64(heldWords) / float64(c.SpanWords)
 	for _, b := range storedBlocks {
 		if len(b.sentences) > 0 && !holdsAny(b.sentences, pageSet) {
-			c.NotOnPage = append(c.NotOnPage, cut(b.text, maxBlockRunes))
+			c.NotOnPage = append(c.NotOnPage, mod.Ellipsize(b.text, maxBlockRunes))
 		}
 	}
 	return c, true
@@ -230,5 +208,5 @@ func extractedSentences(doc *html.Node, link string) map[string]struct{} {
 	if err != nil {
 		return nil
 	}
-	return sentenceSet(covBlocks(body(art.Content)))
+	return sentenceSet(covBlocks(mod.ParseBodyHTML(art.Content)))
 }

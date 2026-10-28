@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+
+	"drr/mod"
 )
 
 // htmlText renders stored article HTML as plain text for a reader that has no
@@ -70,11 +72,7 @@ const excerptSourceBytes = 32 << 10
 // source cut, the render's byte budget or the character cut left text out.
 func htmlExcerpt(src string, maxChars int) (excerpt string, truncated bool) {
 	if len(src) > excerptSourceBytes {
-		n := excerptSourceBytes
-		for n > 0 && !utf8.RuneStart(src[n]) {
-			n--
-		}
-		src = src[:n]
+		src = mod.TruncBytes(src, excerptSourceBytes)
 		truncated = true
 	}
 	if src == "" {
@@ -242,25 +240,13 @@ func (w *textWriter) put[T string | []byte](s T) {
 		return
 	}
 	if room := w.limit - w.spent(); w.limit > 0 && len(s) > room {
-		s = cutAt(s, room)
+		s = mod.TruncBytes(s, room)
 		w.stop = true
 	}
 	w.cur = append(w.cur, s...)
 	if w.inLink {
 		w.link = append(w.link, s...)
 	}
-}
-
-// cutAt is s's longest prefix of at most n bytes that ends at a character
-// boundary; n < len(s).
-func cutAt[T string | []byte](s T, n int) T {
-	if n <= 0 {
-		return s[:0]
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
 }
 
 // preNewline ends a line inside pre, keeping blank lines and indentation.

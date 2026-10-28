@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,9 +41,10 @@ import (
 // last, also inside wrappers. Compile refuses a second #strip in one pipe, so
 // the guard sees all of an article's removals at once.
 //
-// What a strip removed is kept on the item as Stripped, which replay lists
-// per article (D176): the StripKeepMax removals with the most words, each
-// rendered without what a reader of the list does not need (keepRemoved).
+// Under a Tape, what a strip removed is kept on the item as Stripped, which
+// replay lists per article (D176): the StripKeepMax removals with the most
+// words, each rendered without what a reader of the list does not need
+// (keepRemoved). A fetch has no reader for it, so it keeps none.
 const (
 	stripAllowance  = 40 // words a removal may always take
 	stripMinLeft    = 20 // words an article must keep, unless it keeps media
@@ -106,22 +106,26 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 		matches = append(matches, cascadia.QueryAll(body, sel)...)
 	}
 	// A loose run goes by its parts; its words count once, as the block reads
-	// them ("a<b>b</b>c" is one word), not once per part.
-	runWords := map[*html.Node]int{} // a run's first part -> the run's words
+	// them ("a<b>b</b>c" is one word), not once per part. A matched block's
+	// words are its text's, counted once here.
+	blockWords := map[*html.Node]int{} // a block's element, or a run's first part -> the block's words
 	inRun := map[*html.Node]bool{}
 	if re != nil {
 		for _, b := range Blocks(body) {
-			if b.Text == "" || len(b.Images) > 0 || blockHoldsMedia(b) {
+			// A block holds text or an image, and an image is media, so a
+			// block without media holds text.
+			if blockHoldsMedia(b) {
 				continue // the guard counts words only: a block never takes media
 			}
 			if !re.MatchString(b.Text) {
 				continue
 			}
-			if !b.Loose {
+			if b.Parts == nil {
+				blockWords[b.Node] = Words(b.Text)
 				matches = append(matches, b.Node)
 				continue
 			}
-			runWords[b.Parts[0]] = Words(b.Text)
+			blockWords[b.Parts[0]] = Words(b.Text)
 			for _, p := range b.Parts {
 				inRun[p] = true
 				matches = append(matches, p)
@@ -132,34 +136,38 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 	if len(matches) == 0 {
 		return false
 	}
-	matches = documentOrder(body, matches)
+	if sel != nil && re != nil {
+		matches = documentOrder(body, matches) // each list alone is in document order
+	}
 	removed := 0
 	words := make([]int, len(matches))
 	gone := make(map[*html.Node]bool, len(matches))
 	for k, m := range matches {
 		gone[m] = true
-		if inRun[m] {
-			words[k] = runWords[m] // zero but on a run's first part
+		if w, ok := blockWords[m]; ok || inRun[m] {
+			words[k] = w // zero but on a run's first part
 		} else {
-			words[k] = Words(subtreeText(m))
+			words[k] = subtreeWords(m)
 		}
 		removed += words[k]
 	}
-	before := Words(subtreeText(body))
+	before := subtreeWords(body)
 	switch {
 	// A removal of no words (an ad image) is never held, however short the post;
 	// the floor does not hold an article that keeps media (D181)...
-	case removed > 0 && (removed > max(before*pct/100, stripAllowance) || before-removed < stripMinLeft && !hasMedia(body, gone)):
+	case removed > 0 && (removed > max(before*pct/100, stripAllowance) || before-removed < stripMinLeft && !holds(body, gone, nil, false)):
 		i.AddNote("#strip", NoteStripHeld, fmt.Sprintf("would remove %d of %d words", removed, before))
-		slog.Log(ctx, LogLevel(ctx), "strip: held, article kept whole", "link", i.Link, "removed", removed, "words", before, "feed", logFeed(ctx))
+		logFallback(ctx, "strip: held, article kept whole", "link", i.Link, "removed", removed, "words", before)
 		return false
 	// ...unless it would leave neither text nor media.
-	case hasContent(body, nil) && !hasContent(body, gone):
+	case holds(body, nil, nil, true) && !holds(body, gone, nil, true):
 		i.AddNote("#strip", NoteStripHeld, "would leave no text or media")
-		slog.Log(ctx, LogLevel(ctx), "strip: held, would empty the article", "link", i.Link, "feed", logFeed(ctx))
+		logFallback(ctx, "strip: held, would empty the article", "link", i.Link)
 		return false
 	}
-	i.Stripped = keepRemoved(matches, words, inRun)
+	if TapeFrom(ctx) != nil {
+		i.Stripped = keepRemoved(matches, words, inRun)
+	}
 	var parents []*html.Node
 	seen := make(map[*html.Node]bool, len(matches))
 	for _, m := range matches {
@@ -219,7 +227,7 @@ func keepRemoved(matches []*html.Node, words []int, inRun map[*html.Node]bool) [
 				_ = html.Render(w, c)
 			}
 		}
-		if s := truncRunes(w.sb.String(), StripKeepBytes); s != "" {
+		if s := TruncBytes(w.sb.String(), StripKeepBytes); s != "" {
 			out = append(out, s)
 		}
 	}
@@ -275,7 +283,8 @@ func (w *capWriter) Write(p []byte) (int, error) {
 func (w *capWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 
 // documentOrder sorts nodes (all inside body) by their place in the document:
-// the selector's matches and the blocks' come in separate lists. A loose run's
+// the selector's matches and the blocks' come in separate lists, each in
+// document order (QueryAll and Blocks both walk in pre-order). A loose run's
 // parts are consecutive siblings, so they stay together.
 func documentOrder(body *html.Node, nodes []*html.Node) []*html.Node {
 	if len(nodes) < 2 {
@@ -353,21 +362,27 @@ func holdsMedia(n *html.Node) bool {
 // blockHoldsMedia: a block's own nodes hold embedded media (a loose block's
 // Node is its parent, so only its parts count).
 func blockHoldsMedia(b Block) bool {
-	if !b.Loose {
+	if b.Parts == nil {
 		return holdsMedia(b.Node)
 	}
 	return slices.ContainsFunc(b.Parts, holdsMedia)
 }
 
-// hasContent reports whether n holds non-blank text or media outside the nodes
-// in skip, stopping at the first.
-func hasContent(n *html.Node, skip map[*html.Node]bool) bool {
+// holds reports whether n holds media, or with text also non-blank text,
+// outside the nodes in skip and the subtrees no reader sees (script, style,
+// noscript, template), stopping at the first. full, when not nil, memoizes the
+// nodes found to hold it (the pruner's); a caller that passes skip passes no
+// full, since what n holds then depends on skip.
+func holds(n *html.Node, skip, full map[*html.Node]bool, text bool) bool {
 	if skip[n] {
 		return false
 	}
+	if full[n] {
+		return true
+	}
 	switch n.Type {
 	case html.TextNode:
-		return strings.TrimSpace(n.Data) != ""
+		return text && strings.TrimSpace(n.Data) != ""
 	case html.ElementNode:
 		if isSkippedAtom(n.DataAtom) {
 			return false
@@ -377,29 +392,10 @@ func hasContent(n *html.Node, skip map[*html.Node]bool) bool {
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if hasContent(c, skip) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasMedia reports whether n holds media outside the nodes in skip: the media
-// half of hasContent, with the same notion of media and of what to skip.
-func hasMedia(n *html.Node, skip map[*html.Node]bool) bool {
-	if skip[n] {
-		return false
-	}
-	if n.Type == html.ElementNode {
-		if isSkippedAtom(n.DataAtom) {
-			return false
-		}
-		if isMediaAtom(n.DataAtom) {
-			return true
-		}
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if hasMedia(c, skip) {
+		if holds(c, skip, full, text) {
+			if full != nil {
+				full[n] = true
+			}
 			return true
 		}
 	}
@@ -427,36 +423,11 @@ type pruner struct {
 	full map[*html.Node]bool
 }
 
-// hasContent is hasContent(n, nil), memoized in full.
-func (p *pruner) hasContent(n *html.Node) bool {
-	if p.full[n] {
-		return true
-	}
-	switch n.Type {
-	case html.TextNode:
-		return strings.TrimSpace(n.Data) != ""
-	case html.ElementNode:
-		if isSkippedAtom(n.DataAtom) {
-			return false
-		}
-		if isMediaAtom(n.DataAtom) {
-			return true
-		}
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if p.hasContent(c) {
-			p.full[n] = true
-			return true
-		}
-	}
-	return false
-}
-
 // pruneEmpty removes n and then each ancestor, up to but not including body,
 // that holds no text and no media, never a table part or a list item.
 func (p *pruner) pruneEmpty(n *html.Node) {
 	for n != nil && n != p.body && n.Parent != nil {
-		if (n.Type == html.ElementNode && keepsWhenEmpty(n.DataAtom)) || p.hasContent(n) {
+		if (n.Type == html.ElementNode && keepsWhenEmpty(n.DataAtom)) || holds(n, nil, p.full, true) {
 			return
 		}
 		up := n.Parent

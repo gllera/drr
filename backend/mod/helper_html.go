@@ -32,11 +32,12 @@ func descend(n *html.Node) iter.Seq[*html.Node] {
 	}
 }
 
-// parseBodyHTML parses an article-content fragment into one synthetic <body>
+// ParseBodyHTML parses an article-content fragment into one synthetic <body>
 // node so callers can walk, remove, and reparent top-level nodes uniformly.
 // Returns nil when the fragment does not parse — the HTML-walking modules
-// treat that as "pass the content through untouched".
-func parseBodyHTML(content string) *html.Node {
+// treat that as "pass the content through untouched", doctor's coverage as
+// no blocks.
+func ParseBodyHTML(content string) *html.Node {
 	// ParseBodyFragment's parse (parseFragment) owns the fragment CONTEXT
 	// node, and it decides how a top-level <td>/<li>/<tr> in feed content
 	// parses — so the session's DOM and the asset walks must not spell it
@@ -45,7 +46,7 @@ func parseBodyHTML(content string) *html.Node {
 }
 
 // bodyOf moves a parsed fragment's nodes under one synthetic <body>: nil when
-// the parse failed (err), parseBodyHTML's and a checked session's shape.
+// the parse failed (err), ParseBodyHTML's and a checked session's shape.
 func bodyOf(nodes []*html.Node, err error) *html.Node {
 	if err != nil {
 		return nil
@@ -117,7 +118,7 @@ func extractTextNode(title string, body *html.Node, max int) string {
 				b.WriteByte(' ')
 			}
 			if len(f) > room {
-				b.WriteString(truncRunes(f, room))
+				b.WriteString(TruncBytes(f, room))
 				return false
 			}
 			b.WriteString(f)
@@ -159,15 +160,15 @@ func extractTextNode(title string, body *html.Node, max int) string {
 	return b.String()
 }
 
-// truncRunes returns the longest prefix of s that fits in n bytes without
+// TruncBytes returns the longest prefix of s that fits in n bytes without
 // splitting a rune — a partial UTF-8 sequence would be garbage to the
-// language detector, and to a stderr line's reader (tailBuffer.LastLine). A
-// non-positive n yields "" rather than panicking: both callers pass n > 0,
-// but a helper that slices its argument must not be a landmine for the next
-// one.
-func truncRunes(s string, n int) string {
+// language detector, to a stderr line's reader (tailBuffer.LastLine), and in
+// a recorded Content-Type or an MCP text. A non-positive n yields an empty
+// prefix rather than panicking: the callers pass n > 0, but a helper that
+// slices its argument must not be a landmine for the next one.
+func TruncBytes[T string | []byte](s T, n int) T {
 	if n <= 0 {
-		return ""
+		return s[:0]
 	}
 	if len(s) <= n {
 		return s
@@ -176,4 +177,13 @@ func truncRunes(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// Ellipsize is s cut to n runes, the last an ellipsis, when it has more than
+// n (n > 0); s itself otherwise.
+func Ellipsize(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
 }

@@ -3,7 +3,6 @@ package mod
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -96,24 +95,14 @@ func TapeFrom(ctx context.Context) Tape {
 }
 
 // encodeStdin is the one encoding of a command's stdin (the item or request as
-// JSON, HTML unescaped): RunSubprocessJSON writes it, StdinHash hashes it.
+// JSON, HTML unescaped): RunSubprocessJSON and runExternal write it, and a
+// recording and a replay key a shell step by the sha256 of those bytes.
 func encodeStdin(v any) (*bytes.Buffer, error) {
 	var buf bytes.Buffer
 	if err := jsonx.Encode(&buf, v); err != nil {
 		return nil, fmt.Errorf("encode stdin: %w", err)
 	}
 	return &buf, nil
-}
-
-// StdinHash is the sha256 of exactly the JSON RunSubprocessJSON writes to a
-// command's stdin for v, so a recording and a replay key a shell step by the
-// same bytes.
-func StdinHash(v any) ([32]byte, error) {
-	buf, err := encodeStdin(v)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	return sha256.Sum256(buf.Bytes()), nil
 }
 
 // NotRecorded is the error ending an item's replay: what the recording does

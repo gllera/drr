@@ -102,7 +102,7 @@ func (t *tailBuffer) LastLine() string {
 			continue
 		}
 		if len(l) > stderrReasonBytes {
-			l = truncRunes(l, stderrReasonBytes) + "…"
+			l = TruncBytes(l, stderrReasonBytes) + "…"
 		}
 		return l
 	}
@@ -342,8 +342,9 @@ type RawItem struct {
 	// Stripped is the HTML of the StripKeepMax removals of #strip with the
 	// most words, in document order (D174), which replay lists: each without
 	// inline SVG, scripts, styles and attributes but href and alt, cut to
-	// StripKeepBytes (keepRemoved). Hidden from the wire like Notes. A held
-	// strip and a removal of no words leave it nil.
+	// StripKeepBytes (keepRemoved). Filled only under a Tape, since nothing
+	// else reads it (the recorder saves none). Hidden from the wire like
+	// Notes. A held strip and a removal of no words leave it nil.
 	Stripped []string `json:"-"`
 	// DedupKey is the dedup key of the #ai card the item holds (D184,
 	// aitx's Transform.dedupKey), nil without one: the feed's write session
@@ -481,9 +482,9 @@ func Compile(pipe []string) (*Pipeline, error) {
 	p := &Pipeline{steps: make([]*Step, 0, len(pipe))}
 	strips := 0
 	for _, token := range pipe {
-		if StepName(token) == "#strip" {
+		if StepName(token) == StripStep {
 			if strips++; strips > 1 {
-				return nil, errors.New("a pipe holds at most one #strip") // D174: the guard sees every removal at once
+				return nil, ErrOneStrip
 			}
 		}
 		st, err := compileStep(token)
@@ -493,6 +494,25 @@ func Compile(pipe []string) (*Pipeline, error) {
 		p.steps = append(p.steps, st)
 	}
 	return p, nil
+}
+
+// StripStep is #strip's step name (StepName).
+const StripStep = "#strip"
+
+// ErrOneStrip refuses a pipe with a second #strip (D174): the guard sees
+// every removal of the article at once. Compile returns it at every fetch;
+// the main package wraps it where a pipe is written.
+var ErrOneStrip = errors.New("a pipe holds at most one #strip")
+
+// StripCount is the number of #strip steps in pipe.
+func StripCount(pipe []string) int {
+	n := 0
+	for _, s := range pipe {
+		if StepName(s) == StripStep {
+			n++
+		}
+	}
+	return n
 }
 
 // compileStep compiles one token. A built-in token is "#name [key=value ...]":
@@ -578,12 +598,11 @@ func runExternal(ctx context.Context, args string, i *RawItem) error {
 	if err != nil {
 		return err
 	}
-	in := sha256.Sum256(stdin.Bytes())
 	var out []byte
 	if tape := TapeFrom(ctx); tape != nil {
 		// A replay never runs a command: the recorded stdout for this token
 		// and this exact stdin, or the item's replay ends.
-		rec, ok := tape.Shell(args, in)
+		rec, ok := tape.Shell(args, sha256.Sum256(stdin.Bytes()))
 		if !ok {
 			what := "shell step " + args
 			tape.Missing(what)
@@ -595,10 +614,15 @@ func runExternal(ctx context.Context, args string, i *RawItem) error {
 		if dir := cacheDirFromContext(ctx); dir != "" {
 			env = append(env, "SRR_ASSET_DIR="+dir)
 		}
+		r := RecorderFrom(ctx)
+		var in [32]byte
+		if r != nil {
+			in = sha256.Sum256(stdin.Bytes()) // before the command drains stdin
+		}
 		if out, err = RunSubprocess(ctx, args, env, "", stdin); err != nil {
 			return err
 		}
-		if r := RecorderFrom(ctx); r != nil {
+		if r != nil {
 			r.Shell(args, in, out)
 		}
 	}

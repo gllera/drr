@@ -15,8 +15,20 @@ func words(n int) string { return strings.TrimSpace(strings.Repeat("word ", n)) 
 
 func stripItem(t *testing.T, token, content string) (*RawItem, string) {
 	t.Helper()
+	return stripItemIn(t, context.Background(), token, content)
+}
+
+// stripTaped is stripItem as a replay runs it, under a tape: the only run in
+// which #strip keeps what it removed on Stripped.
+func stripTaped(t *testing.T, token, content string) (*RawItem, string) {
+	t.Helper()
+	return stripItemIn(t, WithTape(context.Background(), &fakeTape{}), token, content)
+}
+
+func stripItemIn(t *testing.T, ctx context.Context, token, content string) (*RawItem, string) {
+	t.Helper()
 	item := &RawItem{GUID: 1, Content: content, Link: "http://e.com/a"}
-	if err := Process(context.Background(), token, item); err != nil {
+	if err := Process(ctx, token, item); err != nil {
 		t.Fatalf("Process(%q): %v", token, err)
 	}
 	return item, item.Content

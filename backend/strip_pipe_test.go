@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"drr/mod"
 )
 
 // One #strip per effective pipe is refused when a pipe is written, not only
@@ -79,7 +81,7 @@ func TestStripDefaultRecipeWriteChecksOtherRecipes(t *testing.T) {
 	}
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
 		recipes, err := db.Recipes(ctx)
-		if err == nil && stripCount(recipes[defaultRecipeName].Pipe) != 0 {
+		if err == nil && mod.StripCount(recipes[defaultRecipeName].Pipe) != 0 {
 			t.Errorf("default after the refusals = %q", recipes[defaultRecipeName].Pipe)
 		}
 		return err

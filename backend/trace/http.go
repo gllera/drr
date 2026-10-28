@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"drr/mod"
 )
@@ -76,27 +75,16 @@ func capType(v string) string {
 	if len(v) <= MaxType {
 		return v
 	}
-	cut := cutAt(v, MaxType)
+	cut := mod.TruncBytes(v, MaxType)
 	if cs := mod.HeaderCharset(v); mod.HeaderCharset(cut) != cs {
 		mt, _, _ := strings.Cut(v, ";")
 		if mt = strings.TrimSpace(mt); cs == "" {
-			return cutAt(mt, MaxType)
+			return mod.TruncBytes(mt, MaxType)
 		}
 		param := "; charset=" + cs
-		return cutAt(mt, MaxType-len(param)) + param
+		return mod.TruncBytes(mt, MaxType-len(param)) + param
 	}
 	return cut
-}
-
-// cutAt is v cut to at most n bytes without splitting a character.
-func cutAt(v string, n int) string {
-	if len(v) <= n {
-		return v
-	}
-	for n > 0 && !utf8.RuneStart(v[n]) {
-		n--
-	}
-	return v[:n]
 }
 
 // Redact is raw with any password in its userinfo hidden, as KeyOf does for

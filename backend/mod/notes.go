@@ -3,7 +3,6 @@ package mod
 import (
 	"context"
 	"log/slog"
-	"unicode/utf8"
 )
 
 // Note records why a pipe step fell back on an item: #readability kept the
@@ -48,10 +47,7 @@ func (i *RawItem) AddNote(step, kind, reason string) {
 			return
 		}
 	}
-	if utf8.RuneCountInString(reason) > maxNoteReason {
-		reason = string([]rune(reason)[:maxNoteReason-1]) + "…"
-	}
-	i.Notes = append(i.Notes, Note{Step: step, Kind: kind, Reason: reason})
+	i.Notes = append(i.Notes, Note{Step: step, Kind: kind, Reason: Ellipsize(reason, maxNoteReason)})
 }
 
 type logFeedKey struct{}
@@ -83,4 +79,10 @@ func LogLevel(ctx context.Context) slog.Level {
 		return l
 	}
 	return slog.LevelWarn
+}
+
+// logFallback logs a step's fallback at LogLevel(ctx), with the feed
+// (logFeed) after args.
+func logFallback(ctx context.Context, msg string, args ...any) {
+	slog.Log(ctx, LogLevel(ctx), msg, append(args, "feed", logFeed(ctx))...)
 }

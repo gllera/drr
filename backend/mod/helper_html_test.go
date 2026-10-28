@@ -9,7 +9,7 @@ import (
 // extractText is extractTextNode over a content string, the form the tests
 // state their fixtures in.
 func extractText(title, content string, max int) string {
-	return extractTextNode(title, parseBodyHTML(content), max)
+	return extractTextNode(title, ParseBodyHTML(content), max)
 }
 
 // TestExtractTextStripsMarkup: tags are dropped, text nodes joined by spaces.

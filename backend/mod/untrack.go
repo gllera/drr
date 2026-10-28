@@ -235,11 +235,7 @@ func removeWPTrailer(body *html.Node) bool {
 	}
 	n := trailer.Parent
 	n.RemoveChild(trailer)
-	for n != body && !hasRealContent(n) {
-		up := n.Parent
-		up.RemoveChild(n)
-		n = up
-	}
+	n = pruneEmptyWrappers(n, body)
 	if hr := lastElement(n); hr != nil && isHr(hr) {
 		n.RemoveChild(hr)
 	}
