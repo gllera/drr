@@ -195,7 +195,7 @@ func (e *Engine) DigestRequest(t *Transform, customID string, w *Window) (BatchR
 	if f != nil {
 		return BatchRequest{}, f
 	}
-	return e.batchRequest(t, customID, w.Text(), "", params)
+	return batchRequest(t, customID, w.Text(), params), nil
 }
 
 // digestParams admits a digest's call over w and builds it (request); a

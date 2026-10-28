@@ -307,17 +307,24 @@ func (e *Engine) Answer(t *Transform, title, content string, msg *anthropic.Mess
 	return e.judge(t, doc, content, msg)
 }
 
+// Tokens is every token u counts against the day: input, output and the
+// cache's writes and reads.
+func Tokens(u anthropic.Usage) int64 {
+	return u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+}
+
 // CountUsage counts one answer's usage u against the day and transform
 // name's stats, one call, exactly as Rewrite and Answer count theirs
 // (D158): for a paid batch answer that is not applied.
 func (e *Engine) CountUsage(name string, u anthropic.Usage) {
 	in, out := u.InputTokens, u.OutputTokens
 	cw, cr := u.CacheCreationInputTokens, u.CacheReadInputTokens
+	n := Tokens(u)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rollLocked()
-	e.dayTokens += in + out + cw + cr
-	e.unflushed += in + out + cw + cr
+	e.dayTokens += n
+	e.unflushed += n
 	e.bump(name, func(s *TransformStats) {
 		s.Calls++
 		s.InputTokens += in

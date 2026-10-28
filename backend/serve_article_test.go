@@ -207,7 +207,11 @@ func TestArticleCacheWhileQueued(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if member, oldSize, newSize, err = engine.SummarizedMember(old, "<p>sum</p>"); err != nil {
+		var ad engine.ArticleData
+		if ad, oldSize, err = engine.DecodeMember(old); err != nil {
+			return err
+		}
+		if member, newSize, err = engine.SummarizedMember(ad, "<p>sum</p>", nil); err != nil {
 			return err
 		}
 		ok, err := tx.SetSummary(ctx, "b", 0, oldSize, member, newSize)

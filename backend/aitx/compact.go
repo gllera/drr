@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/net/html"
@@ -27,7 +28,10 @@ type Doc struct {
 	links  []string // l1 is links[0]
 	images []string // i1 is images[0]
 	norm   string   // normalize(Text), what a verbatim value is checked against
-	exact  string   // exactForm(Text), what a code value is checked against
+	// exact is exactForm(Text), what a code value is checked against, made
+	// on its first call: only a summary declares a code field, so a rewrite
+	// never pays for it.
+	exact func() string
 }
 
 // normalize is the comparison form of verbatim text (D143): NFC, with
@@ -140,7 +144,10 @@ func Compact(title, contentHTML string, maxBytes int, summary bool) (*Doc, error
 	if maxBytes > 0 && len(text) > maxBytes {
 		return nil, ErrTooLarge
 	}
-	return &Doc{Text: text, links: c.links, images: c.images, norm: normalize(text), exact: exactForm(text)}, nil
+	return &Doc{
+		Text: text, links: c.links, images: c.images, norm: normalize(text),
+		exact: sync.OnceValue(func() string { return exactForm(text) }),
+	}, nil
 }
 
 func (c *compactor) walk(src string, used int) error {

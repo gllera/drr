@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"sort"
 	"strings"
 
 	"drr/aitx"
@@ -44,27 +43,19 @@ func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
 	if err != nil {
 		return badRequest{err}
 	}
-	if t.Use != aitx.UseDigest {
-		all, err := db.Feeds(ctx)
-		if err != nil {
-			return err
-		}
-		rs, err := db.Recipes(ctx)
-		if err != nil {
-			return err
-		}
-		if ids := digestFeedsNaming(all, rs, name, nil); len(ids) > 0 {
-			return badRequest{digestMismatch(name, t.Use, ids)}
-		}
+	all, err := db.Feeds(ctx)
+	if err != nil {
+		return err
 	}
-	if t.Use != aitx.UseRewrite {
-		feeds, recipes, err := transformRefs(ctx, db, name)
-		if err != nil {
-			return err
-		}
-		if u := usedBy(feeds, recipes); u != "" {
-			return badRequest{fmt.Errorf("transform %q has use %q, but #ai runs only rewrite transforms and %s name it", name, t.Use, u)}
-		}
+	rs, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
+	if err := checkDigestUse(name, t.Use, all, rs, nil); err != nil {
+		return badRequest{err}
+	}
+	if err := checkAIUse(name, t.Use, all, rs, nil, nil); err != nil {
+		return badRequest{err}
 	}
 	changed, err := db.PutTransform(ctx, name, string(spec))
 	if err != nil {
@@ -76,31 +67,58 @@ func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
 	return nil
 }
 
-// transformRefs lists what names the transform in a pipe: every feed whose
-// effective pipe does (its own, or the one it inherits from its recipe), by
-// id, and every recipe whose own pipe does, by name.
-func transformRefs(ctx context.Context, db *DB, name string) (feeds []int, recipes []string, err error) {
-	rs, err := db.Recipes(ctx)
-	if err != nil {
-		return nil, nil, err
+// checkAIUse refuses a use other than rewrite for a transform an #ai step
+// names (D156): in a feed's effective pipe or a recipe's own, except the
+// feeds whose URL is in skipURL and the recipes in skipRecipe (a document
+// about to replace them).
+func checkAIUse(name string, use aitx.Use, feeds map[int]*Feed, recipes map[string]Recipe, skipURL map[string]bool, skipRecipe map[string]Recipe) error {
+	if use == aitx.UseRewrite {
+		return nil
 	}
-	all, err := db.Feeds(ctx)
-	if err != nil {
-		return nil, nil, err
+	if u := usedBy(aiFeedsNaming(feeds, recipes, name, skipURL), aiRecipesNaming(recipes, name, skipRecipe)); u != "" {
+		return fmt.Errorf("transform %q has use %q, but #ai runs only rewrite transforms and %s name it", name, use, u)
 	}
-	for id, f := range all {
-		if slices.Contains(mod.AITransforms(f.effective(rs).Pipe), name) {
-			feeds = append(feeds, id)
+	return nil
+}
+
+// checkDigestUse refuses a use other than digest for a transform a #digest
+// feed's URL names (D159), except the feeds whose URL is in skip.
+func checkDigestUse(name string, use aitx.Use, feeds map[int]*Feed, recipes map[string]Recipe, skip map[string]bool) error {
+	if use == aitx.UseDigest {
+		return nil
+	}
+	if ids := digestFeedsNaming(feeds, recipes, name, skip); len(ids) > 0 {
+		return digestMismatch(name, use, ids)
+	}
+	return nil
+}
+
+// aiFeedsNaming lists, by id, every feed whose effective pipe (its own, or
+// the one it inherits from its recipe) has an #ai step naming the transform,
+// skipping those whose URL is in skip (a document about to replace them).
+func aiFeedsNaming(feeds map[int]*Feed, recipes map[string]Recipe, name string, skip map[string]bool) []int {
+	var ids []int
+	for id, f := range feeds {
+		if !skip[f.URL] && slices.Contains(mod.AITransforms(f.effective(recipes).Pipe), name) {
+			ids = append(ids, id)
 		}
 	}
-	sort.Ints(feeds)
-	for rn, r := range rs {
-		if slices.Contains(mod.AITransforms(r.Pipe), name) {
-			recipes = append(recipes, rn)
+	slices.Sort(ids)
+	return ids
+}
+
+// aiRecipesNaming lists, by name, every recipe whose own pipe has an #ai step
+// naming the transform, skipping those in skip (a document's recipes, about
+// to replace them).
+func aiRecipesNaming(recipes map[string]Recipe, name string, skip map[string]Recipe) []string {
+	var names []string
+	for rn, r := range recipes {
+		if _, replaced := skip[rn]; !replaced && slices.Contains(mod.AITransforms(r.Pipe), name) {
+			names = append(names, rn)
 		}
 	}
-	sort.Strings(recipes)
-	return feeds, recipes, nil
+	slices.Sort(names)
+	return names
 }
 
 // removeTransform deletes a transform, refusing one a pipe still names, as
@@ -113,10 +131,6 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	if !slices.ContainsFunc(stored, func(t engine.Transform) bool { return t.Name == name }) {
 		return fmt.Errorf("transform %q not found", name)
 	}
-	feeds, recipes, err := transformRefs(ctx, db, name)
-	if err != nil {
-		return err
-	}
 	all, err := db.Feeds(ctx)
 	if err != nil {
 		return err
@@ -128,7 +142,7 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	if ids := digestFeedsNaming(all, rs, name, nil); len(ids) > 0 {
 		return fmt.Errorf("transform %q is named by #digest %s; point them at another transform first", name, usedBy(ids, nil))
 	}
-	if u := usedBy(feeds, recipes); u != "" {
+	if u := usedBy(aiFeedsNaming(all, rs, name, nil), aiRecipesNaming(rs, name, nil)); u != "" {
 		return fmt.Errorf("transform %q is used by %s; remove it from their pipes first", name, u)
 	}
 	if err := db.DeleteTransform(ctx, name); err != nil {
@@ -140,7 +154,7 @@ func removeTransform(ctx context.Context, db *DB, name string) error {
 	return nil
 }
 
-// usedBy names transformRefs' feeds and recipes, as "feed(s) 1, 2 and
+// usedBy names feeds by id and recipes by name, as "feed(s) 1, 2 and
 // recipe(s) r", or "" when there are none.
 func usedBy(feeds []int, recipes []string) string {
 	var used []string

@@ -187,7 +187,7 @@ func digestCheckpointName(feedID int) string { return fmt.Sprintf("digest-%d", f
 
 // digestCheckpoint returns the feed's digest checkpoint, if it has one.
 func digestCheckpoint(ctx context.Context, db *DB, feedID int) (engine.Checkpoint, bool, error) {
-	return checkpointNamed(ctx, db, digestCheckpointName(feedID))
+	return db.Tx().Checkpoint(ctx, digestCheckpointName(feedID))
 }
 
 // digestPublished reports whether the edition due at due is out by the

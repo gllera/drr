@@ -580,17 +580,3 @@ func sweepStoreLeftovers(ctx context.Context) {
 		slog.Warn("atomic-write leftover sweep failed", "err", err)
 	}
 }
-
-// checkpointNamed returns the checkpoint called name, if the store holds one.
-func checkpointNamed(ctx context.Context, db *DB, name string) (engine.Checkpoint, bool, error) {
-	cps, err := db.Tx().Checkpoints(ctx)
-	if err != nil {
-		return engine.Checkpoint{}, false, err
-	}
-	for _, cp := range cps {
-		if cp.Name == name {
-			return cp, true, nil
-		}
-	}
-	return engine.Checkpoint{}, false, nil
-}

@@ -125,6 +125,22 @@ func (dd *digestDone) markEdition(items []*Item) {
 // digestCustomID is a digest batch's one custom id.
 func digestCustomID(feedID int) string { return "d" + strconv.Itoa(feedID) }
 
+// skipFeeds takes out of feeds those whose effective configuration (their
+// own or their recipe's) matches, the selection of skipAIFeeds (D140) and
+// skipDigestFeeds (D159): it returns the feeds left and the ids it took,
+// ascending.
+func skipFeeds(feeds []*Feed, recipes map[string]Recipe, match func(Recipe) bool) (rest []*Feed, skipped []int) {
+	rest = slices.DeleteFunc(feeds, func(ch *Feed) bool {
+		if !match(ch.effective(recipes)) {
+			return false
+		}
+		skipped = append(skipped, ch.id)
+		return true
+	})
+	slices.Sort(skipped)
+	return rest, skipped
+}
+
 // skipDigestFeeds is the rule of a process that is not drr serve
 // (D159), as skipAIFeeds is a keyless process's (D140): a feed whose
 // effective ingest is #digest is never fetched there, so none of its fetch
@@ -132,18 +148,9 @@ func digestCustomID(feedID int) string { return "d" + strconv.Itoa(feedID) }
 // says once why. It returns the feeds left and the ids it dropped, ascending,
 // for the on-demand cycles' reports.
 func skipDigestFeeds(feeds []*Feed, recipes map[string]Recipe) (rest []*Feed, skipped []int) {
-	rest = slices.DeleteFunc(feeds, func(ch *Feed) bool {
-		if ch.effective(recipes).Ingest != ingest.Digest {
-			return false
-		}
-		skipped = append(skipped, ch.id)
-		return true
-	})
-	if len(skipped) > 0 {
-		slices.Sort(skipped)
-		if digestServeOnlySaid.CompareAndSwap(false, true) {
-			slog.Info(digestServeOnly, "skipped", len(skipped))
-		}
+	rest, skipped = skipFeeds(feeds, recipes, func(r Recipe) bool { return r.Ingest == ingest.Digest })
+	if len(skipped) > 0 && digestServeOnlySaid.CompareAndSwap(false, true) {
+		slog.Info(digestServeOnly, "skipped", len(skipped))
 	}
 	return rest, skipped
 }
@@ -331,36 +338,20 @@ func (c *Feed) seedDigest(ctx context.Context, p digestParams, due time.Time) er
 // cannot run a digest (missing, not parsing, or of another use) as unusable;
 // err is the store's.
 func storedDigestTransform(ctx context.Context, db *DB, name string) (t *aitx.Transform, unusable, err error) {
-	stored, err := db.Transforms(ctx)
-	if err != nil {
-		return nil, nil, err
+	t, why, perr, err := storedTransform(ctx, db, name, aitx.UseDigest)
+	switch {
+	case err != nil || t != nil:
+		return t, nil, err
+	case perr != nil:
+		return nil, fmt.Errorf("digest: %s: %w", why, perr), nil
 	}
-	for _, s := range stored {
-		if s.Name != name {
-			continue
-		}
-		t, perr := aitx.Parse(s.Name, []byte(s.Spec))
-		switch {
-		case perr != nil:
-			return nil, fmt.Errorf("digest: stored transform %q does not parse: %w", name, perr), nil
-		case t.Use != aitx.UseDigest:
-			return nil, fmt.Errorf("digest: transform %q has use %q, not %q", name, t.Use, aitx.UseDigest), nil
-		}
-		return t, nil, nil
-	}
-	return nil, fmt.Errorf("digest: no stored transform %q", name), nil
+	return nil, errors.New("digest: " + why), nil
 }
 
 // digestNextDue is the due instant of the edition after the one due at due.
 func digestNextDue(p digestParams, due time.Time) time.Time {
 	y, m, d := due.UTC().Date()
 	return time.Date(y, m, d+1, p.Hour, p.Min, 0, 0, time.UTC)
-}
-
-// digestStale reports whether ob was sent digestBatchStale or longer before
-// now.
-func digestStale(ob engine.AIBatch, now time.Time) bool {
-	return now.Sub(time.Unix(ob.SentAt, 0)) >= digestBatchStale
 }
 
 // sendDigest composes the window, builds the request and sends it as one
@@ -385,7 +376,7 @@ func (c *Feed) sendDigest(ctx context.Context, eng *aitx.Engine, p digestParams,
 
 	digestLedgerMu.Lock()
 	defer digestLedgerMu.Unlock()
-	if err := reserveDigestLocked(ctx, eng); err != nil {
+	if err := reserveBatches(ctx, eng, digestBatchKind); err != nil {
 		return fmt.Errorf("digest: reading the ledger: %w", err)
 	}
 	// The day's tokens other processes stored count against the cap too.
@@ -430,7 +421,7 @@ func (c *Feed) sendDigest(ctx context.Context, eng *aitx.Engine, p digestParams,
 		return err
 	}); err != nil {
 		eng.CountEstimate(req.Estimate)
-		cancelErr := cancelDigestBatch(context.WithoutCancel(ctx), eng, id)
+		cancelErr := cancelBatch(context.WithoutCancel(ctx), eng, id)
 		n, aerr := closeDigest(context.WithoutCancel(ctx), c.id, "", day)
 		syncDigestUsage(context.WithoutCancel(ctx), eng)
 		msg := fmt.Sprintf("digest: batch %s not recorded, so cancelled; its estimate of %d tokens counts as spent", id, req.Estimate)
@@ -442,7 +433,7 @@ func (c *Feed) sendDigest(ctx context.Context, eng *aitx.Engine, p digestParams,
 		}
 		return fmt.Errorf("%s (attempt %d of %d): %w", msg, n, digestMaxAttempts, err)
 	}
-	if err := reserveDigestLocked(context.WithoutCancel(ctx), eng); err != nil {
+	if err := reserveBatches(context.WithoutCancel(ctx), eng, digestBatchKind); err != nil {
 		slog.Warn("digest reservation not updated", "feed", c, "batch", id, "err", err)
 	}
 	slog.Info("digest batch sent", "feed", c, "day", day, "batch", id, "articles", w.Len(), "tokens", req.Estimate)
@@ -472,55 +463,6 @@ func digestEditionItem(guid uint32, ed aitx.Edition, due time.Time) *mod.RawItem
 	return &mod.RawItem{GUID: guid, Title: ed.Title, Content: ed.HTML, Published: &due}
 }
 
-// digestPoll is what a poll of an open digest batch found: ended with its
-// results, gone (why says how), or neither, with the failure, if any, that
-// left it unread.
-type digestPoll struct {
-	ended, gone bool
-	why         string
-	results     []aitx.BatchResult
-	err         error
-}
-
-// pollDigestBatch polls batch id and, once it has ended, reads its results
-// whole. Its error is only ctx's: every other outcome is in the poll.
-func pollDigestBatch(ctx context.Context, eng *aitx.Engine, id string) (digestPoll, error) {
-	ended, err := eng.BatchEnded(ctx, id)
-	switch {
-	case errors.Is(err, aitx.ErrBatchGone):
-		return digestPoll{gone: true, why: "gone: the API no longer knows it"}, nil
-	case err != nil:
-		if ctx.Err() != nil {
-			return digestPoll{}, ctx.Err()
-		}
-		return digestPoll{err: fmt.Errorf("poll: %w", err)}, nil
-	case !ended:
-		return digestPoll{}, nil
-	}
-	var all []aitx.BatchResult
-	readErr := eng.BatchResults(ctx, id, func(r aitx.BatchResult) error {
-		all = append(all, r)
-		return nil
-	})
-	switch {
-	case readErr != nil && ctx.Err() != nil:
-		return digestPoll{}, ctx.Err()
-	case errors.Is(readErr, aitx.ErrBatchGone):
-		return digestPoll{gone: true, why: "gone: its results are no longer served"}, nil
-	case readErr != nil:
-		return digestPoll{err: fmt.Errorf("results: %w", readErr)}, nil
-	}
-	return digestPoll{ended: true, results: all}, nil
-}
-
-// cancelDigestBatch asks the API to cancel batch id, best effort, under its
-// own bound.
-func cancelDigestBatch(ctx context.Context, eng *aitx.Engine, id string) error {
-	cctx, cancel := context.WithTimeout(ctx, summaryCancelWait)
-	defer cancel()
-	return eng.CancelBatch(cctx, id)
-}
-
 // receiveDigest handles the feed's open batch, polled first whatever its age:
 // gone is abandoned; not ended, unpolled or unreadable is left alone, or
 // abandoned once stale; ended is read. An ended batch built with another
@@ -528,23 +470,23 @@ func cancelDigestBatch(ctx context.Context, eng *aitx.Engine, id string) error {
 // otherwise its one result is the edition, or a paid failure.
 func (c *Feed) receiveDigest(ctx context.Context, eng *aitx.Engine, st digestState, now time.Time) (ingest.Result, error) {
 	ob, s := *st.open, st.spec
-	pr, err := pollDigestBatch(ctx, eng, ob.ID)
+	pr, err := pollBatch(ctx, eng, ob, now, digestBatchStale)
 	switch {
 	case err != nil:
 		return ingest.Result{}, err
-	case pr.gone:
-		return ingest.Result{}, c.abandonDigest(ctx, eng, ob, s, pr.why)
-	case !pr.ended && !digestStale(ob, now):
+	case pr.state == batchGone:
+		return ingest.Result{}, c.abandonDigest(ctx, eng, ob, s, pr.goneWhy())
+	case pr.state == batchPending:
 		if pr.err != nil {
-			slog.Warn("digest batch not read; the next cycle tries again", "feed", c, "batch", ob.ID, "err", pr.err)
+			slog.Warn("digest batch not read; the next cycle tries again", "feed", c, "batch", ob.ID, "err", pr.stepErr())
 		}
 		return ingest.Result{}, nil
-	case !pr.ended:
+	case pr.state == batchStale:
 		why := fmt.Sprintf("not received %s after its send", digestBatchStale)
 		if pr.err != nil {
-			why += fmt.Sprintf(" (%v)", pr.err)
+			why += fmt.Sprintf(" (%v)", pr.stepErr())
 		}
-		if cerr := cancelDigestBatch(ctx, eng, ob.ID); cerr != nil {
+		if cerr := cancelBatch(ctx, eng, ob.ID); cerr != nil {
 			slog.Warn("digest batch not cancelled", "feed", c, "batch", ob.ID, "err", cerr)
 		}
 		return ingest.Result{}, c.abandonDigest(ctx, eng, ob, s, why+"; cancelled")
@@ -726,27 +668,11 @@ func reserveAfterClose(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch)
 }
 
 // reserveDigest holds the open digest batches' reservations against the
-// day's cap: the ledger's sum, which survives a restart and a day's turn.
+// day's cap (reserveBatches) under the ledger lock.
 func reserveDigest(ctx context.Context, eng *aitx.Engine) error {
 	digestLedgerMu.Lock()
 	defer digestLedgerMu.Unlock()
-	return reserveDigestLocked(ctx, eng)
-}
-
-func reserveDigestLocked(ctx context.Context, eng *aitx.Engine) error {
-	var open []engine.AIBatch
-	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		open, err = db.Tx().OpenBatches(ctx, digestBatchKind)
-		return err
-	}); err != nil {
-		return err
-	}
-	var sum int64
-	for _, ob := range open {
-		sum += ob.Reserved
-	}
-	eng.SetReserved(sum)
-	return nil
+	return reserveBatches(ctx, eng, digestBatchKind)
 }
 
 // digestOrphan is an open digest batch no live #digest feed will receive:
@@ -822,7 +748,7 @@ func sweepDigestBatches(ctx context.Context, eng *aitx.Engine, self int, now tim
 			slog.Warn("digest batch with no feed not closed; the next sweep tries again", "batch", o.ob.ID, "err", err)
 		}
 	}
-	if err := reserveDigestLocked(ctx, eng); err != nil {
+	if err := reserveBatches(ctx, eng, digestBatchKind); err != nil {
 		return fmt.Errorf("digest: reading the ledger: %w", err)
 	}
 	return nil
@@ -835,7 +761,7 @@ func closeOrphanDigest(ctx context.Context, eng *aitx.Engine, o digestOrphan, no
 	abandon := func(why string, cancel bool) (bool, error) {
 		var cancelErr error
 		if cancel {
-			cancelErr = cancelDigestBatch(ctx, eng, ob.ID)
+			cancelErr = cancelBatch(ctx, eng, ob.ID)
 		}
 		if err := closeDigestBatch(ctx, ob.ID); err != nil {
 			return false, err
@@ -851,18 +777,18 @@ func closeOrphanDigest(ctx context.Context, eng *aitx.Engine, o digestOrphan, no
 	if o.spec == nil {
 		return abandon("its spec does not decode", true)
 	}
-	pr, err := pollDigestBatch(ctx, eng, ob.ID)
+	pr, err := pollBatch(ctx, eng, ob, now, digestBatchStale)
 	switch {
 	case err != nil:
 		return false, err
-	case pr.gone:
-		return abandon(fmt.Sprintf("its feed %d is gone or no longer #digest, and the batch is %s", o.spec.Feed, pr.why), false)
-	case !pr.ended && !digestStale(ob, now):
+	case pr.state == batchGone:
+		return abandon(fmt.Sprintf("its feed %d is gone or no longer #digest, and the batch is %s", o.spec.Feed, pr.goneWhy()), false)
+	case pr.state == batchPending:
 		return false, nil
-	case !pr.ended:
+	case pr.state == batchStale:
 		why := fmt.Sprintf("its feed %d is gone or no longer #digest, and it was not received %s after its send", o.spec.Feed, digestBatchStale)
 		if pr.err != nil {
-			why += fmt.Sprintf(" (%v)", pr.err)
+			why += fmt.Sprintf(" (%v)", pr.stepErr())
 		}
 		return abandon(why, true)
 	}

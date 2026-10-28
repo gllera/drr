@@ -65,6 +65,18 @@ type aiStatusView struct {
 	Digest *digestStatusView `json:"digest,omitzero"`
 }
 
+// blankModels blanks every engine's model: over MCP nothing about the Claude
+// API is visible (design §6.2), and config_error stays, as last_error does.
+func (v *aiStatusView) blankModels() {
+	v.Model = "" // D140
+	if v.Summary != nil {
+		v.Summary.Model = "" // D156
+	}
+	if v.Digest != nil {
+		v.Digest.Model = "" // D159
+	}
+}
+
 // digestStatusView is the digest engine's health and its open batches.
 type digestStatusView struct {
 	engineStatusView
@@ -84,25 +96,11 @@ type summaryStatusView struct {
 // batch this process received. Last is the report of drr serve's batcher, so
 // it is absent in any other process (D158).
 type summaryBatchView struct {
-	Mode        string                  `json:"mode"` // "live" or "batch"
-	Queued      int                     `json:"queued,omitzero"`
-	InBatches   int                     `json:"in_batches,omitzero"`
-	OpenBatches int                     `json:"open_batches,omitzero"`
-	Last        *summaryBatchReportView `json:"last,omitzero"`
-}
-
-// summaryBatchReportView is summaryBatchReport on the wire: At is the unix
-// second the batch was received, Failed counts by reason the requests that
-// came back without a summary.
-type summaryBatchReportView struct {
-	At         int64          `json:"at,omitzero"`
-	Batch      string         `json:"batch,omitzero"`
-	Summarized int            `json:"summarized,omitzero"`
-	Kept       int            `json:"kept,omitzero"`
-	Failed     map[string]int `json:"failed,omitempty"`
-	Requeued   int            `json:"requeued,omitzero"`
-	Dropped    int            `json:"dropped,omitzero"`
-	Tokens     int64          `json:"tokens,omitzero"`
+	Mode        string              `json:"mode"` // "live" or "batch"
+	Queued      int                 `json:"queued,omitzero"`
+	InBatches   int                 `json:"in_batches,omitzero"`
+	OpenBatches int                 `json:"open_batches,omitzero"`
+	Last        *summaryBatchReport `json:"last,omitzero"`
 }
 
 // engineStatusView is one AI engine's health: the #ai one's, or the summary
@@ -124,11 +122,11 @@ type engineStatusView struct {
 func viewOfAI(ctx context.Context, db *DB) (aiStatusView, error) {
 	v := aiStatusView{engineStatusView: viewOfEngine(procAI)}
 	if procDigest != nil {
-		open, err := db.Tx().OpenBatches(ctx, digestBatchKind)
+		open, _, err := db.Tx().BatchTotals(ctx, digestBatchKind)
 		if err != nil {
 			return v, err
 		}
-		v.Digest = &digestStatusView{engineStatusView: viewOfEngine(procDigest), OpenBatches: len(open)}
+		v.Digest = &digestStatusView{engineStatusView: viewOfEngine(procDigest), OpenBatches: open}
 	}
 	if procSummary == nil && !procSummaryCfg.SummaryBatch {
 		return v, nil
@@ -141,12 +139,7 @@ func viewOfAI(ctx context.Context, db *DB) (aiStatusView, error) {
 			bv.Mode = "batch"
 		}
 		if b != nil {
-			st := b.status()
-			bv.Mode = st.Mode
-			if r := st.Last; r != nil {
-				bv.Last = &summaryBatchReportView{At: r.At, Batch: r.Batch, Summarized: r.Summarized,
-					Kept: r.Kept, Failed: r.Failed, Requeued: r.Requeued, Dropped: r.Dropped, Tokens: r.Tokens}
-			}
+			bv.Last = b.status()
 		}
 		var err error
 		if bv.Queued, bv.InBatches, bv.OpenBatches, err = db.Tx().SummaryQueueStats(ctx); err != nil {

@@ -7,8 +7,9 @@ import (
 )
 
 // Checkpoints (D94): the name grammar, SetCheckpoint's bounds and its write
-// transaction, the listing (sorted, other settings ignored), a malformed
-// stored value, and a set that bumps neither gen nor rgen.
+// transaction, the listing (sorted, other settings ignored), the read of one
+// by name, a malformed stored value, and a set that bumps neither gen nor
+// rgen.
 
 func TestCheckpointNames(t *testing.T) {
 	for _, ok := range []string{"briefing", "0", "a-b_c", strings.Repeat("a", 32)} {
@@ -117,6 +118,31 @@ func TestSetCheckpointBumpsNothing(t *testing.T) {
 	}
 }
 
+// Checkpoint reads one checkpoint by name: absent is ok false, and another
+// checkpoint's malformed row does not concern it.
+func TestCheckpointByName(t *testing.T) {
+	s := openT(t, Options{})
+	get := func(name string) (Checkpoint, bool, error) {
+		var c Checkpoint
+		var ok bool
+		err := s.Read(ctx, func(tx *Tx) (err error) { c, ok, err = tx.Checkpoint(ctx, name); return err })
+		return c, ok, err
+	}
+	if c, ok, err := get("b"); err != nil || ok || c != (Checkpoint{}) {
+		t.Errorf("absent = %+v, %v, %v; want zero, false, nil", c, ok, err)
+	}
+	if _, _, err := setCP(t, s, "b", -1, 7); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('checkpoint:bad', 'not json')`)
+		return err
+	})
+	if c, ok, err := get("b"); err != nil || !ok || c != (Checkpoint{Name: "b", ID: -1, At: 7}) {
+		t.Errorf("b = %+v, %v, %v", c, ok, err)
+	}
+}
+
 func TestCheckpointMalformedValue(t *testing.T) {
 	for _, bad := range []string{"not json", "{}", "null"} {
 		s := openT(t, Options{})
@@ -127,6 +153,10 @@ func TestCheckpointMalformedValue(t *testing.T) {
 		err := s.Read(ctx, func(tx *Tx) error { _, e := tx.Checkpoints(ctx); return e })
 		if err == nil || !strings.Contains(err.Error(), "checkpoint:bad") {
 			t.Errorf("%q: Checkpoints = %v, want an error naming the key", bad, err)
+		}
+		err = s.Read(ctx, func(tx *Tx) error { _, _, e := tx.Checkpoint(ctx, "bad"); return e })
+		if err == nil || !strings.Contains(err.Error(), "checkpoint:bad") {
+			t.Errorf("%q: Checkpoint = %v, want an error naming the key", bad, err)
 		}
 		prev, had, err := setCP(t, s, "bad", -1, 1)
 		if err != nil || had || prev != (Checkpoint{}) {

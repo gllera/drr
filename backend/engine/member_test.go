@@ -66,7 +66,7 @@ func TestDisplayTime(t *testing.T) {
 }
 
 // Prepare's member is deterministic (zero header) and its ISize is the
-// encoding's length; decodeMember inverts it.
+// encoding's length; DecodeMember inverts it.
 func TestPrepareIsDeterministicAndDecodes(t *testing.T) {
 	ad := ArticleData{FeedID: 2, FetchedAt: 1000, Title: "Hello", Content: `<img src="assets/aa/0123456789abcdef.webp">`}
 	a, err := Prepare(ad, nil)
@@ -91,9 +91,9 @@ func TestPrepareIsDeterministicAndDecodes(t *testing.T) {
 	if !slices.Equal(a.Keys, []string{"assets/aa/0123456789abcdef.webp"}) {
 		t.Errorf("Keys = %v", a.Keys)
 	}
-	got, isize, err := decodeMember(a.Member)
+	got, isize, err := DecodeMember(a.Member)
 	if err != nil || !reflect.DeepEqual(got, ad) || isize != a.ISize {
-		t.Errorf("decodeMember = %+v, %d, %v", got, isize, err)
+		t.Errorf("DecodeMember = %+v, %d, %v", got, isize, err)
 	}
 }
 
@@ -109,8 +109,8 @@ func TestDecodeMemberRefusesDamage(t *testing.T) {
 	for name, m := range map[string][]byte{
 		"empty": nil, "truncated": p.Member[:len(p.Member)-3], "two members": two, "flipped": flipped, "not json": notJSON,
 	} {
-		if _, _, err := decodeMember(m); err == nil {
-			t.Errorf("decodeMember(%s) succeeded", name)
+		if _, _, err := DecodeMember(m); err == nil {
+			t.Errorf("DecodeMember(%s) succeeded", name)
 		}
 	}
 }
@@ -143,7 +143,7 @@ func TestMemberSummaryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, err := decodeMember(p.Member)
+	got, _, err := DecodeMember(p.Member)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,25 +167,34 @@ func TestMemberWithoutSummaryUnchanged(t *testing.T) {
 func TestSummarizedMember(t *testing.T) {
 	ad := ArticleData{FeedID: 3, FetchedAt: 1700000000, Title: "T", Content: "<p>body</p>", Lang: "en"}
 	base := prepT(t, ad)
-	out, oldSize, newSize, err := SummarizedMember(base.Member, "<p>sum</p>")
+	dec, oldSize, err := DecodeMember(base.Member)
 	if err != nil {
 		t.Fatal(err)
 	}
 	withSum := ad
 	withSum.Summary = "<p>sum</p>"
 	want := prepT(t, withSum)
-	if !bytes.Equal(out, want.Member) {
-		t.Error("output differs from Prepare of the record with its summary (D158)")
+	// A new writer, and one reused after another member (the batcher's):
+	// the same bytes either way.
+	gz := gzip.NewWriter(io.Discard)
+	for _, w := range []*gzip.Writer{nil, gz, gz} {
+		out, newSize, err := SummarizedMember(dec, "<p>sum</p>", w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out, want.Member) {
+			t.Error("output differs from Prepare of the record with its summary (D158)")
+		}
+		got, _, err := DecodeMember(out)
+		if err != nil || !reflect.DeepEqual(got, withSum) {
+			t.Errorf("decoded = %+v, %v; want %+v", got, err, withSum)
+		}
+		raw, _ := EncodeMember(withSum)
+		if oldSize != base.ISize || newSize != int64(len(raw)) {
+			t.Errorf("sizes = %d, %d; want %d, %d", oldSize, newSize, base.ISize, len(raw))
+		}
 	}
-	got, _, err := decodeMember(out)
-	if err != nil || !reflect.DeepEqual(got, withSum) {
-		t.Errorf("decoded = %+v, %v; want %+v", got, err, withSum)
-	}
-	raw, _ := EncodeMember(withSum)
-	if oldSize != base.ISize || newSize != int64(len(raw)) {
-		t.Errorf("sizes = %d, %d; want %d, %d", oldSize, newSize, base.ISize, len(raw))
-	}
-	if _, _, _, err := SummarizedMember([]byte("junk"), "x"); err == nil {
+	if _, _, err := DecodeMember([]byte("junk")); err == nil {
 		t.Error("a corrupt member was accepted")
 	}
 }
@@ -204,15 +213,15 @@ func TestMemberDigestWindow(t *testing.T) {
 		t.Errorf("got %s, want %s", b, want)
 	}
 	p := prepT(t, ad)
-	got, _, err := decodeMember(p.Member)
+	got, _, err := DecodeMember(p.Member)
 	if err != nil || !reflect.DeepEqual(got, ad) {
 		t.Errorf("round trip = %+v, %v; want %+v", got, err, ad)
 	}
-	out, _, _, err := SummarizedMember(p.Member, "<p>s</p>")
+	out, _, err := SummarizedMember(got, "<p>s</p>", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _, err = decodeMember(out); err != nil || !slices.Equal(got.DigestWindow, ad.DigestWindow) {
+	if got, _, err = DecodeMember(out); err != nil || !slices.Equal(got.DigestWindow, ad.DigestWindow) {
 		t.Errorf("after a summary's re-encode dw = %v, %v; want %v", got.DigestWindow, err, ad.DigestWindow)
 	}
 }

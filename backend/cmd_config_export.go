@@ -16,7 +16,6 @@ import (
 	"drr/aitx"
 	"drr/engine"
 	"drr/internal/jsonx"
-	"drr/mod"
 )
 
 // Whole-configuration export/import. OPML (`drr feed export`) stays the
@@ -311,10 +310,13 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 
 	// Transforms too: one that will not parse must fail the import, not land
 	// in the store for the step to refuse on every fetch (D140).
+	parsed := make(map[string]*aitx.Transform, len(doc.Transforms))
 	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
-		if _, err := aitx.Parse(name, []byte(doc.Transforms[name])); err != nil {
+		t, err := aitx.Parse(name, []byte(doc.Transforms[name]))
+		if err != nil {
 			return badRequest{err}
 		}
+		parsed[name] = t
 	}
 
 	cats, err := db.Categories(ctx)
@@ -340,39 +342,17 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			return badRequest{err}
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
-		t, err := aitx.Parse(name, []byte(doc.Transforms[name]))
-		if err != nil || t.Use == aitx.UseRewrite {
-			continue
-		}
-		var feedIDs []int
-		for id, f := range storedFeeds {
-			if !stagedURLs[f.URL] && slices.Contains(mod.AITransforms(f.effective(recipes).Pipe), name) {
-				feedIDs = append(feedIDs, id)
-			}
-		}
-		slices.Sort(feedIDs)
-		var recipeNames []string
-		for rn, r := range recipes {
-			if _, replaced := doc.Recipes[rn]; !replaced && slices.Contains(mod.AITransforms(r.Pipe), name) {
-				recipeNames = append(recipeNames, rn)
-			}
-		}
-		slices.Sort(recipeNames)
-		if u := usedBy(feedIDs, recipeNames); u != "" {
-			return badRequest{fmt.Errorf("transform %q has use %q, but #ai runs only rewrite transforms and %s name it", name, t.Use, u)}
+	for _, name := range slices.Sorted(maps.Keys(parsed)) {
+		if err := checkAIUse(name, parsed[name].Use, storedFeeds, recipes, stagedURLs, doc.Recipes); err != nil {
+			return badRequest{err}
 		}
 	}
 	// The same for a digest transform: a #digest feed the document does not
 	// replace may not keep naming one the document sets to another use
 	// (D159). A feed the document brings was judged by normalizeFeed.
-	for _, name := range slices.Sorted(maps.Keys(doc.Transforms)) {
-		t, err := aitx.Parse(name, []byte(doc.Transforms[name]))
-		if err != nil || t.Use == aitx.UseDigest {
-			continue
-		}
-		if ids := digestFeedsNaming(storedFeeds, recipes, name, stagedURLs); len(ids) > 0 {
-			return badRequest{digestMismatch(name, t.Use, ids)}
+	for _, name := range slices.Sorted(maps.Keys(parsed)) {
+		if err := checkDigestUse(name, parsed[name].Use, storedFeeds, recipes, stagedURLs); err != nil {
+			return badRequest{err}
 		}
 	}
 	if err := validateImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, stagedURLs); err != nil {

@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
-
-	"drr/internal/jsonx"
 )
 
 // batchCallTimeout bounds each batch call (D158): the SDK's batch
@@ -36,20 +34,6 @@ type BatchResult struct {
 	Err      error
 }
 
-// BatchParams is p as a batch request's params. The SDK has no converter;
-// the fields are copied one by one so the compiler checks them
-// (D158).
-func BatchParams(p anthropic.MessageNewParams) anthropic.MessageBatchNewParamsRequestParams {
-	return anthropic.MessageBatchNewParamsRequestParams{
-		Model:        p.Model,
-		MaxTokens:    p.MaxTokens,
-		System:       p.System,
-		Messages:     p.Messages,
-		OutputConfig: p.OutputConfig,
-		Thinking:     p.Thinking,
-	}
-}
-
 // gone maps a 404 from get, results or cancel to ErrBatchGone. It runs before
 // any classification: ConfigFailure reads a 404 as ModelNotServed.
 func gone(err error) error {
@@ -60,36 +44,94 @@ func gone(err error) error {
 	return err
 }
 
-// SendBatch creates a batch of reqs and returns its id.
-func SendBatch(ctx context.Context, c anthropic.Client, reqs []anthropic.MessageBatchNewParamsRequest) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, batchCallTimeout)
+// BatchRequest is one article's request, the live call's parameters exactly.
+type BatchRequest struct {
+	CustomID string
+	Estimate int64 // tokens reserved for it
+	Size     int   // bytes it adds to the batch body
+	params   anthropic.MessageBatchNewParamsRequestParams
+}
+
+// BatchRequest builds one article's request as Rewrite builds its call
+// (D158). Its error is a *Failure (too-large, bad-answer, config,
+// daily-cap), already counted as Rewrite counts it.
+func (e *Engine) BatchRequest(t *Transform, customID, title, content string) (BatchRequest, error) {
+	doc, params, fail := e.build(t, title, content)
+	if fail != nil {
+		return BatchRequest{}, fail.failure()
+	}
+	return batchRequest(t, customID, doc.Text, params), nil
+}
+
+// batchRequest is params, built over the user message text, as a batch's
+// request with its reservation and its size: an article's (BatchRequest) or
+// a digest's (DigestRequest, D159).
+func batchRequest(t *Transform, customID, text string, params anthropic.MessageNewParams) BatchRequest {
+	return BatchRequest{
+		CustomID: customID,
+		Estimate: estimate(t, text),
+		Size:     len(t.System()) + len(text) + t.schemaSize + 1024,
+		// The SDK has no converter; the fields are copied one by one so
+		// the compiler checks them (D158).
+		params: anthropic.MessageBatchNewParamsRequestParams{
+			Model:        params.Model,
+			MaxTokens:    params.MaxTokens,
+			System:       params.System,
+			Messages:     params.Messages,
+			OutputConfig: params.OutputConfig,
+			Thinking:     params.Thinking,
+		},
+	}
+}
+
+// estimate is the tokens a request under t over the user message text is
+// taken to cost when its usage is unknown: a batch request's reservation
+// (batchRequest), and a live digest call its caller cut once the request was
+// out (Digest, D159).
+func estimate(t *Transform, text string) int64 {
+	return int64(len(t.System())+len(text))/3 + 2000
+}
+
+// SendBatch sends reqs as one batch and returns its id. A configuration
+// failure stops the engine (callError); a 404 here means a wrong base URL, so
+// it is not gone.
+func (e *Engine) SendBatch(ctx context.Context, reqs []BatchRequest) (string, error) {
+	out := make([]anthropic.MessageBatchNewParamsRequest, len(reqs))
+	for i, r := range reqs {
+		out[i] = anthropic.MessageBatchNewParamsRequest{CustomID: r.CustomID, Params: r.params}
+	}
+	callCtx, cancel := context.WithTimeout(ctx, batchCallTimeout)
 	defer cancel()
-	b, err := c.Messages.Batches.New(ctx, anthropic.MessageBatchNewParams{Requests: reqs})
+	b, err := e.client.Messages.Batches.New(callCtx, anthropic.MessageBatchNewParams{Requests: out})
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("aitx: %w", ctx.Err())
+		}
+		_, err = e.callError(err)
 		return "", err
 	}
 	return b.ID, nil
 }
 
-// BatchEnded reports whether the batch has ended.
-func BatchEnded(ctx context.Context, c anthropic.Client, id string) (bool, error) {
+// BatchEnded reports whether batch id has ended; a 404 is ErrBatchGone.
+func (e *Engine) BatchEnded(ctx context.Context, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, batchCallTimeout)
 	defer cancel()
-	b, err := c.Messages.Batches.Get(ctx, id, anthropic.MessageBatchGetParams{})
+	b, err := e.client.Messages.Batches.Get(ctx, id, anthropic.MessageBatchGetParams{})
 	if err != nil {
 		return false, gone(err)
 	}
 	return b.ProcessingStatus == anthropic.MessageBatchProcessingStatusEnded, nil
 }
 
-// BatchResults reads the ended batch's results whole, then hands them to each
-// in the API's order (any order: match on CustomID). The deadline
+// BatchResults reads the ended batch id's results whole, then hands them to
+// each in the API's order (any order: match on CustomID). The deadline
 // (batchCallTimeout) covers only the download, never each's work. If the
 // stream fails partway, the error is returned and each is called for nothing:
 // results are read whole or not at all, and the next poll reads them again.
 // It returns each's first error, or ctx's when it is done.
-func BatchResults(ctx context.Context, c anthropic.Client, id string, each func(BatchResult) error) error {
-	all, err := readBatchResults(ctx, c, id)
+func (e *Engine) BatchResults(ctx context.Context, id string, each func(BatchResult) error) error {
+	all, err := readBatchResults(ctx, e.client, id)
 	if err != nil {
 		return err
 	}
@@ -136,88 +178,10 @@ func readBatchResults(ctx context.Context, c anthropic.Client, id string) ([]Bat
 	return all, nil
 }
 
-// CancelBatch asks the API to cancel the batch.
-func CancelBatch(ctx context.Context, c anthropic.Client, id string) error {
+// CancelBatch asks the API to cancel batch id.
+func (e *Engine) CancelBatch(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, batchCallTimeout)
 	defer cancel()
-	_, err := c.Messages.Batches.Cancel(ctx, id, anthropic.MessageBatchCancelParams{})
+	_, err := e.client.Messages.Batches.Cancel(ctx, id, anthropic.MessageBatchCancelParams{})
 	return gone(err)
-}
-
-// BatchRequest is one article's request, the live call's parameters exactly.
-type BatchRequest struct {
-	CustomID string
-	Estimate int64 // tokens reserved for it
-	Size     int   // bytes it adds to the batch body
-	params   anthropic.MessageBatchNewParamsRequestParams
-}
-
-// BatchRequest builds one article's request as Rewrite builds its call
-// (D158). Its error is a *Failure (too-large, bad-answer, config,
-// daily-cap), already counted as Rewrite counts it.
-func (e *Engine) BatchRequest(t *Transform, customID, title, content string) (BatchRequest, error) {
-	doc, params, fail := e.build(t, title, content)
-	if fail != nil {
-		return BatchRequest{}, fail.failure()
-	}
-	return e.batchRequest(t, customID, doc.Text, content, params)
-}
-
-// batchRequest is params, built over the user message text, as a batch's
-// request with its reservation and its size: an article's (BatchRequest) or
-// a digest's (DigestRequest, D159). Its error is a *Failure,
-// counted.
-func (e *Engine) batchRequest(t *Transform, customID, text, content string, params anthropic.MessageNewParams) (BatchRequest, error) {
-	system := t.System()
-	schema, err := jsonx.Marshal(t.Schema())
-	if err != nil {
-		return BatchRequest{}, e.failed(t, content, "bad-answer", fmt.Errorf("aitx: schema: %w", err), true).failure()
-	}
-	return BatchRequest{
-		CustomID: customID,
-		Estimate: estimate(t, text),
-		Size:     len(system) + len(text) + len(schema) + 1024,
-		params:   BatchParams(params),
-	}, nil
-}
-
-// estimate is the tokens a request under t over the user message text is
-// taken to cost when its usage is unknown: a batch request's reservation
-// (batchRequest), and a live digest call its caller cut once the request was
-// out (Digest, D159).
-func estimate(t *Transform, text string) int64 {
-	return int64(len(t.System())+len(text))/3 + 2000
-}
-
-// SendBatch sends reqs as one batch. A configuration failure stops the
-// engine (callError); a 404 here means a wrong base URL, so it is not gone.
-func (e *Engine) SendBatch(ctx context.Context, reqs []BatchRequest) (string, error) {
-	out := make([]anthropic.MessageBatchNewParamsRequest, len(reqs))
-	for i, r := range reqs {
-		out[i] = anthropic.MessageBatchNewParamsRequest{CustomID: r.CustomID, Params: r.params}
-	}
-	id, err := SendBatch(ctx, e.client, out)
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("aitx: %w", ctx.Err())
-		}
-		_, err = e.callError(err)
-		return "", err
-	}
-	return id, nil
-}
-
-// BatchEnded reports whether batch id has ended; a 404 is ErrBatchGone.
-func (e *Engine) BatchEnded(ctx context.Context, id string) (bool, error) {
-	return BatchEnded(ctx, e.client, id)
-}
-
-// BatchResults streams batch id's results to each.
-func (e *Engine) BatchResults(ctx context.Context, id string, each func(BatchResult) error) error {
-	return BatchResults(ctx, e.client, id, each)
-}
-
-// CancelBatch cancels batch id.
-func (e *Engine) CancelBatch(ctx context.Context, id string) error {
-	return CancelBatch(ctx, e.client, id)
 }

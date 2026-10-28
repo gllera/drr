@@ -99,23 +99,23 @@ func mcpGetArticle(ctx context.Context, _ *mcp.CallToolRequest, in getArticleIn)
 		} else if !errors.Is(e, fs.ErrNotExist) {
 			return e
 		}
-		body, stopped := ad.Content, false
-		if in.Format != "html" {
-			body, stopped = htmlText(body, articleTextBudget(maxChars))
+		// render puts h in the asked format and cuts it at maxChars; a render
+		// the budget stopped is cut even when it is short.
+		render := func(h string) (string, bool) {
+			stopped := false
+			if in.Format != "html" {
+				h, stopped = htmlText(h, articleTextBudget(maxChars))
+			}
+			s, cut := truncateRunes(h, maxChars)
+			return s, cut || stopped
 		}
-		out.Content, out.Truncated = truncateRunes(body, maxChars)
-		// A render the budget stopped is cut even when it is short.
-		out.Truncated = out.Truncated || stopped
+		out.Content, out.Truncated = render(ad.Content)
 		// The summary card (D156) takes the same format and budget; a
 		// cut summary also reports truncated.
 		if ad.Summary != "" {
-			sum, sstopped := ad.Summary, false
-			if in.Format != "html" {
-				sum, sstopped = htmlText(sum, articleTextBudget(maxChars))
-			}
 			var cut bool
-			out.Summary, cut = truncateRunes(sum, maxChars)
-			out.Truncated = out.Truncated || cut || sstopped
+			out.Summary, cut = render(ad.Summary)
+			out.Truncated = out.Truncated || cut
 		}
 		return nil
 	})

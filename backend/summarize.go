@@ -311,13 +311,11 @@ func newSummaryRun(eng *aitx.Engine, why string, transforms map[string]*aitx.Tra
 		budget: procSummaryCfg.SummaryTimeout,
 	}
 	t := transforms[summaryTransform]
-	switch {
+	switch off := transformUnusable(summaryTransform, t, aitx.UseSummary); {
 	case eng == nil:
 		r.off = why
-	case t == nil:
-		r.off = fmt.Sprintf("no stored transform %q", summaryTransform)
-	case t.Use != aitx.UseSummary:
-		r.off = fmt.Sprintf("transform %q has use %q, not %q", summaryTransform, t.Use, aitx.UseSummary)
+	case off != "":
+		r.off = off
 	default:
 		r.engine, r.transform = eng, t
 	}

@@ -15,7 +15,7 @@ import (
 // production text. Every method is a write except the reads named below, and
 // none does network I/O.
 const (
-	queueSummarySQL    = `INSERT OR IGNORE INTO summary_queue(article_id, feed_id, queued_at) VALUES (?, ?, ?)`
+	queueSummarySQL    = `INSERT OR IGNORE INTO summary_queue(article_id, feed_id, queued_at) SELECT value, ?, ? FROM json_each(?)`
 	summaryPendingSQL  = `SELECT 1 FROM summary_queue WHERE article_id = ?`
 	unsentSummariesSQL = `SELECT article_id, feed_id, queued_at, sends FROM summary_queue
 WHERE batch IS NULL ORDER BY queued_at, article_id LIMIT ?`
@@ -76,12 +76,8 @@ func (t *Tx) QueueSummaries(ctx context.Context, feed, queuedAt int64, ids []int
 	if err := t.mustWrite(); err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if _, err := t.tx.ExecContext(ctx, queueSummarySQL, id, feed, queuedAt); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := t.tx.ExecContext(ctx, queueSummarySQL, feed, queuedAt, jsonInts(ids))
+	return err
 }
 
 // SummaryPending reports whether article id has a queue row, sent or not.
@@ -146,6 +142,15 @@ func (t *Tx) OpenBatches(ctx context.Context, kind string) ([]AIBatch, error) {
 	return queryAll(ctx, t.tx, func(rows *sql.Rows, b *AIBatch) error {
 		return rows.Scan(&b.ID, &b.Kind, &b.SentAt, &b.Spec, &b.Reserved)
 	}, openBatchesSQL, kind)
+}
+
+const batchTotalsSQL = `SELECT count(*), coalesce(sum(reserved), 0) FROM ai_batches WHERE kind = ?`
+
+// BatchTotals counts the ledger rows of kind and sums their reservations,
+// with no row's spec read.
+func (t *Tx) BatchTotals(ctx context.Context, kind string) (count int, reserved int64, err error) {
+	err = t.tx.QueryRowContext(ctx, batchTotalsSQL, kind).Scan(&count, &reserved)
+	return count, reserved, err
 }
 
 // BatchMembers lists the queue rows a batch carries.
@@ -239,7 +244,8 @@ func (t *Tx) SummaryQueueStats(ctx context.Context) (unsent, inBatch, batches in
 // SetSummary writes a late summary when the article's queue row is still in
 // batch and its isize is still oldISize: it removes the queue row, writes the
 // body, sets the article's isize and moves its feed's cb by newISize-oldISize
-// (member and the sizes come from SummarizedMember). false: nothing written
+// (oldISize comes from DecodeMember, member and newISize from
+// SummarizedMember). false: nothing written
 // (already handled, the article gone or changed); a changed article's queue
 // row is still removed, its summary dropped rather than retried. gen, rgen and
 // every counter but the feed's cb stay put (D158).

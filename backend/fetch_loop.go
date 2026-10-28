@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -378,12 +377,11 @@ type fetchResults struct {
 	// alerts tracks the committed sessions' alert deliveries, which run after
 	// their workers gave back their slots; runFetch waits for them last.
 	alerts sync.WaitGroup
-	// skippedAI is the feeds the snapshot left out because they run #ai and
-	// the process runs no #ai step (skipAIFeeds, D140), ascending.
-	skippedAI []int
-	// skippedDigest is the #digest feeds the snapshot left out because the
-	// process is not drr serve (skipDigestFeeds, D159), ascending.
-	skippedDigest []int
+	// skipped is the feeds the snapshot left out: AI those that run #ai in a
+	// process that runs no #ai step (skipAIFeeds, D140), Digest the #digest
+	// feeds of a process that is not drr serve (skipDigestFeeds, D159), each
+	// ascending.
+	skipped fetchSkips
 	// started and cpu0 are the cycle's wall clock and the process's reaped
 	// child CPU at its start; the "fetch complete" line reports the deltas
 	// (D105). The CPU delta is process-wide, asset leader jobs included.
@@ -489,7 +487,7 @@ func (r *fetchResults) err() error {
 // of the cycle's stamp floor (D1, D75) — and the compiled watch rules the
 // feeds' articles are pre-matched against (D77). With the process's usable AI
 // engine (engine, read once per cycle) it holds the parsed transforms; without
-// one, skippedAI is the #ai feeds left out of feeds (D140).
+// one, skipped.AI is the #ai feeds left out of feeds (D140).
 type fetchSnapshot struct {
 	feeds      []*Feed
 	recipes    map[string]Recipe
@@ -499,10 +497,9 @@ type fetchSnapshot struct {
 	watch      *engine.Watchlist
 	engine     *aitx.Engine
 	transforms map[string]*aitx.Transform
-	skippedAI  []int
-	// skippedDigest is the #digest feeds left out of feeds in a process that
-	// is not drr serve (D159).
-	skippedDigest []int
+	// skipped.Digest is the #digest feeds left out of feeds in a process
+	// that is not drr serve (D159).
+	skipped fetchSkips
 	// summary is the cycle's summarizer (D156), never nil: one
 	// with nothing to summarize with says why it is off.
 	summary *summaryRun
@@ -533,9 +530,10 @@ type fetchSnapshot struct {
 // runFetch returns once the cycle's alerts are out. A feed
 // whose session fails costs only that feed's cycle: the others commit, the
 // cycle end runs, and runFetch returns the first such error joined with the
-// cycle end's own. skippedAI is the feeds the snapshot left out because they
-// run #ai and the process runs no #ai step (D140), ascending, for the
-// on-demand cycles' reports; nil when the snapshot failed.
+// cycle end's own. skipped is the feeds the snapshot left out (fetchSkips:
+// the #ai feeds of a process that runs no #ai step, D140, and the #digest
+// feeds of one that is not drr serve, D159), ascending, for the on-demand
+// cycles' reports; empty when the snapshot failed.
 func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed func(feedProgress)) (skipped fetchSkips, err error) {
 	res := &fetchResults{started: time.Now(), cpu0: childCPU()}
 	// Deliveries never outlive the cycle, even one whose end panics: the wait
@@ -559,14 +557,13 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	if err != nil {
 		return fetchSkips{}, err
 	}
-	res.skippedAI, res.skippedDigest = snap.skippedAI, snap.skippedDigest
+	res.skipped = snap.skipped
 	// D1/D75: no feed session stamps below the fetched_at the snapshot saw
 	// (fetched_at is non-decreasing), and each raises the floor for the next.
 	res.stampFloor.Store(snap.fetchedAt)
 	res.watch = snap.watch
-	skipped = fetchSkips{AI: res.skippedAI, Digest: res.skippedDigest}
 	if err := o.fanOut(ctx, client, now, snap, onFeed, res); err != nil {
-		return skipped, err
+		return res.skipped, err
 	}
 	res.progress.setSaving()
 	closeErr := o.closeCycle(ctx, res)
@@ -577,7 +574,7 @@ func (o *FetchCmd) runFetch(ctx context.Context, client *http.Client, onFeed fun
 	// Alerts still being delivered hold no slot, no lock and not the cycle
 	// end; the cycle still returns only once they are out.
 	res.alerts.Wait()
-	return skipped, errors.Join(res.err(), closeErr)
+	return res.skipped, errors.Join(res.err(), closeErr)
 }
 
 // snapshot is the cycle's read scope: the feed selection (the GUI single-feed
@@ -647,17 +644,16 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 			return err
 		}
 		snap = &fetchSnapshot{
-			feeds:         feeds,
-			recipes:       recipes,
-			dedupDays:     set.DedupDays,
-			seen:          seen,
-			fetchedAt:     set.FetchedAt,
-			watch:         watch,
-			engine:        eng,
-			transforms:    transforms,
-			skippedAI:     skipped,
-			skippedDigest: skippedDigest,
-			summary:       summary,
+			feeds:      feeds,
+			recipes:    recipes,
+			dedupDays:  set.DedupDays,
+			seen:       seen,
+			fetchedAt:  set.FetchedAt,
+			watch:      watch,
+			engine:     eng,
+			transforms: transforms,
+			skipped:    fetchSkips{AI: skipped, Digest: skippedDigest},
+			summary:    summary,
 		}
 		return nil
 	})
@@ -672,15 +668,8 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 // happened. It returns the other feeds and the skipped ids, ascending, and
 // says which it skipped and why once per run (warnAISkip).
 func skipAIFeeds(feeds []*Feed, recipes map[string]Recipe, why string) (rest []*Feed, skipped []int) {
-	rest = slices.DeleteFunc(feeds, func(ch *Feed) bool {
-		if len(mod.AITransforms(ch.effective(recipes).Pipe)) == 0 {
-			return false
-		}
-		skipped = append(skipped, ch.id)
-		return true
-	})
+	rest, skipped = skipFeeds(feeds, recipes, func(r Recipe) bool { return len(mod.AITransforms(r.Pipe)) > 0 })
 	if len(skipped) > 0 {
-		slices.Sort(skipped)
 		warnAISkip(why, skipped)
 	}
 	return rest, skipped

@@ -193,7 +193,7 @@ func TestAppendReencodeChangesTheMemberLength(t *testing.T) {
 	}
 	row := articleRows(t, s)[0]
 	m, _ := body(t, s, row.ID)
-	ad, isize, err := decodeMember(m)
+	ad, isize, err := DecodeMember(m)
 	if err != nil || ad.FetchedAt != 1000 || isize != int64(len(want)) {
 		t.Errorf("stored member = %+v, isize %d, %v", ad, isize, err)
 	}

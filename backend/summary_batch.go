@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -16,7 +17,6 @@ import (
 
 	"drr/aitx"
 	"drr/engine"
-	"drr/internal/jsonx"
 )
 
 // The batcher (D158, spec §5.3–§5.6): a goroutine of every drr
@@ -70,30 +70,24 @@ const (
 	summaryBatchMaxBytes    = 200 << 20
 	// summaryApplyChunk is how many results one write session applies.
 	summaryApplyChunk = 50
-	// summaryCancelWait bounds the cancel of a batch the ledger could not
-	// record, which runs even when a shutdown cut the record, and of a batch
-	// abandoned unreceived.
-	summaryCancelWait = 30 * time.Second
 	// summaryBatchKind is the ledger's kind for summary batches.
 	summaryBatchKind = "summary"
 )
 
 // summaryBatchReport is what the last received batch did: the INFO line's
-// counts, kept for the overview (A9). Failed counts by reason the requests
+// counts, kept for the overview (A9), which serves it as it is. At is the
+// unix second the batch was received. Failed counts by reason the requests
 // that came back without a summary: errored, expired and canceled ones, and
 // the answers kept nothing of (the model's keep is Kept, not here).
 type summaryBatchReport struct {
-	At, Tokens                          int64
-	Batch                               string
-	Summarized, Kept, Requeued, Dropped int
-	Failed                              map[string]int
-}
-
-// summaryBatchStatus is the batcher's mode ("live" or "batch") and its last
-// received batch, nil before any.
-type summaryBatchStatus struct {
-	Mode string
-	Last *summaryBatchReport
+	At         int64          `json:"at,omitzero"`
+	Batch      string         `json:"batch,omitzero"`
+	Summarized int            `json:"summarized,omitzero"`
+	Kept       int            `json:"kept,omitzero"`
+	Failed     map[string]int `json:"failed,omitempty"`
+	Requeued   int            `json:"requeued,omitzero"`
+	Dropped    int            `json:"dropped,omitzero"`
+	Tokens     int64          `json:"tokens,omitzero"`
 }
 
 // procSummaryBatcher is drr serve's batcher, nil in every other command.
@@ -101,11 +95,13 @@ var procSummaryBatcher *summaryBatcher
 
 // summaryBatcher is the batcher's state: the summary engine (nil without a
 // key) and the summary flags it was built with, the time of the last send,
-// the last received batch's report and the warn-once state. Only its own
-// goroutine ticks it; status may be read from any.
+// the last received batch's report, the warn-once state and the gzip writer
+// late summaries' members are compressed with, reused as Prepare allows.
+// Only its own goroutine ticks it; status may be read from any.
 type summaryBatcher struct {
 	eng *aitx.Engine
 	cfg summaryFlags
+	gz  *gzip.Writer
 
 	// lastSent is when the last batch was sent, seeded on the first read of
 	// the ledger from the newest open batch's sent_at, so a restart keeps
@@ -122,7 +118,7 @@ type summaryBatcher struct {
 }
 
 func newSummaryBatcher(eng *aitx.Engine, cfg summaryFlags) *summaryBatcher {
-	return &summaryBatcher{eng: eng, cfg: cfg, warned: map[string]string{}}
+	return &summaryBatcher{eng: eng, cfg: cfg, gz: gzip.NewWriter(nil), warned: map[string]string{}}
 }
 
 // run ticks at once, then every summaryBatchPoll, until ctx is done. A tick's
@@ -163,7 +159,7 @@ func (b *summaryBatcher) run(ctx context.Context) {
 func (b *summaryBatcher) tick(ctx context.Context, now time.Time) error {
 	syncSummaryUsage(context.WithoutCancel(ctx), b.eng)
 	b.prune(ctx, now)
-	eng, why := b.usable()
+	eng, why := usable(b.eng)
 	if eng == nil {
 		if !b.cfg.SummaryBatch {
 			return nil
@@ -175,47 +171,32 @@ func (b *summaryBatcher) tick(ctx context.Context, now time.Time) error {
 		b.idle(why, waiting)
 		return nil
 	}
-	if err := b.reserve(ctx, eng); err != nil {
+	if err := reserveBatches(ctx, eng, summaryBatchKind); err != nil {
 		return err
 	}
-	if err := b.receive(ctx, eng, now); err != nil {
+	tr, why, err := b.receive(ctx, eng, now)
+	if err != nil {
 		return err
 	}
-	if err := b.reserve(ctx, eng); err != nil {
+	if err := reserveBatches(ctx, eng, summaryBatchKind); err != nil {
 		return err
 	}
 	if !b.cfg.SummaryBatch {
 		return nil
 	}
-	return b.send(ctx, eng, now)
+	return b.send(ctx, eng, tr, why, now)
 }
 
-// status is the batcher's mode and a copy of its last report.
-func (b *summaryBatcher) status() summaryBatchStatus {
-	st := summaryBatchStatus{Mode: "live"}
-	if b.cfg.SummaryBatch {
-		st.Mode = "batch"
-	}
+// status is a copy of the batcher's last report, nil before any.
+func (b *summaryBatcher) status() *summaryBatchReport {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.last != nil {
-		last := *b.last
-		last.Failed = maps.Clone(last.Failed)
-		st.Last = &last
+	if b.last == nil {
+		return nil
 	}
-	return st
-}
-
-// usable is the engine when it can call the API; otherwise nil and why not,
-// as usableSummary says it: no key, or a configuration error stopped it.
-func (b *summaryBatcher) usable() (*aitx.Engine, string) {
-	switch {
-	case b.eng == nil:
-		return nil, aiOffNoKey
-	case b.eng.Stopped():
-		return nil, aiOffStopped
-	}
-	return b.eng, ""
+	last := *b.last
+	last.Failed = maps.Clone(last.Failed)
+	return &last
 }
 
 // idle WARNs, once per reason until the next send, that batch mode has
@@ -259,24 +240,22 @@ func (b *summaryBatcher) prune(ctx context.Context, now time.Time) {
 }
 
 // receive reads the open summary batches and the stored summary transform,
-// seeds lastSent on the first read, and receives each batch in turn. The seed
-// is the newest open batch's send: a process that starts with no open batch
-// sends at once, so across restarts two sends can be closer than
-// summary-batch-every.
-func (b *summaryBatcher) receive(ctx context.Context, eng *aitx.Engine, now time.Time) error {
-	var (
-		open []engine.AIBatch
-		tr   *aitx.Transform
-	)
+// seeds lastSent on the first read, and receives each batch in turn. It
+// returns the transform it read for the send, or why there is none (as
+// storedTransform says it). The seed is the newest open batch's send: a
+// process that starts with no open batch sends at once, so across restarts
+// two sends can be closer than summary-batch-every.
+func (b *summaryBatcher) receive(ctx context.Context, eng *aitx.Engine, now time.Time) (tr *aitx.Transform, why string, err error) {
+	var open []engine.AIBatch
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		var err error
 		if open, err = db.Tx().OpenBatches(ctx, summaryBatchKind); err != nil {
 			return err
 		}
-		tr, _, err = storedSummaryTransform(ctx, db)
+		tr, why, _, err = storedTransform(ctx, db, summaryTransform, aitx.UseSummary)
 		return err
 	}); err != nil {
-		return err
+		return nil, "", err
 	}
 	if !b.seeded {
 		for _, ob := range open {
@@ -288,10 +267,10 @@ func (b *summaryBatcher) receive(ctx context.Context, eng *aitx.Engine, now time
 	}
 	for _, ob := range open {
 		if err := b.receiveBatch(ctx, eng, ob, tr, now); err != nil {
-			return err
+			return nil, "", err
 		}
 	}
-	return nil
+	return tr, why, nil
 }
 
 // batchAnswer is one result of a batch and the article it names.
@@ -319,38 +298,41 @@ type batchAnswer struct {
 // send, ended or not, is abandoned (closeStale). Its WARNs are its own:
 // another batch's success does not reset them.
 func (b *summaryBatcher) receiveBatch(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, tr *aitx.Transform, now time.Time) error {
-	ended, err := eng.BatchEnded(ctx, ob.ID)
-	switch {
-	case errors.Is(err, aitx.ErrBatchGone):
-		return b.closeGone(ctx, eng, ob, now, err)
-	case err != nil:
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if stale(ob, now) {
-			return b.closeStale(ctx, eng, ob, now, err)
-		}
-		// A 401 here does not stop the engine (BatchEnded classifies
-		// nothing but a 404): the next send's error does.
-		b.warn("poll:"+ob.ID, err, "summary batch not checked; the next tick asks again", "batch", ob.ID)
-		return nil
+	pr, err := pollBatch(ctx, eng, ob, now, summaryQueueMaxAge)
+	if err != nil {
+		return err
 	}
-	b.ok("poll:" + ob.ID)
-	if !ended {
-		if stale(ob, now) {
-			return b.closeStale(ctx, eng, ob, now, nil)
-		}
-		return nil
+	if pr.ended || pr.err == nil {
+		b.ok("poll:" + ob.ID)
 	}
 	var members []engine.QueuedSummary
-	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		members, err = db.Tx().BatchMembers(ctx, ob.ID)
-		return err
-	}); err != nil {
-		return err
+	if pr.ended {
+		if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
+			members, err = db.Tx().BatchMembers(ctx, ob.ID)
+			return err
+		}); err != nil {
+			return err
+		}
+		if tr == nil || transformHash(tr) != ob.Spec {
+			return b.closeUnread(ctx, eng, ob, members, pr.results, pr.err, now)
+		}
 	}
-	if tr == nil || transformHash(tr) != ob.Spec {
-		return b.closeUnread(ctx, eng, ob, members, now)
+	switch pr.state {
+	case batchGone:
+		return b.closeGone(ctx, eng, ob, now, pr.err)
+	case batchStale:
+		return b.closeStale(ctx, eng, ob, now, pr.err)
+	case batchPending:
+		if pr.err != nil {
+			msg := "summary batch not checked; the next tick asks again"
+			if pr.ended {
+				msg = "summary batch results not read; the next tick reads them again"
+			}
+			// A poll's 401 does not stop the engine (BatchEnded classifies
+			// nothing but a 404): the next send's error does.
+			b.warn(pr.step()+":"+ob.ID, pr.err, msg, "batch", ob.ID)
+		}
+		return nil
 	}
 	rep := &summaryBatchReport{At: now.Unix(), Batch: ob.ID, Failed: map[string]int{}}
 	pending := make(map[int64]bool, len(members))
@@ -359,52 +341,38 @@ func (b *summaryBatcher) receiveBatch(ctx context.Context, eng *aitx.Engine, ob 
 	}
 	var (
 		chunk            []batchAnswer
-		applyErr         error
 		skipped, foreign int
 	)
-	apply := func() error {
-		applyErr = b.applyChunk(ctx, eng, ob, tr, chunk, rep)
-		chunk = nil
-		return applyErr
-	}
-	// BatchResults reads the whole stream before it hands out the first
-	// result, so no chunk's session is open during the download.
-	err = eng.BatchResults(ctx, ob.ID, func(r aitx.BatchResult) error {
+	// The poll read the whole stream, so no chunk's session is open during
+	// the download.
+	for _, r := range pr.results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		id, ok := articleOfCustomID(r.CustomID)
 		switch {
 		case !ok:
 			foreign++
 			b.warn("custom-id:"+ob.ID, fmt.Errorf("custom_id %q names no article", r.CustomID),
 				"summary batch result with a custom_id drr does not send; ignored", "batch", ob.ID)
-			return nil
+			continue
 		case !pending[id]:
 			skipped++
-			return nil
+			continue
 		}
 		delete(pending, id)
 		chunk = append(chunk, batchAnswer{id: id, res: r})
-		if len(chunk) < summaryApplyChunk {
-			return nil
+		if len(chunk) == summaryApplyChunk {
+			if err := b.applyChunk(ctx, eng, ob, tr, chunk, rep); err != nil {
+				return err
+			}
+			chunk = nil
 		}
-		return apply()
-	})
-	if err == nil && len(chunk) > 0 {
-		err = apply()
 	}
-	switch {
-	case applyErr != nil:
-		return applyErr
-	case errors.Is(err, aitx.ErrBatchGone):
-		return b.closeGone(ctx, eng, ob, now, err)
-	case err != nil:
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if len(chunk) > 0 {
+		if err := b.applyChunk(ctx, eng, ob, tr, chunk, rep); err != nil {
+			return err
 		}
-		if stale(ob, now) {
-			return b.closeStale(ctx, eng, ob, now, err)
-		}
-		b.warn("results:"+ob.ID, err, "summary batch results not read; the next tick reads them again", "batch", ob.ID)
-		return nil
 	}
 	requeued, dropped, err := b.closeBatch(ctx, ob.ID, summaryMaxSends)
 	if err != nil {
@@ -431,7 +399,7 @@ func (b *summaryBatcher) receiveBatch(ctx context.Context, eng *aitx.Engine, ob 
 }
 
 // lateSummary is one summary ready to write: the article's new member and
-// the inflated sizes of the old and the new (SummarizedMember).
+// the inflated sizes of the old and the new (DecodeMember, SummarizedMember).
 type lateSummary struct {
 	id, oldISize, newISize int64
 	member                 []byte
@@ -474,7 +442,7 @@ func (b *summaryBatcher) applyChunk(ctx context.Context, eng *aitx.Engine, ob en
 	paid := func(m *anthropic.Message) { // an answer applied to nothing was still paid for
 		if m != nil {
 			eng.CountUsage(summaryTransform, m.Usage)
-			tokens += m.Usage.InputTokens + m.Usage.OutputTokens + m.Usage.CacheCreationInputTokens + m.Usage.CacheReadInputTokens
+			tokens += aitx.Tokens(m.Usage)
 		}
 	}
 	for i, a := range chunk {
@@ -491,7 +459,7 @@ func (b *summaryBatcher) applyChunk(ctx context.Context, eng *aitx.Engine, ob en
 			}
 			continue
 		}
-		ad, err := memberData(bodies[i])
+		ad, oldISize, err := engine.DecodeMember(bodies[i])
 		if err != nil {
 			slog.Warn("summary batch: an article's body does not decode; its summary is dropped", "batch", ob.ID, "article", a.id, "err", err)
 			failed["body"]++
@@ -499,8 +467,7 @@ func (b *summaryBatcher) applyChunk(ctx context.Context, eng *aitx.Engine, ob en
 			paid(a.res.Message)
 			continue
 		}
-		u := a.res.Message.Usage
-		tokens += u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+		tokens += aitx.Tokens(a.res.Message.Usage)
 		res := eng.Answer(tr, ad.Title, ad.Content, a.res.Message)
 		card := summaryCard(res)
 		switch {
@@ -511,7 +478,7 @@ func (b *summaryBatcher) applyChunk(ctx context.Context, eng *aitx.Engine, ob en
 		case card == "":
 			failed["empty"]++
 		default:
-			member, oldISize, newISize, err := engine.SummarizedMember(bodies[i], card)
+			member, newISize, err := engine.SummarizedMember(ad, card, b.gz)
 			if err == nil {
 				writes = append(writes, lateSummary{id: a.id, oldISize: oldISize, newISize: newISize, member: member})
 				continue
@@ -568,27 +535,14 @@ func (b *summaryBatcher) applyChunk(ctx context.Context, eng *aitx.Engine, ob en
 
 // closeUnread closes an ended batch built with another summary transform
 // than the stored one, or with none stored: no answer is applied and its rows
-// go back once. It was paid for, so its results are read once for the usage
-// of the articles still in it (not those an earlier read applied), counted
-// as Answer counts it; a read that fails counts the batch's reservation
-// instead, the conservative guess. The close comes before the count, so a
-// close that fails leaves nothing counted for the next tick to count again.
-func (b *summaryBatcher) closeUnread(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, members []engine.QueuedSummary, now time.Time) error {
-	pending := make(map[int64]bool, len(members))
-	for _, m := range members {
-		pending[m.ID] = true
-	}
-	var usages []anthropic.Usage
-	readErr := eng.BatchResults(ctx, ob.ID, func(r aitx.BatchResult) error {
-		if id, ok := articleOfCustomID(r.CustomID); ok && pending[id] && r.Message != nil {
-			delete(pending, id)
-			usages = append(usages, r.Message.Usage)
-		}
-		return nil
-	})
-	if readErr != nil && ctx.Err() != nil {
-		return ctx.Err()
-	}
+// go back once. It was paid for, so its results are read for the usage of
+// the articles still in it (not those an earlier read applied), counted as
+// Answer counts it; a read that failed (readErr) counts the batch's
+// reservation instead, the conservative guess. The close comes before the
+// count, so a close that fails leaves nothing counted for the next tick to
+// count again.
+func (b *summaryBatcher) closeUnread(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, members []engine.QueuedSummary,
+	results []aitx.BatchResult, readErr error, now time.Time) error {
 	requeued, dropped, err := b.closeBatch(ctx, ob.ID, summaryMaxSends)
 	if err != nil {
 		return err
@@ -600,9 +554,16 @@ func (b *summaryBatcher) closeUnread(ctx context.Context, eng *aitx.Engine, ob e
 		rep.Tokens = ob.Reserved
 		attrs = append(attrs, "tokens", rep.Tokens, "estimated", true, "err", readErr)
 	} else {
-		for _, u := range usages {
-			eng.CountUsage(summaryTransform, u)
-			rep.Tokens += u.InputTokens + u.OutputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+		pending := make(map[int64]bool, len(members))
+		for _, m := range members {
+			pending[m.ID] = true
+		}
+		for _, r := range results {
+			if id, ok := articleOfCustomID(r.CustomID); ok && pending[id] && r.Message != nil {
+				delete(pending, id)
+				eng.CountUsage(summaryTransform, r.Message.Usage)
+				rep.Tokens += aitx.Tokens(r.Message.Usage)
+			}
 		}
 		attrs = append(attrs, "tokens", rep.Tokens)
 	}
@@ -610,11 +571,6 @@ func (b *summaryBatcher) closeUnread(ctx context.Context, eng *aitx.Engine, ob e
 	syncSummaryUsage(context.WithoutCancel(ctx), eng)
 	slog.Info("summary batch not applied: the summary transform changed or is gone since it was sent", attrs...)
 	return nil
-}
-
-// stale reports whether ob was sent summaryQueueMaxAge or longer before now.
-func stale(ob engine.AIBatch, now time.Time) bool {
-	return now.Sub(time.Unix(ob.SentAt, 0)) >= summaryQueueMaxAge
 }
 
 // closeStale abandons ob, sent summaryQueueMaxAge ago and still not received
@@ -626,9 +582,7 @@ func stale(ob engine.AIBatch, now time.Time) bool {
 // batch would hold its rows and its reservation until the API forgets it, 29
 // days on. One WARN.
 func (b *summaryBatcher) closeStale(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, now time.Time, cause error) error {
-	cctx, cancel := context.WithTimeout(ctx, summaryCancelWait)
-	cancelErr := eng.CancelBatch(cctx, ob.ID)
-	cancel()
+	cancelErr := cancelBatch(ctx, eng, ob.ID)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -688,27 +642,10 @@ func (b *summaryBatcher) closeBatch(ctx context.Context, batch string, maxSends 
 	return requeued, dropped, err
 }
 
-// reserve holds the open batches' reservations against the day's cap: the
-// ledger's sum, which survives a restart and a day's turn (Review Focus 5).
-func (b *summaryBatcher) reserve(ctx context.Context, eng *aitx.Engine) error {
-	var open []engine.AIBatch
-	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		open, err = db.Tx().OpenBatches(ctx, summaryBatchKind)
-		return err
-	}); err != nil {
-		return err
-	}
-	var sum int64
-	for _, ob := range open {
-		sum += ob.Reserved
-	}
-	eng.SetReserved(sum)
-	return nil
-}
-
 // send sends the unsent rows as one batch, at most every summary-batch-every
 // counted from the last attempt (R13), and only with a stored summary
-// transform, whose absence WARNs once while rows wait (R14): oldest first,
+// transform (tr, as the tick's receive read it; why says why there is none),
+// whose absence WARNs once while rows wait (R14): oldest first,
 // while the estimates fit in what is left of the day (Room) and the batch in
 // summaryBatchMaxRequests and summaryBatchMaxBytes; the rest wait. A row whose
 // request cannot be built for a reason of its own (too large, a body that does
@@ -716,7 +653,7 @@ func (b *summaryBatcher) reserve(ctx context.Context, eng *aitx.Engine) error {
 // leaves every row from there unsent. The batch is recorded with its rows, the
 // transform's spec and its reservation; one the ledger cannot record is
 // cancelled, and its rows stay unsent.
-func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, now time.Time) error {
+func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Transform, why string, now time.Time) error {
 	if now.Before(b.lastSent.Add(b.cfg.SummaryBatchEvery)) {
 		return nil
 	}
@@ -727,17 +664,12 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, now time.Ti
 		return nil
 	}
 	var (
-		tr      *aitx.Transform
-		why     string
 		waiting int
 		rows    []engine.QueuedSummary
 		bodies  = map[int64][]byte{}
 	)
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		var err error
-		if tr, why, err = storedSummaryTransform(ctx, db); err != nil {
-			return err
-		}
 		if tr == nil {
 			waiting, _, _, err = db.Tx().SummaryQueueStats(ctx)
 			return err
@@ -779,7 +711,7 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, now time.Ti
 		if !ok {
 			continue // its article is gone: the next prune takes the row
 		}
-		ad, err := memberData(m)
+		ad, _, err := engine.DecodeMember(m)
 		if err != nil {
 			drop = append(drop, q.ID)
 			dropBy["body"]++
@@ -846,16 +778,14 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, now time.Ti
 		// Unrecorded, the batch would be paid for and never read. The
 		// cancel is best effort, under a context of its own: a shutdown
 		// that cut the record still asks.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), summaryCancelWait)
-		cerr := eng.CancelBatch(cctx, id)
-		cancel()
+		cerr := cancelBatch(context.WithoutCancel(ctx), eng, id)
 		slog.Warn("summary batch sent but not recorded; asked the API to cancel it, and its articles stay queued",
 			"batch", id, "articles", len(reqs), "err", err, "cancel_err", cerr)
 		return nil
 	}
 	slog.Info("summary batch sent", "batch", id, "articles", len(reqs), "feeds", len(feeds), "reserved", est)
 	b.ok("idle")
-	return b.reserve(ctx, eng)
+	return reserveBatches(ctx, eng, summaryBatchKind)
 }
 
 // record keeps rep as the last received batch's report.
@@ -920,38 +850,4 @@ func articleOfCustomID(s string) (int64, bool) {
 func transformHash(t *aitx.Transform) string {
 	d := t.Digest()
 	return hex.EncodeToString(d[:])
-}
-
-// storedSummaryTransform is the stored summary transform a batch can use;
-// nil when there is none, and why: absent, of another use, or not parsing
-// (the fetch cycle logs the parse error).
-func storedSummaryTransform(ctx context.Context, db *DB) (*aitx.Transform, string, error) {
-	stored, err := db.Transforms(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	for _, s := range stored {
-		if s.Name != summaryTransform {
-			continue
-		}
-		t, perr := aitx.Parse(s.Name, []byte(s.Spec))
-		switch {
-		case perr != nil:
-			return nil, fmt.Sprintf("stored transform %q does not parse", summaryTransform), nil
-		case t.Use != aitx.UseSummary:
-			return nil, fmt.Sprintf("transform %q has use %q, not %q", summaryTransform, t.Use, aitx.UseSummary), nil
-		}
-		return t, "", nil
-	}
-	return nil, fmt.Sprintf("no stored transform %q", summaryTransform), nil
-}
-
-// memberData decodes an article's body member.
-func memberData(m []byte) (engine.ArticleData, error) {
-	var ad engine.ArticleData
-	raw, err := engine.MemberJSON(m)
-	if err != nil {
-		return ad, err
-	}
-	return ad, jsonx.Unmarshal(raw, &ad)
 }

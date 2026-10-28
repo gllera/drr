@@ -350,13 +350,7 @@ func (o *PreviewCmd) Run() error {
 			return err
 		}
 	}
-	if err := installAI(o.AI); err != nil {
-		return err
-	}
-	if err := installSummary(o.AI, o.Summary); err != nil {
-		return err
-	}
-	if err := installDigest(o.AI, o.Digest); err != nil {
+	if err := installAIEngines(o.AI, o.Summary, o.Digest); err != nil {
 		return err
 	}
 	page, err := previewPageOf(ctx, o.Recipe, o.Pipe, o.Ingest, o.Secrets, o.URL.String(), o.Summarize, 0)

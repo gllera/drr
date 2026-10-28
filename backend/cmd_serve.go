@@ -53,13 +53,7 @@ func (o *ServeCmd) Run() error {
 	// The AI engine is built first (D140): a bad key file fails the
 	// start before anything opens or listens. serve reports its usage in the
 	// overview, not at exit.
-	if err := installAI(o.AI); err != nil {
-		return err
-	}
-	if err := installSummary(o.AI, o.Summary); err != nil {
-		return err
-	}
-	if err := installDigest(o.AI, o.Digest); err != nil {
+	if err := installAIEngines(o.AI, o.Summary, o.Digest); err != nil {
 		return err
 	}
 	procDigestServe = true

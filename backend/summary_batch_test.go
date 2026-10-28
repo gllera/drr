@@ -431,7 +431,7 @@ func TestSummaryBatchSendsAndReceives(t *testing.T) {
 		"kept=0", "failed=0", "requeued=0", "dropped=0", "tokens=550") == "" {
 		t.Errorf("no INFO line for the receive:\n%s", logs)
 	}
-	if last := x.b.status().Last; last == nil || last.Batch != "msgbatch_1" || last.Summarized != 2 || last.Tokens != 550 {
+	if last := x.b.status(); last == nil || last.Batch != "msgbatch_1" || last.Summarized != 2 || last.Tokens != 550 {
 		t.Errorf("status last = %+v", last)
 	}
 
@@ -559,7 +559,7 @@ func TestSummaryBatchFailuresRetryOnce(t *testing.T) {
 	if open := openSummaryBatches(t); len(open) != 0 {
 		t.Errorf("ledger %+v, want empty", open)
 	}
-	if last := x.b.status().Last; last == nil || last.Batch != "msgbatch_2" || last.Dropped != 2 || last.Requeued != 0 {
+	if last := x.b.status(); last == nil || last.Batch != "msgbatch_2" || last.Dropped != 2 || last.Requeued != 0 {
 		t.Errorf("last report %+v, want msgbatch_2 with dropped=2", last)
 	}
 	if logLine(logs, `msg="summary batch received"`, "batch=msgbatch_2", "requeued=0", "dropped=2") == "" {
@@ -658,7 +658,7 @@ func TestSummaryBatchTransformChanged(t *testing.T) {
 	if logLine(logs, "level=INFO", "summary batch not applied", "batch=msgbatch_1", "requeued=2", "tokens=440") == "" {
 		t.Errorf("the not-applied line:\n%s", logs)
 	}
-	if last := x.b.status().Last; last == nil || last.Batch != "msgbatch_1" || last.Tokens != 440 {
+	if last := x.b.status(); last == nil || last.Batch != "msgbatch_1" || last.Tokens != 440 {
 		t.Errorf("last report %+v", last)
 	}
 }
@@ -981,8 +981,8 @@ func TestServeWaitsForSummaryBatcher(t *testing.T) {
 	if ad, _ := articleOf(t, 1); ad.Summary != storedSummary {
 		t.Fatalf("the startup tick did not receive msgbatch_1: a1 s %q", ad.Summary)
 	}
-	if st := procSummaryBatcher.status(); st.Mode != "batch" || st.Last == nil || st.Last.Batch != "msgbatch_1" || st.Last.Summarized != 2 {
-		t.Fatalf("serve's batcher status %+v (last %+v), want batch mode and msgbatch_1's report", st, st.Last)
+	if b, last := procSummaryBatcher, procSummaryBatcher.status(); !b.cfg.SummaryBatch || last == nil || last.Batch != "msgbatch_1" || last.Summarized != 2 {
+		t.Fatalf("serve's batcher in batch mode %v, last %+v; want batch mode and msgbatch_1's report", b.cfg.SummaryBatch, last)
 	}
 
 	other, conn := lockConn(t)
@@ -1216,7 +1216,7 @@ func TestSummaryBatchStaleSizeDropped(t *testing.T) {
 	if open := openSummaryBatches(t); len(open) != 0 {
 		t.Errorf("ledger %+v, want empty", open)
 	}
-	if last := x.b.status().Last; last == nil || last.Summarized != 1 || last.Dropped != 1 {
+	if last := x.b.status(); last == nil || last.Summarized != 1 || last.Dropped != 1 {
 		t.Errorf("last report %+v, want summarized 1, dropped 1", last)
 	}
 	if logLine(logs, `msg="summary batch received"`, "summarized=1", "dropped=1") == "" {

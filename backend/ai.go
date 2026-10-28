@@ -108,44 +108,28 @@ const (
 	aiOffStopped = "AI engine stopped by a configuration error"
 )
 
-// usableAI is the process's engine when it can run #ai steps; otherwise nil
-// and why not.
-func usableAI() (*aitx.Engine, string) {
-	switch e := procAI; {
+// usable is e when it can call the API; otherwise nil and why not: no key (a
+// nil e), or a configuration error stopped it.
+func usable(e *aitx.Engine) (*aitx.Engine, string) {
+	switch {
 	case e == nil:
 		return nil, aiOffNoKey
 	case e.Stopped():
 		return nil, aiOffStopped
-	default:
-		return e, ""
 	}
+	return e, ""
 }
 
-// usableSummary is the process's summary engine when it can summarize;
-// otherwise nil and why not (same contract as usableAI).
-func usableSummary() (*aitx.Engine, string) {
-	switch e := procSummary; {
-	case e == nil:
-		return nil, aiOffNoKey
-	case e.Stopped():
-		return nil, aiOffStopped
-	default:
-		return e, ""
-	}
-}
+// usableAI is the process's engine when it can run #ai steps (usable).
+func usableAI() (*aitx.Engine, string) { return usable(procAI) }
 
-// usableDigest is the process's digest engine when it can write a digest;
-// otherwise nil and why not (same contract as usableAI).
-func usableDigest() (*aitx.Engine, string) {
-	switch e := procDigest; {
-	case e == nil:
-		return nil, aiOffNoKey
-	case e.Stopped():
-		return nil, aiOffStopped
-	default:
-		return e, ""
-	}
-}
+// usableSummary is the process's summary engine when it can summarize
+// (usable).
+func usableSummary() (*aitx.Engine, string) { return usable(procSummary) }
+
+// usableDigest is the process's digest engine when it can write a digest
+// (usable).
+func usableDigest() (*aitx.Engine, string) { return usable(procDigest) }
 
 // aiSkipWarned is the reason and feed set the skip WARN last named: the
 // process says each pair once (spec §5.5, "once per run"), and again when the
@@ -256,6 +240,19 @@ func installDigest(ai aiFlags, d digestFlags) error {
 		slog.Info("daily digest with " + e.Model())
 	}
 	return nil
+}
+
+// installAIEngines builds the process's three engines, the transform engine
+// first, then the summary and the digest ones: the start of every command
+// that may fetch or preview.
+func installAIEngines(ai aiFlags, s summaryFlags, d digestFlags) error {
+	if err := installAI(ai); err != nil {
+		return err
+	}
+	if err := installSummary(ai, s); err != nil {
+		return err
+	}
+	return installDigest(ai, d)
 }
 
 // logAIUsage logs the process's AI usage since it started, one line per

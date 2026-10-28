@@ -244,6 +244,7 @@ func TestPlanStepTwoStatements(t *testing.T) {
 		{"set category hit delete", deleteCatHitsSQL, []any{"[1,2]"}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
 		{"set sorts row delete", deleteCatSortsSQL, []any{"[1,2]"}, wantPlan(`SEARCH category_sorts USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"set queue row delete", deleteQueueSQL, []any{"[1,2]"}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"queue summaries", queueSummarySQL, []any{1, 5, "[1,2]"}, wantPlan(`SCAN json_each VIRTUAL TABLE INDEX \d+:`)},
 		{"summary pending", summaryPendingSQL, []any{1}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"batch members", batchMembersSQL, []any{"b"}, wantPlan(`SEARCH summary_queue USING INDEX summary_queue_batch \(batch=\?\)`, `USE TEMP B-TREE FOR ORDER BY`)},
 		{"batch release", dropMembersSQL, []any{"b", "[1,2]"}, wantPlan(`SEARCH summary_queue USING COVERING INDEX summary_queue_batch \(batch=\? AND rowid=\?\)`, `LIST SUBQUERY 1`, `SCAN json_each VIRTUAL TABLE INDEX 1:`)},

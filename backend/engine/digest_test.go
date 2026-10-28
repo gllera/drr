@@ -130,3 +130,31 @@ func TestLastIDFetchedBy(t *testing.T) {
 		}
 	}
 }
+
+// The ledger's totals per kind: the open batches of one kind and the sum of
+// their reservations, 0 and 0 with none, never another kind's.
+func TestBatchTotals(t *testing.T) {
+	s := openT(t, Options{})
+	totals := func(kind string) (int, int64) {
+		var n int
+		var r int64
+		mustRead(t, s, func(tx *Tx) (err error) { n, r, err = tx.BatchTotals(ctx, kind); return err })
+		return n, r
+	}
+	if n, r := totals("digest"); n != 0 || r != 0 {
+		t.Fatalf("empty ledger: %d batches, %d reserved; want 0, 0", n, r)
+	}
+	for _, b := range []AIBatch{
+		{ID: "d1", Kind: "digest", Spec: "{}", SentAt: 1, Reserved: 300},
+		{ID: "d2", Kind: "digest", Spec: "{}", SentAt: 2, Reserved: 45},
+		{ID: "s1", Kind: "summary", Spec: "x", SentAt: 3, Reserved: 7},
+	} {
+		mustWrite(t, s, func(tx *Tx) error { _, err := tx.RecordBatch(ctx, b, nil); return err })
+	}
+	if n, r := totals("digest"); n != 2 || r != 345 {
+		t.Errorf("digest: %d batches, %d reserved; want 2, 345", n, r)
+	}
+	if n, r := totals("summary"); n != 1 || r != 7 {
+		t.Errorf("summary: %d batches, %d reserved; want 1, 7", n, r)
+	}
+}

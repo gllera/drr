@@ -277,7 +277,8 @@ func TestRecordBatchSkipsRowsInAnotherBatch(t *testing.T) {
 }
 
 // summarizeFixture appends article 0 of a fresh feed, queues it and puts it
-// in batch "b". It returns the new member and the sizes SummarizedMember gave.
+// in batch "b". It returns the new member and the sizes DecodeMember and
+// SummarizedMember gave.
 func summarizeFixture(t *testing.T, s *Store, tweak ...func(*NewFeed)) (member []byte, oldSize, newSize int64) {
 	t.Helper()
 	feed := addFeed(t, s, "https://a.example/f", tweak...)
@@ -286,8 +287,11 @@ func summarizeFixture(t *testing.T, s *Store, tweak ...func(*NewFeed)) (member [
 	recordBatch(t, s, "b", 0)
 	var old []byte
 	mustRead(t, s, func(tx *Tx) (err error) { old, _, err = tx.Body(ctx, 0); return err })
-	member, oldSize, newSize, err := SummarizedMember(old, "<p>sum</p>")
+	ad, oldSize, err := DecodeMember(old)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if member, newSize, err = SummarizedMember(ad, "<p>sum</p>", nil); err != nil {
 		t.Fatal(err)
 	}
 	return member, oldSize, newSize

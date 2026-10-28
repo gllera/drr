@@ -104,25 +104,22 @@ func prepare(ad ArticleData, gz *gzip.Writer, keys []string) (*Prepared, error) 
 	return &Prepared{Article: ad, Member: buf.Bytes(), ISize: int64(len(raw)), Keys: keys}, nil
 }
 
-// SummarizedMember is member with its "s" set to summary, encoded and
-// compressed as Prepare does: CPU only, run before BEGIN (D158).
-// oldISize and newISize are the inflated sizes of member and out, the cb units.
-func SummarizedMember(member []byte, summary string) (out []byte, oldISize, newISize int64, err error) {
-	ad, oldISize, err := decodeMember(member)
-	if err != nil {
-		return nil, 0, 0, err
-	}
+// SummarizedMember is ad, an article's decoded member (DecodeMember, which
+// gives its inflated size), with its "s" set to summary, encoded and
+// compressed as Prepare does with gz: CPU only, run before BEGIN (D158).
+// newISize is out's inflated size, the cb unit.
+func SummarizedMember(ad ArticleData, summary string, gz *gzip.Writer) (out []byte, newISize int64, err error) {
 	ad.Summary = summary
-	p, err := prepare(ad, nil, nil)
+	p, err := prepare(ad, gz, nil)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, err
 	}
-	return p.Member, oldISize, p.ISize, nil
+	return p.Member, p.ISize, nil
 }
 
 // MemberJSON inflates exactly one member into its raw JSON bytes, with no
 // re-encode: /api/article's answer to a client that does not accept gzip.
-// Bytes after the member are an error, as in decodeMember.
+// Bytes after the member are an error, as in DecodeMember.
 func MemberJSON(m []byte) ([]byte, error) { return inflateMember(m) }
 
 // inflateMember decompresses exactly one member. Bytes after the member are
@@ -145,9 +142,9 @@ func inflateMember(m []byte) ([]byte, error) {
 	return raw, nil
 }
 
-// decodeMember decompresses and decodes exactly one member, returning the
+// DecodeMember decompresses and decodes exactly one member, returning the
 // record and its uncompressed length (ISIZE).
-func decodeMember(m []byte) (ArticleData, int64, error) {
+func DecodeMember(m []byte) (ArticleData, int64, error) {
 	raw, err := inflateMember(m)
 	if err != nil {
 		return ArticleData{}, 0, err

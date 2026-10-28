@@ -11,6 +11,8 @@ import (
 	texttemplate "text/template"
 
 	"gopkg.in/yaml.v3"
+
+	"drr/internal/jsonx"
 )
 
 // The caps keep a transform small enough to read in one screen and to send on
@@ -137,6 +139,10 @@ type Transform struct {
 	dedup []dedupPath
 	// digest is the sha256 of the spec Parse read (Digest).
 	digest [sha256.Size]byte
+	// schemaSize is the schema's length marshalled, its share of a batch
+	// request's size (batchRequest): measured once, as the schema never
+	// changes after Parse.
+	schemaSize int
 }
 
 // Digest is the sha256 of the spec t was parsed from, the zero array for a
@@ -257,6 +263,8 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	}
 	t.Fields = fields
 	t.schema = buildSchema(fields, t.IsDigest())
+	b, _ := jsonx.Marshal(t.Schema()) // maps, strings, bools and lists always marshal
+	t.schemaSize = len(b)
 	if err := t.compile(); err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)
 	}

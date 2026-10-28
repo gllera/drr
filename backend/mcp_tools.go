@@ -251,13 +251,7 @@ func mcpOverview(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.
 		if out.Store.Sorting != nil {
 			out.Store.Sorting.Model = ""
 		}
-		out.Store.AI.Model = "" // D140; config_error stays, as last_error does
-		if out.Store.AI.Summary != nil {
-			out.Store.AI.Summary.Model = "" // D156
-		}
-		if out.Store.AI.Digest != nil {
-			out.Store.AI.Digest.Model = "" // D159
-		}
+		out.Store.AI.blankModels()
 		return e
 	})
 	if err != nil {

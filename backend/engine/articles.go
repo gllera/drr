@@ -21,7 +21,7 @@ func (t *Tx) Article(ctx context.Context, id int64) (ArticleData, bool, error) {
 	if err != nil {
 		return ArticleData{}, false, err
 	}
-	ad, _, err := decodeMember(m)
+	ad, _, err := DecodeMember(m)
 	if err != nil {
 		return ArticleData{}, false, fmt.Errorf("article %d: %w", id, err)
 	}
@@ -250,7 +250,7 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 				&read, &saved, &m); err != nil {
 				return page, err
 			}
-			ad, _, err := decodeMember(m)
+			ad, _, err := DecodeMember(m)
 			if err != nil {
 				slog.Warn("article member unreadable; listed from its row", "article", id, "feed", row.FeedID, "error", err)
 				ad = row

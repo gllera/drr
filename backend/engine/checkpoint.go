@@ -82,6 +82,31 @@ func (t *Tx) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
 	return out, rows.Err()
 }
 
+// Checkpoint returns the checkpoint called name, if the store holds one. A
+// malformed row is an error, as it is to Checkpoints.
+func (t *Tx) Checkpoint(ctx context.Context, name string) (Checkpoint, bool, error) {
+	key := checkpointPrefix + name
+	v, ok, err := t.checkpointValue(ctx, key)
+	if err != nil || !ok {
+		return Checkpoint{}, false, err
+	}
+	c, err := decodeCheckpoint(key, v)
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	return c, true, nil
+}
+
+// checkpointValue is the settings value stored under key, if any.
+func (t *Tx) checkpointValue(ctx context.Context, key string) (any, bool, error) {
+	var v any
+	err := t.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	return v, err == nil, err
+}
+
 // SetCheckpoint upserts the checkpoint name at article id, stamped at, and
 // returns the previous value when there was one. id must be within -1..LastID
 // (id 0 is valid, D5/D42). A refused set writes nothing. No gen bump: nothing
@@ -104,12 +129,11 @@ func (t *Tx) SetCheckpoint(ctx context.Context, name string, id, at int64) (prev
 		return prev, false, fmt.Errorf("id %d is above the newest article id %d", id, last)
 	}
 	key := checkpointPrefix + name
-	var old any
-	switch err := t.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&old); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
+	old, ok, err := t.checkpointValue(ctx, key)
+	if err != nil {
 		return prev, false, err
-	default:
+	}
+	if ok {
 		// A malformed row counts as no previous value, so a set repairs it.
 		if p, derr := decodeCheckpoint(key, old); derr == nil {
 			prev, hadPrev = p, true

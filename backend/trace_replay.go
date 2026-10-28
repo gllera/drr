@@ -1028,7 +1028,7 @@ func replayStored(ctx context.Context, db *DB, r *replayResult) (string, error) 
 	if r.Dropped != "" {
 		return replayDrops(r.Dropped), nil
 	}
-	ad, err := memberData(m)
+	ad, _, err := engine.DecodeMember(m)
 	if err != nil {
 		slog.Warn("replay: a stored article's body does not decode; it has no diff", "article", *r.Article, "err", err)
 		return replayUnreadable, nil

@@ -360,7 +360,7 @@ func (o *FetchCmd) closeCycle(ctx context.Context, res *fetchResults) error {
 		"committed", res.committed.Load(),
 		"discarded", res.discarded.Load(),
 		"errored", res.errored.Load(),
-		"skipped_ai", len(res.skippedAI),
+		"skipped_ai", len(res.skipped.AI),
 		"duration_s", round1(time.Since(res.started).Seconds()),
 		"child_cpu_s", round1((childCPU() - res.cpu0).Seconds()),
 	)

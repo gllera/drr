@@ -228,7 +228,7 @@ func checkScalar(d *Doc, f Field, v any, nullable bool) (any, *Failure) {
 		// The line breaks around the value are not part of it: Compact
 		// drops them around a block, and a model may add one.
 		x := strings.Trim(exactForm(s), "\n")
-		if strings.TrimSpace(x) == "" || !strings.Contains(d.exact, x) {
+		if strings.TrimSpace(x) == "" || !strings.Contains(d.exact(), x) {
 			return nil, fail("verbatim", "field %q: %q is not in the article exactly", f.Name, clip(s, 200))
 		}
 		return strings.Trim(lf(s), "\n"), nil

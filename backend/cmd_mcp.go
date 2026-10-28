@@ -45,13 +45,7 @@ type McpCmd struct {
 }
 
 func (o *McpCmd) Run() error {
-	if err := installAI(o.AI); err != nil {
-		return err
-	}
-	if err := installSummary(o.AI, o.Summary); err != nil {
-		return err
-	}
-	if err := installDigest(o.AI, o.Digest); err != nil {
+	if err := installAIEngines(o.AI, o.Summary, o.Digest); err != nil {
 		return err
 	}
 	defer logAIUsage()
