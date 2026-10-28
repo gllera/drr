@@ -101,7 +101,7 @@ func mkCap(feed int, at int64, summarize bool, pipe []string, inputs []trace.Inp
 		if it.dropped == "" && !it.unstored {
 			rec.Article = new(int64(it.guid))
 		}
-		cp.items[it.guid] = &capturedItem{idx: len(cp.rec.Items), link: it.link, content: it.content}
+		cp.items[it.guid] = &capturedItem{idx: len(cp.rec.Items), content: it.content}
 		cp.rec.Items = append(cp.rec.Items, rec)
 	}
 	return cp
@@ -134,7 +134,7 @@ func TestFullQueueDropsWithoutBlocking(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := range 65 {
-			f.w.submit(mkCap(1, f.at(), false, nil, nil, tcItem{guid: uint32(i)}), nil)
+			f.w.submit(mkCap(1, f.at(), false, nil, nil, tcItem{guid: uint32(i)}))
 		}
 	}()
 	select {
@@ -181,7 +181,7 @@ func TestSamplingKeepsAboutOnePerDay(t *testing.T) {
 			for i := range 10 {
 				items = append(items, tcItem{guid: uint32(10*c + i)})
 			}
-			f.w.submit(mkCap(feed, f.at(), false, nil, nil, items...), nil)
+			f.w.submit(mkCap(feed, f.at(), false, nil, nil, items...))
 			f.flush(t) // one at a time: a full queue would drop
 		}
 	}
@@ -210,7 +210,7 @@ func TestSamplingKeepsAboutOnePerDay(t *testing.T) {
 		t.Fatalf("%d samples over %d feeds' day, want about one a feed", got, feeds)
 	}
 	// A feed with one item always samples it.
-	f.w.submit(mkCap(50, f.at(), false, nil, nil, tcItem{guid: 1}), nil)
+	f.w.submit(mkCap(50, f.at(), false, nil, nil, tcItem{guid: 1}))
 	f.flush(t)
 	if rows := f.rows(t, 50, ""); len(rows) != 1 || rows[0].Why != "sample" {
 		t.Fatalf("lone item rows = %+v", rows)
@@ -224,13 +224,13 @@ func TestNotedCap(t *testing.T) {
 	for i := range 5 {
 		items = append(items, tcItem{guid: uint32(i), noted: true})
 	}
-	f.w.submit(mkCap(1, f.at(), false, nil, nil, items...), nil)
+	f.w.submit(mkCap(1, f.at(), false, nil, nil, items...))
 	f.flush(t)
 	if got := countWhy(f.rows(t, 1, ""), "note"); got != 3 {
 		t.Fatalf("note items = %d, want 3", got)
 	}
 	// The day's cap holds across recordings.
-	f.w.submit(mkCap(1, f.at()+60, false, nil, nil, tcItem{guid: 99, noted: true}), nil)
+	f.w.submit(mkCap(1, f.at()+60, false, nil, nil, tcItem{guid: 99, noted: true}))
 	f.flush(t)
 	if got := countWhy(f.rows(t, 1, ""), "note"); got != 3 {
 		t.Fatalf("note items after a second fetch = %d, want 3", got)
@@ -243,7 +243,7 @@ func TestKeepNext(t *testing.T) {
 	if err := f.w.st.Keep(ctx, 7, 2); err != nil {
 		t.Fatal(err)
 	}
-	f.w.submit(mkCap(7, f.at(), false, nil, nil, tcItem{guid: 1, noted: true}, tcItem{guid: 2}, tcItem{guid: 3}), nil)
+	f.w.submit(mkCap(7, f.at(), false, nil, nil, tcItem{guid: 1, noted: true}, tcItem{guid: 2}, tcItem{guid: 3}))
 	f.flush(t)
 	rows := f.rows(t, 7, "")
 	if got := countWhy(rows, "keep"); got != 2 {
@@ -275,7 +275,7 @@ func TestReferencePageFetched(t *testing.T) {
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
 	link := srv.URL + "/a"
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: link, content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: link, content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 || rows[0].Coverage == nil {
@@ -299,8 +299,8 @@ func TestReferencePageFetched(t *testing.T) {
 	}
 
 	// No reference for an item whose pipe reads the page itself, nor one outside Summarize.
-	f.w.submit(mkCap(3, f.at(), true, []string{"#readability timeout=5s", "#default"}, nil, tcItem{guid: 1, link: link, content: refStored}), nil)
-	f.w.submit(mkCap(4, f.at(), false, []string{"#default"}, nil, tcItem{guid: 1, link: link, content: refStored}), nil)
+	f.w.submit(mkCap(3, f.at(), true, []string{"#readability timeout=5s", "#default"}, nil, tcItem{guid: 1, link: link, content: refStored}))
+	f.w.submit(mkCap(4, f.at(), false, []string{"#default"}, nil, tcItem{guid: 1, link: link, content: refStored}))
 	f.flush(t)
 	for _, feed := range []int{3, 4} {
 		rows := f.rows(t, feed, "")
@@ -329,7 +329,7 @@ func TestReferencePageForContentReadability(t *testing.T) {
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
 	pipe := []string{"#readability source=content selector=article", "#default"}
-	f.w.submit(mkCap(1, f.at(), true, pipe, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, pipe, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}))
 	f.flush(t)
 	if rows := f.rows(t, 1, "sample"); len(rows) != 1 || rows[0].Coverage == nil {
 		t.Fatalf("rows = %+v, want one sample with a coverage", rows)
@@ -343,7 +343,7 @@ func TestReferenceFailureRecorded(t *testing.T) {
 	f := newTW(t)
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: link, content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: link, content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 || rows[0].Coverage != nil {
@@ -377,8 +377,8 @@ func TestPruneDaily(t *testing.T) {
 	}
 	f.start(t)
 	t0 := f.at()
-	f.w.submit(mkCap(1, t0, false, nil, nil, tcItem{guid: 2}), nil)
-	f.w.submit(mkCap(2, t0, false, nil, nil, tcItem{guid: 3}), nil) // a lone item of its feed: a sample
+	f.w.submit(mkCap(1, t0, false, nil, nil, tcItem{guid: 2}))
+	f.w.submit(mkCap(2, t0, false, nil, nil, tcItem{guid: 3})) // a lone item of its feed: a sample
 	f.flush(t)
 	has := func(feed int, guid uint32) (trace.ItemRow, bool) {
 		for _, r := range f.rows(t, feed, "") {
@@ -465,7 +465,7 @@ func TestCoverageAtWrite(t *testing.T) {
 	}
 	for i, c := range cases {
 		feed := 100 + i
-		f.w.submit(mkCap(feed, f.at(), false, []string{"#readability"}, c.inputs, tcItem{guid: 1, link: link, content: refStored, notes: c.notes}), nil)
+		f.w.submit(mkCap(feed, f.at(), false, []string{"#readability"}, c.inputs, tcItem{guid: 1, link: link, content: refStored, notes: c.notes}))
 		f.flush(t)
 		rows := f.rows(t, feed, "")
 		if len(rows) != 1 {
@@ -498,7 +498,7 @@ func TestShutdownDoesNotWaitForAReferenceFetch(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); f.w.run(rctx) }()
 	for i := range 20 {
-		f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: uint32(i), link: srv.URL + "/slow", content: refStored}), nil)
+		f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: uint32(i), link: srv.URL + "/slow", content: refStored}))
 	}
 	select {
 	case <-entered: // a reference fetch is now hanging on the server
@@ -604,7 +604,7 @@ func firstBatches(t *testing.T, f *twFixture, feeds int) int {
 		for i := range 100 {
 			items = append(items, tcItem{guid: uint32(i)})
 		}
-		f.w.submit(mkCap(feed, f.at(), false, nil, nil, items...), nil)
+		f.w.submit(mkCap(feed, f.at(), false, nil, nil, items...))
 		f.flush(t)
 	}
 	samples := 0
@@ -707,7 +707,7 @@ func TestWriterSetsAsideACorruptStoreAtRuntime(t *testing.T) {
 	}
 	_ = k.Close()
 
-	f.w.submit(mkCap(2, f.at(), false, nil, nil, tcItem{guid: 7}), nil)
+	f.w.submit(mkCap(2, f.at(), false, nil, nil, tcItem{guid: 7}))
 	f.flush(t)
 	if sets := brokenFiles(t, dir, true); len(sets) != 1 {
 		t.Fatalf("set-aside copies = %v, want one", sets)
@@ -726,7 +726,7 @@ func TestWriterSetsAsideACorruptStoreAtRuntime(t *testing.T) {
 	if n := strings.Count(out, "traces.db set aside"); n != 1 || strings.Contains(out, "capture failed") {
 		t.Fatalf("logs = %s; want one set-aside WARN and no failed capture", out)
 	}
-	f.w.submit(mkCap(3, f.at(), false, nil, nil, tcItem{guid: 8}), nil)
+	f.w.submit(mkCap(3, f.at(), false, nil, nil, tcItem{guid: 8}))
 	f.flush(t)
 	if rows := f.rows(t, 3, ""); len(rows) != 1 {
 		t.Fatalf("the next capture's rows = %+v", rows)
@@ -751,7 +751,7 @@ func TestWriterQuickCheckAtStart(t *testing.T) {
 	if st, err := f.w.st.Stats(ctx); err != nil || st.Fetches != 0 {
 		t.Fatalf("the file after start: %+v %v, want a fresh one", st, err)
 	}
-	f.w.submit(mkCap(2, f.at(), false, nil, nil, tcItem{guid: 7}), nil)
+	f.w.submit(mkCap(2, f.at(), false, nil, nil, tcItem{guid: 7}))
 	f.flush(t)
 	if rows := f.rows(t, 2, ""); len(rows) != 1 {
 		t.Fatalf("rows = %+v, want the capture in the fresh file", rows)
@@ -810,7 +810,7 @@ func TestWriterRecoversFromAPanic(t *testing.T) {
 	link := "https://example.com/a"
 	page := []trace.Input{pageInput("GET "+link, 200, nil)}
 	panics.Store(1)
-	f.w.submit(mkCap(1, f.at(), false, []string{"#readability"}, page, tcItem{guid: 1, link: link, content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), false, []string{"#readability"}, page, tcItem{guid: 1, link: link, content: refStored}))
 	f.flush(t)
 	if rows := f.rows(t, 1, ""); len(rows) != 1 || rows[0].Coverage != nil {
 		t.Fatalf("the capture that panicked: rows %+v, want it written without a coverage", rows)
@@ -818,7 +818,7 @@ func TestWriterRecoversFromAPanic(t *testing.T) {
 	if got := f.w.dropped.Load(); got != 0 {
 		t.Fatalf("dropped = %d, want none", got)
 	}
-	f.w.submit(mkCap(2, f.at(), false, []string{"#readability"}, page, tcItem{guid: 1, link: link, content: refStored}), nil)
+	f.w.submit(mkCap(2, f.at(), false, []string{"#readability"}, page, tcItem{guid: 1, link: link, content: refStored}))
 	f.flush(t)
 	if rows := f.rows(t, 2, ""); len(rows) != 1 || rows[0].Coverage == nil {
 		t.Fatalf("the next capture's rows = %+v, want one with a coverage", rows)
@@ -827,7 +827,7 @@ func TestWriterRecoversFromAPanic(t *testing.T) {
 	// A reference page (a lone sampled article of a Summarize feed).
 	panics.Store(1)
 	for _, feed := range []int{3, 4} {
-		f.w.submit(mkCap(feed, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}), nil)
+		f.w.submit(mkCap(feed, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}))
 		f.flush(t)
 	}
 	for feed, scored := range map[int]bool{3: false, 4: true} {
@@ -859,19 +859,19 @@ func TestQueueByteBudget(t *testing.T) {
 		return mkCap(1, f.at(), false, nil, []trace.Input{{Kind: "http", Key: "GET https://example.com/feed", Body: big}})
 	}
 	for range 3 {
-		f.w.submit(bigCap(), nil)
+		f.w.submit(bigCap())
 	}
 	if got, q := f.w.dropped.Load(), len(f.w.q); got != 1 || q != 2 {
 		t.Fatalf("dropped %d, queued %d; want the third 100 MiB capture dropped past %d MiB", got, q, maxQueuedBytes>>20)
 	}
-	f.w.submit(mkCap(1, f.at(), false, nil, nil, tcItem{guid: 1}), nil)
+	f.w.submit(mkCap(1, f.at(), false, nil, nil, tcItem{guid: 1}))
 	if got, q := f.w.dropped.Load(), len(f.w.q); got != 1 || q != 3 {
 		t.Fatalf("dropped %d, queued %d; want a small capture still queued", got, q)
 	}
 	f.start(t)
 	f.flush(t)
 	for range 2 {
-		f.w.submit(bigCap(), nil)
+		f.w.submit(bigCap())
 	}
 	if got := f.w.dropped.Load(); got != 1 {
 		t.Fatalf("dropped = %d after the queue drained, want no more", got)
@@ -900,7 +900,7 @@ func TestReferenceOnlyForStoredArticles(t *testing.T) {
 		{guid: 5, link: srv.URL + "/unstored", content: refStored, unstored: true},
 		{guid: 5, link: srv.URL + "/stored", content: refStored},
 	} {
-		f.w.submit(mkCap(feed, f.at(), true, []string{"#filter title=x", "#default"}, nil, it), nil)
+		f.w.submit(mkCap(feed, f.at(), true, []string{"#filter title=x", "#default"}, nil, it))
 		f.flush(t)
 		if rows := f.rows(t, feed, "sample"); len(rows) != 1 {
 			t.Fatalf("feed %d rows = %+v, want its lone item sampled", feed, rows)
@@ -922,7 +922,7 @@ func TestReferenceKeepsOnlyPages(t *testing.T) {
 	f := newTW(t)
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a.png", content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a.png", content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 || rows[0].Coverage != nil {
@@ -971,7 +971,7 @@ func TestReferenceSniffsAnUntypedPage(t *testing.T) {
 		path string
 		page bool
 	}{{"/none", true}, {"/plain", true}, {"/octet", true}, {"/text", false}} {
-		f.w.submit(mkCap(feed, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + c.path, content: refStored}), nil)
+		f.w.submit(mkCap(feed, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + c.path, content: refStored}))
 		f.flush(t)
 		rows := f.rows(t, feed, "sample")
 		if len(rows) != 1 {
@@ -1005,7 +1005,7 @@ func TestReferenceLongerThanTheLimitIsNotScored(t *testing.T) {
 	f := newTW(t)
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 || rows[0].Coverage != nil {
@@ -1043,7 +1043,7 @@ func TestReferenceBlockedByTheGuard(t *testing.T) {
 	defer srv.Close()
 	f := newTW(t)
 	f.start(t)
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: srv.URL + "/a", content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 {
@@ -1068,7 +1068,7 @@ func TestNoReferenceForANonHTTPLink(t *testing.T) {
 	f := newTW(t)
 	f.w.refBase = http.DefaultTransport
 	f.start(t)
-	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: "ftp://example.com/a", content: refStored}), nil)
+	f.w.submit(mkCap(1, f.at(), true, []string{"#default"}, nil, tcItem{guid: 5, link: "ftp://example.com/a", content: refStored}))
 	f.flush(t)
 	rows := f.rows(t, 1, "sample")
 	if len(rows) != 1 {

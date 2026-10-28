@@ -489,8 +489,7 @@ func replayFetch(ctx context.Context, rec *trace.Recording, fetchID int64, cand 
 	ctx = mod.WithLogFeed(ctx, label)
 	ctx = mod.WithLogLevel(ctx, slog.LevelDebug)
 	if prep.run != nil {
-		ctx = mod.WithRewriter(ctx, tapeRewriter{rec: rec, run: prep.run, live: live, missing: tape.Missing, answer: tape.aiAnswer,
-			asked: tape.liveAnswer, label: label})
+		ctx = mod.WithRewriter(ctx, tapeRewriter{tape: tape, run: prep.run, live: live, label: label})
 	}
 
 	tape.begin()
@@ -851,7 +850,7 @@ type partialPageTransport struct {
 }
 
 func (t *partialPageTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := req.Method + " " + req.URL.Redacted()
+	key := trace.KeyOf(req)
 	t.mu.Lock()
 	n, partial := t.partial[key]
 	first := partial && !t.asked[key]
@@ -902,7 +901,7 @@ func (t *replayTape) aiAnswer(key string) (trace.Input, bool) {
 func (t *replayTape) reference(req *http.Request) (trace.Input, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.curKey == "" || req.Method+" "+req.URL.Redacted() != t.curKey {
+	if t.curKey == "" || trace.KeyOf(req) != t.curKey {
 		return trace.Input{}, false
 	}
 	in, ok := t.refs[t.curGUID]
@@ -924,10 +923,7 @@ func (t *replayTape) begin() {
 func (t *replayTape) beginItem(guid uint32, link string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.acct, t.inItem, t.curGUID, t.curKey = tapeAccount{}, true, guid, ""
-	if u := redactedURL(link); u != "" {
-		t.curKey = http.MethodGet + " " + u
-	}
+	t.acct, t.inItem, t.curGUID, t.curKey = tapeAccount{}, true, guid, trace.LinkKey(link)
 }
 
 // end closes the account begin or beginItem opened.
@@ -942,19 +938,17 @@ func (t *replayTape) end() tapeAccount {
 // tapeRewriter is a replay's mod.Rewriter (D176): the recorded answer
 // for the transform's name, spec digest and the item's input (aiTraceKey, the
 // recorder's key), the next of that key's answers in the order recorded
-// (answer), applied through feedRewriter's settle, so a kept or failed call
-// leaves the same notes it left in the fetch. With no recorded answer, live
-// calls the engine (the API, the one request a replay may make) and tells
-// asked, so the item claims no Same (replay M4), else the item's replay ends
-// at missing("ai ‹name›"). label is what its logs name.
+// (the tape's aiAnswer), applied through feedRewriter's settle, so a kept or
+// failed call leaves the same notes it left in the fetch. With no recorded
+// answer, live calls the engine (the API, the one request a replay may make)
+// and tells the tape (liveAnswer), so the item claims no Same (replay M4),
+// else the item's replay ends at the tape's Missing("ai ‹name›"). label is
+// what its logs name.
 type tapeRewriter struct {
-	rec     *trace.Recording
-	run     *aiRun
-	live    bool
-	missing func(string)
-	answer  func(key string) (trace.Input, bool)
-	asked   func()
-	label   string
+	tape  *replayTape
+	run   *aiRun
+	live  bool
+	label string
 }
 
 func (r tapeRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (mod.Card, bool) {
@@ -964,16 +958,16 @@ func (r tapeRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) 
 		return fr.settle(ctx, name, t, i, res)
 	}
 	if r.live {
-		r.asked()
+		r.tape.liveAnswer()
 		return fr.Rewrite(ctx, name, i)
 	}
-	r.missing("ai " + name)
+	r.tape.Missing("ai " + name)
 	return mod.Card{}, false
 }
 
 // recorded is the next recorded answer for key, as the engine gave it.
 func (r tapeRewriter) recorded(key string) (aitx.Result, bool) {
-	in, ok := r.answer(key)
+	in, ok := r.tape.aiAnswer(key)
 	if !ok {
 		return aitx.Result{}, false
 	}

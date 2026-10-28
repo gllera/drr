@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"slices"
@@ -75,6 +76,20 @@ func openTracesRead(ctx context.Context, dir string) (*trace.Store, error) {
 		return nil, nil
 	}
 	return st, err
+}
+
+// openTracesOrRefuse is openTracesRead of the data dir for a read that needs
+// a recording: a missing file is refused with noRecordingsMsg. The caller
+// closes the store.
+func openTracesOrRefuse(ctx context.Context) (*trace.Store, error) {
+	st, err := openTracesRead(ctx, globals.Store)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, refuse("%s", noRecordingsMsg)
+	}
+	return st, nil
 }
 
 // traceToolErr is err as a tool answers it: the caller's mistakes as they
@@ -166,12 +181,8 @@ func listTraces(ctx context.Context, feeds []int, sinceStr, untilStr, why string
 	for _, r := range rows {
 		out.Items = append(out.Items, traceItemOf(r))
 	}
-	stats, err := st.Stats(ctx)
-	if err != nil {
-		return out, err
-	}
-	out.RecordedSince = stats.Oldest
-	return out, nil
+	out.RecordedSince, err = st.Oldest(ctx)
+	return out, err
 }
 
 func mcpListTraces(ctx context.Context, _ *mcp.CallToolRequest, in listTracesIn) (*mcp.CallToolResult, listTracesOut, error) {
@@ -251,12 +262,9 @@ func getTrace(ctx context.Context, in getTraceIn) (getTraceOut, error) {
 	default:
 		return getTraceOut{}, refuse("format must be text or html, got %q", in.Format)
 	}
-	st, err := openTracesRead(ctx, globals.Store)
+	st, err := openTracesOrRefuse(ctx)
 	if err != nil {
 		return getTraceOut{}, err
-	}
-	if st == nil {
-		return getTraceOut{}, refuse("%s", noRecordingsMsg)
 	}
 	defer func() { _ = st.Close() }()
 	rec, err := st.Get(ctx, in.FetchID)
@@ -381,7 +389,7 @@ func traceStep(ctx context.Context, rec *trace.Recording, ri *trace.ItemRec, in 
 	step.Diff, step.DiffTruncated = truncateRunes(diff, maxChars)
 	out := after.Content
 	if format == "text" {
-		out, _ = htmlText(after.Content, replayTextBudget)
+		out = b
 	}
 	step.Output, step.Truncated = truncateRunes(out, maxChars)
 	return step, nil
@@ -507,7 +515,7 @@ func replayFetches(ctx context.Context, st *trace.Store, p replayPlan) (items []
 	ids := p.FetchIDs
 	planned := map[int64]int{} // fetch id → its feed, for the candidate's check
 	if len(ids) == 0 {
-		rows, err := st.List(ctx, trace.ListQuery{Feeds: p.Feeds, Since: p.Since, Limit: traceScanLimit})
+		rows, err := st.ListFetches(ctx, trace.ListQuery{Feeds: p.Feeds, Since: p.Since, Limit: traceScanLimit})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -627,12 +635,9 @@ func strippedText(frags []string) []string {
 // articles (the caller has defaulted it).
 func replay(ctx context.Context, plan replayPlan, maxChars int) (replayOut, error) {
 	out := replayOut{Articles: []replayArticleOut{}, Binary: version}
-	st, err := openTracesRead(ctx, globals.Store)
+	st, err := openTracesOrRefuse(ctx)
 	if err != nil {
 		return out, err
-	}
-	if st == nil {
-		return out, refuse("%s", noRecordingsMsg)
 	}
 	defer func() { _ = st.Close() }()
 	items, failed, err := replayFetches(ctx, st, plan)
@@ -730,14 +735,11 @@ func keepTraces(ctx context.Context, feed, n int) error {
 		return refuse("n must be 1 to 50, got %d", n)
 	}
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		feeds, err := db.Feeds(ctx)
-		if err != nil {
-			return err
-		}
-		if feeds[feed] == nil {
+		_, err := db.FeedByID(ctx, feed)
+		if feed < 0 || errors.Is(err, fs.ErrNotExist) {
 			return refuse("no feed %d", feed)
 		}
-		return nil
+		return err
 	}); err != nil {
 		return err
 	}

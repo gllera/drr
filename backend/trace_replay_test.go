@@ -1185,7 +1185,7 @@ func TestReplayReadabilityFromReferencePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tw.start(t)
-	tw.w.submit(f.cap, nil)
+	tw.w.submit(f.cap)
 	tw.flush(t)
 	rows := tw.rows(t, f.feed.id, "")
 	if len(rows) != len(posts)+1 || rows[0].At != f.cap.rec.At {

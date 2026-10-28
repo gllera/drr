@@ -16,10 +16,6 @@ import (
 	"drr/mod"
 )
 
-// ErrNotRecorded is what an unrecorded request returns (D176). It is
-// mod's sentinel, so one spelling serves every step that asks a replay.
-var ErrNotRecorded = mod.ErrNotRecorded
-
 // MaxBody caps the bytes kept of one response; past it the input carries
 // meta.cut = true. The caller still gets the whole body. A var so a test can
 // lower it.
@@ -68,9 +64,9 @@ func (e *replayedError) Unwrap() error {
 	return nil
 }
 
-// keyOf is the exchange's key: method and URL with any password hidden, so
+// KeyOf is the exchange's key: method and URL with any password hidden, so
 // credentials in a URL are never stored.
-func keyOf(req *http.Request) string { return req.Method + " " + req.URL.Redacted() }
+func KeyOf(req *http.Request) string { return req.Method + " " + req.URL.Redacted() }
 
 // capType is a Content-Type cut to MaxType bytes without splitting a
 // character. A cut names the charset the header names, none included, which
@@ -103,15 +99,28 @@ func cutAt(v string, n int) string {
 	return v[:n]
 }
 
-// redactLocation is a Location header without any password in its userinfo,
-// as keyOf does for the request URL (recorder M8). One that does not parse is
-// not recorded: it cannot be followed either.
-func redactLocation(v string) string {
-	u, err := url.Parse(v)
+// Redact is raw with any password in its userinfo hidden, as KeyOf does for
+// the request URL: a feed URL, an item's link or a Location header (recorder
+// M8). The client turns that userinfo into an Authorization header, which is
+// never recorded. One that does not parse is "", not recorded: it cannot be
+// followed either.
+func Redact(raw string) string {
+	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
 	return u.Redacted()
+}
+
+// GetKey is KeyOf for a GET of u.
+func GetKey(u *url.URL) string { return http.MethodGet + " " + u.Redacted() }
+
+// LinkKey is KeyOf for a GET of link, or "" when Redact(link) is.
+func LinkKey(link string) string {
+	if r := Redact(link); r != "" {
+		return http.MethodGet + " " + r
+	}
+	return ""
 }
 
 // RecordingTransport wraps base and reports each round trip to sink once its
@@ -144,7 +153,7 @@ func (t *recordingTransport) report(in Input) {
 }
 
 func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := keyOf(req)
+	key := KeyOf(req)
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		t.report(Input{Kind: "http", Key: key, Meta: map[string]any{"error": err.Error(), "class": errClass(err)}})
@@ -155,7 +164,7 @@ func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 		meta["type"] = capType(v)
 	}
 	if v := resp.Header.Get("Location"); v != "" {
-		meta["location"] = redactLocation(v)
+		meta["location"] = Redact(v)
 	}
 	resp.Body = &recordingBody{rc: resp.Body, t: t, key: key, meta: meta}
 	return resp, nil
@@ -210,9 +219,9 @@ func (b *recordingBody) Close() error {
 	return err
 }
 
-// ReplayingTransport answers each "METHOD URL" from r's http inputs in order:
-// a URL asked twice gets its exchanges in turn, a recorded error (dial or
-// mid-body) is returned with its class, and `location` is restored so
+// ReplayingTransportWith answers each "METHOD URL" from r's http inputs in
+// order: a URL asked twice gets its exchanges in turn, a recorded error (dial
+// or mid-body) is returned with its class, and `location` is restored so
 // http.Client follows redirects. A request the recording does not hold (or
 // holds fewer times, or holds with neither a status nor an error) calls
 // missing("request ‹url›") and returns mod.NotRecorded of the same text; no
@@ -221,18 +230,14 @@ func (b *recordingBody) Close() error {
 // fails with mod.NotRecorded, so a replay never silently differs from a
 // recording whose caller got the whole body.
 //
+// answer is the fallback (D176): a request the recording's exchanges do not
+// hold, or no longer hold, is offered to answer before it is missing, and
+// answer's Input is replayed as a recorded exchange is (its status, type,
+// location, error and body). Only when answer declines, or is nil, is missing
+// called.
+//
 // Safe for concurrent use: the exchanges are handed out under a lock. missing
-// may be called concurrently.
-func ReplayingTransport(r *Recording, missing func(string)) http.RoundTripper {
-	return ReplayingTransportWith(r, missing, nil)
-}
-
-// ReplayingTransportWith is ReplayingTransport with a fallback (D176):
-// a request the recording's exchanges do not hold, or no longer hold, is
-// offered to answer before it is missing, and answer's Input is replayed as a
-// recorded exchange is (its status, type, location, error and body). Only
-// when answer declines is missing called. A nil answer is ReplayingTransport.
-// answer may be called concurrently.
+// and answer may be called concurrently.
 func ReplayingTransportWith(r *Recording, missing func(string), answer func(*http.Request) (Input, bool)) http.RoundTripper {
 	t := &replayingTransport{missing: missing, answer: answer, byKey: map[string][]Input{}}
 	for _, in := range r.Inputs {
@@ -258,7 +263,7 @@ func (t *replayingTransport) miss(what string) error {
 }
 
 func (t *replayingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	key := keyOf(req)
+	key := KeyOf(req)
 	what := "request " + req.URL.Redacted()
 	t.mu.Lock()
 	var in Input

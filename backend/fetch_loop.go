@@ -884,7 +884,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 			// record and a fetch with no candidate item submit nothing.
 			if cp := ch.trace; cp != nil && procTraces != nil && ch.FetchError == "" && cp.hasItems() {
 				cp.articles(c.stored)
-				procTraces.submit(cp, c.stored)
+				procTraces.submit(cp)
 			}
 		}
 		res.progress.feedDone(p.Error != "", p.New)

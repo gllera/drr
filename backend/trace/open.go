@@ -113,7 +113,7 @@ func open(ctx context.Context, dir string, write, mayStartOver bool) (*Store, er
 		if err != nil {
 			return nil, err
 		}
-		return &Store{db: db, path: path}, nil
+		return &Store{db: db}, nil
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("data dir: %w", err)
@@ -138,7 +138,7 @@ func open(ctx context.Context, dir string, write, mayStartOver bool) (*Store, er
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
-	s := &Store{db: db, path: path, write: true}
+	s := &Store{db: db, write: true}
 	if err := s.ensureSchema(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -321,6 +321,3 @@ func (s *Store) ensureSchema(ctx context.Context) error {
 
 // Close closes the file.
 func (s *Store) Close() error { return s.db.Close() }
-
-// Path is the file's path.
-func (s *Store) Path() string { return s.path }

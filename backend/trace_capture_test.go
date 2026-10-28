@@ -1,18 +1,22 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"drr/aitx"
+	"drr/engine"
 	"drr/ingest"
 	"drr/internal/jsonx"
 	"drr/mod"
@@ -23,22 +27,40 @@ import (
 // writer: it keeps what it is given, and the tests assert on cap.rec.
 
 type fakeSink struct {
-	mu     sync.Mutex
-	caps   []*fetchCapture
-	stored [][]storedItem
+	mu   sync.Mutex
+	caps []*fetchCapture
 }
 
-func (s *fakeSink) submit(cp *fetchCapture, stored []storedItem) {
+func (s *fakeSink) submit(cp *fetchCapture) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.caps = append(s.caps, cp)
-	s.stored = append(s.stored, stored)
 }
 
 func (s *fakeSink) recs() []*fetchCapture {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]*fetchCapture(nil), s.caps...)
+}
+
+// storedIDs is every stored article's id, ascending.
+func storedIDs(t *testing.T) []int64 {
+	t.Helper()
+	var out []int64
+	err := withDB(false, func(ctx context.Context, db *DB) error {
+		page, err := db.Tx().ListArticles(ctx, engine.ArticleQuery{Limit: math.MaxInt})
+		if err != nil {
+			return err
+		}
+		for _, a := range slices.Backward(page.Articles) {
+			out = append(out, a.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("storedIDs: %v", err)
+	}
+	return out
 }
 
 // runRecordedCycle is one scheduled cycle of the serve loop: the only kind
@@ -167,11 +189,11 @@ func TestCaptureRecordsAFetch(t *testing.T) {
 	if it.Article == nil || stored.Content == "" {
 		t.Fatalf("item article = %v, stored = %+v; want the stored article's id", it.Article, stored)
 	}
-	if got := sink.stored[0]; len(got) != 1 || got[0].guid != it.GUID || got[0].id != *it.Article {
-		t.Errorf("stored = %+v, article = %d", got, *it.Article)
+	if got := storedIDs(t); len(got) != 1 || got[0] != *it.Article {
+		t.Errorf("stored = %v, article = %d", got, *it.Article)
 	}
-	if content, link, ok := caps[0].content(it.GUID); !ok || link != it.Link || !strings.Contains(content, "second paragraph") {
-		t.Errorf("in-memory content = %q, %q, %v", content, link, ok)
+	if content, ok := caps[0].content(it.GUID); !ok || !strings.Contains(content, "second paragraph") {
+		t.Errorf("in-memory content = %q, %v", content, ok)
 	}
 	if it.Why != "" || it.Until != 0 || it.Coverage != nil || it.Report != nil {
 		t.Errorf("Task 6's fields set: %+v", it)

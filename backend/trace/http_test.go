@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"drr/mod"
 )
 
 // D176: the transports record and answer HTTP exchanges.
@@ -123,7 +125,7 @@ func TestReplayingTransport(t *testing.T) {
 	rec.Inputs = append(rec.Inputs, Input{Kind: "http", Key: "GET http://example.com/down", Meta: map[string]any{"error": "boom"}})
 
 	var missing []string
-	c := &http.Client{Transport: ReplayingTransport(rec, func(u string) { missing = append(missing, u) })}
+	c := &http.Client{Transport: ReplayingTransportWith(rec, func(u string) { missing = append(missing, u) }, nil)}
 	for i, p := range paths {
 		code, body, err := httpGet(t, c, srv.URL+p)
 		if err != nil {
@@ -136,14 +138,14 @@ func TestReplayingTransport(t *testing.T) {
 	if _, _, err := httpGet(t, c, "http://example.com/down"); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("recorded error = %v", err)
 	}
-	if _, _, err := httpGet(t, c, "http://example.com/other"); !errors.Is(err, ErrNotRecorded) {
-		t.Fatalf("err = %v, want ErrNotRecorded", err)
+	if _, _, err := httpGet(t, c, "http://example.com/other"); !errors.Is(err, mod.ErrNotRecorded) {
+		t.Fatalf("err = %v, want mod.ErrNotRecorded", err)
 	}
 	if len(missing) != 1 || missing[0] != "request http://example.com/other" {
 		t.Errorf("missing = %v", missing)
 	}
 	// Exhausted: another ask of a recorded URL is unrecorded too.
-	if _, _, err := httpGet(t, c, srv.URL+"/new"); !errors.Is(err, ErrNotRecorded) {
+	if _, _, err := httpGet(t, c, srv.URL+"/new"); !errors.Is(err, mod.ErrNotRecorded) {
 		t.Errorf("exhausted err = %v", err)
 	}
 }
@@ -167,7 +169,7 @@ func TestRecordingRedactsLocation(t *testing.T) {
 		t.Fatalf("location = %q", loc)
 	}
 	// One that does not parse cannot be followed, so nothing of it is kept.
-	if got := redactLocation("https://user:pw@[::1/x"); got != "" {
+	if got := Redact("https://user:pw@[::1/x"); got != "" {
 		t.Fatalf("unparsable location = %q", got)
 	}
 }

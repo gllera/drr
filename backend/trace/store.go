@@ -31,7 +31,6 @@ var (
 // read.go reads it.
 type Store struct {
 	db    *sql.DB
-	path  string
 	write bool
 }
 
@@ -84,6 +83,12 @@ type ListQuery struct {
 	Limit        int
 }
 
+// FetchRow is a listing row's fetch: its id and its feed (ListFetches).
+type FetchRow struct {
+	FetchID int64
+	Feed    int
+}
+
 // ItemRow is a listing row: an item with its fetch's feed and time.
 type ItemRow struct {
 	FetchID      int64
@@ -99,10 +104,10 @@ type ItemRow struct {
 }
 
 // Stats describes the file. Kept is the pending keep requests: the sum of
-// keeps.n, the items still to be kept for `trace keep`. Oldest and Newest are the
-// oldest and newest fetch's at, 0 when there is none.
+// keeps.n, the items still to be kept for `trace keep`. Oldest is the oldest
+// fetch's at, 0 when there is none.
 type Stats struct {
 	Bytes, Fetches, Items, Kept int64
-	Oldest, Newest              int64
+	Oldest                      int64
 	DroppedByDay                map[string]int64
 }

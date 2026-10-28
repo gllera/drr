@@ -139,12 +139,9 @@ func (o *TraceReplayCmd) Run() error {
 // against the recorded item's whatever the versions (Same is nil across
 // them), listing only the changed items and ending with one summary line.
 func replayAll(ctx context.Context, plan replayPlan) error {
-	st, err := openTracesRead(ctx, globals.Store)
+	st, err := openTracesOrRefuse(ctx)
 	if err != nil {
 		return err
-	}
-	if st == nil {
-		return refuse("%s", noRecordingsMsg)
 	}
 	defer func() { _ = st.Close() }()
 	items, failed, err := replayFetches(ctx, st, plan)
@@ -252,12 +249,9 @@ type exportOut struct {
 
 func (o *TraceExportCmd) Run() error {
 	ctx := context.Background()
-	st, err := openTracesRead(ctx, globals.Store)
+	st, err := openTracesOrRefuse(ctx)
 	if err != nil {
 		return err
-	}
-	if st == nil {
-		return refuse("%s", noRecordingsMsg)
 	}
 	defer func() { _ = st.Close() }()
 	rec, err := st.Get(ctx, o.Fetch)

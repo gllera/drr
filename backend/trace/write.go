@@ -287,6 +287,17 @@ func (s *Store) TakeKeep(ctx context.Context, feed int) (bool, error) {
 	return n > 0, err
 }
 
+// PendingKeeps is how many of a feed's next items are still to be kept: its
+// keeps.n, 0 for a feed with no request.
+func (s *Store) PendingKeeps(ctx context.Context, feed int) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT n FROM keeps WHERE feed = ?", feed).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
 // AddDropped adds n to the count of recordings dropped on a UTC day (a full
 // queue, its byte budget, a capture that panicked).
 func (s *Store) AddDropped(ctx context.Context, day string, n int64) error {

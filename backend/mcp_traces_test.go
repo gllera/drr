@@ -30,7 +30,7 @@ func recordTraces(t *testing.T, f *replayFixture) int64 {
 	rctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { defer close(done); w.run(rctx) }()
-	w.submit(f.cap, nil)
+	w.submit(f.cap)
 	if err := w.flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -832,7 +832,7 @@ func TestTracesKeepTool(t *testing.T) {
 	}
 
 	c := traceCaller(t)
-	for _, args := range []decoded{{"feed_id": feed.id, "n": 0}, {"feed_id": feed.id, "n": 51}, {"feed_id": feed.id + 50, "n": 1}} {
+	for _, args := range []decoded{{"feed_id": feed.id, "n": 0}, {"feed_id": feed.id, "n": 51}, {"feed_id": feed.id + 50, "n": 1}, {"feed_id": -1, "n": 1}} {
 		if msg := c.refused("drr_keep_traces", args); !strings.Contains(msg, "n must be") && !strings.Contains(msg, "no feed") {
 			t.Errorf("%v: %s", args, msg)
 		}

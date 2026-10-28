@@ -22,7 +22,7 @@ import (
 
 // replayOf replays what recorded holds through a client.
 func replayOf(in []Input, missing func(string)) *http.Client {
-	return &http.Client{Transport: ReplayingTransport(&Recording{Inputs: in}, missing)}
+	return &http.Client{Transport: ReplayingTransportWith(&Recording{Inputs: in}, missing, nil)}
 }
 
 // viaJSON gives inputs back as the store does: Meta through JSON.
@@ -149,7 +149,7 @@ func TestReplayingCutBodyIsNotSilentlyWhole(t *testing.T) {
 	}
 	var missing []string
 	_, body, err := httpGet(t, replayOf(got, func(s string) { missing = append(missing, s) }), srv.URL+"/long")
-	if body != "01234" || !errors.Is(err, ErrNotRecorded) {
+	if body != "01234" || !errors.Is(err, mod.ErrNotRecorded) {
 		t.Errorf("replay = %q, %v", body, err)
 	}
 	if len(missing) != 1 || missing[0] != "request "+srv.URL+"/long (body past MaxBody)" {
@@ -177,7 +177,7 @@ func TestReplayRestoresTypeAndFloatStatus(t *testing.T) {
 func TestReplayRefusesAnExchangeWithNoStatus(t *testing.T) {
 	var missing []string
 	c := replayOf([]Input{{Kind: "http", Key: "GET http://example.com/a", Meta: map[string]any{}}}, func(s string) { missing = append(missing, s) })
-	if _, _, err := httpGet(t, c, "http://example.com/a"); !errors.Is(err, ErrNotRecorded) || len(missing) != 1 {
+	if _, _, err := httpGet(t, c, "http://example.com/a"); !errors.Is(err, mod.ErrNotRecorded) || len(missing) != 1 {
 		t.Errorf("err = %v, missing = %v", err, missing)
 	}
 }
@@ -277,7 +277,7 @@ func TestReplayAnswerFallback(t *testing.T) {
 			t.Errorf("GET %s = %d %q, %v; want %q", tc.path, status, body, err, tc.body)
 		}
 	}
-	if _, _, err := httpGet(t, c, "http://example.com/c"); !errors.Is(err, ErrNotRecorded) {
+	if _, _, err := httpGet(t, c, "http://example.com/c"); !errors.Is(err, mod.ErrNotRecorded) {
 		t.Errorf("GET /c: err = %v, want not recorded", err)
 	}
 	// The recorded /a never asks; the second /a, past the recording, does.

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -372,6 +373,9 @@ func TestKeep(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, want := range []bool{true, true, false} {
+		if n, err := s.PendingKeeps(ctx, 4); err != nil || n != 2-min(i, 2) {
+			t.Fatalf("pending before take %d = %d %v", i, n, err)
+		}
 		got, err := s.TakeKeep(ctx, 4)
 		if err != nil || got != want {
 			t.Fatalf("take %d = %v %v, want %v", i, got, err, want)
@@ -379,6 +383,9 @@ func TestKeep(t *testing.T) {
 	}
 	if ok, err := s.TakeKeep(ctx, 5); err != nil || ok {
 		t.Fatalf("a feed with no request took one: %v %v", ok, err)
+	}
+	if n, err := s.PendingKeeps(ctx, 5); err != nil || n != 0 {
+		t.Fatalf("pending of a feed with no request = %d %v", n, err)
 	}
 	if err := s.Keep(ctx, 4, 0); err == nil {
 		t.Fatal("Keep(0) accepted")
@@ -405,11 +412,23 @@ func TestListAndQueries(t *testing.T) {
 	for _, r := range []*Recording{r1, r2, r3} {
 		write(t, s, r)
 	}
+	// Each listing is checked against ListFetches, which reads the same rows.
 	list := func(q ListQuery) []ItemRow {
 		t.Helper()
 		rows, err := s.List(ctx, q)
 		if err != nil {
 			t.Fatal(err)
+		}
+		fetches, err := s.ListFetches(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []FetchRow{}
+		for _, r := range rows {
+			want = append(want, FetchRow{FetchID: r.FetchID, Feed: r.Feed})
+		}
+		if !slices.Equal(fetches, want) {
+			t.Fatalf("ListFetches(%+v) = %+v, want %+v", q, fetches, want)
 		}
 		return rows
 	}
@@ -534,20 +553,26 @@ func TestStatsAndDropped(t *testing.T) {
 	}
 }
 
-func TestStatsNewest(t *testing.T) {
+func TestStatsOldest(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openW(t)
 	st, err := s.Stats(ctx)
-	if err != nil || st.Newest != 0 {
+	if err != nil || st.Oldest != 0 {
 		t.Fatalf("empty stats = %+v %v", st, err)
+	}
+	if at, err := s.Oldest(ctx); err != nil || at != 0 {
+		t.Fatalf("empty oldest = %d %v", at, err)
 	}
 	for _, at := range []int64{300, 100, 200} {
 		r := rec(1, at, "a")
 		r.Items = []ItemRec{item(1, 900, "")}
 		write(t, s, r)
 	}
-	if st, err = s.Stats(ctx); err != nil || st.Newest != 300 || st.Oldest != 100 {
+	if st, err = s.Stats(ctx); err != nil || st.Oldest != 100 {
 		t.Fatalf("stats = %+v %v", st, err)
+	}
+	if at, err := s.Oldest(ctx); err != nil || at != 100 {
+		t.Fatalf("oldest = %d %v", at, err)
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -31,11 +30,11 @@ import (
 // header, an environment or a stderr, and a process with no sink (the CLI,
 // MCP, a preview) captures nothing at all.
 
-// traceSink takes a committed fetch's capture. Implementations must not block:
-// the feed's worker calls it. stored is the articles the session appended,
-// already applied to cap.rec's items (fetchCapture.articles).
+// traceSink takes a committed fetch's capture, the articles the session
+// appended already applied to cap.rec's items (fetchCapture.articles).
+// Implementations must not block: the feed's worker calls it.
 type traceSink interface {
-	submit(cap *fetchCapture, stored []storedItem)
+	submit(cap *fetchCapture)
 }
 
 // procTraces is the process's sink: nil in every process but `drr serve`,
@@ -50,12 +49,11 @@ type storedItem struct {
 }
 
 // capturedItem is what the capture keeps of an item beyond its ItemRec, in
-// memory only: the post-pipe content and the link, which the recording's
-// writer needs for the coverage report against the page exchange (spec §9.4)
-// and which the recording never stores.
+// memory only: the post-pipe content, which the recording's writer needs for
+// the coverage report against the page exchange (spec §9.4) and which the
+// recording never stores.
 type capturedItem struct {
-	idx     int // into fetchCapture.rec.Items
-	link    string
+	idx     int    // into fetchCapture.rec.Items
 	content string // after the pipe, before the asset upload; "" for an item that failed
 }
 
@@ -74,23 +72,12 @@ var _ mod.Recorder = (*fetchCapture)(nil)
 func newFetchCapture(c *Feed, eff Recipe, run *fetchRun) *fetchCapture {
 	cp := &fetchCapture{
 		rec: trace.Recording{
-			Feed: c.id, At: run.fetchedAt, Version: version, URL: redactedURL(c.URL),
+			Feed: c.id, At: run.fetchedAt, Version: version, URL: trace.Redact(c.URL),
 			Ingest: eff.Ingest, Pipe: slices.Clone(eff.Pipe), Summarize: c.Summarize,
 		},
 		items: map[uint32]*capturedItem{},
 	}
 	return cp
-}
-
-// redactedURL is raw with any password in its userinfo hidden: the client
-// turns that userinfo into an Authorization header, which is never recorded.
-// An unparsable URL is not recorded at all.
-func redactedURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return u.Redacted()
 }
 
 // capturable reports whether a fetch with this ingest is recorded: a #digest
@@ -144,7 +131,7 @@ func (cp *fetchCapture) before(i *mod.RawItem) *capturedItem {
 	}
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	ci := &capturedItem{idx: len(cp.rec.Items), link: i.Link}
+	ci := &capturedItem{idx: len(cp.rec.Items)}
 	cp.items[i.GUID] = ci
 	cp.rec.Items = append(cp.rec.Items, trace.ItemRec{GUID: i.GUID, Title: i.Title, Link: i.Link, Item: raw})
 	return ci
@@ -221,16 +208,16 @@ func (cp *fetchCapture) articles(stored []storedItem) {
 }
 
 // content is the in-memory side of the recorded item with this GUID, for the
-// sink's coverage report: its post-pipe content and its link. ok is false for
-// an item the capture never saw.
-func (cp *fetchCapture) content(guid uint32) (content, link string, ok bool) {
+// sink's coverage report: its post-pipe content. ok is false for an item the
+// capture never saw.
+func (cp *fetchCapture) content(guid uint32) (string, bool) {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
 	ci := cp.items[guid]
 	if ci == nil {
-		return "", "", false
+		return "", false
 	}
-	return ci.content, ci.link, true
+	return ci.content, true
 }
 
 // heldBytes is what the capture holds in memory: its inputs' bodies, its

@@ -58,7 +58,7 @@ var testHookCoverage = func() {}
 func scoreCoverage(page []byte, ctype, link, content string) (cov doctor.Coverage, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Warn("coverage score panicked; no coverage", "link", redactedURL(link), "panic", r, "stack", string(debug.Stack()))
+			slog.Warn("coverage score panicked; no coverage", "link", trace.Redact(link), "panic", r, "stack", string(debug.Stack()))
 			cov, ok = doctor.Coverage{}, false
 		}
 	}()
@@ -165,7 +165,7 @@ func startTraceWriter(openCtx, runCtx context.Context, dataDir string, wg *sync.
 // submit never blocks: a full queue drops the capture and counts it, as does
 // one whose captures hold maxQueuedBytes (recorder M7). Adding before the
 // test keeps concurrent submits under the budget.
-func (w *traceWriter) submit(cp *fetchCapture, _ []storedItem) {
+func (w *traceWriter) submit(cp *fetchCapture) {
 	n := cp.heldBytes()
 	if w.queued.Add(n) > maxQueuedBytes {
 		w.queued.Add(-n)
@@ -381,23 +381,22 @@ func (w *traceWriter) record(ctx context.Context, cp *fetchCapture, rec trace.Re
 		return err
 	}
 	chance := sampleChance(now, first, seen, week+len(rec.Items))
-	var keepErr error
-	keepOK := true
+	// The feed's keep requests are read once: a capture spends at most that
+	// many, so a feed with none spends no statement on them.
+	pending, keepErr := st.PendingKeeps(ctx, rec.Feed)
+	keepOK := keepErr == nil
 	at := time.Unix(rec.At, 0)
 	contents := make([]string, len(rec.Items))
 	for i := range rec.Items {
 		it := &rec.Items[i]
-		content, link, ok := cp.content(it.GUID)
-		if ok {
+		if content, ok := cp.content(it.GUID); ok {
 			contents[i] = content
-			if link != "" {
-				it.Link = link
-			}
 		}
 		// Precedence (D176): keep, then note, then sample.
 		switch {
-		case keepOK && w.takeKeep(ctx, rec.Feed, &keepOK, &keepErr):
+		case keepOK && pending > 0 && w.takeKeep(ctx, rec.Feed, &keepOK, &keepErr):
 			it.Why = "keep"
+			pending--
 		case len(it.Notes) > 0 && notes < traceNoteCap:
 			it.Why = "note"
 			notes++
@@ -522,7 +521,7 @@ func pageExchange(inputs []trace.Input, link string) (trace.Input, bool) {
 		return trace.Input{}, false
 	}
 	for range 10 {
-		key := "GET " + u.Redacted()
+		key := trace.GetKey(u)
 		idx := slices.IndexFunc(inputs, func(in trace.Input) bool { return in.Kind == "http" && in.Key == key })
 		if idx < 0 {
 			return trace.Input{}, false
@@ -629,7 +628,7 @@ func (w *traceWriter) refLoop(ctx context.Context) {
 func (w *traceWriter) reference(ctx context.Context, j refJob) (p fetchedRef, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Warn("flight recorder: a reference page panicked; dropped", "link", redactedURL(j.link), "panic", r, "stack", string(debug.Stack()))
+			slog.Warn("flight recorder: a reference page panicked; dropped", "link", trace.Redact(j.link), "panic", r, "stack", string(debug.Stack()))
 			p, ok = fetchedRef{}, false
 		}
 	}()
@@ -657,7 +656,7 @@ func (w *traceWriter) reference(ctx context.Context, j refJob) (p fetchedRef, ok
 	if n := len(got); n > 0 {
 		in = got[n-1]
 	} else {
-		in = trace.Input{Key: "GET " + redactedURL(j.link), Meta: map[string]any{}}
+		in = trace.Input{Key: trace.LinkKey(j.link), Meta: map[string]any{}}
 	}
 	if ferr != nil && in.Meta["error"] == nil {
 		meta := map[string]any{}

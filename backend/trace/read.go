@@ -64,31 +64,10 @@ func (s *Store) FirstFetch(ctx context.Context, feed int) (at int64, ok bool, er
 // List returns items newest first: by the fetch's at, then fetch id, both
 // descending, then guid.
 func (s *Store) List(ctx context.Context, q ListQuery) ([]ItemRow, error) {
-	where := []string{"f.at >= ?"}
-	args := []any{q.Since}
-	if q.Until != 0 {
-		where = append(where, "f.at < ?")
-		args = append(args, q.Until)
-	}
-	if len(q.Feeds) > 0 {
-		where = append(where, "f.feed IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.Feeds)), ",")+")")
-		for _, f := range q.Feeds {
-			args = append(args, f)
-		}
-	}
-	if q.Why != "" {
-		where = append(where, "i.why = ?")
-		args = append(args, q.Why)
-	}
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 200
-	}
-	args = append(args, limit)
-	//nolint:gosec // where holds only fixed fragments; every value is a bound argument
+	tail, args := q.clauses()
+	//nolint:gosec // tail holds only fixed fragments; every value is a bound argument
 	rows, err := s.db.QueryContext(ctx, `SELECT i.fetch, f.feed, f.at, i.guid, i.article, i.title, i.link, i.notes, i.dropped, i.why, i.until, i.coverage
-		FROM items i JOIN fetches f ON f.id = i.fetch WHERE `+strings.Join(where, " AND ")+
-		` ORDER BY f.at DESC, i.fetch DESC, i.guid LIMIT ?`, args...)
+		FROM items i JOIN fetches f ON f.id = i.fetch`+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +95,54 @@ func (s *Store) List(ctx context.Context, q ListQuery) ([]ItemRow, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ListFetches is the fetch of each row List returns for q, in List's order
+// (the same filter, order and limit), without reading the items.
+func (s *Store) ListFetches(ctx context.Context, q ListQuery) ([]FetchRow, error) {
+	tail, args := q.clauses()
+	//nolint:gosec // tail holds only fixed fragments; every value is a bound argument
+	rows, err := s.db.QueryContext(ctx, "SELECT i.fetch, f.feed FROM items i JOIN fetches f ON f.id = i.fetch"+tail, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []FetchRow
+	for rows.Next() {
+		var r FetchRow
+		if err := rows.Scan(&r.FetchID, &r.Feed); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// clauses is q's WHERE, ORDER BY and LIMIT over items i JOIN fetches f, with
+// their arguments: List and ListFetches read the same rows.
+func (q ListQuery) clauses() (string, []any) {
+	where := []string{"f.at >= ?"}
+	args := []any{q.Since}
+	if q.Until != 0 {
+		where = append(where, "f.at < ?")
+		args = append(args, q.Until)
+	}
+	if len(q.Feeds) > 0 {
+		where = append(where, "f.feed IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.Feeds)), ",")+")")
+		for _, f := range q.Feeds {
+			args = append(args, f)
+		}
+	}
+	if q.Why != "" {
+		where = append(where, "i.why = ?")
+		args = append(args, q.Why)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	args = append(args, limit)
+	return " WHERE " + strings.Join(where, " AND ") + " ORDER BY f.at DESC, i.fetch DESC, i.guid LIMIT ?", args
 }
 
 // FeedOf is the feed a fetch belongs to, without reading its recording;
@@ -228,6 +255,13 @@ func getItems(ctx context.Context, tx *sql.Tx, fetchID int64) ([]ItemRec, error)
 	return out, rows.Err()
 }
 
+// Oldest is the oldest fetch's at, 0 when there is none (Stats.Oldest).
+func (s *Store) Oldest(ctx context.Context) (int64, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, "SELECT COALESCE(MIN(at), 0) FROM fetches").Scan(&at)
+	return at, err
+}
+
 // Stats describes the file.
 func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	st := Stats{DroppedByDay: map[string]int64{}}
@@ -236,8 +270,7 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 		(SELECT count(*) FROM fetches),
 		(SELECT count(*) FROM items),
 		(SELECT COALESCE(SUM(n), 0) FROM keeps),
-		(SELECT COALESCE(MIN(at), 0) FROM fetches),
-		(SELECT COALESCE(MAX(at), 0) FROM fetches)`).Scan(&st.Bytes, &st.Fetches, &st.Items, &st.Kept, &st.Oldest, &st.Newest)
+		(SELECT COALESCE(MIN(at), 0) FROM fetches)`).Scan(&st.Bytes, &st.Fetches, &st.Items, &st.Kept, &st.Oldest)
 	if err != nil {
 		return st, err
 	}
