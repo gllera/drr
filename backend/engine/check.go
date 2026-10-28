@@ -425,25 +425,24 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	for _, g := range ghosts {
 		r.errorf("%d watch hits name rule %q, which does not exist", g.n, g.key)
 	}
-	for _, c := range []struct{ q, format string }{
+	if err := t.countErrors(ctx, r, []countCheck{
 		{orphanHitsSQL, "%d watch hits name an article that does not exist"},
 		{hitReadSQL, "%d watch hits disagree with their article's read flag"},
-	} {
-		n, err := t.count(ctx, c.q)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			r.errorf(c.format, n)
-		}
+	}); err != nil {
+		return err
 	}
 	if err := t.checkCategories(ctx, r); err != nil {
 		return err
 	}
-	if err := t.checkSummaryQueue(ctx, r); err != nil {
-		return err
-	}
-	if err := t.checkDedupKeys(ctx, r); err != nil {
+	if err := t.countErrors(ctx, r, []countCheck{
+		// The summary queue (D158): a row whose article is gone, and a row
+		// whose batch names no ledger row.
+		{orphanQueueSQL, "%d summary_queue rows name an article that does not exist"},
+		{orphanQueueBatchSQL, "%d summary_queue rows name a batch that is not in ai_batches"},
+		// Dedup (D184): a row whose article is gone, which dropArticles never
+		// leaves.
+		{orphanDedupSQL, "%d dedup_keys rows name an article that does not exist"},
+	}); err != nil {
 		return err
 	}
 	assets, err := t.assetRecounts(ctx)
@@ -466,32 +465,18 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	for _, k := range rowless {
 		r.warnf("asset key %s is referenced by %d articles but has no asset_refs row", k.key, k.n)
 	}
-	orphans, err := t.count(ctx, orphanAssetsSQL)
-	if err != nil {
-		return err
-	}
-	if orphans > 0 {
-		r.errorf("%d article_assets rows name an article that does not exist", orphans)
-	}
-	return nil
+	return t.countErrors(ctx, r, []countCheck{
+		{orphanAssetsSQL, "%d article_assets rows name an article that does not exist"},
+	})
 }
 
-// orphanSource is a category_sources row whose holder or feed is missing, or
-// whose key has no known prefix.
-type orphanSource struct {
-	src      string
-	category int64
-	live     bool // its holder is the tree or a live branch
-	feedGone bool // an f: key whose feed does not exist
-}
+// countCheck is a count query of check's and the error it reports, with the
+// count, when the count is above 0.
+type countCheck struct{ q, format string }
 
-// checkSummaryQueue is check's summary queue part (D158): a row
-// whose article is gone, and a row whose batch names no ledger row.
-func (t *Tx) checkSummaryQueue(ctx context.Context, r *Report) error {
-	for _, c := range []struct{ q, format string }{
-		{orphanQueueSQL, "%d summary_queue rows name an article that does not exist"},
-		{orphanQueueBatchSQL, "%d summary_queue rows name a batch that is not in ai_batches"},
-	} {
+// countErrors runs each query of cs in order and reports the ones above 0.
+func (t *Tx) countErrors(ctx context.Context, r *Report, cs []countCheck) error {
+	for _, c := range cs {
 		n, err := t.count(ctx, c.q)
 		if err != nil {
 			return err
@@ -503,17 +488,13 @@ func (t *Tx) checkSummaryQueue(ctx context.Context, r *Report) error {
 	return nil
 }
 
-// checkDedupKeys is check's dedup part (D184): a dedup row whose
-// article is gone, which dropArticles never leaves.
-func (t *Tx) checkDedupKeys(ctx context.Context, r *Report) error {
-	n, err := t.count(ctx, orphanDedupSQL)
-	if err != nil {
-		return err
-	}
-	if n > 0 {
-		r.errorf("%d dedup_keys rows name an article that does not exist", n)
-	}
-	return nil
+// orphanSource is a category_sources row whose holder or feed is missing, or
+// whose key has no known prefix.
+type orphanSource struct {
+	src      string
+	category int64
+	live     bool // its holder is the tree or a live branch
+	feedGone bool // an f: key whose feed does not exist
 }
 
 // checkCategories is check's category part (D136), beside the
@@ -546,18 +527,12 @@ func (t *Tx) checkCategories(ctx context.Context, r *Report) error {
 	for _, g := range ghosts {
 		r.errorf("%d category hits name branch %s, which does not exist", g.n, g.key)
 	}
-	for _, c := range []struct{ q, format string }{
+	if err := t.countErrors(ctx, r, []countCheck{
 		{orphanCatHitsSQL, "%d category hits name an article that does not exist"},
 		{catHitReadSQL, "%d category hits disagree with their article's read flag"},
 		{orphanSortsSQL, "%d category_sorts rows name an article that does not exist"},
-	} {
-		n, err := t.count(ctx, c.q)
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			r.errorf(c.format, n)
-		}
+	}); err != nil {
+		return err
 	}
 	orphans, err := queryAll(ctx, t.tx, func(rows *sql.Rows, o *orphanSource) error {
 		return rows.Scan(&o.src, &o.category, &o.live, &o.feedGone)
