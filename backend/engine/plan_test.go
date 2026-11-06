@@ -427,7 +427,7 @@ func TestPlanCategorySources(t *testing.T) {
 	runPlanRows(t, planStore(t), []planRow{
 		{"sort sources", sortSourcesSQL, []any{"[1,2,3]"}, wantPlan(`SCAN j VIRTUAL TABLE INDEX 1:`,
 			`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
-		{"source feed exists", sourceFeedExistsSQL, []any{1}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"source feed exists", feedExistsSQL, []any{1}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"orphan sources", orphanSourcesSQL, nil, wantPlan(`SCAN s`, `CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,

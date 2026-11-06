@@ -205,15 +205,6 @@ func (t *Tx) DeleteFeedBatch(ctx context.Context, id, budget int) (FeedBatch, er
 	return b, nil
 }
 
-func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
-	var one int
-	err := t.tx.QueryRowContext(ctx, `SELECT 1 FROM feeds WHERE id = ?`, id).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // dropArticles finishes the article rows one DELETE … RETURNING removed
 // (Expire, once per feed batch, and DeleteFeedBatch) in set statements over
 // their ids (D76): their bodies rows go in the transaction that deleted the

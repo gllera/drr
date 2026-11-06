@@ -229,9 +229,7 @@ func (t *Tx) EvictSeen(ctx context.Context, today int64) error {
 	if err := t.evictSeenPass(ctx, today); err != nil {
 		return err
 	}
-	_, err = t.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('seen_evicted_day', ?)
-  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, today)
-	return err
+	return t.setSetting(ctx, "seen_evicted_day", today)
 }
 
 // evictSeenPass is EvictSeen's full pass: the age pass over every feed in the
@@ -334,26 +332,15 @@ func (t *Tx) capSeen(ctx context.Context, feedID int) error {
 // Deploy precondition: every live feed runs the default pool, so check that
 // no feed has dedup_days overridden before the deploy.
 func (t *Tx) evictUnflagged(ctx context.Context, feedID int, query string, args ...any) error {
-	rows, err := t.tx.QueryContext(ctx, query, args...)
+	days, err := queryAll(ctx, t.tx, func(r *sql.Rows, d *sql.NullInt64) error { return r.Scan(d) }, query, args...)
 	if err != nil {
 		return err
 	}
 	var newest sql.NullInt64
-	for rows.Next() {
-		var day sql.NullInt64
-		if err := rows.Scan(&day); err != nil {
-			_ = rows.Close()
-			return err
-		}
+	for _, day := range days {
 		if day.Valid && (!newest.Valid || day.Int64 > newest.Int64) {
 			newest = day
 		}
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if !newest.Valid {
 		return nil

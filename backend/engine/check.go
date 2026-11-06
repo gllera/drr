@@ -70,23 +70,18 @@ func (t *Tx) integrity(ctx context.Context, r *Report) (ok bool, err error) {
 	if err := t.tx.QueryRowContext(ctx, ftsRefreshSQL).Scan(&n); err != nil {
 		return false, fmt.Errorf("articles_fts: %w", err)
 	}
-	rows, err := t.tx.QueryContext(ctx, `PRAGMA integrity_check`)
+	lines, err := queryAll(ctx, t.tx, func(r *sql.Rows, s *string) error { return r.Scan(s) }, `PRAGMA integrity_check`)
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
 	ok = true
-	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
-			return false, err
-		}
+	for _, line := range lines {
 		if line != "ok" {
 			r.errorf("integrity_check: %s", line)
 			ok = false
 		}
 	}
-	return ok, rows.Err()
+	return ok, nil
 }
 
 // The body statements (D77). framingSQL reads each article's body framing and
@@ -669,12 +664,11 @@ func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 	var out []string
 	note := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 	// affected runs q and notes how many rows it changed, if any.
-	affected := func(q, format string) (int64, error) {
-		res, err := t.tx.ExecContext(ctx, q)
+	affected := func(q, format string) (int, error) {
+		n, err := t.execCount(ctx, q)
 		if err != nil {
 			return 0, err
 		}
-		n, _ := res.RowsAffected()
 		if n > 0 {
 			note(format, n)
 		}
@@ -734,7 +728,7 @@ RETURNING article_id`)
 	if err != nil {
 		return nil, err
 	}
-	ghostCats := int64(len(ghosts))
+	ghostCats := len(ghosts)
 	if ghostCats > 0 {
 		note("deleted %d category hits whose branch or article does not exist", ghostCats)
 		sorted, err := queryAll(ctx, t.tx, func(r *sql.Rows, id *int64) error { return r.Scan(id) }, repairSortedSQL, jsonInts(ghosts), sortSorted)
@@ -839,8 +833,15 @@ WHERE batch IS NOT NULL AND batch NOT IN (SELECT id FROM ai_batches)`,
 	if err != nil {
 		return nil, err
 	}
+	// Compiled once for the rebuild: the driver has no statement cache
+	// (InsertArticles' note).
+	insFTS, err := t.tx.PrepareContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`)
+	if err != nil {
+		return nil, err
+	}
+	defer insFTS.Close()
 	for _, a := range all {
-		if _, err := t.tx.ExecContext(ctx, `INSERT INTO articles_fts(rowid, tf) VALUES (?, ?)`, a.id, Fold(a.title)); err != nil {
+		if _, err := insFTS.ExecContext(ctx, a.id, Fold(a.title)); err != nil {
 			return nil, err
 		}
 	}

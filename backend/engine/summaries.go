@@ -40,8 +40,6 @@ WHERE batch = ?1 AND article_id IN (SELECT value FROM json_each(?2)) AND sends <
 ON CONFLICT(key) DO UPDATE SET value = CASE
   WHEN (SELECT value FROM settings WHERE key = ?4) IS ?2 THEN value + excluded.value
   ELSE excluded.value END RETURNING value`
-	setDaySQL = `INSERT INTO settings(key, value) VALUES (?, ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value`
 	summaryStatsSQL = `SELECT
   (SELECT count(*) FROM summary_queue WHERE batch IS NULL),
   (SELECT count(*) FROM summary_queue WHERE batch IS NOT NULL),
@@ -102,12 +100,10 @@ func (t *Tx) PruneSummaryQueue(ctx context.Context, before int64) (SummaryPrune,
 		n    *int
 		args []any
 	}{{pruneGoneSQL, &p.Gone, nil}, {pruneUntickedSQL, &p.Unticked, nil}, {pruneAgedSQL, &p.Aged, []any{before}}} {
-		res, err := t.tx.ExecContext(ctx, c.q, c.args...)
-		if err != nil {
+		var err error
+		if *c.n, err = t.execCount(ctx, c.q, c.args...); err != nil {
 			return p, err
 		}
-		n, _ := res.RowsAffected()
-		*c.n = int(n)
 	}
 	return p, nil
 }
@@ -167,19 +163,12 @@ func (t *Tx) ReleaseSummaries(ctx context.Context, batch string, ids []int64, re
 	}
 	list := jsonInts(ids)
 	if retry {
-		res, err := t.tx.ExecContext(ctx, requeueSummarySQL, batch, list, maxSends)
-		if err != nil {
+		if requeued, err = t.execCount(ctx, requeueSummarySQL, batch, list, maxSends); err != nil {
 			return 0, 0, err
 		}
-		n, _ := res.RowsAffected()
-		requeued = int(n)
 	}
-	res, err := t.tx.ExecContext(ctx, dropMembersSQL, batch, list)
-	if err != nil {
-		return requeued, 0, err
-	}
-	n, _ := res.RowsAffected()
-	return requeued, int(n), nil
+	dropped, err = t.execCount(ctx, dropMembersSQL, batch, list)
+	return requeued, dropped, err
 }
 
 // DropUnsentSummaries deletes the unsent rows among ids: a request that cannot
@@ -188,12 +177,7 @@ func (t *Tx) DropUnsentSummaries(ctx context.Context, ids []int64) (int, error) 
 	if err := t.mustWrite(); err != nil {
 		return 0, err
 	}
-	res, err := t.tx.ExecContext(ctx, dropUnsentSQL, jsonInts(ids))
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return t.execCount(ctx, dropUnsentSQL, jsonInts(ids))
 }
 
 // CloseBatch deletes the ledger row; the rows still in the batch are
@@ -203,17 +187,12 @@ func (t *Tx) CloseBatch(ctx context.Context, batch string, maxSends int) (requeu
 	if err := t.mustWrite(); err != nil {
 		return 0, 0, err
 	}
-	res, err := t.tx.ExecContext(ctx, requeueBatchSQL, batch, maxSends)
-	if err != nil {
+	if requeued, err = t.execCount(ctx, requeueBatchSQL, batch, maxSends); err != nil {
 		return 0, 0, err
 	}
-	n, _ := res.RowsAffected()
-	requeued = int(n)
-	if res, err = t.tx.ExecContext(ctx, dropBatchSQL, batch); err != nil {
+	if dropped, err = t.execCount(ctx, dropBatchSQL, batch); err != nil {
 		return requeued, 0, err
 	}
-	n, _ = res.RowsAffected()
-	dropped = int(n)
 	_, err = t.tx.ExecContext(ctx, deleteBatchSQL, batch)
 	return requeued, dropped, err
 }
@@ -230,8 +209,7 @@ func (t *Tx) AddDayTokens(ctx context.Context, prefix string, day, n int64) (int
 	if err := t.tx.QueryRowContext(ctx, addDayTokensSQL, n, day, prefix+"_tokens", prefix+"_day").Scan(&total); err != nil {
 		return 0, err
 	}
-	_, err := t.tx.ExecContext(ctx, setDaySQL, prefix+"_day", day)
-	return total, err
+	return total, t.setSetting(ctx, prefix+"_day", day)
 }
 
 // SummaryQueueStats counts the unsent rows, the rows in a batch and the open

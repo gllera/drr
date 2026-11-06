@@ -227,6 +227,18 @@ func (t *Tx) FeedIDByURL(ctx context.Context, url string) (int, bool, error) {
 	return id, err == nil, err
 }
 
+const feedExistsSQL = `SELECT 1 FROM feeds WHERE id = ?`
+
+// feedExists is one primary-key probe of feeds.
+func (t *Tx) feedExists(ctx context.Context, id int) (bool, error) {
+	var one int
+	err := t.tx.QueryRowContext(ctx, feedExistsSQL, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // urlTakenError is decision D4's refusal: a plain validation error (400 /
 // exit 1), never os.ErrExist (which means "store busy").
 func urlTakenError(id int) error {

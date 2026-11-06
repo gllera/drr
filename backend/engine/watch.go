@@ -53,27 +53,17 @@ func (t *Tx) SetWatchRule(ctx context.Context, name, spec string, now int64) (ch
 	case cur == spec:
 		return false, nil
 	default:
-		rows, err := t.tx.QueryContext(ctx, `DELETE FROM watch_hits WHERE rule = ? RETURNING read`, name)
+		reads, err := queryAll(ctx, t.tx, func(r *sql.Rows, read *int) error { return r.Scan(read) },
+			`DELETE FROM watch_hits WHERE rule = ? RETURNING read`, name)
 		if err != nil {
 			return false, err
 		}
-		var deleted, deletedUnread int64
-		for rows.Next() {
-			var read int
-			if err := rows.Scan(&read); err != nil {
-				rows.Close()
-				return false, err
-			}
-			deleted++
+		deleted := int64(len(reads))
+		var deletedUnread int64
+		for _, read := range reads {
 			if read == 0 {
 				deletedUnread++
 			}
-		}
-		if err := rows.Close(); err != nil {
-			return false, err
-		}
-		if err := rows.Err(); err != nil {
-			return false, err
 		}
 		if _, err := t.tx.ExecContext(ctx, `UPDATE watch_rules SET spec = ?, since = ?,
        total = total - ?, unread = unread - ? WHERE name = ?`, spec, now, deleted, deletedUnread, name); err != nil {
@@ -95,13 +85,11 @@ func (t *Tx) DeleteWatchRule(ctx context.Context, name string) error {
 	if _, err := t.tx.ExecContext(ctx, `DELETE FROM watch_hits WHERE rule = ?`, name); err != nil {
 		return err
 	}
-	res, err := t.tx.ExecContext(ctx, `DELETE FROM watch_rules WHERE name = ?`, name)
+	n, err := t.execCount(ctx, `DELETE FROM watch_rules WHERE name = ?`, name)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
+	if n == 0 {
 		return fmt.Errorf("watch rule %q: %w", name, fs.ErrNotExist)
 	}
 	_, err = t.bump(ctx, "gen")
@@ -200,20 +188,17 @@ func (w *Watchlist) Match(title, content, lang string) []WatchMatch {
 // about) any that will not compile: one bad rule must not stop the other
 // lanes, nor an insert (InsertArticles; srr's watchRules).
 func (t *Tx) watchMatchers(ctx context.Context) ([]ruleMatcher, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT name, spec FROM watch_rules ORDER BY name`)
+	type rule struct{ name, spec string }
+	rules, err := queryAll(ctx, t.tx, func(r *sql.Rows, v *rule) error { return r.Scan(&v.name, &v.spec) },
+		`SELECT name, spec FROM watch_rules ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []ruleMatcher
-	for rows.Next() {
-		var name, spec string
-		if err := rows.Scan(&name, &spec); err != nil {
-			return nil, err
-		}
-		if m := t.s.matchers.get(name, spec); m != nil {
-			out = append(out, ruleMatcher{name: name, spec: spec, m: m})
+	for _, v := range rules {
+		if m := t.s.matchers.get(v.name, v.spec); m != nil {
+			out = append(out, ruleMatcher{name: v.name, spec: v.spec, m: m})
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }

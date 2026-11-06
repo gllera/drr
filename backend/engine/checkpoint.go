@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -39,17 +38,12 @@ type checkpointValue struct {
 }
 
 func decodeCheckpoint(key string, v any) (Checkpoint, error) {
-	var raw string
-	switch x := v.(type) {
-	case string:
-		raw = x
-	case []byte:
-		raw = string(x)
-	default:
+	raw, ok := settingText(v)
+	if !ok {
 		return Checkpoint{}, fmt.Errorf("settings %s: unexpected %T value", key, v)
 	}
 	var cv checkpointValue
-	if err := jsonx.Unmarshal([]byte(raw), &cv); err != nil {
+	if err := jsonx.Unmarshal(raw, &cv); err != nil {
 		return Checkpoint{}, fmt.Errorf("settings %s: %w", key, err)
 	}
 	if cv.ID == nil {
@@ -60,33 +54,23 @@ func decodeCheckpoint(key string, v any) (Checkpoint, error) {
 
 // Checkpoints returns every checkpoint, sorted by name.
 func (t *Tx) Checkpoints(ctx context.Context) ([]Checkpoint, error) {
-	rows, err := t.tx.QueryContext(ctx,
-		`SELECT key, value FROM settings WHERE key >= 'checkpoint:' AND key < 'checkpoint;' ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Checkpoint
-	for rows.Next() {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, c *Checkpoint) error {
 		var key string
 		var v any
-		if err := rows.Scan(&key, &v); err != nil {
-			return nil, err
+		if err := r.Scan(&key, &v); err != nil {
+			return err
 		}
-		c, err := decodeCheckpoint(key, v)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+		var err error
+		*c, err = decodeCheckpoint(key, v)
+		return err
+	}, `SELECT key, value FROM settings WHERE key >= 'checkpoint:' AND key < 'checkpoint;' ORDER BY key`)
 }
 
 // Checkpoint returns the checkpoint called name, if the store holds one. A
 // malformed row is an error, as it is to Checkpoints.
 func (t *Tx) Checkpoint(ctx context.Context, name string) (Checkpoint, bool, error) {
 	key := checkpointPrefix + name
-	v, ok, err := t.checkpointValue(ctx, key)
+	v, ok, err := t.settingRow(ctx, key)
 	if err != nil || !ok {
 		return Checkpoint{}, false, err
 	}
@@ -95,16 +79,6 @@ func (t *Tx) Checkpoint(ctx context.Context, name string) (Checkpoint, bool, err
 		return Checkpoint{}, false, err
 	}
 	return c, true, nil
-}
-
-// checkpointValue is the settings value stored under key, if any.
-func (t *Tx) checkpointValue(ctx context.Context, key string) (any, bool, error) {
-	var v any
-	err := t.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	return v, err == nil, err
 }
 
 // SetCheckpoint upserts the checkpoint name at article id, stamped at, and
@@ -129,7 +103,7 @@ func (t *Tx) SetCheckpoint(ctx context.Context, name string, id, at int64) (prev
 		return prev, false, fmt.Errorf("id %d is above the newest article id %d", id, last)
 	}
 	key := checkpointPrefix + name
-	old, ok, err := t.checkpointValue(ctx, key)
+	old, ok, err := t.settingRow(ctx, key)
 	if err != nil {
 		return prev, false, err
 	}
@@ -143,9 +117,7 @@ func (t *Tx) SetCheckpoint(ctx context.Context, name string, id, at int64) (prev
 	if err != nil {
 		return Checkpoint{}, false, err
 	}
-	_, err = t.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
-  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(val))
-	if err != nil {
+	if err := t.setSetting(ctx, key, string(val)); err != nil {
 		return Checkpoint{}, false, err
 	}
 	return prev, hadPrev, nil

@@ -15,10 +15,7 @@ import (
 // so there is no schema change. Like a checkpoint it bumps neither gen nor
 // rgen: the reader shows nothing of it.
 const (
-	digestAttemptsPrefix = "digest_attempts:"
-	digestAttemptsGetSQL = `SELECT value FROM settings WHERE key = ?`
-	digestAttemptsSetSQL = `INSERT INTO settings(key, value) VALUES (?, ?)
-ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+	digestAttemptsPrefix   = "digest_attempts:"
 	digestAttemptsClearSQL = `DELETE FROM settings WHERE key = ?`
 	// lastIDFetchedBySQL is the newest article fetched at or before ?: a walk
 	// down the rowid from the newest that stops at the first match. As
@@ -39,20 +36,12 @@ func digestAttemptsKey(feed int) string { return digestAttemptsPrefix + strconv.
 // DigestAttempts returns feed's attempts row, the zero value when it has
 // none. A malformed row reads as none: the next AddDigestAttempt rewrites it.
 func (t *Tx) DigestAttempts(ctx context.Context, feed int) (DigestAttempts, error) {
-	var v any
-	switch err := t.tx.QueryRowContext(ctx, digestAttemptsGetSQL, digestAttemptsKey(feed)).Scan(&v); {
-	case errors.Is(err, sql.ErrNoRows):
-		return DigestAttempts{}, nil
-	case err != nil:
+	v, ok, err := t.settingRow(ctx, digestAttemptsKey(feed))
+	if err != nil || !ok {
 		return DigestAttempts{}, err
 	}
-	var raw []byte
-	switch x := v.(type) {
-	case string:
-		raw = []byte(x)
-	case []byte:
-		raw = x
-	default:
+	raw, ok := settingText(v)
+	if !ok {
 		return DigestAttempts{}, nil
 	}
 	var a DigestAttempts
@@ -81,7 +70,7 @@ func (t *Tx) AddDigestAttempt(ctx context.Context, feed int, day string) (int, e
 	if err != nil {
 		return 0, err
 	}
-	if _, err := t.tx.ExecContext(ctx, digestAttemptsSetSQL, digestAttemptsKey(feed), string(val)); err != nil {
+	if err := t.setSetting(ctx, digestAttemptsKey(feed), string(val)); err != nil {
 		return 0, err
 	}
 	return a.N, nil

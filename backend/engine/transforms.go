@@ -50,13 +50,11 @@ func (t *Tx) DeleteTransform(ctx context.Context, name string) error {
 	if err := t.mustWrite(); err != nil {
 		return err
 	}
-	res, err := t.tx.ExecContext(ctx, `DELETE FROM ai_transforms WHERE name = ?`, name)
+	n, err := t.execCount(ctx, `DELETE FROM ai_transforms WHERE name = ?`, name)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
+	if n == 0 {
 		return fmt.Errorf("transform %q: %w", name, fs.ErrNotExist)
 	}
 	return nil

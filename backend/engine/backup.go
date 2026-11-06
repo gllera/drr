@@ -257,16 +257,7 @@ func ReferencedAssetKeys(ctx context.Context, dbPath string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("asset keys of %s: %w", dbPath, err)
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
-		}
-		keys = append(keys, k)
-	}
-	return keys, rows.Err()
+	return collect(rows, func(r *sql.Rows, k *string) error { return r.Scan(k) })
 }
 
 // Vacuum runs SQLite's VACUUM on drr.db (D78): it rebuilds the file without

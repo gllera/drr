@@ -578,27 +578,20 @@ func holdsHits(ctx context.Context, hits *sql.Stmt, id int64, set []int64, read 
 	if err != nil {
 		return false, fmt.Errorf("article %d: category hits: %w", id, err)
 	}
-	n, same := 0, true
-	for rows.Next() {
-		var (
-			c int64
-			r bool
-		)
-		if err := rows.Scan(&c, &r); err != nil {
-			rows.Close()
-			return false, err
-		}
-		_, in := slices.BinarySearch(set, c)
-		same = same && in && r == read
-		n++
+	type hit struct {
+		c int64
+		r bool
 	}
-	if err := rows.Close(); err != nil {
+	got, err := collect(rows, func(r *sql.Rows, h *hit) error { return r.Scan(&h.c, &h.r) })
+	if err != nil {
 		return false, err
 	}
-	if err := rows.Err(); err != nil {
-		return false, err
+	same := true
+	for _, h := range got {
+		_, in := slices.BinarySearch(set, h.c)
+		same = same && in && h.r == read
 	}
-	return same && n == len(set), nil
+	return same && len(got) == len(set), nil
 }
 
 // articleRead is article id's read flag; ok is false when it has no row.
@@ -620,28 +613,22 @@ func (st *sortStmts) dropHits(ctx context.Context, id int64, d *deltas) ([]int64
 	if err != nil {
 		return nil, fmt.Errorf("article %d: delete category hits: %w", id, err)
 	}
+	type hit struct {
+		c    int64
+		read bool
+	}
+	hits, err := collect(rows, func(r *sql.Rows, h *hit) error { return r.Scan(&h.c, &h.read) })
+	if err != nil {
+		return nil, err
+	}
 	var old []int64
-	for rows.Next() {
-		var (
-			c    int64
-			read bool
-		)
-		if err := rows.Scan(&c, &read); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		cd := d.cat(c)
+	for _, h := range hits {
+		cd := d.cat(h.c)
 		cd.total--
-		if !read {
+		if !h.read {
 			cd.unread--
 		}
-		old = append(old, c)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+		old = append(old, h.c)
 	}
 	slices.Sort(old)
 	return old, nil

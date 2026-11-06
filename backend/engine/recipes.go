@@ -22,30 +22,32 @@ type Recipe struct {
 // Recipes returns the stored recipes. The reserved `default` recipe is seeded
 // in memory by the caller when absent; a fresh store stores none.
 func (t *Tx) Recipes(ctx context.Context) (map[string]Recipe, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT name, coalesce(ingest,''), pipe, secrets FROM recipes`)
+	type named struct {
+		name string
+		r    Recipe
+	}
+	rs, err := queryAll(ctx, t.tx, func(row *sql.Rows, v *named) error {
+		var pipe, secrets sql.NullString
+		if err := row.Scan(&v.name, &v.r.Ingest, &pipe, &secrets); err != nil {
+			return err
+		}
+		var err error
+		if v.r.Pipe, err = decodeList(pipe); err != nil {
+			return fmt.Errorf("recipe %s pipe: %w", v.name, err)
+		}
+		if v.r.Secrets, err = decodeList(secrets); err != nil {
+			return fmt.Errorf("recipe %s secrets: %w", v.name, err)
+		}
+		return nil
+	}, `SELECT name, coalesce(ingest,''), pipe, secrets FROM recipes`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]Recipe{}
-	for rows.Next() {
-		var (
-			name, ingest  string
-			pipe, secrets sql.NullString
-		)
-		if err := rows.Scan(&name, &ingest, &pipe, &secrets); err != nil {
-			return nil, err
-		}
-		r := Recipe{Ingest: ingest}
-		if r.Pipe, err = decodeList(pipe); err != nil {
-			return nil, fmt.Errorf("recipe %s pipe: %w", name, err)
-		}
-		if r.Secrets, err = decodeList(secrets); err != nil {
-			return nil, fmt.Errorf("recipe %s secrets: %w", name, err)
-		}
-		out[name] = r
+	out := make(map[string]Recipe, len(rs))
+	for _, v := range rs {
+		out[v.name] = v.r
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // PutRecipe inserts or replaces a recipe. Recipes do not bump gen.
@@ -93,7 +95,5 @@ func (t *Tx) SetDedupDays(ctx context.Context, d int) error {
 		_, err := t.tx.ExecContext(ctx, `DELETE FROM settings WHERE key = 'dd'`)
 		return err
 	}
-	_, err := t.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES ('dd', ?)
-  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, d)
-	return err
+	return t.setSetting(ctx, "dd", d)
 }

@@ -173,13 +173,11 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 		}
 		var orphans []string
 		for _, rule := range slices.Sorted(maps.Keys(perRule)) {
-			r, err := t.tx.ExecContext(ctx, `UPDATE watch_rules SET unread = unread + ? WHERE name = ?`, perRule[rule], rule)
+			n, err := t.execCount(ctx, `UPDATE watch_rules SET unread = unread + ? WHERE name = ?`, perRule[rule], rule)
 			if err != nil {
 				return err
 			}
-			if n, err := r.RowsAffected(); err != nil {
-				return err
-			} else if n == 0 {
+			if n == 0 {
 				orphans = append(orphans, rule)
 			}
 		}
@@ -189,13 +187,11 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 		}
 		var lost []int64
 		for _, c := range slices.Sorted(maps.Keys(perCat)) {
-			r, err := t.tx.ExecContext(ctx, `UPDATE categories SET unread = unread + ? WHERE id = ?`, perCat[c], c)
+			n, err := t.execCount(ctx, `UPDATE categories SET unread = unread + ? WHERE id = ?`, perCat[c], c)
 			if err != nil {
 				return err
 			}
-			if n, err := r.RowsAffected(); err != nil {
-				return err
-			} else if n == 0 {
+			if n == 0 {
 				lost = append(lost, c)
 			}
 		}
@@ -216,23 +212,15 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 // RETURNING the hit's rule or branch) over the changed ids and sums step per
 // rule or branch.
 func mirrorHits[K comparable](ctx context.Context, t *Tx, q string, flag int, changed string, step int64) (map[K]int64, error) {
-	rows, err := t.tx.QueryContext(ctx, q, flag, changed, flag)
+	ks, err := queryAll(ctx, t.tx, func(r *sql.Rows, k *K) error { return r.Scan(k) }, q, flag, changed, flag)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := map[K]int64{}
-	for rows.Next() {
-		var k K
-		if err := rows.Scan(&k); err != nil {
-			return nil, err
-		}
+	for _, k := range ks {
 		out[k] += step
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, rows.Close()
+	return out, nil
 }
 
 // markCounts reads the counts D64 returns, in this transaction, after the
@@ -249,25 +237,18 @@ func (t *Tx) markCounts(ctx context.Context, res *MarkResult, feedsSQL, rulesSQL
 
 // readCounts runs a count read (SELECT key, unread …) into dst.
 func readCounts[K comparable](ctx context.Context, t *Tx, dst map[K]int64, q string, args ...any) error {
-	rows, err := t.tx.QueryContext(ctx, q, args...)
+	type count struct {
+		k K
+		n int64
+	}
+	counts, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *count) error { return r.Scan(&c.k, &c.n) }, q, args...)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			k K
-			n int64
-		)
-		if err := rows.Scan(&k, &n); err != nil {
-			return err
-		}
-		dst[k] = n
+	for _, c := range counts {
+		dst[c.k] = c.n
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	return rows.Close()
+	return nil
 }
 
 // SetSaved adds id to ★ Saved at the end of the queue (max(saved) + 1, via

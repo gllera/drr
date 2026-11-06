@@ -153,6 +153,12 @@ func queryAll[T any](ctx context.Context, tx *sql.Tx, scan func(*sql.Rows, *T) e
 	if err != nil {
 		return nil, err
 	}
+	return collect(rows, scan)
+}
+
+// collect drains rows into a slice (nil for none), closing them before it
+// returns.
+func collect[T any](rows *sql.Rows, scan func(*sql.Rows, *T) error) ([]T, error) {
 	defer rows.Close()
 	var out []T
 	for rows.Next() {
@@ -165,21 +171,30 @@ func queryAll[T any](ctx context.Context, tx *sql.Tx, scan func(*sql.Rows, *T) e
 	return out, rows.Err()
 }
 
+// execCount runs a write statement and returns how many rows it changed.
+func (t *Tx) execCount(ctx context.Context, q string, args ...any) (int, error) {
+	res, err := t.tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // Settings reads the settings rows.
 func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 	var st Settings
-	rows, err := t.tx.QueryContext(ctx,
+	type setting struct {
+		key string
+		v   any
+	}
+	kvs, err := queryAll(ctx, t.tx, func(r *sql.Rows, kv *setting) error { return r.Scan(&kv.key, &kv.v) },
 		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd','cgen')`)
 	if err != nil {
 		return st, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var v any
-		if err := rows.Scan(&key, &v); err != nil {
-			return st, err
-		}
+	for _, kv := range kvs {
+		key, v := kv.key, kv.v
 		if key == "instance" {
 			st.Instance = fmt.Sprint(v)
 			continue
@@ -201,19 +216,45 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 			st.CGen = n
 		}
 	}
-	return st, rows.Err()
+	return st, nil
 }
 
 func settingInt(v any) (int64, error) {
-	switch x := v.(type) {
-	case int64:
+	if x, ok := v.(int64); ok {
 		return x, nil
-	case string:
-		return strconv.ParseInt(x, 10, 64)
-	case []byte:
-		return strconv.ParseInt(string(x), 10, 64)
+	}
+	if b, ok := settingText(v); ok {
+		return strconv.ParseInt(string(b), 10, 64)
 	}
 	return 0, fmt.Errorf("unexpected value %v (%T)", v, v)
+}
+
+// settingText is a settings value's text; false for a value of another type.
+func settingText(v any) ([]byte, bool) {
+	switch x := v.(type) {
+	case string:
+		return []byte(x), true
+	case []byte:
+		return x, true
+	}
+	return nil, false
+}
+
+// settingRow is the settings value stored under key, if any.
+func (t *Tx) settingRow(ctx context.Context, key string) (any, bool, error) {
+	var v any
+	err := t.tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	return v, err == nil, err
+}
+
+// setSetting upserts the settings row key.
+func (t *Tx) setSetting(ctx context.Context, key string, v any) error {
+	_, err := t.tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES (?, ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, v)
+	return err
 }
 
 // seq is sqlite_sequence's value for table, -1 when it has no row.

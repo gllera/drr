@@ -94,10 +94,5 @@ func (t *Tx) PruneDedupKeys(ctx context.Context, now int64, budget int) (int, er
 	if err := t.mustWrite(); err != nil {
 		return 0, err
 	}
-	res, err := t.tx.ExecContext(ctx, pruneDedupSQL, now-DedupWindow, budget)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return t.execCount(ctx, pruneDedupSQL, now-DedupWindow, budget)
 }

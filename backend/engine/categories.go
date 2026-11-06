@@ -86,22 +86,16 @@ type CategoryPatch struct {
 // (Fold(name), id), each with its place in that order as Pos (D139).
 // The stored pos column is never read; the sort is here, after the query.
 func (t *Tx) Categories(ctx context.Context) ([]Category, error) {
-	rows, err := t.tx.QueryContext(ctx, `SELECT id, parent, name, description, total, unread, closed
+	cs, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *Category) error {
+		return r.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread, &c.Closed)
+	}, `SELECT id, parent, name, description, total, unread, closed
 FROM categories WHERE gone = 0 AND id >= 0`)
 	if err != nil {
 		return nil, fmt.Errorf("categories: %w", err)
 	}
-	defer rows.Close()
 	kids := map[int64][]Category{}
-	for rows.Next() {
-		var c Category
-		if err := rows.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread, &c.Closed); err != nil {
-			return nil, fmt.Errorf("categories: %w", err)
-		}
+	for _, c := range cs {
 		kids[c.Parent] = append(kids[c.Parent], c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("categories: %w", err)
 	}
 	srcs, err := t.allSources(ctx)
 	if err != nil {
@@ -171,8 +165,6 @@ const (
 	sourceHolderSQL        = `SELECT category FROM category_sources WHERE src = ?`
 	deleteBranchSourcesSQL = `DELETE FROM category_sources WHERE category = ?`
 	insertSourceSQL        = `INSERT INTO category_sources(src, category) VALUES (?, ?)`
-	// sourceFeedExistsSQL is one primary-key probe of feeds.
-	sourceFeedExistsSQL = `SELECT 1 FROM feeds WHERE id = ?`
 	// releaseSourcesSQL releases the sources of every branch of a subtree (a
 	// JSON array of ids); releaseSourceSQL one source key's claim.
 	releaseSourcesSQL = `DELETE FROM category_sources WHERE category IN (SELECT value FROM json_each(?))`
@@ -320,13 +312,12 @@ func (t *Tx) setSources(ctx context.Context, id int64, tags *[]string, feeds *[]
 	standing := func(k string) (SourceHolder, bool, error) {
 		if f, ok := strings.CutPrefix(k, "f:"); ok {
 			n, _ := strconv.ParseInt(f, 10, 64)
-			var one int
-			err := t.tx.QueryRowContext(ctx, sourceFeedExistsSQL, n).Scan(&one)
-			if errors.Is(err, sql.ErrNoRows) {
-				return SourceHolder{}, false, sourceErrorf("category source feed %d: does not exist", n)
-			}
+			ok, err := t.feedExists(ctx, int(n))
 			if err != nil {
 				return SourceHolder{}, false, fmt.Errorf("category source feed %d: %w", n, err)
+			}
+			if !ok {
+				return SourceHolder{}, false, sourceErrorf("category source feed %d: does not exist", n)
 			}
 		}
 		var holder int64
@@ -496,11 +487,9 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 		return 0, err
 	}
 	// pos is written 0: the column is ignored (D139).
+	// siblingClash ran in this BEGIN IMMEDIATE transaction, so categories_sibling cannot fire here.
 	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos, closed) VALUES (?, ?, ?, ?, 0, ?)`,
 		id, c.Parent, c.Name, c.Description, boolInt(c.Closed)); err != nil {
-		if strings.Contains(err.Error(), "categories.parent") || strings.Contains(err.Error(), "UNIQUE") {
-			return 0, fmt.Errorf("category %q: a sibling of that name already exists under this parent", c.Name)
-		}
 		return 0, fmt.Errorf("insert category: %w", err)
 	}
 	if _, err := t.setSources(ctx, id, &c.Tags, &c.Feeds); err != nil {
@@ -708,13 +697,11 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 		}
 		// The subtree's sources are released with the mark (D137), and
 		// their articles may now be claimed nowhere (D138).
-		res, err := t.tx.ExecContext(ctx, releaseSourcesSQL, sub)
+		n, err := t.execCount(ctx, releaseSourcesSQL, sub)
 		if err != nil {
 			return b, fmt.Errorf("category %d: release sources: %w", id, err)
 		}
-		if n, err := res.RowsAffected(); err != nil {
-			return b, fmt.Errorf("category %d: release sources: %w", id, err)
-		} else if n > 0 {
+		if n > 0 {
 			if err := t.markRelease(ctx); err != nil {
 				return b, err
 			}
