@@ -76,19 +76,12 @@ func (s *Store) List(ctx context.Context, q ListQuery) ([]ItemRow, error) {
 	for rows.Next() {
 		var r ItemRow
 		var guid int64
-		var art sql.NullInt64
-		var cov sql.NullFloat64
 		var notes string
-		if err := rows.Scan(&r.FetchID, &r.Feed, &r.At, &guid, &art, &r.Title, &r.Link, &notes, &r.Dropped, &r.Why, &r.Until, &cov); err != nil {
+		// A NULL scans into a *int64 or *float64 destination as nil, a value as a fresh pointer (database/sql's convertAssign).
+		if err := rows.Scan(&r.FetchID, &r.Feed, &r.At, &guid, &r.Article, &r.Title, &r.Link, &notes, &r.Dropped, &r.Why, &r.Until, &r.Coverage); err != nil {
 			return nil, err
 		}
 		r.GUID = uint32(guid) //nolint:gosec // stored from a uint32
-		if art.Valid {
-			r.Article = &art.Int64
-		}
-		if cov.Valid {
-			r.Coverage = &cov.Float64
-		}
 		if r.Notes, err = scanNotes(notes); err != nil {
 			return nil, err
 		}
@@ -227,20 +220,12 @@ func getItems(ctx context.Context, tx *sql.Tx, fetchID int64) ([]ItemRec, error)
 	for rows.Next() {
 		var x ItemRec
 		var guid int64
-		var art sql.NullInt64
-		var cov sql.NullFloat64
 		var notes string
 		var item, report []byte
-		if err := rows.Scan(&guid, &art, &x.Title, &x.Link, &item, &notes, &x.Dropped, &x.Hash, &x.Why, &x.Until, &cov, &report); err != nil {
+		if err := rows.Scan(&guid, &x.Article, &x.Title, &x.Link, &item, &notes, &x.Dropped, &x.Hash, &x.Why, &x.Until, &x.Coverage, &report); err != nil {
 			return nil, err
 		}
 		x.GUID = uint32(guid) //nolint:gosec // stored from a uint32
-		if art.Valid {
-			x.Article = &art.Int64
-		}
-		if cov.Valid {
-			x.Coverage = &cov.Float64
-		}
 		if x.Item, err = inflate(item); err != nil {
 			return nil, err
 		}

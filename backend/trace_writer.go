@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -64,6 +65,22 @@ func scoreCoverage(page []byte, ctype, link, content string) (cov doctor.Coverag
 	}()
 	testHookCoverage()
 	return doctor.CoverageOf(page, ctype, link, content)
+}
+
+// coverageReport is what the recorder stores of a scored item: the page's
+// coverage share and the whole doctor.Coverage as its report (jsonx, the
+// bytes drr_get_trace and drr trace show return), or nil and nil when the
+// score panicked (scoreCoverage) or the report does not marshal.
+func coverageReport(page []byte, ctype, link, content string) (*float64, []byte) {
+	cov, ok := scoreCoverage(page, ctype, link, content)
+	if !ok {
+		return nil, nil
+	}
+	rep, err := jsonx.Marshal(cov)
+	if err != nil {
+		return nil, nil
+	}
+	return &cov.Share, rep
 }
 
 // queuedCapture is a capture in the queue with the bytes it holds.
@@ -409,11 +426,7 @@ func (w *traceWriter) record(ctx context.Context, cp *fetchCapture, rec trace.Re
 		}
 		if contents[i] != "" && !pageCutByStep(it.Notes) {
 			if page, ctype, found := pageFor(rec.Inputs, it.Link); found {
-				if cov, ok := scoreCoverage(page, ctype, it.Link, contents[i]); ok {
-					if rep, err := jsonx.Marshal(cov); err == nil {
-						it.Coverage, it.Report = &cov.Share, rep
-					}
-				}
+				it.Coverage, it.Report = coverageReport(page, ctype, it.Link, contents[i])
 			}
 		}
 	}
@@ -659,10 +672,7 @@ func (w *traceWriter) reference(ctx context.Context, j refJob) (p fetchedRef, ok
 		in = trace.Input{Key: trace.LinkKey(j.link), Meta: map[string]any{}}
 	}
 	if ferr != nil && in.Meta["error"] == nil {
-		meta := map[string]any{}
-		for k, v := range in.Meta {
-			meta[k] = v
-		}
+		meta := maps.Clone(in.Meta)
 		meta["error"] = ferr.Error()
 		in.Meta = meta
 	}
@@ -674,11 +684,7 @@ func (w *traceWriter) reference(ctx context.Context, j refJob) (p fetchedRef, ok
 	var report []byte
 	// ferr is in the meta by now, so referencePage sees it.
 	if page, ctype, ok := referencePage(in); ok {
-		if c, ok := scoreCoverage(page, ctype, j.link, j.content); ok {
-			if rep, err := jsonx.Marshal(c); err == nil {
-				cov, report = &c.Share, rep
-			}
-		}
+		cov, report = coverageReport(page, ctype, j.link, j.content)
 	}
 	return fetchedRef{job: j, in: in, cov: cov, report: report}, true
 }
