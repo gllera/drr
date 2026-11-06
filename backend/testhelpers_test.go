@@ -58,13 +58,9 @@ func testGlobals(t *testing.T, g Globals) string {
 	}
 	globals = &g
 	fetchExclusions = excludeFilter{}
-	sanitizeGapsWarned.Clear() // process-wide: each test warns afresh (D115)
-	aiSkipWarned.Lock()        // and so does the #ai skip (D140)
-	aiSkipWarned.key = ""
-	aiSkipWarned.Unlock()
-	summaryOffWarned.Lock() // and the ticked feeds not summarized (D156)
-	summaryOffWarned.key = ""
-	summaryOffWarned.Unlock()
+	sanitizeGapsWarned.Clear()   // process-wide: each test warns afresh (D115)
+	aiSkipWarned.changed("")     // and so does the #ai skip (D140)
+	summaryOffWarned.changed("") // and the ticked feeds not summarized (D156)
 	resetStoreForTest(t)
 	// A serve or mcp test leaves its own, cancelled, shutdown context
 	// installed, under which no on-demand cycle would start (D104).

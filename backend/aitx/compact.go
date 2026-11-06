@@ -27,7 +27,10 @@ type Doc struct {
 	Text   string
 	links  []string // l1 is links[0]
 	images []string // i1 is images[0]
-	norm   string   // normalize(Text), what a verbatim value is checked against
+	// norm is normalize(Text), what a verbatim value is checked against, made
+	// on its first call: only a verbatim field reads it, so a summary never
+	// pays for it.
+	norm func() string
 	// exact is exactForm(Text), what a code value is checked against, made
 	// on its first call: only a summary declares a code field, so a rewrite
 	// never pays for it.
@@ -136,7 +139,7 @@ type compactor struct {
 // only web URLs are ids, as D140 has it.
 func Compact(title, contentHTML string, maxBytes int, summary bool) (*Doc, error) {
 	c := &compactor{max: maxBytes, summary: summary, linkIDs: map[string]string{}, imageIDs: map[string]string{}}
-	head := strings.Join(strings.Fields(title), " ")
+	head := oneLine(title)
 	if err := c.walk(contentHTML, len(head)+2); err != nil {
 		return nil, err
 	}
@@ -145,7 +148,8 @@ func Compact(title, contentHTML string, maxBytes int, summary bool) (*Doc, error
 		return nil, ErrTooLarge
 	}
 	return &Doc{
-		Text: text, links: c.links, images: c.images, norm: normalize(text),
+		Text: text, links: c.links, images: c.images,
+		norm:  sync.OnceValue(func() string { return normalize(text) }),
 		exact: sync.OnceValue(func() string { return exactForm(text) }),
 	}, nil
 }
@@ -192,7 +196,7 @@ func (c *compactor) walk(src string, used int) error {
 				}
 			case a == atom.Img:
 				if src := attr(z, hasAttr, "src"); webURL(src) || c.summary && assetKey.MatchString(src) {
-					alt := strings.Join(strings.Fields(attr(z, hasAttr, "alt")), " ")
+					alt := oneLine(attr(z, hasAttr, "alt"))
 					c.text(fmt.Sprintf("[image %s: %s]", c.id(&c.images, c.imageIDs, "i", src), alt))
 				}
 			case c.pre > 0 && lineTags[a]:
@@ -296,7 +300,7 @@ func (c *compactor) closeLink() {
 		return
 	}
 	c.inLink = false
-	t := strings.Join(strings.Fields(c.link.String()), " ")
+	t := oneLine(c.link.String())
 	if t == "" {
 		t = "link"
 	}
@@ -343,7 +347,7 @@ func (c *compactor) endPre() error {
 // dropped, and the cap checked as the text grows.
 func (c *compactor) endLine() error {
 	c.closeLink()
-	line := strings.Join(strings.Fields(c.cur.String()), " ")
+	line := oneLine(c.cur.String())
 	c.cur.Reset()
 	prefix := c.prefix
 	c.prefix = ""

@@ -263,7 +263,7 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	}
 	t.Fields = fields
 	t.schema = buildSchema(fields, t.IsDigest())
-	b, _ := jsonx.Marshal(t.Schema()) // maps, strings, bools and lists always marshal
+	b, _ := jsonx.Marshal(t.schema) // maps, strings, bools and lists always marshal
 	t.schemaSize = len(b)
 	if err := t.compile(); err != nil {
 		return nil, fmt.Errorf("transform %q: %w", name, err)

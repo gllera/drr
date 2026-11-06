@@ -332,10 +332,7 @@ func (r *summaryRun) ready() bool { return r != nil && r.transform != nil }
 // holds no feed set (D156): the ticked feeds a cycle has due come and go with
 // the loop's backoff while the reason stands, and a set in the key said the
 // same reason every few cycles.
-var summaryOffWarned struct {
-	sync.Mutex
-	key string
-}
+var summaryOffWarned saidOnce
 
 // warnOff WARNs, naming the ticked feeds among feeds, that they are not
 // summarized and why, when r has nothing to summarize with: one line, and
@@ -344,9 +341,7 @@ var summaryOffWarned struct {
 // can summarize forgets it.
 func (r *summaryRun) warnOff(feeds []*Feed) {
 	if r.ready() {
-		summaryOffWarned.Lock()
-		summaryOffWarned.key = ""
-		summaryOffWarned.Unlock()
+		summaryOffWarned.changed("") // forget the reason: the summarizer works
 		return
 	}
 	var ids []int
@@ -359,11 +354,7 @@ func (r *summaryRun) warnOff(feeds []*Feed) {
 		return
 	}
 	slices.Sort(ids)
-	summaryOffWarned.Lock()
-	said := summaryOffWarned.key == r.off
-	summaryOffWarned.key = r.off
-	summaryOffWarned.Unlock()
-	if !said {
+	if summaryOffWarned.changed(r.off) {
 		slog.Warn("ticked feeds are not summarized: "+r.off, "feeds", ids)
 	}
 }

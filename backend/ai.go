@@ -131,23 +131,31 @@ func usableSummary() (*aitx.Engine, string) { return usable(procSummary) }
 // (usable).
 func usableDigest() (*aitx.Engine, string) { return usable(procDigest) }
 
+// saidOnce is a warn-once state: changed reports that key differs from the
+// last key it was given, and remembers key. A process says a WARN once per
+// key, and again when the key changes.
+type saidOnce struct {
+	mu  sync.Mutex
+	key string
+}
+
+func (s *saidOnce) changed(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.key != key
+	s.key = key
+	return c
+}
+
 // aiSkipWarned is the reason and feed set the skip WARN last named: the
 // process says each pair once (spec §5.5, "once per run"), and again when the
 // set or the reason changes.
-var aiSkipWarned struct {
-	sync.Mutex
-	key string
-}
+var aiSkipWarned saidOnce
 
 // warnAISkip logs the feeds a cycle skipped and why, unless that same pair was
 // the last one logged.
 func warnAISkip(why string, ids []int) {
-	key := why + " " + fmt.Sprint(ids)
-	aiSkipWarned.Lock()
-	said := aiSkipWarned.key == key
-	aiSkipWarned.key = key
-	aiSkipWarned.Unlock()
-	if !said {
+	if aiSkipWarned.changed(why + " " + fmt.Sprint(ids)) {
 		slog.Warn("skipping feeds that use #ai: "+why, "feeds", ids)
 	}
 }

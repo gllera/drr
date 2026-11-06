@@ -124,32 +124,14 @@ func (e *Engine) BatchEnded(ctx context.Context, id string) (bool, error) {
 	return b.ProcessingStatus == anthropic.MessageBatchProcessingStatusEnded, nil
 }
 
-// BatchResults reads the ended batch id's results whole, then hands them to
-// each in the API's order (any order: match on CustomID). The deadline
-// (batchCallTimeout) covers only the download, never each's work. If the
-// stream fails partway, the error is returned and each is called for nothing:
-// results are read whole or not at all, and the next poll reads them again.
-// It returns each's first error, or ctx's when it is done.
-func (e *Engine) BatchResults(ctx context.Context, id string, each func(BatchResult) error) error {
-	all, err := readBatchResults(ctx, e.client, id)
-	if err != nil {
-		return err
-	}
-	for _, r := range all {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := each(r); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func readBatchResults(ctx context.Context, c anthropic.Client, id string) ([]BatchResult, error) {
+// BatchResults reads the ended batch id's results whole, in the API's order
+// (any order: match on CustomID), under batchCallTimeout. If the stream fails
+// partway the error is returned and no result: results are read whole or not
+// at all, and the next poll reads them again.
+func (e *Engine) BatchResults(ctx context.Context, id string) ([]BatchResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, batchCallTimeout)
 	defer cancel()
-	s := c.Messages.Batches.ResultsStreaming(ctx, id, anthropic.MessageBatchResultsParams{})
+	s := e.client.Messages.Batches.ResultsStreaming(ctx, id, anthropic.MessageBatchResultsParams{})
 	defer s.Close()
 	var all []BatchResult
 	for s.Next() {

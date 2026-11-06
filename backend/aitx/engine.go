@@ -407,7 +407,7 @@ func (e *Engine) request(t *Transform, text, content string) (params anthropic.M
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(text))},
 		OutputConfig: anthropic.OutputConfigParam{
 			Effort: e.effort,
-			Format: anthropic.JSONOutputFormatParam{Schema: t.Schema()},
+			Format: anthropic.JSONOutputFormatParam{Schema: t.schema},
 		},
 		Thinking: anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}},
 	}

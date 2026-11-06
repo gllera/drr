@@ -75,7 +75,7 @@ func (t *Transform) renderTitle(data map[string]any) (string, error) {
 	if err := t.titleTmpl.Execute(&b, data); err != nil {
 		return "", err
 	}
-	title := strings.Join(strings.Fields(b.String()), " ")
+	title := oneLine(b.String())
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		return "", nil
 	}

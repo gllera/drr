@@ -129,10 +129,9 @@ func (p batchPoll) goneWhy() string {
 	return "gone: the API no longer knows it"
 }
 
-// pollBatch polls ob and, once it has ended, reads its results whole (they
-// are downloaded whole before any is handed out in any case); one not ended,
-// unpolled or unreadable is stale once sent maxAge before now. Its error is
-// only ctx's: every other outcome is in the poll.
+// pollBatch polls ob and, once it has ended, reads its results whole; one not
+// ended, unpolled or unreadable is stale once sent maxAge before now. Its
+// error is only ctx's: every other outcome is in the poll.
 func pollBatch(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, now time.Time, maxAge time.Duration) (batchPoll, error) {
 	var p batchPoll
 	ended, err := eng.BatchEnded(ctx, ob.ID)
@@ -146,10 +145,7 @@ func pollBatch(ctx context.Context, eng *aitx.Engine, ob engine.AIBatch, now tim
 		p.err = err
 	case ended:
 		p.ended = true
-		err = eng.BatchResults(ctx, ob.ID, func(r aitx.BatchResult) error {
-			p.results = append(p.results, r)
-			return nil
-		})
+		p.results, err = eng.BatchResults(ctx, ob.ID)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return batchPoll{}, ctx.Err()

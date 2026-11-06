@@ -2,8 +2,9 @@
 // (spec §4.2).
 package aitx
 
-// Schema is the answer's JSON schema, a fresh copy each call so a caller may
-// edit it.
+// Schema is the answer's JSON schema, a fresh copy each call so a caller
+// outside the package may edit it. The package itself reads t.schema: the
+// request only marshals it and the size is measured once at parse.
 func (t *Transform) Schema() map[string]any { return cloneJSON(t.schema).(map[string]any) }
 
 // buildSchema keeps to the subset structured outputs accepts: an object per

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"drr/internal/jsonx"
 )
@@ -162,13 +161,13 @@ func TestSendBatchAndResults(t *testing.T) {
 	}
 	got := map[string]BatchResult{}
 	var order []string
-	err = e.BatchResults(ctx, id, func(r BatchResult) error {
-		got[r.CustomID] = r
-		order = append(order, r.CustomID)
-		return nil
-	})
+	all, err := e.BatchResults(ctx, id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, r := range all {
+		got[r.CustomID] = r
+		order = append(order, r.CustomID)
 	}
 	if strings.Join(order, ",") != "a3,a1,a2,a0" {
 		t.Fatalf("order %v", order)
@@ -197,7 +196,7 @@ func TestBatchEndedGone(t *testing.T) {
 	if err := e.CancelBatch(context.Background(), "msgbatch_x"); !errors.Is(err, ErrBatchGone) || e.Stopped() {
 		t.Fatalf("cancel err %v stopped %v", err, e.Stopped())
 	}
-	if err := e.BatchResults(context.Background(), "msgbatch_x", func(BatchResult) error { return nil }); !errors.Is(err, ErrBatchGone) || e.Stopped() {
+	if _, err := e.BatchResults(context.Background(), "msgbatch_x"); !errors.Is(err, ErrBatchGone) || e.Stopped() {
 		t.Fatalf("results err %v stopped %v", err, e.Stopped())
 	}
 }
@@ -218,16 +217,12 @@ func TestBatchResultsStreamError(t *testing.T) {
 	good := jsonLine(t, map[string]any{"custom_id": "a0", "result": map[string]any{"type": "expired"}})
 	fake := newFakeMessages(t, batchRoutes(good+`{"custom_id":"a1","result":{"type":"succ`, 0, 0))
 	e := newTestEngine(t, testConfig(t, fake.srv.URL))
-	var seen []string
-	err := e.BatchResults(context.Background(), "msgbatch_1", func(r BatchResult) error {
-		seen = append(seen, r.CustomID)
-		return nil
-	})
+	got, err := e.BatchResults(context.Background(), "msgbatch_1")
 	if err == nil {
 		t.Fatal("a cut stream gave no error")
 	}
-	if len(seen) != 0 {
-		t.Fatalf("seen %v", seen)
+	if len(got) != 0 {
+		t.Fatalf("got %v", got)
 	}
 }
 
@@ -239,11 +234,7 @@ func TestBatchResultsUnknownType(t *testing.T) {
 		jsonLine(t, map[string]any{"custom_id": "a2", "result": map[string]any{"type": "succeeded", "message": msgObject("hi")}})
 	fake := newFakeMessages(t, batchRoutes(results, 0, 0))
 	e := newTestEngine(t, testConfig(t, fake.srv.URL))
-	var got []BatchResult
-	err := e.BatchResults(context.Background(), "msgbatch_1", func(r BatchResult) error {
-		got = append(got, r)
-		return nil
-	})
+	got, err := e.BatchResults(context.Background(), "msgbatch_1")
 	if err != nil || len(got) != 3 {
 		t.Fatalf("err %v, %d results", err, len(got))
 	}
@@ -253,26 +244,6 @@ func TestBatchResultsUnknownType(t *testing.T) {
 	}
 	if got[0].Failure != "expired" || got[2].Message == nil {
 		t.Fatalf("around it: %+v, %+v", got[0], got[2])
-	}
-}
-
-// D158: the deadline covers the download, not each's work.
-func TestBatchResultsDeadlineSparesEach(t *testing.T) {
-	old := batchCallTimeout
-	batchCallTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { batchCallTimeout = old })
-	results := jsonLine(t, map[string]any{"custom_id": "a0", "result": map[string]any{"type": "expired"}}) +
-		jsonLine(t, map[string]any{"custom_id": "a1", "result": map[string]any{"type": "canceled"}})
-	fake := newFakeMessages(t, batchRoutes(results, 0, 0))
-	e := newTestEngine(t, testConfig(t, fake.srv.URL))
-	n := 0
-	err := e.BatchResults(context.Background(), "msgbatch_1", func(BatchResult) error {
-		n++
-		time.Sleep(150 * time.Millisecond)
-		return nil
-	})
-	if err != nil || n != 2 {
-		t.Fatalf("n %d err %v", n, err)
 	}
 }
 

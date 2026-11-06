@@ -218,7 +218,7 @@ func checkScalar(d *Doc, f Field, v any, nullable bool) (any, *Failure) {
 	case Image:
 		return resolve(d.images, "i", s, f.Name)
 	case Verbatim:
-		if n := normalize(s); n == "" || !strings.Contains(d.norm, n) {
+		if n := normalize(s); n == "" || !strings.Contains(d.norm(), n) {
 			return nil, fail("verbatim", "field %q: %q is not in the article", f.Name, clip(s, 200))
 		}
 	case Code:
