@@ -158,8 +158,7 @@ func declaredPx(s string) (int, bool) { return pxDimOK(strings.TrimSpace(s)) }
 // preserving the remaining query verbatim (order and encoding). ok reports
 // whether anything was removed.
 func stripTrackingParams(raw string) (string, bool) {
-	lower := strings.ToLower(raw)
-	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+	if !hasHTTPScheme(raw) {
 		return raw, false
 	}
 	// Split the fragment off FIRST: a fragment may itself contain "?" (a hash

@@ -536,11 +536,7 @@ func compileStep(token string) (*Step, error) {
 		}
 		return st, nil
 	}
-	fields, err := splitParamFields(trimmed[len(name):])
-	var params Params
-	if err == nil {
-		params, err = parseParams(fields)
-	}
+	params, err := parseParams(trimmed[len(name):])
 	if err == nil {
 		if isDOM {
 			st.dom, err = dom(params)

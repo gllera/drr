@@ -43,11 +43,6 @@ func init() {
 	RegisterDOMBody("dedupmedia", dedupMedia)
 }
 
-// dedupMediaTags are the element types deduplicated, each by its own
-// (tag, file) identity — an <img> and a <video> off one URL render
-// differently and never merge.
-var dedupMediaTags = map[string]bool{"img": true, "video": true, "audio": true}
-
 // dedupKeepTags are elements whose presence keeps a wrapper alive during
 // pruning even when it holds no text.
 var dedupKeepTags = map[string]bool{
@@ -69,10 +64,12 @@ var glyphClasses = map[string]bool{"emoji": true, "wp-smiley": true, "smiley": t
 // whether it changed anything — false leaves the session's content string
 // untouched, so quoting/whitespace survive the no-op pass.
 func dedupMedia(body *html.Node) bool {
+	// Each mediaTags element dedups by its own (tag, file) identity: an <img>
+	// and a <video> off one URL render differently and never merge.
 	type fileKey struct{ tag, file string }
 	groups := map[fileKey][]*html.Node{}
 	for n := range descend(body) {
-		if n.Type == html.ElementNode && dedupMediaTags[n.Data] {
+		if n.Type == html.ElementNode && mediaTags[n.Data] {
 			if src := strings.TrimSpace(mediaAttr(n, "src")); src != "" && !isMediaGlyph(n) {
 				k := fileKey{n.Data, mediaFileID(src)}
 				groups[k] = append(groups[k], n)
@@ -138,6 +135,10 @@ func trimMediaScheme(u string) string {
 	}
 	return u
 }
+
+// hasHTTPScheme reports whether u starts with http:// or https://, any case
+// (mediaSchemeRe), without lowering or copying it.
+func hasHTTPScheme(u string) bool { return trimMediaScheme(u) != u }
 
 // trimPhotonHost drops a leading i<digit>.wp.com/ Photon proxy (mediaPhotonRe).
 func trimPhotonHost(u string) string {
@@ -243,7 +244,8 @@ func isMediaGlyph(n *html.Node) bool {
 	if w, h := pxDim(mediaAttr(n, "width")), pxDim(mediaAttr(n, "height")); w > 0 && w <= 96 && h > 0 && h <= 96 {
 		return true
 	}
-	return glyphNameRe.MatchString(strings.SplitN(src, "?", 2)[0])
+	name, _, _ := strings.Cut(src, "?")
+	return glyphNameRe.MatchString(name)
 }
 
 // pruneEmptyWrappers climbs from a removed node's parent, dropping wrappers

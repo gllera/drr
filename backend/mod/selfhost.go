@@ -276,9 +276,8 @@ func cleanExt(p string) string {
 	if len(ext) < 2 || len(ext) > 6 {
 		return ""
 	}
-	for _, r := range ext[1:] {
-		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
-		if !alnum {
+	for i := 1; i < len(ext); i++ {
+		if !isAlnumByte(ext[i]) {
 			return ""
 		}
 	}

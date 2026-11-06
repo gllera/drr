@@ -184,7 +184,7 @@ func hoistableSrc(v string) bool {
 	if !hoistSchemeRe.MatchString(v) {
 		return true
 	}
-	return mediaSchemeRe.MatchString(v)
+	return hasHTTPScheme(v)
 }
 
 // sourceRank scores a <source> candidate: 2 = a preferred container declared in

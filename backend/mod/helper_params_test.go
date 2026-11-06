@@ -6,7 +6,7 @@ import (
 )
 
 func TestParseParams(t *testing.T) {
-	p, err := parseParams([]string{"timeout=30s", "maxbody=8MiB"})
+	p, err := parseParams("timeout=30s maxbody=8MiB")
 	if err != nil {
 		t.Fatalf("parseParams: %v", err)
 	}
@@ -15,17 +15,17 @@ func TestParseParams(t *testing.T) {
 	}
 
 	// Empty input yields a nil map, not an error.
-	if got, err := parseParams(nil); err != nil || got != nil {
-		t.Errorf("parseParams(nil) = %v, %v; want nil, nil", got, err)
+	if got, err := parseParams(""); err != nil || got != nil {
+		t.Errorf(`parseParams("") = %v, %v; want nil, nil`, got, err)
 	}
 
-	for _, bad := range [][]string{
-		{"=value"},     // empty key
-		{"verbose"},    // bare token (no '='); key=value is required
-		{"k=v", "k=w"}, // duplicate key
+	for _, bad := range []string{
+		"=value",  // empty key
+		"verbose", // bare token (no '='); key=value is required
+		"k=v k=w", // duplicate key
 	} {
 		if _, err := parseParams(bad); err == nil {
-			t.Errorf("parseParams(%v) expected error", bad)
+			t.Errorf("parseParams(%q) expected error", bad)
 		}
 	}
 }

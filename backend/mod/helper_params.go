@@ -69,12 +69,14 @@ func (p Params) String(key, def string) (string, error) {
 	return v, nil
 }
 
-// parseParams turns the post-name fields of a built-in token into a Params map.
-// Each field must be key=value; a bare token (no '='), an empty key, or a
-// repeated key is a configuration error reported to the caller (no silent drops).
-func parseParams(fields []string) (Params, error) {
-	if len(fields) == 0 {
-		return nil, nil
+// parseParams turns the post-name portion of a built-in token into a Params
+// map: a quote-aware split (splitParamFields), then each field as key=value. A
+// bare token (no '='), an empty key, or a repeated key is a configuration error
+// reported to the caller (no silent drops); an empty remainder is a nil map.
+func parseParams(s string) (Params, error) {
+	fields, err := splitParamFields(s)
+	if err != nil || len(fields) == 0 {
+		return nil, err
 	}
 	p := make(Params, len(fields))
 	for _, f := range fields {
@@ -228,10 +230,6 @@ func StepName(token string) string {
 func ParseStep(token string) (name string, p Params, err error) {
 	trimmed := strings.TrimSpace(token)
 	name = StepName(trimmed)
-	fields, err := splitParamFields(trimmed[len(name):])
-	if err != nil {
-		return name, nil, err
-	}
-	p, err = parseParams(fields)
+	p, err = parseParams(trimmed[len(name):])
 	return name, p, err
 }

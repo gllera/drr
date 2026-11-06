@@ -70,11 +70,7 @@ type Match struct {
 // lenient mode, because a watch rule that silently matches nothing is
 // indistinguishable from one whose subject never appeared.
 func ParseMatch(spec string) (*Match, error) {
-	fields, err := splitParamFields(spec)
-	if err != nil {
-		return nil, err
-	}
-	p, err := parseParams(fields)
+	p, err := parseParams(spec)
 	if err != nil {
 		return nil, err
 	}

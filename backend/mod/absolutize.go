@@ -13,9 +13,6 @@ import (
 // twin, since mod cannot import main.
 const assetKeyPrefix = "assets/"
 
-// lazyMedia names the elements #unlazy promotes a lazySrcAttrs value on.
-var lazyMedia = map[string]bool{"img": true, "video": true, "audio": true}
-
 // AbsolutizeNodes resolves the relative URL references under nodes against
 // base, in place, and reports whether it changed anything — false leaves the
 // caller free to keep its content string verbatim. The reader resolves a
@@ -63,7 +60,7 @@ func absolutizeNodes(nodes []*html.Node, base *url.URL, page, noscript bool) boo
 				switch {
 				case slices.Contains(assetAttrs[d.Data], a.Key):
 					v, ok = absolutizeRef(base, a.Val, page)
-				case page && lazyMedia[d.Data] && slices.Contains(lazySrcAttrs, a.Key) &&
+				case page && mediaTags[d.Data] && slices.Contains(lazySrcAttrs, a.Key) &&
 					lazyURLRe.MatchString(strings.TrimSpace(a.Val)):
 					v, ok = absolutizeRef(base, a.Val, page)
 				case page && d.Data == "img" && (a.Key == "srcset" || a.Key == "data-srcset"):

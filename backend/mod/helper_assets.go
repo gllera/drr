@@ -49,6 +49,10 @@ var mediaAttrs = map[string][]string{
 	"audio": {"src"},
 }
 
+// mediaTags are the embedded media elements, mediaAttrs' keys: what #unlazy
+// promotes a lazy src on, #dedupmedia groups, and #enclosure looks for in the body.
+var mediaTags = map[string]bool{"img": true, "video": true, "audio": true}
+
 // markerShapeRe matches the raw shape every marker-bearing attribute must
 // have: `=`, optional whitespace, optional quote, then the "#" prefix. A bare
 // `#` elsewhere (URL fragments, entities — very common) can never parse into

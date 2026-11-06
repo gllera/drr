@@ -139,8 +139,7 @@ func collectEnclosureCands(raw RawFeedItem) []enclosureCand {
 		if u == "" {
 			u = strings.TrimSpace(f.Attr["href"])
 		}
-		lower := strings.ToLower(u)
-		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		if !hasHTTPScheme(u) {
 			return
 		}
 		kind := enclosureKind(f.Attr["type"], f.Attr["medium"], u)
@@ -254,7 +253,7 @@ func scanContent(body *html.Node) (refs string, mediaIDs map[string]bool) {
 				b.WriteString(a.Val)
 				b.WriteByte('\n')
 			}
-			if dedupMediaTags[n.Data] {
+			if mediaTags[n.Data] {
 				if src := strings.TrimSpace(mediaAttr(n, "src")); src != "" {
 					ids[mediaFileID(src)] = true
 				}

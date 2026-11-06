@@ -61,17 +61,16 @@ func init() {
 		}
 		var sel cascadia.SelectorGroup
 		var re *regexp.Regexp
-		if s, ok := p["select"]; ok {
-			if s == "" {
-				return nil, errors.New("parameter select must not be empty")
-			}
-			var err error
+		s, err := p.String("select", "")
+		if err != nil {
+			return nil, err
+		}
+		if s != "" {
 			if sel, err = cascadia.ParseGroup(s); err != nil {
 				return nil, fmt.Errorf("parameter select=%q: %w", s, err)
 			}
 		}
 		if b, ok := p["block"]; ok {
-			var err error
 			if re, err = parseRegexParam("block", b); err != nil {
 				return nil, err
 			}
@@ -86,7 +85,6 @@ func init() {
 		}
 		pct := stripDefaultPct
 		if m, ok := p["max"]; ok {
-			var err error
 			if pct, err = strconv.Atoi(m); err != nil || pct < 1 || pct > 100 {
 				return nil, fmt.Errorf("parameter max=%q: must be an integer percent from 1 to 100", m)
 			}
