@@ -219,11 +219,11 @@ func seedSortStates(t *testing.T, offers int64) {
 	tv := treeVersion(t)
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
 		vs := []engine.SortVerdict{{ID: 4, Categories: []int64{offers}}, {ID: 1, Categories: []int64{offers}}, {ID: 0, Categories: []int64{offers}}}
-		if _, stale, err := db.ApplySorts(ctx, tv, vs); err != nil || stale {
+		if _, stale, err := db.Tx().ApplySorts(ctx, tv, vs); err != nil || stale {
 			return fmt.Errorf("apply: stale %v, %w", stale, err)
 		}
 		for _, ids := range [][]int64{{3, 2}, {3}, {3}} {
-			if _, _, stale, err := db.RecordMisses(ctx, tv, ids, nil, nil); err != nil || stale {
+			if _, _, stale, err := db.Tx().RecordMisses(ctx, tv, ids, nil, nil); err != nil || stale {
 				return fmt.Errorf("misses: stale %v, %w", stale, err)
 			}
 		}

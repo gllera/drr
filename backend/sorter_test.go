@@ -171,7 +171,7 @@ func addBranches(t *testing.T, names ...string) map[string]int64 {
 // (growTree, claimOnTree). It claims feeds one by one, so a fixture with more
 // than engine.MaxTreeSources feeds would hit the cap.
 func claimAllOnTree(ctx context.Context, db *DB) error {
-	cats, err := db.Categories(ctx)
+	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func claimAllOnTree(ctx context.Context, db *DB) error {
 		}
 	}
 	slices.Sort(want)
-	_, err = db.SetRootSources(ctx, nil, &want)
+	_, err = db.Tx().SetRootSources(ctx, nil, &want)
 	return err
 }
 
@@ -198,12 +198,12 @@ func unclaimOnTree(ctx context.Context, db *DB, feeds []int64) error {
 	if len(feeds) == 0 {
 		return nil
 	}
-	_, have, err := db.RootSources(ctx)
+	_, have, err := db.Tx().RootSources(ctx)
 	if err != nil {
 		return err
 	}
 	keep := slices.DeleteFunc(have, func(f int64) bool { return slices.Contains(feeds, f) })
-	_, err = db.SetRootSources(ctx, nil, &keep)
+	_, err = db.Tx().SetRootSources(ctx, nil, &keep)
 	return err
 }
 
@@ -214,7 +214,7 @@ func claimOnTree(t *testing.T, tags []string, feeds ...*Feed) {
 	t.Helper()
 	ids := feedIDs(feeds)
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		_, err := db.SetRootSources(ctx, &tags, &ids)
+		_, err := db.Tx().SetRootSources(ctx, &tags, &ids)
 		return err
 	}); err != nil {
 		t.Fatalf("set the tree's sources: %v", err)
@@ -227,7 +227,7 @@ func releasePending(t *testing.T) bool {
 	t.Helper()
 	var p bool
 	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
-		p, err = db.ReleasePending(ctx)
+		p, err = db.Tx().ReleasePending(ctx)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func treeVersion(t *testing.T) int64 {
 	t.Helper()
 	var tv int64
 	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
-		tv, err = db.CategoryTreeVersion(ctx)
+		tv, err = db.Tx().CategoryTreeVersion(ctx)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -1774,7 +1774,7 @@ func growTree(t *testing.T, specs ...branchSpec) map[string]int64 {
 // store's branch ids by path.
 func addTreeIn(ctx context.Context, db *DB, specs []branchSpec) (map[string]int64, error) {
 	out := map[string]int64{}
-	cats, err := db.Categories(ctx)
+	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -2398,7 +2398,7 @@ func TestSortCallRefusesAScopeMissingFromTheTree(t *testing.T) {
 	s := newTestSorter(t, fake.srv.URL, 10)
 	var cats []engine.Category
 	if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
-		cats, err = db.Categories(ctx)
+		cats, err = db.Tx().Categories(ctx)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -2733,7 +2733,7 @@ func TestSortNeverSendsAnUnclaimedArticle(t *testing.T) {
 					// claim goes now.
 					if err := withDB(true, func(ctx context.Context, db *DB) error {
 						ids := []int64{int64(fs.weekly.id)}
-						_, err := db.SetRootSources(ctx, nil, &ids)
+						_, err := db.Tx().SetRootSources(ctx, nil, &ids)
 						return err
 					}); err != nil {
 						t.Errorf("drop the claim: %v", err)
@@ -3064,7 +3064,7 @@ func branchCounts(t *testing.T) map[string][2]int64 {
 	t.Helper()
 	out := map[string][2]int64{}
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
-		cats, err := db.Categories(ctx)
+		cats, err := db.Tx().Categories(ctx)
 		if err != nil {
 			return err
 		}

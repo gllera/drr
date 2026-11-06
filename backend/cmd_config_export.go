@@ -150,7 +150,7 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 			transforms[tf.Name] = tf.Spec
 		}
 	}
-	cats, err := db.Categories(ctx)
+	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return configDoc{}, err
 	}
@@ -174,7 +174,7 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		tree = append(tree, cc)
 	}
 	var treeSrc *treeSourcesConfig
-	rootTags, rootFeeds, err := db.RootSources(ctx)
+	rootTags, rootFeeds, err := db.Tx().RootSources(ctx)
 	if err != nil {
 		return configDoc{}, err
 	}
@@ -319,7 +319,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		parsed[name] = t
 	}
 
-	cats, err := db.Categories(ctx)
+	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return err
 	}
@@ -358,7 +358,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	// The tree's own sources, read once for the check and the apply: nothing
 	// between them writes them (applyCategoryTree adds branches and patches
 	// their description and closed bit; the feed loop adds and updates feeds).
-	rootTags, rootFeeds, err := db.RootSources(ctx)
+	rootTags, rootFeeds, err := db.Tx().RootSources(ctx)
 	if err != nil {
 		return err
 	}

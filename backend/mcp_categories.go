@@ -152,7 +152,7 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			return err
 		}
 		// Read back in the same session: the branch as stored, its path included.
-		cats, err := db.Categories(ctx)
+		cats, err := db.Tx().Categories(ctx)
 		if err != nil {
 			return err
 		}

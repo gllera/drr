@@ -272,7 +272,7 @@ func TestMCPListPageStopsWhenTheClientGoesAway(t *testing.T) {
 func sortInto(t *testing.T, verdicts map[int64][]int64) {
 	t.Helper()
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-		tv, err := db.CategoryTreeVersion(ctx)
+		tv, err := db.Tx().CategoryTreeVersion(ctx)
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func sortInto(t *testing.T, verdicts map[int64][]int64) {
 		for id, cats := range verdicts {
 			vs = append(vs, engine.SortVerdict{ID: id, Categories: cats})
 		}
-		_, stale, err := db.ApplySorts(ctx, tv, vs)
+		_, stale, err := db.Tx().ApplySorts(ctx, tv, vs)
 		if err == nil && stale {
 			err = errors.New("tree moved")
 		}

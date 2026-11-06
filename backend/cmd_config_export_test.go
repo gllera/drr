@@ -206,7 +206,7 @@ func treeStamp(t *testing.T) (gen, ctv int64) {
 			return err
 		}
 		gen = set.Gen
-		ctv, err = db.CategoryTreeVersion(ctx)
+		ctv, err = db.Tx().CategoryTreeVersion(ctx)
 		return err
 	}); err != nil {
 		t.Fatal(err)

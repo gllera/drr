@@ -172,7 +172,7 @@ var betweenReleaseBatches func()
 func releaseUnclaimed(ctx context.Context) error {
 	var pending bool
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		pending, err = db.ReleasePending(ctx)
+		pending, err = db.Tx().ReleasePending(ctx)
 		return err
 	}); err != nil {
 		return fmt.Errorf("categories: release: %w", err)
@@ -193,12 +193,12 @@ func releaseUnclaimed(ctx context.Context) error {
 		var n int
 		var done bool
 		if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-			owed, err := db.ReleasePending(ctx)
+			owed, err := db.Tx().ReleasePending(ctx)
 			if err != nil || !owed {
 				done = true
 				return err
 			}
-			n, done, err = db.ReleaseUnclaimedBatch(ctx, releaseBatchBudget)
+			n, done, err = db.Tx().ReleaseUnclaimedBatch(ctx, releaseBatchBudget)
 			return err
 		}); err != nil {
 			return fmt.Errorf("categories: release: %w", err)
@@ -313,7 +313,7 @@ func (s *sorter) windowRound(ctx context.Context) (int, error) {
 	var from int64
 	var ok bool
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
-		from, ok, err = db.SortWindowStart(ctx, since)
+		from, ok, err = db.Tx().SortWindowStart(ctx, since)
 		return err
 	}); err != nil {
 		s.record(ctx, err)
@@ -408,11 +408,11 @@ func (sc *sortScope) missesWritten(ids []int64) {
 // nothing: a plan takes what it reads (take).
 func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int, claimed []int64) ([]int64, error) {
 	if !sc.again {
-		return db.SortCandidates(ctx, sc.from, sc.upto, tv, limit, claimed)
+		return db.Tx().SortCandidates(ctx, sc.from, sc.upto, tv, limit, claimed)
 	}
 	var out []int64
 	if sc.below < sc.upto {
-		ids, err := db.SortCandidates(ctx, max(sc.from, sc.below+1), sc.upto, tv, limit, claimed)
+		ids, err := db.Tx().SortCandidates(ctx, max(sc.from, sc.below+1), sc.upto, tv, limit, claimed)
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +433,7 @@ func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int
 		out = out[:min(len(out), limit)]
 	}
 	if n := limit - len(out); n > 0 && sc.below >= sc.from {
-		ids, err := db.SortCandidates(ctx, sc.from, sc.below, engine.UnheldTreeVersion, n, claimed)
+		ids, err := db.Tx().SortCandidates(ctx, sc.from, sc.below, engine.UnheldTreeVersion, n, claimed)
 		if err != nil {
 			return nil, err
 		}
@@ -446,11 +446,11 @@ func (sc *sortScope) candidates(ctx context.Context, db *DB, tv int64, limit int
 // current tree and claims, read in db's session: what a run over the scope
 // has left to sort (sortRange). An article claimed nowhere is never left.
 func (sc *sortScope) unsettled(ctx context.Context, db *DB, limit int) ([]int64, error) {
-	tv, err := db.CategoryTreeVersion(ctx)
+	tv, err := db.Tx().CategoryTreeVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
-	claimed, err := db.ClaimedFeeds(ctx)
+	claimed, err := db.Tx().ClaimedFeeds(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +487,7 @@ func (sc *sortScope) keeps(ctx context.Context, db *DB, ids []int64, tv int64) (
 	if sc.again {
 		tv = engine.UnheldTreeVersion
 	}
-	got, err := db.SortUnsettled(ctx, ids, tv)
+	got, err := db.Tx().SortUnsettled(ctx, ids, tv)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +509,7 @@ func addSources(ctx context.Context, db *DB, ids []int64, into map[int64]engine.
 	if len(ids) == 0 {
 		return into, nil
 	}
-	srcs, err := db.SortSources(ctx, ids)
+	srcs, err := db.Tx().SortSources(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -773,7 +773,7 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 	var leaf []engine.SortVerdict
 	err = withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		took, gone, leaf = nil, nil, nil
-		cats, err := db.Categories(ctx)
+		cats, err := db.Tx().Categories(ctx)
 		if err != nil {
 			return err
 		}
@@ -781,14 +781,14 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 			return nil
 		}
 		r.closed, r.anc = treeShape(cats)
-		if r.tv, err = db.CategoryTreeVersion(ctx); err != nil {
+		if r.tv, err = db.Tx().CategoryTreeVersion(ctx); err != nil {
 			return err
 		}
-		rootTags, rootFeeds, err := db.RootSources(ctx)
+		rootTags, rootFeeds, err := db.Tx().RootSources(ctx)
 		if err != nil {
 			return err
 		}
-		claimed, err := db.ClaimedFeeds(ctx)
+		claimed, err := db.Tx().ClaimedFeeds(ctx)
 		if err != nil {
 			return err
 		}
@@ -938,7 +938,7 @@ func (r *sortRun) place(ctx context.Context, vs []engine.SortVerdict) error {
 		var applied int
 		var stale bool
 		if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-			applied, stale, err = db.ApplySorts(ctx, r.tv, chunk)
+			applied, stale, err = db.Tx().ApplySorts(ctx, r.tv, chunk)
 			return err
 		}); err != nil {
 			return err
@@ -1305,11 +1305,11 @@ func claimedArticles(ctx context.Context, db *DB, arts []sortArticle) ([]sortArt
 	for i, a := range arts {
 		ids[i] = a.ID
 	}
-	srcs, err := db.SortSources(ctx, ids)
+	srcs, err := db.Tx().SortSources(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	claimed, err := db.ClaimedFeeds(ctx)
+	claimed, err := db.Tx().ClaimedFeeds(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1368,10 +1368,10 @@ func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[in
 	var unsortable, placed []int64
 	var stale bool
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		if applied, stale, err = db.ApplySorts(ctx, r.tv, vs); err != nil || stale {
+		if applied, stale, err = db.Tx().ApplySorts(ctx, r.tv, vs); err != nil || stale {
 			return err
 		}
-		unsortable, placed, stale, err = db.RecordMisses(ctx, r.tv, misses, r.scope.firstMisses(misses), fallback)
+		unsortable, placed, stale, err = db.Tx().RecordMisses(ctx, r.tv, misses, r.scope.firstMisses(misses), fallback)
 		return err
 	}); err != nil {
 		return err
@@ -1395,7 +1395,7 @@ func (r *sortRun) missAlone(ctx context.Context, id int64) error {
 	var unsortable, placed []int64
 	var stale bool
 	if err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		unsortable, placed, stale, err = db.RecordMisses(ctx, r.tv, ids, r.scope.firstMisses(ids), fallback)
+		unsortable, placed, stale, err = db.Tx().RecordMisses(ctx, r.tv, ids, r.scope.firstMisses(ids), fallback)
 		return err
 	}); err != nil {
 		return err

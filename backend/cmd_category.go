@@ -64,7 +64,7 @@ type treeSourcesView struct {
 // treeSources reads the tree's own sources in db's session: RootSources'
 // lists are never nil, so each prints [] when empty.
 func (db *DB) treeSources(ctx context.Context) (treeSourcesView, error) {
-	tags, feeds, err := db.RootSources(ctx)
+	tags, feeds, err := db.Tx().RootSources(ctx)
 	return treeSourcesView{Tags: tags, Feeds: feeds}, err
 }
 
@@ -81,7 +81,7 @@ type CategoryLsCmd struct {
 
 func (o *CategoryLsCmd) Run() error {
 	return withDB(false, func(ctx context.Context, db *DB) error {
-		cats, err := db.Categories(ctx)
+		cats, err := db.Tx().Categories(ctx)
 		if err != nil {
 			return err
 		}
@@ -272,13 +272,13 @@ func sortRange(ctx context.Context, s *sorter, sinceStr, untilStr string, calls 
 	err = withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		var ok bool
 		var err error
-		if from, ok, err = db.SortWindowStart(ctx, *since); err != nil || !ok {
+		if from, ok, err = db.Tx().SortWindowStart(ctx, *since); err != nil || !ok {
 			return err
 		}
 		found = true
 		if until != nil {
 			// The first article fetched at or after until ends the range.
-			end, ok, err := db.SortWindowStart(ctx, *until)
+			end, ok, err := db.Tx().SortWindowStart(ctx, *until)
 			if err != nil {
 				return err
 			}

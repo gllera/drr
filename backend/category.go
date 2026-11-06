@@ -22,90 +22,6 @@ import (
 // (spec §4: the spike measured about 300 characters).
 const sortExcerptChars = 300
 
-// Categories lists the live branches depth first, with their counters.
-func (db *DB) Categories(ctx context.Context) ([]engine.Category, error) {
-	return db.tx.Categories(ctx)
-}
-
-// CategoryTreeVersion is the tree's version (settings ctv), which every
-// change of a name, a description or the set of branches moves.
-func (db *DB) CategoryTreeVersion(ctx context.Context) (int64, error) {
-	return db.tx.CategoryTreeVersion(ctx)
-}
-
-// SortWindowStart is the lowest article id fetched at or after since; ok is
-// false when no article is that recent.
-func (db *DB) SortWindowStart(ctx context.Context, since int64) (id int64, ok bool, err error) {
-	return db.tx.SortWindowStart(ctx, since)
-}
-
-// SortCandidates is up to limit ids in [from, upto], newest first, that
-// have no settled verdict under tree version tv, of the feeds in claimed
-// (ClaimedFeeds, D138; none for an empty or nil set).
-func (db *DB) SortCandidates(ctx context.Context, from, upto, tv int64, limit int, claimed []int64) ([]int64, error) {
-	return db.tx.SortCandidates(ctx, from, upto, tv, limit, claimed)
-}
-
-// SortUnsettled is the ids among ids whose article exists and is not settled
-// under tv, in one read.
-func (db *DB) SortUnsettled(ctx context.Context, ids []int64, tv int64) ([]int64, error) {
-	return db.tx.SortUnsettled(ctx, ids, tv)
-}
-
-// ClaimedFeeds is the feeds a source of the tree or a live branch claims,
-// directly or through their tag, ascending: the only ones whose articles
-// are sorted (D138).
-func (db *DB) ClaimedFeeds(ctx context.Context) ([]int64, error) {
-	return db.tx.ClaimedFeeds(ctx)
-}
-
-// RootSources is the tree's own sources, sorted over the whole tree
-// (D138).
-func (db *DB) RootSources(ctx context.Context) (tags []string, feeds []int64, err error) {
-	return db.tx.RootSources(ctx)
-}
-
-// SetRootSources sets the tree's own sources (nil leaves a list alone); a
-// refusal is an *engine.SourceError (D138).
-func (db *DB) SetRootSources(ctx context.Context, tags *[]string, feeds *[]int64) (changed bool, err error) {
-	return db.tx.SetRootSources(ctx, tags, feeds)
-}
-
-// ReleasePending reports whether a claim removal left a release to run
-// (D138).
-func (db *DB) ReleasePending(ctx context.Context) (bool, error) {
-	return db.tx.ReleasePending(ctx)
-}
-
-// ReleaseUnclaimedBatch is one budgeted batch of a release: the hits and
-// sorts rows of articles claimed nowhere; done once none is left
-// (D138).
-func (db *DB) ReleaseUnclaimedBatch(ctx context.Context, budget int) (released int, done bool, err error) {
-	return db.tx.ReleaseUnclaimedBatch(ctx, budget)
-}
-
-// ApplySorts writes verdicts answered under tree version tv; stale when the
-// tree moved since, and then it wrote nothing.
-func (db *DB) ApplySorts(ctx context.Context, tv int64, vs []engine.SortVerdict) (applied int, stale bool, err error) {
-	return db.tx.ApplySorts(ctx, tv, vs)
-}
-
-// RecordMisses counts one miss for each id under tree version tv and lists
-// the ids now unsortable; stale, and nothing written, when the tree moved. An
-// id with a fallback entry that reaches the miss limit is placed at that
-// branch instead, and listed in placed (D137). Each id in first, missed
-// for the first time in an again run, starts a fresh count (D136); nil
-// outside one.
-func (db *DB) RecordMisses(ctx context.Context, tv int64, ids, first []int64, fallback map[int64]int64) (unsortable, placed []int64, stale bool, err error) {
-	return db.tx.RecordMisses(ctx, tv, ids, first, fallback)
-}
-
-// SortSources is each live article's feed and tag, for the sorter's scope
-// lookup (D137).
-func (db *DB) SortSources(ctx context.Context, ids []int64) (map[int64]engine.ArticleSource, error) {
-	return db.tx.SortSources(ctx, ids)
-}
-
 // sortArticles is what the model sees of each id (spec §4), in ids' order:
 // the article's title, its feed's title and tag, and the first
 // sortExcerptChars characters of its plain text. An id whose article is gone
@@ -238,7 +154,7 @@ func setTreeSources(ctx context.Context, tags *[]string, feeds *[]int64) error {
 	}
 	var changed bool
 	err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
-		changed, err = db.SetRootSources(ctx, tags, feeds)
+		changed, err = db.Tx().SetRootSources(ctx, tags, feeds)
 		return sourceRefusal(err)
 	})
 	if err == nil && changed {

@@ -147,7 +147,7 @@ type categoryBlock struct {
 
 // readCategoryBlock reads the category block in db's session.
 func readCategoryBlock(ctx context.Context, db *DB) (b categoryBlock, err error) {
-	if b.cats, err = db.Categories(ctx); err != nil {
+	if b.cats, err = db.Tx().Categories(ctx); err != nil {
 		return b, err
 	}
 	if b.uncategorized.Total, b.uncategorized.Unread, err = db.tx.Uncategorized(ctx); err != nil {

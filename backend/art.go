@@ -113,7 +113,7 @@ func checkCategory(ctx context.Context, db *DB, id int64) error {
 	if id == engine.NoCategory {
 		return nil
 	}
-	cats, err := db.Categories(ctx)
+	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return err
 	}
