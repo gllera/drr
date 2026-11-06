@@ -49,28 +49,21 @@ func listViewOf(ch *Feed) feedListView {
 
 // saveFeed upserts one feedView whose URL phase 1 already resolved —
 // saveFeedTwoPhase's write half, so every surface writes a feed the same way.
-// requireTitle rejects a view whose title is empty; see saveFeedTwoPhase for
-// which surfaces ask for it. claimURL refuses a URL another feed holds (D4)
-// before any field is written. Returns the stored *Feed for echo-back; the
-// session commits it when its function returns.
-func saveFeed(ctx context.Context, db *DB, v *feedView, requireTitle bool) (*Feed, error) {
+// existing is the stored feed the view updates, as this write scope read it,
+// or nil for a create. requireTitle rejects a view whose title is empty; see
+// saveFeedTwoPhase for which surfaces ask for it. claimURL refuses a URL
+// another feed holds (D4) before any field is written. Returns the stored
+// *Feed for echo-back; the session commits it when its function returns.
+func saveFeed(ctx context.Context, db *DB, existing *Feed, v *feedView, requireTitle bool) (*Feed, error) {
 	if requireTitle && v.Title == "" {
 		return nil, fmt.Errorf("title required")
 	}
 	if !validFeedURL(v.URL) {
 		return nil, fmt.Errorf("invalid url %q", v.URL)
 	}
-	var ch *Feed
-	if v.ID != nil {
-		existing, err := db.FeedByID(ctx, *v.ID)
-		if err != nil {
-			return nil, err
-		}
-		ch = existing
-	}
 	// v.URL was resolved by phase 1 (outside any write scope); the
 	// field-writer just folds it in. No network probe on this path.
-	return upsertView(ctx, db, ch, v)
+	return upsertView(ctx, db, existing, v)
 }
 
 func updateFeed(w http.ResponseWriter, r *http.Request) {
@@ -90,21 +83,26 @@ var betweenSavePhases func()
 // saveFeedTwoPhase is the two-phase feed upsert every writing surface shares
 // (the HTTP handlers, the MCP tools, `feed add` and `feed upd`).
 //
-// Phase 1 is a read scope: build the target view, run the offline field
-// checks, copy the recipes and the stored URL, and end. The subscribe-time
-// discovery probe then runs with no store scope open — it is network I/O and
-// must never hold the write lock. Phase 2 is the write scope, and it calls
-// build AGAIN against the rows it reads (spec §3.4 rule (c)): a partial
-// update's merge base is the stored feed as of this write, never a copy read
-// before it, so a peer's change between the phases (a discovery repoint, an
-// advanced ETag) survives an edit that did not name those fields. The probe's
-// answer applies only to the URL phase 1 resolved: when the stored URL moved
-// between the phases and the caller named none, v2.URL is that stored URL and
-// is kept as is.
+// id is the feed an update targets, nil for a create. Each phase reads that
+// feed once (FeedByID: an unknown id is its 404) and hands it to build as
+// existing, the merge base of a partial update and the row the write scope
+// writes onto.
 //
-// build must therefore be pure over the *DB it is given and safe to call
-// twice; a surface whose view does not depend on the store returns a fresh
-// copy of its request view each call.
+// Phase 1 is a read scope: read the feed, build the target view, run the
+// offline field checks, copy the recipes and the stored URL, and end. The
+// subscribe-time discovery probe then runs with no store scope open — it is
+// network I/O and must never hold the write lock. Phase 2 is the write scope,
+// and it reads the feed and calls build AGAIN against the rows it reads (spec
+// §3.4 rule (c)): a partial update's merge base is the stored feed as of this
+// write, never a copy read before it, so a peer's change between the phases
+// (a discovery repoint, an advanced ETag) survives an edit that did not name
+// those fields. The probe's answer applies only to the URL phase 1 resolved:
+// when the stored URL moved between the phases and the caller named none,
+// v2.URL is that stored URL and is kept as is.
+//
+// build must therefore be pure over the *DB and the existing feed it is given
+// and safe to call twice; a surface whose view does not depend on the store
+// returns a fresh copy of its request view each call.
 //
 // requireTitle is the one rule the surfaces do NOT share. The creates (`feed
 // add`, drr_add_feed) and the admin API's full-replace save reject a view whose
@@ -113,12 +111,20 @@ var betweenSavePhases func()
 // (`store import` titles a feed from its outline's title= else text=, "" when
 // it has neither). Rejecting that would refuse every other edit of such a feed,
 // so they refuse only an explicit empty title (updateFeedIn.titleErr).
-func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*Feed, error) {
+func saveFeedTwoPhase(ctx context.Context, requireTitle bool, id *int, build func(ctx context.Context, db *DB, existing *Feed) (*feedView, error)) (*Feed, error) {
 	var v1 *feedView
 	var recipes map[string]Recipe
 	oldURL := ""
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		v, err := build(ctx, db)
+		var existing *Feed
+		if id != nil {
+			var err error
+			if existing, err = db.FeedByID(ctx, *id); err != nil {
+				return err
+			}
+			oldURL = existing.URL
+		}
+		v, err := build(ctx, db, existing)
 		if err != nil {
 			return err
 		}
@@ -130,13 +136,6 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(ctx con
 		}
 		if err := refuseNewCommands(ctx, db, feedCLI(v.ID == nil), strings.TrimSpace(v.Ingest), filterPipe(v.Pipe)); err != nil {
 			return err
-		}
-		if v.ID != nil {
-			existing, err := db.FeedByID(ctx, *v.ID)
-			if err != nil {
-				return err
-			}
-			oldURL = existing.URL
 		}
 		v1 = v
 		recipes, err = db.Recipes(ctx)
@@ -153,14 +152,21 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, build func(ctx con
 	}
 	var saved *Feed
 	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-		v2, err := build(ctx, db)
+		var existing *Feed
+		if id != nil {
+			var err error
+			if existing, err = db.FeedByID(ctx, *id); err != nil {
+				return err
+			}
+		}
+		v2, err := build(ctx, db, existing)
 		if err != nil {
 			return err
 		}
 		if v2.URL == v1.URL {
 			v2.URL = resolved
 		}
-		s, err := saveFeed(ctx, db, v2, requireTitle)
+		s, err := saveFeed(ctx, db, existing, v2, requireTitle)
 		saved = s
 		return err
 	})
@@ -176,7 +182,7 @@ func handleFeedSave(w http.ResponseWriter, r *http.Request, id *int) {
 		return
 	}
 	v.ID = id
-	saved, err := saveFeedTwoPhase(r.Context(), true, func(context.Context, *DB) (*feedView, error) {
+	saved, err := saveFeedTwoPhase(r.Context(), true, id, func(context.Context, *DB, *Feed) (*feedView, error) {
 		c := v // a fresh copy per call: saveFeedTwoPhase builds twice
 		return &c, nil
 	})

@@ -105,11 +105,12 @@ type CategoryAddCmd struct {
 }
 
 func (o *CategoryAddCmd) Run() error {
-	nc := engine.NewCategory{Parent: o.Parent, Name: o.Name, Description: strings.Join(o.Description, " ")}
-	var err error
-	if nc.Tags, nc.Feeds, err = parseSources(o.Tags, o.Feeds); err != nil {
+	tp, fp, err := parseSources(o.Tags, o.Feeds)
+	if err != nil {
 		return err
 	}
+	nc := engine.NewCategory{Parent: o.Parent, Name: o.Name, Description: strings.Join(o.Description, " "),
+		Tags: orZero(tp), Feeds: orZero(fp)}
 	id, err := addCategory(context.Background(), nc)
 	if err != nil {
 		return err
@@ -118,26 +119,26 @@ func (o *CategoryAddCmd) Run() error {
 	return err
 }
 
-// parseSources reads the --tags and --feeds flags: nil for an absent flag,
-// an empty list for an empty one (which clears on set).
-func parseSources(tags, feeds *string) (ts []string, fs []int64, err error) {
+// parseSources reads the --tags and --feeds flags: nil for an absent flag, a
+// pointer to an empty list for an empty one (which clears on set).
+func parseSources(tags, feeds *string) (ts *[]string, fs *[]int64, err error) {
 	if tags != nil {
-		ts = []string{}
+		ts = &[]string{}
 		if *tags != "" {
 			for _, t := range strings.Split(*tags, ",") {
-				ts = append(ts, strings.TrimSpace(t))
+				*ts = append(*ts, strings.TrimSpace(t))
 			}
 		}
 	}
 	if feeds != nil {
-		fs = []int64{}
+		fs = &[]int64{}
 		if *feeds != "" {
 			for _, f := range strings.Split(*feeds, ",") {
 				n, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64)
 				if err != nil {
 					return nil, nil, fmt.Errorf("--feeds: %q is not a feed id", f)
 				}
-				fs = append(fs, n)
+				*fs = append(*fs, n)
 			}
 		}
 	}
@@ -160,16 +161,10 @@ func (o *CategorySetCmd) Run() error {
 	if o.Name == nil && o.Description == nil && o.Tags == nil && o.Feeds == nil && o.Closed == nil {
 		return errors.New("category set: nothing to change; give --name, --description, --tags, --feeds or --closed")
 	}
-	ts, fs, err := parseSources(o.Tags, o.Feeds)
-	if err != nil {
-		return err
-	}
 	p := engine.CategoryPatch{Name: o.Name, Description: o.Description, Closed: o.Closed}
-	if o.Tags != nil {
-		p.Tags = &ts
-	}
-	if o.Feeds != nil {
-		p.Feeds = &fs
+	var err error
+	if p.Tags, p.Feeds, err = parseSources(o.Tags, o.Feeds); err != nil {
+		return err
 	}
 	return updateCategory(context.Background(), o.ID, p)
 }
@@ -185,17 +180,9 @@ type CategorySourcesCmd struct {
 
 func (o *CategorySourcesCmd) Run() error {
 	if o.Tags != nil || o.Feeds != nil {
-		ts, fs, err := parseSources(o.Tags, o.Feeds)
+		tp, fp, err := parseSources(o.Tags, o.Feeds)
 		if err != nil {
 			return err
-		}
-		var tp *[]string
-		var fp *[]int64
-		if o.Tags != nil {
-			tp = &ts
-		}
-		if o.Feeds != nil {
-			fp = &fs
 		}
 		return setTreeSources(context.Background(), tp, fp)
 	}

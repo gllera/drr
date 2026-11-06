@@ -75,14 +75,9 @@ func htmlExcerpt(src string, maxChars int) (excerpt string, truncated bool) {
 		src = mod.TruncBytes(src, excerptSourceBytes)
 		truncated = true
 	}
-	if src == "" {
-		return "", truncated
-	}
-	w := &textWriter{limit: articleTextBudget(maxChars), bare: true}
-	w.tokens(src)
-	w.endLine()
-	truncated = truncated || w.stop
-	text := strings.Join(strings.Fields(w.out.String()), " ")
+	rendered, stop := renderText(src, articleTextBudget(maxChars), true)
+	truncated = truncated || stop
+	text := strings.Join(strings.Fields(rendered), " ")
 	text, cut := truncateRunes(text, maxChars)
 	// A cut after a word leaves its space behind.
 	return strings.TrimRight(text, " "), truncated || cut

@@ -18,6 +18,7 @@ import (
 
 	"drr/engine"
 	"drr/internal/jsonx"
+	"drr/webui"
 )
 
 // doReq sends body as JSON, labelled the way the reader's apiRequest labels
@@ -640,17 +641,18 @@ func TestServeOpensTheStoreBeforeListening(t *testing.T) {
 
 // openStoreMigrate leaves the process's store open, opened with migrate
 // rights: every later session of the process (openStore) uses that store.
+// openStoreMigrate alone opens with migrate rights: on a data dir with no
+// drr.db, which production's Existing mode refuses, it succeeds, and every
+// later openStore returns that store.
 func TestOpenStoreMigratePrimesTheProcessStore(t *testing.T) {
 	testGlobals(t, Globals{})
+	refuseMissingStores(t) // production's zero options: only Migrate may create the missing drr.db (D101)
 	if err := openStoreMigrate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	storeMemo.Lock()
-	primed, mode := storeMemo.s, storeMemo.mode
+	primed := storeMemo.s
 	storeMemo.Unlock()
-	if mode != engine.Migrate {
-		t.Fatalf("openStoreMigrate opened the store with mode %v, want engine.Migrate", mode)
-	}
 	s, err := openStore(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -695,3 +697,11 @@ func TestServeWriteErrLogsInternalErrorsOnly(t *testing.T) {
 		t.Errorf("busy/not-found logged: %q", buf.String())
 	}
 }
+
+// newMux is the production mux without /mcp over the embedded shell; the
+// tests' default handler.
+func newMux() http.Handler { return newMuxFS(webui.FS) }
+
+// newMuxFS is newMux over an explicit shell file system; tests pass a
+// fstest.MapFS so the per-file header rules are checked without a bundle.
+func newMuxFS(shell fs.FS) http.Handler { return newMuxMCP(shell, nil) }

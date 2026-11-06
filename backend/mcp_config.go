@@ -44,15 +44,6 @@ func mcpListWatchRules(ctx context.Context, _ *mcp.CallToolRequest, _ listWatchR
 	if err != nil {
 		return nil, listWatchRulesOut{}, err
 	}
-	slices.SortFunc(out.Rules, func(a, b watchRuleOut) int {
-		switch {
-		case a.Name < b.Name:
-			return -1
-		case a.Name > b.Name:
-			return 1
-		}
-		return 0
-	})
 	return nil, out, nil
 }
 

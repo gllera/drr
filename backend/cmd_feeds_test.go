@@ -1043,7 +1043,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 	}
 	// drr serve's feed save and the MCP add/update tools (saveFeedTwoPhase → saveFeed).
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		_, err := saveFeed(ctx, db, &feedView{Title: "A", URL: "https://example.com/g.xml", Tag: "w:hot"}, true)
+		_, err := saveFeed(ctx, db, nil, &feedView{Title: "A", URL: "https://example.com/g.xml", Tag: "w:hot"}, true)
 		return err
 	}); err == nil {
 		t.Error("saveFeed accepted a watch-token tag")

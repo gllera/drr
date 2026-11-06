@@ -355,7 +355,14 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 			return badRequest{err}
 		}
 	}
-	if err := validateImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, stagedURLs); err != nil {
+	// The tree's own sources, read once for the check and the apply: nothing
+	// between them writes them (applyCategoryTree adds branches and patches
+	// their description and closed bit; the feed loop adds and updates feeds).
+	rootTags, rootFeeds, err := db.RootSources(ctx)
+	if err != nil {
+		return err
+	}
+	if err := validateImportSources(doc.Categories, doc.CategorySources, cats, storedFeeds, rootTags, rootFeeds, stagedURLs); err != nil {
 		return err
 	}
 
@@ -417,7 +424,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		created++
 	}
 
-	if err := applyImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, catIDs); err != nil {
+	if err := applyImportSources(ctx, db, doc.Categories, doc.CategorySources, cats, catIDs, rootTags, rootFeeds); err != nil {
 		return err
 	}
 
@@ -550,12 +557,10 @@ func importSourceKeys(tags, feedURLs []string) []string {
 // refuses a source claimed twice: by two holders of the document, or by a
 // live holder the document leaves that list alone for (the document may move
 // a source off a live holder by listing the holder's sources without it).
-// staged is the URLs of the document's feeds.
-func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, staged map[string]bool) error {
-	all, err := db.Feeds(ctx)
-	if err != nil {
-		return err
-	}
+// all is the store's feeds and rootTags and rootFeeds the tree's own sources,
+// as the caller's session read them; staged is the URLs of the document's
+// feeds.
+func validateImportSources(want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, all map[int]*Feed, rootTags []string, rootFeeds []int64, staged map[string]bool) error {
 	urls := make(map[string]bool, len(all)+len(staged))
 	urlOf := make(map[int64]string, len(all))
 	for id, f := range all {
@@ -602,10 +607,6 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, t
 	// branches do, with the tree's own cap. As a holder the tree is never a
 	// branch, whatever the branch is named (D144).
 	treeHolder := engine.SourceHolder{Tree: true}
-	rootTags, rootFeeds, err := db.RootSources(ctx)
-	if err != nil {
-		return err
-	}
 	if tree == nil || tree.Tags == nil {
 		stand(treeHolder, importSourceKeys(rootTags, nil))
 	}
@@ -655,8 +656,10 @@ func validateImportSources(ctx context.Context, db *DB, want []categoryConfig, t
 // applied. A source may move between branches in one import, so it runs in
 // two passes: the first trims each listed list to what it keeps, releasing
 // what moves away, and the second sets the full lists, which no live branch
-// then holds. An absent list leaves the branch's alone.
-func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, ids map[string]int64) error {
+// then holds. An absent list leaves the branch's alone. rootTags and
+// rootFeeds are the tree's own lists as the session read them, the first
+// pass's base when the document sets the tree's.
+func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, ids map[string]int64, rootTags []string, rootFeeds []int64) error {
 	cur := map[int64]engine.Category{}
 	for _, c := range live {
 		cur[c.ID] = c
@@ -684,18 +687,14 @@ func applyImportSources(ctx context.Context, db *DB, want []categoryConfig, tree
 	// The tree's own lists, set in the same two passes (D138).
 	var treeTags *[]string
 	var treeFeeds *[]int64
-	var haveTags []string
-	var haveFeeds []int64
+	haveTags, haveFeeds := rootTags, rootFeeds
 	if tree != nil {
-		var err error
-		if haveTags, haveFeeds, err = db.RootSources(ctx); err != nil {
-			return err
-		}
 		if tree.Tags != nil {
 			tags := slices.Clone(tree.Tags)
 			treeTags = &tags
 		}
 		if tree.Feeds != nil {
+			var err error
 			if treeFeeds, err = feedIDs("category_sources", tree.Feeds); err != nil {
 				return err
 			}

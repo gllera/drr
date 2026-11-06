@@ -47,10 +47,7 @@ var storeOptions engine.Options
 var storeMemo struct {
 	sync.Mutex
 	dir string
-	// mode is the engine mode s was opened with: Migrate only through
-	// openStoreMigrate (serve startup).
-	mode engine.Mode
-	s    *engine.Store
+	s   *engine.Store
 }
 
 // openStore returns the process's store for globals.Store, opening it
@@ -86,7 +83,7 @@ func openStoreLocked(ctx context.Context, opt engine.Options) (*engine.Store, er
 	if err != nil {
 		return nil, err
 	}
-	storeMemo.dir, storeMemo.mode, storeMemo.s = globals.Store, opt.Mode, s
+	storeMemo.dir, storeMemo.s = globals.Store, s
 	return s, nil
 }
 

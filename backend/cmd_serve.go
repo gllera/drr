@@ -211,20 +211,13 @@ func (o *ServeCmd) Run() error {
 	return nil // the batcher's wait is deferred above
 }
 
-// newMux wires drr serve's route families behind the loopback-Host guard
+// newMuxMCP wires drr serve's route families behind the loopback-Host guard
 // (spec §2.6): /api/* (fetch()-only, the API header set), the data dir's
-// /assets/* (GET/HEAD only, the asset header set) and the embedded
-// reader shell at "/" (GET/HEAD only, per-file headers). MCP is stdio
-// (`drr mcp`) and, when serve has a token file, /mcp (D91).
-func newMux() http.Handler { return newMuxFS(webui.FS) }
-
-// newMuxFS is newMux over an explicit shell file system; tests pass a
-// fstest.MapFS so the per-file header rules are checked without a bundle.
-func newMuxFS(shell fs.FS) http.Handler { return newMuxMCP(shell, nil) }
-
-// newMuxMCP is newMuxFS plus /mcp served by mcpH (D91); a nil mcpH leaves no
-// /mcp route. /mcp sits inside hostGuard but not fetchOnly: an MCP client is
-// no reader page, and Node's fetch sends browser fetch metadata.
+// /assets/* (GET/HEAD only, the asset header set), the embedded reader shell
+// at "/" (GET/HEAD only, per-file headers) and, when mcpH is not nil, /mcp
+// served by mcpH (D91); a nil mcpH leaves no /mcp route. /mcp sits inside
+// hostGuard but not fetchOnly: an MCP client is no reader page, and Node's
+// fetch sends browser fetch metadata. MCP is otherwise stdio (`drr mcp`).
 func newMuxMCP(shell fs.FS, mcpH http.Handler) http.Handler {
 	api := http.NewServeMux()
 	registerAPI(api)

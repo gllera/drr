@@ -20,7 +20,7 @@ type WatchRule struct {
 	Since, Total, Unread int64
 }
 
-// WatchRules returns every rule, by name.
+// WatchRules returns every rule, sorted by name (byte order).
 func (t *Tx) WatchRules(ctx context.Context) ([]WatchRule, error) {
 	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *WatchRule) error {
 		return rows.Scan(&r.Name, &r.Spec, &r.Since, &r.Total, &r.Unread)

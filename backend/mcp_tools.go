@@ -379,7 +379,7 @@ type addFeedIn struct {
 // mcpAddFeed creates one feed through the shared two-phase upsert below, which
 // mirrors handleFeedSave (serve_feeds.go) exactly.
 func mcpAddFeed(ctx context.Context, _ *mcp.CallToolRequest, in addFeedIn) (*mcp.CallToolResult, feedOut, error) {
-	return mcpSaveFeedView(ctx, true, func(context.Context, *DB) (*feedView, error) {
+	return mcpSaveFeedView(ctx, true, nil, func(context.Context, *DB, *Feed) (*feedView, error) {
 		// Nil ID ⇒ create.
 		return &feedView{
 			Title:        in.Title,
@@ -425,7 +425,7 @@ func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn)
 	if err := in.titleErr(); err != nil {
 		return nil, feedOut{}, rawToolErr(err)
 	}
-	return mcpSaveFeedView(ctx, false, updateFeedBuild(in))
+	return mcpSaveFeedView(ctx, false, &in.ID, updateFeedBuild(in))
 }
 
 // titleErr is the one title rule of the partial updates, drr_update_feed and
@@ -441,15 +441,12 @@ func (in updateFeedIn) titleErr() error {
 }
 
 // updateFeedBuild is saveFeedTwoPhase's build step for a partial update, shared
-// by drr_update_feed and `drr feed upd`: it loads the feed's current view and
-// overlays only the fields in actually supplies (see overlayUpdateFeed).
-func updateFeedBuild(in updateFeedIn) func(ctx context.Context, db *DB) (*feedView, error) {
-	return func(ctx context.Context, db *DB) (*feedView, error) {
-		ch, err := db.FeedByID(ctx, in.ID)
-		if err != nil {
-			return nil, err
-		}
-		v := viewOf(ch) // non-nil ID ⇒ update
+// by drr_update_feed and `drr feed upd`: over the stored feed the phase read
+// (existing, by in.ID), it overlays only the fields in actually supplies (see
+// overlayUpdateFeed).
+func updateFeedBuild(in updateFeedIn) func(context.Context, *DB, *Feed) (*feedView, error) {
+	return func(_ context.Context, _ *DB, existing *Feed) (*feedView, error) {
+		v := viewOf(existing) // non-nil ID ⇒ update
 		overlayUpdateFeed(v, in)
 		return v, nil
 	}
@@ -493,9 +490,9 @@ func setIfPresent[T any](dst, src *T) {
 
 // mcpSaveFeedView adapts saveFeedTwoPhase (serve_feeds.go — resolve networked
 // and unlocked, then save locked) to the tool result shape both feed-writing
-// tools share. A nil view ID ⇒ create, non-nil ⇒ update.
-func mcpSaveFeedView(ctx context.Context, requireTitle bool, build func(ctx context.Context, db *DB) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
-	saved, err := saveFeedTwoPhase(ctx, requireTitle, build)
+// tools share. A nil id ⇒ create, non-nil ⇒ update.
+func mcpSaveFeedView(ctx context.Context, requireTitle bool, id *int, build func(context.Context, *DB, *Feed) (*feedView, error)) (*mcp.CallToolResult, feedOut, error) {
+	saved, err := saveFeedTwoPhase(ctx, requireTitle, id, build)
 	if err != nil {
 		return nil, feedOut{}, err
 	}

@@ -266,7 +266,7 @@ func (o *AddCmd) Run() error {
 	}
 	// The upsert every writing surface shares: offline field checks, then the
 	// subscribe-time probe with no store scope open, then the write scope.
-	_, err := saveFeedTwoPhase(context.Background(), true, func(context.Context, *DB) (*feedView, error) {
+	_, err := saveFeedTwoPhase(context.Background(), true, nil, func(context.Context, *DB, *Feed) (*feedView, error) {
 		c := *v // a fresh copy per call: saveFeedTwoPhase builds twice
 		return &c, nil
 	})
@@ -411,7 +411,7 @@ func (o *UpdCmd) Run() error {
 	}
 	// resolveFeedProbe (inside the two-phase save) probes for discovery only
 	// when the URL actually changes and the effective ingest is #feed.
-	_, err := saveFeedTwoPhase(context.Background(), false, updateFeedBuild(in))
+	_, err := saveFeedTwoPhase(context.Background(), false, &in.ID, updateFeedBuild(in))
 	return err
 }
 

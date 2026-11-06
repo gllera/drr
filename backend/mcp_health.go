@@ -86,31 +86,25 @@ type feedHealthOut struct {
 	Unsortable int64 `json:"unsortable" jsonschema:"Articles the category sorter gave up on: the model gave no usable verdict for them 3 times (drr category sort --again tries them again). 0 without categories."`
 }
 
-// feedHealth is the drr_feed_health report at the clock now: the overview's
-// vitals graded, with the unread counts of the reader's state and the
-// store's unsortable count, all read in one session.
+// feedHealth is the drr_feed_health report at the clock now: the feeds
+// table's vitals and counters graded, with the store's unsortable count, read
+// once in one session (the result is sorted after the session, so the map's
+// order never shows).
 func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut, error) {
 	out := feedHealthOut{Now: now, Feeds: []feedHealthFeed{}}
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		ov, err := buildOverview(ctx, db)
+		feeds, err := db.Feeds(ctx)
 		if err != nil {
 			return err
 		}
-		st, err := db.Tx().State(ctx)
-		if err != nil {
+		if out.Unsortable, err = db.Tx().UnsortableCount(ctx); err != nil {
 			return err
 		}
-		// The overview read the store's count in this session (viewOfSorting).
-		out.Unsortable = ov.Sorting.Unsortable
-		unread := make(map[int]int, len(st.Feeds))
-		for _, f := range st.Feeds {
-			unread[f.ID] = f.Unread
-		}
-		for _, f := range ov.Feeds {
-			if len(in.FeedIDs) > 0 && !slices.Contains(in.FeedIDs, f.ID) {
+		for _, f := range feeds {
+			if len(in.FeedIDs) > 0 && !slices.Contains(in.FeedIDs, f.id) {
 				continue
 			}
-			status, sev := feedStatus(f.Error, f.FailStreak, f.LastOK, now)
+			status, sev := feedStatus(f.FetchError, f.FailStreak, f.LastOK, now)
 			switch status {
 			case healthError:
 				out.Counts.Error++
@@ -125,10 +119,10 @@ func feedHealth(ctx context.Context, in feedHealthIn, now int64) (feedHealthOut,
 				continue
 			}
 			out.Feeds = append(out.Feeds, feedHealthFeed{
-				ID: f.ID, Title: f.Title, URL: f.URL, Tag: f.Tag,
-				Status: status, Severity: sev, Error: f.Error,
+				ID: f.id, Title: f.Title, URL: f.URL, Tag: f.Tag,
+				Status: status, Severity: sev, Error: f.FetchError,
 				FailStreak: f.FailStreak, LastOK: f.LastOK, LastNew: f.LastNew,
-				Total: f.Total, Unread: unread[f.ID],
+				Total: f.Total, Unread: f.Unread,
 			})
 		}
 		return nil

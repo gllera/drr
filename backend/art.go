@@ -11,37 +11,20 @@ import (
 // The article listing (step-2 design §1.4): the articles table behind
 // DB.queryArticles, which `drr art` and the MCP tool share (listArticles).
 
-// queryArticles adapts one resolved `drr art` query to Tx.ListArticles: -i
-// and the exact-tag -g resolve to a feed-id set (nil when neither is given),
-// the article id is the result's x, and next_cursor follows the engine's
-// (srr's) rule. needle is the folded title query, "" for none.
+// queryArticles adapts one resolved `drr art` query to Tx.ListArticles: -i,
+// -g and the MCP exclusions resolve to a feed-id set through resolveFeedIDs
+// (nil when none is given), the article id is the result's x, and next_cursor
+// follows the engine's (srr's) rule. needle is the folded title query, "" for
+// none.
 func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*articlesOutput, error) {
 	eq := engine.ArticleQuery{Limit: q.limit, Since: q.since, Until: q.until, Needle: needle, Unread: q.unread, Saved: q.saved}
-	if len(q.excludeIDs) > 0 || len(q.excludeTags) > 0 {
+	if len(q.ids) > 0 || len(q.tags) > 0 || len(q.excludeIDs) > 0 || len(q.excludeTags) > 0 {
 		feeds, err := db.Feeds(ctx)
 		if err != nil {
 			return nil, err
 		}
-		ids, err := excludeFeeds(feeds, q)
-		if err != nil {
+		if eq.FeedIDs, err = resolveFeedIDs(feeds, q); err != nil {
 			return nil, err
-		}
-		eq.FeedIDs = ids
-	} else if len(q.ids) > 0 || len(q.tags) > 0 {
-		eq.FeedIDs = append([]int{}, q.ids...)
-		var feeds map[int]*Feed
-		if len(q.tags) > 0 {
-			var err error
-			if feeds, err = db.Feeds(ctx); err != nil {
-				return nil, err
-			}
-		}
-		for _, tag := range q.tags {
-			for id, ch := range feeds {
-				if ch.Tag == tag {
-					eq.FeedIDs = append(eq.FeedIDs, id)
-				}
-			}
 		}
 	}
 	if q.category != nil {
@@ -73,13 +56,12 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 	return out, nil
 }
 
-// excludeFeeds resolves a query carrying exclusions into its feed-id set,
-// sorted ascending and never nil (D94 §2): the selected feeds (ids plus the
-// feeds carrying a tag, or every feed when neither is given) minus the
-// excluded ones. Exclusion wins; an exclusion naming no feed is refused, since
-// a silent no-op would inflate a summary unseen. An empty result is a valid
-// empty selection.
-func excludeFeeds(feeds map[int]*Feed, q artQuery) ([]int, error) {
+// resolveFeedIDs resolves a query's feed selection into its feed-id set,
+// sorted ascending and never nil: the ids plus the feeds carrying a tag, or
+// every feed when neither is given, minus the excluded ones (D94 §2).
+// Exclusion wins; an exclusion naming no feed is refused, since a silent no-op
+// would inflate a summary unseen. An empty result is a valid empty selection.
+func resolveFeedIDs(feeds map[int]*Feed, q artQuery) ([]int, error) {
 	drop := make(map[int]bool, len(q.excludeIDs))
 	for _, id := range q.excludeIDs {
 		if feeds[id] == nil {
