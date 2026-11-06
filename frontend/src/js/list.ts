@@ -813,7 +813,7 @@ function trimWindow(side: "top" | "bottom"): void {
    // runs right after pinHeights dirtied it). childElementCount counts the
    // dividers and termini too, so it can only OVER-estimate the row count.
    if (rowsEl.childElementCount <= MIN_WINDOW_ROWS) return
-   const rows = [...rowsEl.querySelectorAll<HTMLElement>("a.srr-row")]
+   const rows = allRows()
    const excess = rows.length - rowBudget(rows)
    if (excess <= 0) return
 
@@ -848,7 +848,7 @@ function trimWindow(side: "top" | "bottom"): void {
 // nothing to page beyond a non-member — the rows past it would never come.
 function syncEdges(): void {
    if (!rowsEl) return
-   const rows = rowsEl.querySelectorAll<HTMLElement>("a.srr-row")
+   const rows = allRows()
    if (!rows.length) return
    newest = Number(rows[0].dataset.chron)
    oldest = Number(rows[rows.length - 1].dataset.chron)
@@ -1004,7 +1004,7 @@ function relabelDividers(): void {
    let prev: string | null = null
    const ctx = dayLabelCtx() // hoisted: the pass walks every loaded row
    const top = stickyOffset()
-   for (const row of rowsEl.querySelectorAll<HTMLElement>("a.srr-row")) {
+   for (const row of allRows()) {
       if (row.dataset.ts === undefined) continue // skeleton: no timestamp yet
       const label = dayLabel(Number(row.dataset.ts), ctx)
       if (label !== prev) {
@@ -1406,7 +1406,6 @@ export async function render(anchorNow = false, onInteractive?: () => void): Pro
       scheduleScan()
       return
    }
-   const allRows = (): HTMLElement[] => (rowsEl ? [...rowsEl.querySelectorAll<HTMLElement>("a.srr-row")] : [])
    const commit = (): void => {
       unveil()
       container.classList.remove(ANCHORING_CLASS)
@@ -1565,7 +1564,7 @@ export function refresh(): void {
    const v = lv
    const savedSet = savedNow()
    const current = nav.currentChron()
-   rowsEl.querySelectorAll<HTMLElement>("a.srr-row").forEach((a) => {
+   allRows().forEach((a) => {
       const id = Number(a.dataset.chron)
       // A skeleton has no card, hence no flag, to show yet.
       if (v !== null && a.dataset.feed !== undefined) paintRead(a, v.effectiveRead(id))
@@ -1591,7 +1590,7 @@ export function refresh(): void {
 function dropUnsavedRows(savedSet: ReadonlySet<number>): void {
    if (!rowsEl) return
    let removedAny = false
-   rowsEl.querySelectorAll<HTMLElement>("a.srr-row").forEach((a) => {
+   allRows().forEach((a) => {
       if (savedSet.has(Number(a.dataset.chron))) return
       a.remove()
       removedAny = true
@@ -1699,6 +1698,11 @@ function findRow(id: number): HTMLElement | null {
    return rowsEl ? rowsEl.querySelector<HTMLElement>(`a.srr-row[data-chron="${id}"]`) : null
 }
 
+// Every row of the list, document order; none without a mounted rows container.
+function allRows(): HTMLElement[] {
+   return rowsEl ? [...rowsEl.querySelectorAll<HTMLElement>("a.srr-row")] : []
+}
+
 // Scroll the row for `id` into view: its vertical midpoint lands at the
 // center of the area below the sticky search bar — keep the anchored article in
 // the middle, with context above and below, on every list arrival (reader
@@ -1740,7 +1744,7 @@ function onScreen(): Array<{ id: number; off: number }> {
    const out: Array<{ id: number; off: number }> = []
    if (!rowsEl || container.hidden) return out
    const top = topInset()
-   for (const r of rowsEl.querySelectorAll<HTMLElement>("a.srr-row")) {
+   for (const r of allRows()) {
       const rect = r.getBoundingClientRect()
       const off = sc.absTop(rect.top) - sc.y()
       if (off + rect.height <= top + 1) continue // above the live band
@@ -1872,9 +1876,8 @@ async function fetchNewer(my: object, retry = true): Promise<void> {
       // reflects the true inserted height, AND the rows never correct when
       // scrolled up into later.
       const host = rowsEl
-      const anchor =
-         [...host.querySelectorAll<HTMLElement>("a.srr-row")].find((r) => r.getBoundingClientRect().bottom > 0) ??
-         host.querySelector<HTMLElement>("a.srr-row")
+      const rows = allRows()
+      const anchor = rows.find((r) => r.getBoundingClientRect().bottom > 0) ?? rows[0] ?? null
       compensateAround(anchor, () => {
          // A terminus still on top is the one onStoreGrown's reopen left there: it
          // comes off with the rows that replace it, and goes back on top when
@@ -2111,7 +2114,7 @@ function selectRow(row: HTMLElement): void {
 function firstVisibleRow(): HTMLElement | null {
    if (!rowsEl) return null
    const top = topInset()
-   const rows = rowsEl.querySelectorAll<HTMLElement>("a.srr-row")
+   const rows = allRows()
    for (const r of rows) if (r.getBoundingClientRect().bottom > top + 1) return r
    return (rows[rows.length - 1] as HTMLElement | undefined) ?? null
 }

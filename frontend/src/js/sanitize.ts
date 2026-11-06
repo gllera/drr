@@ -4,7 +4,7 @@ import { ASSET_KEY_SRC } from "./asset-key"
 import { URL_SCHEMES } from "./format.gen"
 import { isPosInt } from "./route"
 import { lsGet, lsSet } from "./storage"
-import { HTTP_RE, isValidHttpish, normalizeHttpish, URL_DENY } from "./urlish"
+import { HTTP_RE, URL_DENY } from "./urlish"
 
 // URL_DENY (imported from its side-effect-free home, urlish.ts) guards only
 // URL-BEARING attributes — applying it to every attribute silently strips
@@ -92,19 +92,6 @@ export function getImgProxy(): string {
 
 export function setImgProxy(value: string): void {
    lsSet(IMG_PROXY_KEY, value)
-}
-
-// A proxy prefix is concatenated straight before the URL-encoded image URL, so
-// the stored value must be an absolute http(s) URL — the shared urlish rules
-// (scheme optional, https default; see urlish.ts), with the trailing "/"
-// appended because the value is a prefix imgProxy() joins the encoded URL onto.
-// setImgProxy stays a dumb setter; the UI validates + normalizes before storing.
-export function isValidProxy(v: string): boolean {
-   return isValidHttpish(v)
-}
-
-export function normalizeProxy(v: string): string {
-   return normalizeHttpish(v, true)
 }
 
 export function imgProxy(url: string, prefix: string): string {
@@ -442,9 +429,9 @@ function collapseMedia(victim: Element): void {
 // the closest `selector` match to a PLAIN click (primary button, no modifier,
 // not claimed by an earlier handler) that lies inside the host the handler is
 // registered on, else null. Modified clicks (new tab/window, download) are the
-// browser's. handleFragmentClick and handleRouteClick share it, so their gates
-// cannot drift.
-function plainClickLink(e: MouseEvent, selector: string): Element | null {
+// browser's. handleFragmentClick, handleRouteClick and lightbox.ts
+// handleContentClick share it, so their gates cannot drift.
+export function plainClickLink(e: MouseEvent, selector: string): Element | null {
    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null
    const a = (e.target as Element | null)?.closest?.(selector) ?? null
    return a && (e.currentTarget as Element).contains(a) ? a : null

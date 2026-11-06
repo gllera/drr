@@ -1,4 +1,5 @@
 import { btn, svgIcon, wrapTabFocus } from "./dropdown"
+import { plainClickLink } from "./sanitize"
 
 // ── Image lightbox (RDR7) ─────────────────────────────────────────────────────
 // Content images used to be inert: a phone could pinch the whole page, and the
@@ -679,14 +680,12 @@ export function close(): void {
 // handleContentClick is the ONE delegated listener app.ts registers on the
 // content host. It claims bare content images and nothing else.
 export function handleContentClick(e: MouseEvent): void {
-   // Modified clicks (new tab/window, download) and anything an earlier handler
-   // already claimed are the browser's / that handler's — same gate as
-   // sanitize.ts handleFragmentClick, which shares this host.
-   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-   const t = e.target as Element | null
-   if (!t || t.tagName !== "IMG") return
-   const host = e.currentTarget as Element | null
-   if (host && !host.contains(t)) return
+   // plainClickLink is the gate the two link handlers on this host use: a plain
+   // click (no modifier, primary button, not claimed by an earlier handler) on
+   // an <img> inside the host. closest("img") is the target itself or nothing —
+   // an <img> has no element children.
+   const t = plainClickLink(e, "img")
+   if (!t) return
    // An <img> wrapped in a link is a navigation control the author built; a
    // lightbox that swallowed it would silently break the article. Bare images —
    // the common case — are the ones with nothing else to do.

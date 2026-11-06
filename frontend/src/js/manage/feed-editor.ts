@@ -17,8 +17,19 @@
 import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
 import { buildFeedContent, buildFeedHealth } from "./feed-health"
-import { confirmDelete, dialogRow, h, notice, openDialog, saveDialog, splitScopes, stepsEditor } from "./kit"
-import { feedView, loadOverview, overview } from "./overview"
+import {
+   confirmDelete,
+   dialogRow,
+   h,
+   loadOverviewOrNotice,
+   notice,
+   openDialog,
+   recipeNames,
+   saveDialog,
+   splitScopes,
+   stepsEditor,
+} from "./kit"
+import { feedView, overview } from "./overview"
 import { openPreviewDialog } from "./preview"
 import type { FeedListView, ResolveResult } from "./types"
 
@@ -115,9 +126,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
    const isEdit = f !== null
    const snap = overview()
    const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
-   const recipeNames = Object.keys(snap?.recipes ?? {})
-      .filter((n) => n !== "default")
-      .sort()
+   const recipeList = recipeNames(snap?.recipes ?? {})
    const v: FeedFields = f ?? { title: "", url: "" }
    const title = h("input", { id: "f_title", value: v.title, placeholder: isEdit ? null : "auto-filled from the feed" })
    const url = h("input", { id: "f_url", value: v.url, placeholder: "https://example.com/ — site or feed URL" })
@@ -182,7 +191,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       recipeChips,
       "recipe choice",
       v.recipe || "",
-      () => ["", ...recipeNames],
+      () => ["", ...recipeList],
       (n) => n || "default",
       () => {
          if (url.value.trim()) void checkURL(true)
@@ -488,12 +497,7 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
 // snapshot. A missing id and a failed read are noticed, not thrown: the
 // callers are click handlers.
 export async function editFeed(id: number): Promise<void> {
-   try {
-      await loadOverview()
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
+   if ((await loadOverviewOrNotice()) === null) return
    const f = feedView(id)
    if (f === null) {
       notice.show(`No feed with id ${id}`)
@@ -505,11 +509,6 @@ export async function editFeed(id: number): Promise<void> {
 // addFeed opens the empty editor over a fresh snapshot (its tag and recipe
 // chips come from there).
 export async function addFeed(): Promise<void> {
-   try {
-      await loadOverview()
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
+   if ((await loadOverviewOrNotice()) === null) return
    openFeedEditor(null)
 }

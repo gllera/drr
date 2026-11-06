@@ -9,15 +9,15 @@
 // capsule floats outside every one of them, so a drag here can never read as a
 // reader page turn, a row swipe or a pull. It borrows only that module's
 // element-local drag (bindHorizontalDrag: the machine's axis lock,
-// horizontalEngage, and a lift that makes no click) and its fling speed
-// (FLICK_VX), so "is this horizontal?", "is this a tap?" and "is this a
+// horizontalEngage, and a lift that makes no click) and its fling rule
+// (isFlick), so "is this horizontal?", "is this a tap?" and "is this a
 // fling?" stay one judgement each. The module owns no lane logic: the neighbour comes from `peek`
 // and the move from `step` (the app passes onCycle), so the one-writer rule on
 // the lane stays where it was. It never opens the picker either: a tap reaches
 // .srr-lane-name's own click listener, and a drag cancels its own lift, so no
 // click follows it (D149).
 import { countBadge, el, stampSrc } from "./fmt"
-import { FLICK_VX, bindHorizontalDrag, wheelPx } from "./gestures"
+import { bindHorizontalDrag, isFlick, wheelPx } from "./gestures"
 
 export interface LanePeek {
    label: string
@@ -34,7 +34,7 @@ export interface LaneSwipeDeps {
 }
 
 // How far, as a fraction of the capsule's width, a release commits; a fling
-// (gestures.ts's FLICK_VX, the reader pager's) commits at any distance.
+// (gestures.ts's isFlick, the reader pager's) commits at any distance.
 export const LANE_COMMIT_FRACTION = 0.3
 // A velocity older than this at the lift is a pause, not a fling.
 const FLICK_STALE_MS = 100
@@ -138,7 +138,7 @@ export function bindLaneSwipe(lane: HTMLElement, deps: LaneSwipeDeps): () => voi
          const dir = dx < 0 ? 1 : -1
          const width = lane.offsetWidth || lane.getBoundingClientRect().width
          const moving = Date.now() - vt <= FLICK_STALE_MS
-         const flick = moving && Math.sign(vx) === Math.sign(dx) && Math.abs(vx) >= FLICK_VX
+         const flick = moving && isFlick(vx, dx)
          if (peekFor(dir) && (Math.abs(dx) >= width * LANE_COMMIT_FRACTION || flick)) {
             clean()
             deps.step(dir)

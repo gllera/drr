@@ -38,8 +38,19 @@
 // better message, and shows the server's own error as is for the rest.
 
 import { fold } from "../search"
-import { errText, mapi } from "./api"
-import { closeDialog, confirmDelete, dialogRow, h, icon, notice, openDialog, relTime, saveDialog } from "./kit"
+import { mapi } from "./api"
+import {
+   closeDialog,
+   confirmDelete,
+   dialogRow,
+   h,
+   icon,
+   loadOverviewOrNotice,
+   notice,
+   openDialog,
+   relTime,
+   saveDialog,
+} from "./kit"
 import { loadOverview, overview, watch } from "./overview"
 import type { CategoryView, OverviewView, SortingView } from "./types"
 
@@ -112,18 +123,13 @@ function sortingStatus(s: SortingView, noSources: boolean): HTMLElement {
    return box
 }
 
-// The branch's depth, from its parent chain (a missing parent ends it).
-function depthOf(c: CategoryView, byId: Map<number, CategoryView>): number {
-   let depth = 0
-   for (let p = byId.get(c.parent); p && depth < 64; p = byId.get(p.parent)) depth++
-   return depth
-}
-
-// The branch's path, names joined by "/" from the top level down.
-function pathOf(c: CategoryView, byId: Map<number, CategoryView>): string {
+// The branch's place: its depth and its path (names joined by "/" from the
+// top level down), from one walk of its parent chain (a missing parent ends
+// it, as does the 64-step guard against a corrupt snapshot).
+function placeOf(c: CategoryView, byId: Map<number, CategoryView>): Place {
    const names = [c.name]
-   for (let p = byId.get(c.parent); p && names.length < 64; p = byId.get(p.parent)) names.unshift(p.name)
-   return names.join("/")
+   for (let p = byId.get(c.parent); p && names.length < 64; p = byId.get(p.parent)) names.push(p.name)
+   return { depth: names.length - 1, path: names.reverse().join("/") }
 }
 
 // Every branch's depth and path by id, walked once per snapshot and memoized
@@ -138,7 +144,7 @@ function places(snap: OverviewView | null): ReadonlyMap<number, Place> {
    if (hit !== undefined) return hit
    const byId = new Map(snap.categories.map((c) => [c.id, c]))
    const out = new Map<number, Place>()
-   for (const c of snap.categories) out.set(c.id, { depth: depthOf(c, byId), path: pathOf(c, byId) })
+   for (const c of snap.categories) out.set(c.id, placeOf(c, byId))
    placeMemo.set(snap, out)
    return out
 }
@@ -200,12 +206,7 @@ function rowActions(
 async function fromRow(key: string, c: CategoryView | null, open: (c: CategoryView | null) => void): Promise<void> {
    opener = key
    if (overview() === null) {
-      try {
-         await loadOverview()
-      } catch (e) {
-         notice.show(errText(e))
-         return
-      }
+      if ((await loadOverviewOrNotice()) === null) return
       if (unwatch === null) return
    }
    if (c === null) return open(null)
@@ -314,12 +315,7 @@ async function deleteBranch(c: CategoryView, from?: HTMLDialogElement): Promise<
 // showCategoriesDialog reads the snapshot (a failure is noticed and nothing
 // opens), then opens the dialog: the title, the status line and the list.
 export async function showCategoriesDialog(): Promise<void> {
-   try {
-      await loadOverview()
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
+   if ((await loadOverviewOrNotice()) === null) return
    opener = null
    const statusBox = h("div", {})
    const listBox = h("div", {})

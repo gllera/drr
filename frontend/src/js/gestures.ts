@@ -498,8 +498,14 @@ export const ROW_SWIPE_FRACTION = 0.35
 // ...or a flick: last-segment velocity in the drag's own direction, px/ms. One
 // number for the row swipe, the reader pager and the lane capsule
 // (lane-swipe.ts): "how fast is a fling" is one judgement for every horizontal
-// gesture on the page.
-export const FLICK_VX = 0.5
+// gesture on the page, isFlick's, so the number itself stays here.
+const FLICK_VX = 0.5
+// The judgement itself: the last-segment velocity points the drag's way and
+// clears the floor. Callers add their own extra conditions (the pager's side,
+// the lane capsule's staleness) around it.
+export function isFlick(vx: number, dx: number): boolean {
+   return Math.sign(vx) === Math.sign(dx) && Math.abs(vx) >= FLICK_VX
+}
 
 // What the surface that owns the rows hands over. gestures.ts never touches the
 // row itself: it owns the geometry (which axis, how far, armed or not) and the
@@ -620,7 +626,7 @@ function rowEnd(): boolean {
    const row = rowNode
    // The distance decided at the last MOVE (what the affordance showed is what
    // commits), or a flick in the drag's own direction short of it.
-   const flick = Math.sign(rowVx) === Math.sign(rowDx) && Math.abs(rowVx) >= FLICK_VX
+   const flick = isFlick(rowVx, rowDx)
    const dir: -1 | 0 | 1 = rowDir !== 0 ? rowDir : flick && rowDx !== 0 ? (rowDx < 0 ? -1 : 1) : 0
    rowSwiping = false
    rowEligible = false
@@ -838,7 +844,7 @@ function pagerEnd(): boolean {
    // jsdom reports clientWidth 0; the viewport is the honest fallback.
    const width = pagerSurface?.clientWidth || window.innerWidth
    const dirOk = pagerSide === "prev" ? dx > 0 : dx < 0
-   const flick = dirOk && Math.sign(pagerVx) === Math.sign(dx) && Math.abs(pagerVx) >= FLICK_VX
+   const flick = dirOk && isFlick(pagerVx, dx)
    const commit = pagerMode === "page" && dirOk && (Math.abs(dx) >= width * PAGE_COMMIT_FRACTION || flick)
    spec?.end(dx, commit, pagerVx)
    return true

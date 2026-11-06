@@ -14,7 +14,7 @@
 // from the new snapshot: the dialog watches the overview for as long as it is
 // open and redraws when a snapshot is adopted.
 
-import { errText, mapi } from "./api"
+import { mapi } from "./api"
 import {
    appendRecipeOptions,
    closeDialog,
@@ -23,30 +23,24 @@ import {
    dialogRow,
    h,
    iconBtn,
-   notice,
+   loadOverviewOrNotice,
    openDialog,
    pipeTokens,
+   recipeNames,
    saveDialog,
    splitScopes,
    stepsEditor,
 } from "./kit"
-import { loadOverview, overview, watch } from "./overview"
+import { overview, watch } from "./overview"
 import { previewState, renderPreviewInto } from "./preview"
 import type { Recipe } from "./types"
 
-// recipeNames sorts the snapshot's recipe names: `default` first, then the
-// rest alphabetically.
-function recipeNames(recipes: Record<string, Recipe>): string[] {
-   const names = Object.keys(recipes)
-      .filter((n) => n !== "default")
-      .sort()
-   if ("default" in recipes) names.unshift("default")
-   return names
-}
-
 function recipesTable(recipes: Record<string, Recipe>): HTMLTableElement {
    const body: HTMLElement[] = []
-   for (const name of recipeNames(recipes)) {
+   // `default` first when the snapshot has one, then the rest alphabetically.
+   const names = recipeNames(recipes)
+   if ("default" in recipes) names.unshift("default")
+   for (const name of names) {
       const rcp = recipes[name]
       body.push(
          h(
@@ -71,12 +65,7 @@ function recipesTable(recipes: Record<string, Recipe>): HTMLTableElement {
 // opens), then opens the dialog: the title, the "+ New recipe" toolbar, the
 // table, the preview panel and a Close row.
 export async function showRecipesDialog(): Promise<void> {
-   try {
-      await loadOverview()
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
+   if ((await loadOverviewOrNotice()) === null) return
    const tableBox = h("div", { class: "recipes-table" })
    const panel = previewPanel()
    function draw(): void {

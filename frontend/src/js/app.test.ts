@@ -393,6 +393,8 @@ vi.mock("./sanitize", async (importOriginal) => {
       // path or accept a foreign one.
       routeContentUrl: real.routeContentUrl,
       linkHref: real.linkHref,
+      // The lightbox's delegated listener gates its clicks through it.
+      plainClickLink: real.plainClickLink,
    }
 })
 

@@ -1,7 +1,8 @@
 import { closeDialog, openDialog } from "./dialog"
 import { el } from "./fmt"
 import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
-import { getImgProxy, isValidProxy, normalizeProxy, setImgProxy } from "./sanitize"
+import { getImgProxy, setImgProxy } from "./sanitize"
+import { isValidHttpish, normalizeHttpish } from "./urlish"
 
 // editorInput builds an editor's <input> — typing clears any invalid marker,
 // and the initial focus is scheduled for after the row is attached.
@@ -76,13 +77,17 @@ function imgProxyBody(close: () => void): DocumentFragment {
 
    const commit = (raw: string) => {
       const next = raw.trim()
-      if (!isValidProxy(next)) {
+      if (!isValidHttpish(next)) {
          input.classList.add("srr-input-invalid")
          input.focus()
          return
       }
       // Scheme is optional (https default) — see urlish.ts for the shape rules.
-      const value = normalizeProxy(next)
+      // The stored value is a PREFIX imgProxy() joins the encoded image URL
+      // onto, hence the trailing "/" (`true`): a bare host or path segment
+      // needs it. setImgProxy stays a dumb setter; this dialog validates and
+      // normalizes before storing.
+      const value = normalizeHttpish(next, true)
       if (value !== getImgProxy()) setImgProxy(value)
       close()
    }
@@ -168,12 +173,8 @@ export function openCard(
    let top: HTMLElement = heading
    let x: HTMLButtonElement | null = null
    if (o.closeX) {
-      x = el("button", `srr-${name}-close`)
-      x.type = "button"
-      x.textContent = "×"
+      x = btn(`srr-${name}-close`, "Close", "×", close)
       x.title = "Close"
-      x.setAttribute("aria-label", "Close")
-      x.addEventListener("click", close)
       top = el("header", `srr-${name}-head`)
       top.append(heading, x)
    }

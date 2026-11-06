@@ -13,7 +13,16 @@
 import { VERSION } from "../base"
 import { errText, mapi, LONG_TIMEOUT_MS } from "./api"
 import { fetchAll, fetchAllRunning } from "./fetch"
-import { appendRecipeOptions, closeDialog, dialogRow, dialogTitle, h, notice, openDialog, saveDialog } from "./kit"
+import {
+   appendRecipeOptions,
+   closeDialog,
+   dialogRow,
+   h,
+   loadOverviewOrNotice,
+   notice,
+   openDialog,
+   saveDialog,
+} from "./kit"
 import { loadOverview, overview } from "./overview"
 import type { ImportDryRun, ImportFeed, InspectResult, OverviewView } from "./types"
 
@@ -26,16 +35,11 @@ export const nav = { assign: (u: string) => location.assign(u) }
 // read (the session, the lock) is noticed and nothing opens: the menu item's
 // caller fires and forgets.
 export async function showMaintenanceDialog(): Promise<void> {
-   let ov: OverviewView
-   try {
-      ov = await loadOverview()
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
+   const ov = await loadOverviewOrNotice()
+   if (ov === null) return
    const dlg = openDialog(
       "maintenance srr-mdlg-lg",
-      dialogTitle("Maintenance"),
+      h("h3", {}, "Maintenance"),
       fetchPanel(),
       opmlPanel(),
       dedupPanel(ov),
@@ -247,7 +251,7 @@ async function openImportReview(dry: ImportDryRun): Promise<void> {
       syncHeader()
    })
 
-   const kids: Node[] = [dialogTitle("Import OPML"), counts]
+   const kids: Node[] = [h("h3", {}, "Import OPML"), counts]
    if (rows.length) kids.push(h("label", { class: "check" }, master, "select all"), list)
    else kids.push(h("div", { class: "muted" }, "Nothing to import."))
    syncHeader()

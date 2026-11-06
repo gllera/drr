@@ -16,8 +16,8 @@
 
 import * as dialog from "../dialog"
 import { errText, mapi } from "./api"
-import { mutated } from "./overview"
-import type { Recipe } from "./types"
+import { loadOverview, mutated } from "./overview"
+import type { OverviewView, Recipe } from "./types"
 
 type Attrs = Record<string, unknown>
 type Kid = Node | string
@@ -121,6 +121,18 @@ export function setNotice(show: (text: string) => void): void {
    appNotice = show
 }
 
+// loadOverviewOrNotice is the dialog openers' read of the snapshot: a failed
+// read (the session, the lock) is noticed and null comes back, so the caller
+// opens nothing.
+export async function loadOverviewOrNotice(): Promise<OverviewView | null> {
+   try {
+      return await loadOverview()
+   } catch (e) {
+      notice.show(errText(e))
+      return null
+   }
+}
+
 // openDialog opens a fresh <dialog class="srr-mdlg <cls>"> holding `kids`
 // through dialog.ts's openDialog: shown modal, Escape claimed, every other
 // keydown stopped at it, removed however it closes (closeDialog, the
@@ -131,10 +143,6 @@ export function openDialog(cls: string, ...kids: Node[]): HTMLDialogElement {
 
 // closeDialog closes and removes; a second call is a no-op.
 export const closeDialog = dialog.closeDialog
-
-export function dialogTitle(text: string): HTMLHeadingElement {
-   return h("h3", {}, text)
-}
 
 // confirmDialog is the modal confirm (never window.confirm). It stacks above
 // whatever dialog is open. Resolves true on the verb button ("Delete" unless
@@ -357,11 +365,19 @@ export function splitScopes(value: string): string[] {
       .filter(Boolean)
 }
 
+// recipeNames is the snapshot's recipe names sorted, without the implicit
+// `default`: the editor's chips, the Recipes table and the two <select>s all
+// list recipes in this one order.
+export function recipeNames(recipes: Record<string, Recipe>): string[] {
+   return Object.keys(recipes)
+      .filter((n) => n !== "default")
+      .sort()
+}
+
 // appendRecipeOptions fills a <select> with recipe-name options from the
 // recipes map (skipping the implicit "default"), marking `selected` chosen.
 export function appendRecipeOptions(sel: HTMLSelectElement, selected: string, recipes: Record<string, Recipe>): void {
-   for (const n of Object.keys(recipes).sort()) {
-      if (n === "default") continue
+   for (const n of recipeNames(recipes)) {
       const o = h("option", { value: n }, n)
       if (n === selected) o.selected = true
       sel.append(o)

@@ -16,7 +16,7 @@ import { PACK_BASE } from "./base"
 import * as data from "./data"
 import * as digestRead from "./digest-read"
 import { el } from "./els"
-import { stampSrc, timeAgo } from "./fmt"
+import { el as mk, stampSrc, timeAgo } from "./fmt"
 import { setPager, type PagerSide } from "./gestures"
 import { prefersReducedMotion } from "./motion"
 import * as nav from "./nav"
@@ -157,8 +157,7 @@ function settleDuration(dist: number, vx: number): number {
 // jump this replaced.
 function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    if (page?.box.isConnected) return page
-   const box = document.createElement("div")
-   box.className = "srr-pager-page"
+   const box = mk("div", "srr-pager-page")
    // Decorative during the drag; the committed article announces itself.
    box.setAttribute("aria-hidden", "true")
    // ...and `inert` because aria-hidden alone is only half of it: buildContent's
@@ -170,23 +169,16 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    // tabindex on each node the fill might produce. (jsdom ignores the attribute;
    // in a browser without support it is simply inert-as-in-no-op.)
    box.setAttribute("inert", "")
-   const root = document.createElement("article")
-   root.className = "srr-reader"
-   const titleRow = document.createElement("div")
-   titleRow.className = "srr-title-row"
-   const kicker = document.createElement("div")
-   kicker.className = "srr-kicker"
-   const source = document.createElement("span")
-   source.className = "srr-source"
-   const date = document.createElement("time")
-   date.className = "srr-date"
+   const root = mk("article", "srr-reader")
+   const titleRow = mk("div", "srr-title-row")
+   const kicker = mk("div", "srr-kicker")
+   const source = mk("span", "srr-source")
+   const date = mk("time", "srr-date")
    kicker.append(source, date)
-   const title = document.createElement("h1")
-   title.className = "srr-title"
+   const title = mk("h1", "srr-title")
    title.dir = "auto" // as index.html's reader <h1>: an RTL headline must break the same way on both pages
    titleRow.append(kicker, title)
-   const content = document.createElement("div")
-   content.className = "srr-content"
+   const content = mk("div", "srr-content")
    root.append(titleRow, content)
    box.append(root)
    document.body.appendChild(box)
@@ -208,8 +200,7 @@ function teardownPage(): void {
 function skeleton(): DocumentFragment {
    const frag = document.createDocumentFragment()
    for (let i = 0; i < 3; i++) {
-      const bar = document.createElement("div")
-      bar.className = "srr-pager-skeleton"
+      const bar = mk("div", "srr-pager-skeleton")
       frag.append(bar)
    }
    return frag

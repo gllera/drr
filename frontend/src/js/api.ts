@@ -140,6 +140,47 @@ function lost(why: "timeout" | "abort" | null, what: string, e: unknown, fallbac
    return new ApiError(fallback, status, `${what}: ${e instanceof Error ? e.message : String(e)}`)
 }
 
+// The abort protocol of one request: one controller per call, aborted by our
+// timer after `ms` or by the caller's `signal`, and `why` says which fired
+// first. The caller's signal is linked by a listener, not AbortSignal.any:
+// the unit tests' jsdom AbortSignal is not the one AbortSignal.any composes.
+// The timer stays armed until the body is read, so a response that sends its
+// headers and then stalls aborts too; `release` disarms it, and unhooks the
+// caller's signal unless `keepLinked` (apiStream's stream keeps the caller's
+// abort wired to the fetch for the life of the body).
+function arm(
+   what: string,
+   signal: AbortSignal | undefined,
+   ms: number,
+): { signal: AbortSignal; why: "timeout" | "abort" | null; release(keepLinked?: boolean): void } {
+   const ctrl = new AbortController()
+   const a = {
+      signal: ctrl.signal,
+      why: null as "timeout" | "abort" | null,
+      release(keepLinked = false): void {
+         clearTimeout(timer)
+         if (!keepLinked) signal?.removeEventListener("abort", onAbort)
+      },
+   }
+   const timer = setTimeout(() => {
+      a.why ??= "timeout"
+      ctrl.abort(new DOMException(`${what} timed out`, "TimeoutError"))
+   }, ms)
+   const onAbort = (): void => {
+      a.why ??= "abort"
+      ctrl.abort(signal?.reason)
+   }
+   signal?.addEventListener("abort", onAbort)
+   return a
+}
+
+// The `error` of a JSON {error} body, when it is one.
+function errorField(j: unknown): string | undefined {
+   return j !== null && typeof j === "object" && typeof (j as { error?: unknown }).error === "string"
+      ? (j as { error: string }).error
+      : undefined
+}
+
 async function send<T>(
    method: ApiMethod,
    url: string,
@@ -152,21 +193,7 @@ async function send<T>(
    const budget = o.deadline === undefined ? bound : Math.min(bound, o.deadline - Date.now())
    if (budget <= 0) throw new ApiError("timeout", 0, `${what}: the deadline had passed`)
 
-   // One controller per call. The caller's signal is linked by a listener, not
-   // AbortSignal.any: the unit tests' jsdom AbortSignal is not the one
-   // AbortSignal.any composes. The timer stays armed until the body is read, so
-   // a response that sends its headers and then stalls aborts too.
-   const ctrl = new AbortController()
-   let why: "timeout" | "abort" | null = null
-   const timer = setTimeout(() => {
-      why ??= "timeout"
-      ctrl.abort(new DOMException(`${what} timed out`, "TimeoutError"))
-   }, budget)
-   const onAbort = (): void => {
-      why ??= "abort"
-      ctrl.abort(o.signal?.reason)
-   }
-   o.signal?.addEventListener("abort", onAbort)
+   const a = arm(what, o.signal, budget)
    try {
       // A GET sends no Content-Type: the boot GET /api/state must match the
       // shell's <link rel=preload as=fetch crossorigin> (spec §5.1). A body is
@@ -181,22 +208,21 @@ async function send<T>(
             headers,
             body,
             credentials: "same-origin",
-            signal: ctrl.signal,
+            signal: a.signal,
             keepalive: o.keepalive ?? false,
          })
       } catch (e) {
-         throw lost(why, what, e, "network")
+         throw lost(a.why, what, e, "network")
       }
       const etag = res.headers.get("ETag")
-      if (res.redirected) throw expired(res.status, what)
-      if (res.status === 401) throw expired(401, what)
+      if (res.redirected || res.status === 401) throw expired(res.status, what)
       if (res.status === 304 && o.ifNoneMatch !== undefined) return { status: 304, etag, body: null }
       if (res.status >= 200 && res.status < 300) {
          if (!isJson(res)) throw expired(res.status, what)
          try {
             return { status: res.status, etag, body: (await res.json()) as T }
          } catch (e) {
-            throw lost(why, what, e, "json", res.status)
+            throw lost(a.why, what, e, "json", res.status)
          }
       }
       // Any other status is an error whatever its body (spec §4.4); a JSON
@@ -204,17 +230,14 @@ async function send<T>(
       let error: string | undefined
       if (isJson(res)) {
          try {
-            const j: unknown = await res.json()
-            if (j !== null && typeof j === "object" && typeof (j as { error?: unknown }).error === "string")
-               error = (j as { error: string }).error
+            error = errorField(await res.json())
          } catch (e) {
-            if (why !== null) throw lost(why, what, e, "http", res.status)
+            if (a.why !== null) throw lost(a.why, what, e, "http", res.status)
          }
       }
       throw new ApiError("http", res.status, `${what}: ${res.status}${error === undefined ? "" : ` ${error}`}`, error)
    } finally {
-      clearTimeout(timer)
-      o.signal?.removeEventListener("abort", onAbort)
+      a.release()
    }
 }
 
@@ -237,17 +260,7 @@ export async function apiStream(
    const what = `POST ${url}`
    if (o.signal?.aborted) throw new ApiError("abort", 0, `${what}: aborted`)
 
-   const ctrl = new AbortController()
-   let why: "timeout" | "abort" | null = null
-   const timer = setTimeout(() => {
-      why ??= "timeout"
-      ctrl.abort(new DOMException(`${what} timed out`, "TimeoutError"))
-   }, API_TIMEOUT_MS)
-   const onAbort = (): void => {
-      why ??= "abort"
-      ctrl.abort(o.signal?.reason)
-   }
-   o.signal?.addEventListener("abort", onAbort)
+   const a = arm(what, o.signal, API_TIMEOUT_MS)
    let streaming = false
    try {
       let res: Response
@@ -256,13 +269,12 @@ export async function apiStream(
             method: "POST",
             headers: { Accept: "text/event-stream" },
             credentials: "same-origin",
-            signal: ctrl.signal,
+            signal: a.signal,
          })
       } catch (e) {
-         throw lost(why, what, e, "network")
+         throw lost(a.why, what, e, "network")
       }
-      if (res.redirected) throw expired(res.status, what)
-      if (res.status === 401) throw expired(401, what)
+      if (res.redirected || res.status === 401) throw expired(res.status, what)
       if (res.status >= 200 && res.status < 300) {
          if (!SSE_TYPE.test(res.headers.get("Content-Type") ?? "")) throw expired(res.status, what)
          streaming = true
@@ -274,14 +286,12 @@ export async function apiStream(
       try {
          text = await res.text()
       } catch (e) {
-         throw lost(why, what, e, "http", res.status)
+         throw lost(a.why, what, e, "http", res.status)
       }
       let error: string | undefined
       if (isJson(res)) {
          try {
-            const j: unknown = JSON.parse(text)
-            if (j !== null && typeof j === "object" && typeof (j as { error?: unknown }).error === "string")
-               error = (j as { error: string }).error
+            error = errorField(JSON.parse(text))
          } catch {
             // not JSON after all — the text stands
          }
@@ -289,9 +299,8 @@ export async function apiStream(
       const message = error ?? text.trim()
       throw new ApiError("http", res.status, message || `${what}: ${res.status}`, error)
    } finally {
-      clearTimeout(timer)
       // The stream keeps the caller's abort wired to the fetch; only a call that
       // returned no stream unhooks it.
-      if (!streaming) o.signal?.removeEventListener("abort", onAbort)
+      a.release(streaming)
    }
 }

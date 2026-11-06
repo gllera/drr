@@ -5,7 +5,7 @@
 // detail panel of timestamps, the age of the last fetch, "Fetch now" — whose
 // rows the fetch stream rewrites live, and the Content line (footprint,
 // articles, the past week's, unread) in one muted sentence. The info-grid primitives
-// (infoSection, addRow, healthChip, fmtTime) are exported too: the store and
+// (infoSection, addRow, fmtTime) are exported too: the store and
 // tag cards in picker.ts build the titled grids the feed card no longer has.
 //
 // Everything here reads the resident /api/state's feed (data.Feed): the
@@ -77,14 +77,6 @@ export function removeRow(dd: HTMLElement): void {
    dd.remove()
 }
 
-// A colored dot + word for a feed/tag health grade, in feedGrade's scale.
-export function healthChip(grade: Grade): HTMLSpanElement {
-   const s = el("span", "srr-info-health")
-   if (grade) s.dataset.grade = grade
-   s.append(document.createTextNode(grade === "crit" ? "Error" : grade === "warn" ? "Stale" : "Healthy"))
-   return s
-}
-
 // Absolute date + relative age for a unix timestamp; `fallback` when it's 0.
 export function fmtTime(t: number, fallback: string): string {
    return t > 0 ? `${formatDate(t)} (${timeAgoProse(t)})` : fallback
@@ -121,12 +113,10 @@ export function buildFeedContent(ch: Feed, pastWeek?: number): HTMLElement {
 // articles" line (both created on demand), and the failure count the section
 // currently shows.
 export interface HealthRows {
-   sec: HTMLElement
    notes: HTMLElement
    dl: HTMLDListElement
    status: HTMLButtonElement
    age: HTMLElement
-   detail: HTMLElement
    lastFetched: HTMLElement
    lastNew: HTMLElement
    latest: HTMLElement
@@ -138,8 +128,8 @@ export interface HealthRows {
 
 const DETAIL_ID = "f_health_detail"
 
-// The status button's face: the grade's word and dot (healthChip's vocabulary
-// over the same class), then the streak as "×N" when there is one. Its title
+// The status button's face: the grade's word and dot, then the streak as "×N"
+// when there is one. Its title
 // repeats the detail panel's three timestamps, one per line, for a hover.
 function setStatus(rows: HealthRows, grade: Grade, streak: number): void {
    const btn = rows.status
@@ -264,12 +254,10 @@ export function buildFeedHealth(ch: Feed): FeedHealth {
 
    const streak = ch.fail_streak ?? 0
    const rows: HealthRows = {
-      sec,
       notes,
       dl,
       status,
       age,
-      detail,
       lastFetched: addRow(dl, "Last fetched", fmtTime(ch.last_ok ?? 0, "Never")),
       lastNew: addRow(dl, "Last new article", fmtTime(ch.last_new ?? 0, "—")),
       latest: addRow(dl, "Latest published", fmtTime(ch.wm ?? 0, "—")),

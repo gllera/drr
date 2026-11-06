@@ -103,8 +103,8 @@ async function addSortingRow(dl: HTMLDListElement): Promise<void> {
    if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting, noSourcesAnywhere(snap)))
 }
 
-// The store pulse as a health chip (healthChip's vocabulary over the store's
-// clock): ok → untinted, amber → warn, red → crit.
+// The store pulse as a health chip (the feed card's grade vocabulary over the
+// store's clock): ok → untinted, amber → warn, red → crit.
 function pulseChip(p: Pulse): HTMLSpanElement {
    const s = el("span", "srr-info-health")
    const grade = p === "red" ? "crit" : p === "amber" ? "warn" : ""

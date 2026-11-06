@@ -327,6 +327,17 @@ function takeUnread(dst: Record<PropertyKey, { unread: number }>, src: Record<Pr
    }
 }
 
+// Gives `dst` the read state `src` holds: every unread count and the saved
+// set with its feeds (spec §5.1). A `src` straight off the wire may lack `sf`.
+function takeReadState(dst: Mutable, src: IStateWire): void {
+   takeUnread(dst.feeds, src.feeds)
+   takeUnread(dst.watch, src.watch)
+   takeUnread(dst.categories, src.categories)
+   dst.uncategorized.unread = src.uncategorized.unread
+   dst.saved = [...src.saved]
+   dst.sf = [...(src.sf ?? [])]
+}
+
 function adopt(wire: IStateWire, tag: string | null): RefreshResult {
    const s = withCategories(wire)
    etag = tag
@@ -351,12 +362,7 @@ function adopt(wire: IStateWire, tag: string | null): RefreshResult {
       else {
          // A replacement older than counts we hold keeps the resident read
          // state of every feed, rule and branch both objects hold (spec §5.1).
-         takeUnread(next.feeds, prev.feeds)
-         takeUnread(next.watch, prev.watch)
-         takeUnread(next.categories, prev.categories)
-         next.uncategorized.unread = prev.uncategorized.unread
-         next.saved = [...prev.saved]
-         next.sf = [...prev.sf]
+         takeReadState(next, prev)
       }
       replace(next)
       model.stateRev.update((n) => n + 1)
@@ -364,12 +370,7 @@ function adopt(wire: IStateWire, tag: string | null): RefreshResult {
    }
    if (s.rgen === prev.rgen && s.fetched_at === prev.fetched_at) return "unchanged"
    if (applies("state", s.rgen)) {
-      takeUnread(prev.feeds, s.feeds)
-      takeUnread(prev.watch, s.watch)
-      takeUnread(prev.categories, s.categories)
-      prev.uncategorized.unread = s.uncategorized.unread
-      prev.saved = [...s.saved]
-      prev.sf = [...(s.sf ?? [])]
+      takeReadState(prev, s)
       high = s.rgen
    }
    prev.rgen = s.rgen

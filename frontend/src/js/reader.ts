@@ -241,14 +241,12 @@ export interface MediaState {
 // bare-id key would restore one article's playback position onto another.
 const mediaStates = makeLRU<MediaState[], string>(20)
 const stateKey = (instance: string, id: number): string => `${instance}:${id}`
-// The article whose content is currently mounted, so the harvest knows whose
-// positions it is taking. -1 = nothing to harvest (boot, or an empty state).
-let mountedChron = -1
-let mountedInstance = ""
-// The mounted article's FEED, tracked beside its chron for mountedArticle()'s
-// pair — nav.select needs both, and data.getFeedId(chron) would be a second
-// source of truth for something render() already has in hand.
-let mountedFeed = -1
+// The article whose content is currently mounted — the identity the harvest
+// keys its positions by, the pair mountedArticle() hands nav.select (the feed
+// rides along because data.getFeedId(chron) would be a second source of truth
+// for something render() already has in hand), and what the player is told is
+// on screen. null = nothing to harvest (boot, or an empty state).
+let mountedNow: player.MountedArticle | null = null
 
 // An instance change (a restore, design §4.3) leaves this surface holding an
 // article of the database that was replaced. Its id names another article now,
@@ -256,12 +254,12 @@ let mountedFeed = -1
 // list would otherwise hand its id to a later crossing's cursor re-seat, and a
 // split pane would count as live the moment the new list seeded the cursor. The
 // DOM stays as it is — a resting paint or the next landing replaces it — and
-// mountedInstance still keys the media harvest to the instance the content
-// came from.
+// mountedNow still keys the media harvest to the instance the content came
+// from.
 onChange(
    () => model.instance(),
    (instance) => {
-      if (instance !== mountedInstance) model.readerPainted.set(false)
+      if (mountedNow === null || instance !== mountedNow.mid) model.readerPainted.set(false)
    },
 )
 // State a restore has QUEUED but not yet applied (currentTime is only settable
@@ -271,9 +269,9 @@ onChange(
 const pendingRestore = new WeakMap<HTMLMediaElement, MediaState>()
 
 function harvestMediaState(): void {
-   if (mountedChron < 0) return
-   const key = stateKey(mountedInstance, mountedChron)
-   mountedChron = -1
+   if (mountedNow === null) return
+   const key = stateKey(mountedNow.mid, mountedNow.chron)
+   mountedNow = null
    const media = mediaList(el.content)
    if (!media.length) return
    const out: MediaState[] = []
@@ -388,25 +386,19 @@ export function render(o: IShowFeed) {
    stampContentHost(el.content, o.article)
    el.content.replaceChildren(buildContent(o.article, PACK_BASE, { inert: false }))
    paintSummaryToggle()
-   mountedChron = nav.currentChron()
-   mountedInstance = data.instance()
-   mountedFeed = o.article.f
+   const chron = nav.currentChron()
+   mountedNow = chron >= 0 ? { mid: data.instance(), chron, title: o.article.t ?? "", feedId: o.article.f } : null
    // A digest edition's action after the body (D167): its state and
    // its press. A <button>, never audio/video, so no media index moves.
-   digestRead.wire(el.content, mountedChron, o.article.dw)
-   if (mountedChron >= 0) {
-      restoreMediaState(mountedInstance, mountedChron)
+   digestRead.wire(el.content, chron, o.article.dw)
+   if (mountedNow !== null) {
+      restoreMediaState(mountedNow.mid, mountedNow.chron)
       // Tell the player what is on screen: a `play` in this article needs an
       // identity, and the bar needs a title/feed it can label itself with
       // without a fetch. The identity is the instance and the article id
       // (RDR-30): the player drops an episode of another instance.
-      player.noteMounted({
-         mid: mountedInstance,
-         chron: mountedChron,
-         title: o.article.t ?? "",
-         feedId: o.article.f,
-      })
-      player.rehomeInto(mountedInstance, mountedChron)
+      player.noteMounted(mountedNow)
+      player.rehomeInto(mountedNow.mid, mountedNow.chron)
       // 6. chips — the playlist add-affordance beside each eligible media
       //    element. After rehome so the walk sees the final element set; a chip
       //    is a <button>, never audio/video, so the index pairing the steps
@@ -525,7 +517,7 @@ export function hasArticle(): boolean {
 // feed id would leave the save button describing an article nothing is
 // showing.
 export function mountedArticle(): { chron: number; feedId: number } | null {
-   return model.readerPainted() && mountedChron >= 0 ? { chron: mountedChron, feedId: mountedFeed } : null
+   return model.readerPainted() && mountedNow !== null ? { chron: mountedNow.chron, feedId: mountedNow.feedId } : null
 }
 
 // There USED to be a `restingPane` flag here, telling the split view's resting

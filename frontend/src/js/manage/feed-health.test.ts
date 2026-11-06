@@ -37,6 +37,7 @@ vi.mock("../fmt", async (importOriginal) => ({
 
 import { apiStream, ApiError } from "../api"
 import { FAIL_STREAK_CRIT, STALE_AFTER_SEC, STALE_CRIT_SEC } from "../format.gen"
+import { el } from "../fmt"
 import * as refresh from "../refresh"
 import {
    applyFeedResult,
@@ -45,7 +46,6 @@ import {
    feedGrade,
    fetchNow,
    fmtTime,
-   healthChip,
    infoSection,
    addRow,
    removeRow,
@@ -205,7 +205,10 @@ describe("the info grid primitives", () => {
       expect(sec.className).toBe("srr-info-sec")
       expect($("h3.srr-info-sec-title", sec).textContent).toBe("Health")
       expect(dl.className).toBe("srr-info-grid")
-      const dd = addRow(dl, "Status", healthChip("warn"))
+      const chip = el("span", "srr-info-health")
+      chip.dataset.grade = "warn"
+      chip.textContent = "Stale"
+      const dd = addRow(dl, "Status", chip)
       addRow(dl, "Articles", "3")
       expect(dd.tagName).toBe("DD")
       expect(rowsOf(sec).get("Status")).toBe("Stale")
@@ -213,14 +216,6 @@ describe("the info grid primitives", () => {
       removeRow(dd)
       expect(rowsOf(sec).has("Status")).toBe(false)
       expect(rowsOf(sec).get("Articles")).toBe("3")
-   })
-
-   it("healthChip words the three grades, the healthy one without a data-grade", () => {
-      expect(healthChip("").textContent).toBe("Healthy")
-      expect(healthChip("").dataset.grade).toBeUndefined()
-      expect(healthChip("warn").textContent).toBe("Stale")
-      expect(healthChip("crit").textContent).toBe("Error")
-      expect(healthChip("crit").dataset.grade).toBe("crit")
    })
 
    it("fmtTime is date + age, or the fallback at 0", () => {

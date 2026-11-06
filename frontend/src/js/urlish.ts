@@ -1,7 +1,8 @@
 // Shared http(s)-URL validate/normalize helpers, side-effect-free (like
-// keys.ts — no imports): sanitize.ts's proxy wrappers consume them. A leaf, so
-// a module can use them without importing sanitize.ts, which pulls base.ts's
-// module-load `new URL("/", window.location.href)` side effect.
+// keys.ts — no imports): the image-proxy dialog (dropdown.ts) validates and
+// normalizes the prefix with them before storing it. A leaf, so a module can
+// use them without importing sanitize.ts, which pulls base.ts's module-load
+// `new URL("/", window.location.href)` side effect.
 
 // Mirror the backend bluemonday allowlist (mailto, http, https) for defense-in-depth.
 // data:/vbscript:/javascript:/file: in href or src are XSS or info-leak vectors

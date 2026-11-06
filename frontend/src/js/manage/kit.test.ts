@@ -20,7 +20,6 @@ import {
    confirmDialog,
    dataTable,
    dialogRow,
-   dialogTitle,
    h,
    icon,
    iconBtn,
@@ -118,7 +117,7 @@ describe("relTime", () => {
 
 describe("openDialog", () => {
    it("builds a fresh <dialog class='srr-mdlg <cls>'> per open, shown modal, and removes it on close", () => {
-      const a = openDialog("feed-editor srr-mdlg-md", dialogTitle("Edit feed #0"))
+      const a = openDialog("feed-editor srr-mdlg-md", h("h3", {}, "Edit feed #0"))
       expect(a.tagName).toBe("DIALOG")
       expect(a.className).toBe("srr-mdlg feed-editor srr-mdlg-md")
       expect(a.open).toBe(true)
