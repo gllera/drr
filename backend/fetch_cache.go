@@ -20,13 +20,10 @@ import (
 // `drr mcp`'s drr_fetch, in another process sharing the cache dir is not
 // covered: give it its own cache dir; the age sweep is the backstop.
 func removeCycleSources(consumed, kept []string) {
-	keep := make(map[string]struct{}, len(kept))
-	for _, p := range kept {
-		keep[p] = struct{}{}
-	}
+	keep := toSet(kept)
 	var drain []string
 	for _, p := range consumed {
-		if _, ok := keep[p]; !ok {
+		if !keep[p] {
 			drain = append(drain, p)
 		}
 	}

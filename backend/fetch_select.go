@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"slices"
@@ -139,35 +140,39 @@ func feedMatchesTag(feedTag string, sels []string) bool {
 }
 
 // selectFeeds resolves the feeds a cycle should fetch. The GUI/MCP on-demand
-// path (o.only) hard-errors on an unknown id, then selects those ids through
-// feedFilter.apply (one pass over the feed map, so a repeated id still yields
-// its feed once); otherwise the include/exclude filter runs over every feed,
-// logging (never erroring on) any no-match selector or an empty result. On
-// every path the process's exclusions (fetchExclusions, D13) apply last: an
-// excluded feed is skipped, and one the caller named by id is an error (D45) —
-// o.only, or the --feed include of a one-shot `drr fetch`. An --interval loop
-// skips it and warns instead, every cycle, so a contradictory config costs that
-// feed, not every cycle (D73). now is the cycle's clock: the due test
-// (filterDue: the backoff and the gap) measures each feed's due time against
-// it, and it is stamped as the feed's attempt time with the backoff off too.
+// path (o.only) resolves each id from the feed map, erroring on an unknown one
+// (fs.ErrNotExist, the text FeedByID gives), and returns the named feeds
+// sorted by id, each once; otherwise the include/exclude filter runs over
+// every feed, logging (never erroring on) any no-match selector or an empty
+// result. On every path the process's exclusions (fetchExclusions, D13) apply
+// last: an excluded feed is skipped, and one the caller named by id is an
+// error (D45) — o.only, or the --feed include of a one-shot `drr fetch`. An
+// --interval loop skips it and warns instead, every cycle, so a contradictory
+// config costs that feed, not every cycle (D73). now is the cycle's clock: the
+// due test (filterDue: the backoff and the gap) measures each feed's due time
+// against it, and it is stamped as the feed's attempt time with the backoff
+// off too.
 func (o *FetchCmd) selectFeeds(ctx context.Context, db *DB, now int64) ([]*Feed, error) {
-	if len(o.only) > 0 {
-		for _, id := range o.only {
-			ch, err := db.FeedByID(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if fetchExclusions.excludes(ch) {
-				return nil, errExcluded(id)
-			}
-		}
-	}
 	all, err := db.Feeds(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(o.only) > 0 {
-		feeds, _ := feedFilter{Feed: o.only}.apply(all)
+		ids := slices.Compact(slices.Sorted(slices.Values(o.only)))
+		feeds := make([]*Feed, 0, len(ids))
+		for _, id := range ids {
+			if id < 0 {
+				return nil, fmt.Errorf("feed id must be ≥ 0, got %d", id)
+			}
+			ch, ok := all[id]
+			if !ok {
+				return nil, fmt.Errorf("feed id %d not found: %w", id, fs.ErrNotExist)
+			}
+			if fetchExclusions.excludes(ch) {
+				return nil, errExcluded(id)
+			}
+			feeds = append(feeds, ch)
+		}
 		return feeds, nil
 	}
 	for _, id := range o.Feed {

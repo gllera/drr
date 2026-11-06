@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"slices"
 	"time"
 
@@ -437,7 +436,7 @@ type statFunc func(keys []string) (sizes map[string]int64, missing []string, err
 // returns a nil *appliedFeed and sets its reason on the record
 // (fetchedFeed.discarded) for the caller's report and summary.
 func applyFetched(ctx context.Context, db *DB, f *fetchedFeed, stat statFunc) (*appliedFeed, map[string]int64, error) {
-	sizes := map[string]int64{}
+	var sizes map[string]int64
 	snap := f.feed
 	live, err := db.feedForWrite(ctx, snap.id)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -480,7 +479,7 @@ func applyFetched(ctx context.Context, db *DB, f *fetchedFeed, stat statFunc) (*
 			f.discarded = "an asset its fetch uploaded is gone"
 			return nil, nil, nil
 		}
-		maps.Copy(sizes, got)
+		sizes = got
 	}
 	base := live.clone()
 	if snap.URL != live.URL {
