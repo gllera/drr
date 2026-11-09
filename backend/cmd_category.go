@@ -24,6 +24,7 @@ type CategoryGroup struct {
 	Add     CategoryAddCmd     `cmd:"" help:"Add a branch (appended after its siblings). Prints its id."`
 	Set     CategorySetCmd     `cmd:"" help:"Rename, re-describe, change the sources of, or open or close a branch (siblings are alphabetical)."`
 	Rm      CategoryRmCmd      `cmd:"" help:"Delete a branch, its sub-branches and all of their hits."`
+	Profile CategoryProfileCmd `cmd:"" help:"Print the relevance profile, or set it (profile set <text> | profile set --file PATH) or clear it (profile --clear)."`
 	Sources CategorySourcesCmd `cmd:"" help:"Print the tree's own sources (tags and feeds sorted over the whole tree), or set them with --tags/--feeds."`
 	Sort    CategorySortCmd    `cmd:"" help:"Sort (or re-sort) the articles fetched in a time range, from this process. Needs --categorize-key-file."`
 }
@@ -45,13 +46,16 @@ type categoryView struct {
 	// Closed: only the branch's own sources' articles are sorted into its
 	// subtree (D141), always present.
 	Closed bool `json:"closed" yaml:"closed"`
+	// Tier is the branch's fixed relevance tier as a name, null when none
+	// (D189).
+	Tier *string `json:"tier" yaml:"tier"`
 }
 
 // viewOfCategory is c as the overview and ls print it; c's Tags and Feeds
 // are never nil (engine.Category), so each prints [] when empty.
 func viewOfCategory(c engine.Category) categoryView {
 	return categoryView{ID: c.ID, Parent: c.Parent, Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread,
-		Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed}
+		Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed, Tier: tierView(c.Tier)}
 }
 
 // treeSourcesView is the tree's own sources as the overview, `drr category
@@ -74,7 +78,8 @@ type categoryLsView struct {
 	Path         string `json:"path" yaml:"path"`
 }
 
-// CategoryLsCmd lists the live branches, depth first.
+// CategoryLsCmd lists the live branches, depth first, then the relevance
+// line on stderr (D189), so stdout stays the bare document.
 type CategoryLsCmd struct {
 	formatFlag
 }
@@ -90,8 +95,47 @@ func (o *CategoryLsCmd) Run() error {
 		for _, c := range cats {
 			out = append(out, categoryLsView{categoryView: viewOfCategory(c), Path: paths[c.ID]})
 		}
-		return printFormatted(o.Format, out)
+		var rel relevanceView
+		if rel.Profile, err = db.Tx().Profile(ctx); err != nil {
+			return err
+		}
+		if rel.Breakdown, err = db.Tx().TierBreakdown(ctx, time.Now().Add(-sortWindow).Unix()); err != nil {
+			return err
+		}
+		if err := printFormatted(o.Format, out); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(stderr, "relevance: "+relevanceSummary(rel))
+		return err
 	})
+}
+
+// relevanceSummary is the overview's relevance block as one line, worded as
+// the reader's Categories status tail (D189): "no profile" when it
+// is empty; else each tier's share of the scored articles, most relevant
+// first, and " · N unscored" when there are any; with nothing scored, the
+// unscored count alone — "0 unscored" for an empty window, where the reader
+// shows no tail, so the line never ends at "relevance: ".
+func relevanceSummary(rel relevanceView) string {
+	if rel.Profile == "" {
+		return "no profile"
+	}
+	b := rel.Breakdown
+	unscored := fmt.Sprintf("%d unscored", b[0])
+	scored := b.AtOrAbove(engine.TierSkip) - b[0] // every bucket but the unscored
+	if scored == 0 {
+		return unscored
+	}
+	parts := make([]string, 0, engine.TierBuckets)
+	for t := engine.TierMust; t >= engine.TierSkip; t-- {
+		// The share in whole percent, half up, as the reader's Math.round.
+		pct := (b[engine.TierBucket(&t)]*200 + scored) / (2 * scored)
+		parts = append(parts, fmt.Sprintf("%s %d %%", engine.TierName(t), pct))
+	}
+	if b[0] > 0 {
+		parts = append(parts, unscored)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // CategoryAddCmd adds a branch. The description is the remaining positional
@@ -102,6 +146,7 @@ type CategoryAddCmd struct {
 	Description []string `arg:"" optional:"" help:"What belongs in this branch: the instructions the model follows (at most 600 characters)."`
 	Tags        *string  `help:"Tags the branch claims as sources, comma separated: its articles are sorted only within its subtree."`
 	Feeds       *string  `help:"Feed ids the branch claims as sources, comma separated."`
+	Tier        *string  `help:"Fixed relevance tier of the branch's articles: skip, maybe, read, must or none."`
 }
 
 func (o *CategoryAddCmd) Run() error {
@@ -109,8 +154,12 @@ func (o *CategoryAddCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	tier, err := tierNew(o.Tier)
+	if err != nil {
+		return err
+	}
 	nc := engine.NewCategory{Parent: o.Parent, Name: o.Name, Description: strings.Join(o.Description, " "),
-		Tags: orZero(tp), Feeds: orZero(fp)}
+		Tags: orZero(tp), Feeds: orZero(fp), Tier: tier}
 	id, err := addCategory(context.Background(), nc)
 	if err != nil {
 		return err
@@ -154,19 +203,75 @@ type CategorySetCmd struct {
 	Description *string `help:"New description."`
 	Tags        *string `help:"Replace the tag sources, comma separated; --tags= clears them, an absent flag leaves them."`
 	Feeds       *string `help:"Replace the feed sources (ids), comma separated; --feeds= clears them, an absent flag leaves them."`
+	Tier        *string `help:"Fixed relevance tier: skip, maybe, read, must; none clears it, an absent flag leaves it. Changing it makes the sorter re-judge articles."`
 	Closed      *bool   `help:"--closed=true (or --closed) sorts only the articles of the branch's own sources, and its sub-branches', into its subtree: no other article is filed there. --closed=false opens it again; an absent flag leaves it."`
 }
 
 func (o *CategorySetCmd) Run() error {
-	if o.Name == nil && o.Description == nil && o.Tags == nil && o.Feeds == nil && o.Closed == nil {
-		return errors.New("category set: nothing to change; give --name, --description, --tags, --feeds or --closed")
+	if o.Name == nil && o.Description == nil && o.Tags == nil && o.Feeds == nil && o.Closed == nil && o.Tier == nil {
+		return errors.New("category set: nothing to change; give --name, --description, --tags, --feeds, --closed or --tier")
 	}
 	p := engine.CategoryPatch{Name: o.Name, Description: o.Description, Closed: o.Closed}
 	var err error
 	if p.Tags, p.Feeds, err = parseSources(o.Tags, o.Feeds); err != nil {
 		return err
 	}
+	if p.Tier, err = tierPatch(o.Tier); err != nil {
+		return err
+	}
 	return updateCategory(context.Background(), o.ID, p)
+}
+
+// CategoryProfileCmd prints the relevance profile ("(none)" when empty),
+// sets it (`profile set <text...>` or `profile set --file PATH`) or clears it
+// (`profile --clear`) (D189).
+type CategoryProfileCmd struct {
+	Args  []string `arg:"" optional:"" help:"set followed by the profile text."`
+	File  string   `type:"path" help:"With set: read the profile from this file."`
+	Clear bool     `help:"Clear the profile."`
+}
+
+func (o *CategoryProfileCmd) Run() error {
+	ctx := context.Background()
+	switch {
+	case o.Clear:
+		if len(o.Args) > 0 || o.File != "" {
+			return errors.New("category profile: --clear takes nothing else")
+		}
+		_, _, err := storeProfile(ctx, "")
+		return err
+	case len(o.Args) == 0 && o.File == "":
+		var p string
+		if err := withDB(false, func(ctx context.Context, db *DB) (err error) {
+			p, err = db.Tx().Profile(ctx)
+			return err
+		}); err != nil {
+			return err
+		}
+		if p == "" {
+			p = "(none)"
+		}
+		_, err := fmt.Fprintln(stdout, p)
+		return err
+	case len(o.Args) == 0 || o.Args[0] != "set":
+		return errors.New("category profile: give set <text>, set --file PATH or --clear")
+	}
+	text := strings.Join(o.Args[1:], " ")
+	if o.File != "" {
+		if text != "" {
+			return errors.New("category profile: give the text or --file, not both")
+		}
+		b, err := os.ReadFile(o.File)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+	if strings.TrimSpace(text) == "" {
+		return errors.New("category profile set: give the profile text or --file PATH (--clear empties it)")
+	}
+	_, _, err := storeProfile(ctx, text)
+	return err
 }
 
 // CategorySourcesCmd prints the tree's own sources, or with --tags and/or

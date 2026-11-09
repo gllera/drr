@@ -30,7 +30,8 @@ import (
 // own DELETE … RETURNING (backend/CLAUDE.md's counter rule), the sentinel's
 // like any branch's. Every write that changes hits or counters bumps gen once,
 // since the state carries the counts under gen; cgen moves by the rule on
-// bumpHitChange.
+// bumpHitChange, and tgen with every tier change (writeVerdicts,
+// D189).
 
 // SortMissLimit is how many answers may leave an article out, or how many
 // times it may fail alone, under one tree version before it is unsortable.
@@ -97,7 +98,17 @@ ORDER BY f.id`
 	sortSourcesSQL = `SELECT a.id, a.feed_id, coalesce(f.tag, '') FROM json_each(?) j
 JOIN articles a ON a.id = j.value JOIN feeds f ON f.id = a.feed_id`
 
-	sortArticleReadSQL = `SELECT read FROM articles WHERE id = ?`
+	// sortArticleReadSQL is an article's read flag, which its hits carry,
+	// and its tier, the bucket their unread counters move in (D189).
+	sortArticleReadSQL = `SELECT read, tier FROM articles WHERE id = ?`
+	// sortSetTierSQL writes an article's tier and returns its feed, whose
+	// buckets an unread article's change moves (D189): one
+	// primary-key probe.
+	sortSetTierSQL = `UPDATE articles SET tier = ? WHERE id = ? RETURNING feed_id`
+	// sortUnreadRulesSQL is the rules an article's unread watch hits name,
+	// whose buckets its tier change moves (D189): one
+	// watch_hits primary-key range.
+	sortUnreadRulesSQL = `SELECT rule FROM watch_hits WHERE article_id = ? AND read = 0`
 	// sortHitsSQL is an article's hits as they stand, which a verdict
 	// that leaves them so does not rewrite (writeVerdicts).
 	sortHitsSQL       = `SELECT category, read FROM category_hits WHERE article_id = ?`
@@ -123,10 +134,14 @@ RETURNING state`
 )
 
 // SortVerdict is the model's answer for one article: the branches it named,
-// none meaning "No category".
+// none meaning "No category", and the relevance tier it judged
+// (D189): nil when the call asked for none (no profile), and for
+// a placement by code, which has no call. The tier a write stores is
+// verdictTier's.
 type SortVerdict struct {
 	ID         int64
 	Categories []int64
+	Tier       *int
 }
 
 // ArticleSource is where an article comes from, which decides the category
@@ -233,8 +248,10 @@ func (t *Tx) UnsortableCount(ctx context.Context) (int64, error) {
 // since the round's read is skipped, leaving no orphan hit or sorts row):
 // its hits are replaced by the verdict's set — each named live branch with
 // its live ancestors, a gone or unknown id dropped, and the sentinel alone
-// when nothing is left — each carrying the article's read flag, and its
-// sorts row becomes sorted under tv. applied counts the verdicts written.
+// when nothing is left — each carrying the article's read flag, its tier
+// becomes verdictTier's when that is one (D189), and its sorts
+// row becomes sorted under tv. applied counts the verdicts written. A
+// verdict's tier outside 0..3 is an error, and nothing is written.
 func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applied int, stale bool, err error) {
 	if err := t.mustWrite(); err != nil {
 		return 0, false, err
@@ -267,17 +284,52 @@ func (t *Tx) ApplySorts(ctx context.Context, tv int64, vs []SortVerdict) (applie
 	return applied, false, nil
 }
 
+// verdictTier is the tier a sorting write stores for verdict v
+// (D189, the relevance design's §4.2), cats being the live tree:
+// the highest effective fixed tier (EffectiveTier: a branch's own, else its
+// nearest ancestor's) among the branches v names, when any has one, since a
+// branch's fixed tier wins over the model's judgment; else v.Tier, the
+// model's, which a "No category" verdict (no branch) carries too; else nil,
+// which leaves the article's stored tier as it is. A placement by code (a
+// leaf scope, a miss's fallback, D137) names its scope with no tier of its
+// own, so it takes the scope's fixed tier or leaves the article as it was:
+// there is no tier-only call.
+func verdictTier(cats []Category, v SortVerdict) *int {
+	var best *int
+	for _, b := range v.Categories {
+		if f := EffectiveTier(cats, b); f != nil && (best == nil || *f > *best) {
+			best = f
+		}
+	}
+	if best != nil {
+		return best
+	}
+	return v.Tier
+}
+
 // writeVerdicts is ApplySorts' write, shared with the miss fallback
-// (D137) so both give identical hits, roll-up and sorted state: it
-// replaces each verdict's article's hits and sorts row, adding the counter
-// moves to d and reporting whether a hit set changed and whether one did at
-// or below top. The caller has checked tv against ctv, and applies d and
-// bumps. An article whose hits already are the verdict's set, each with the
-// article's read flag, keeps them as they are: deleting and inserting the
-// same rows would move every counter by zero, change no hit set and cost each
-// index a delete and an insert, which a tree edit's re-sort, answering most
-// articles as before, would pay thousands of times under the write lock.
+// (D137) so both give identical hits, roll-up, tier and sorted state: it
+// replaces each verdict's article's hits and sorts row and writes its tier
+// (verdictTier, D189), adding the counter moves to d and
+// reporting whether a hit set or a tier changed (changed, for gen: the
+// state's buckets and a card's tier move with a tier) and whether a hit set
+// did at or below top (reached, for cgen: a tier change alone leaves every
+// lane's hits as they were). The caller has checked tv against ctv, and
+// applies d and bumps gen and cgen; a tier change bumps tgen here, whatever
+// the article's id (a thresholded lane's top need not hold a hit, so top is
+// no bound for it). An article whose hits already are the verdict's set,
+// each with the article's read flag, keeps them as they are: deleting and
+// inserting the same rows would move every counter by zero, change no hit
+// set and cost each index a delete and an insert, which a tree edit's
+// re-sort, answering most articles as before, would pay thousands of times
+// under the write lock. Its tier change alone then moves its branches'
+// buckets.
 func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top catTop, d *deltas) (applied int, changed, reached bool, err error) {
+	for _, v := range vs {
+		if !validTier(v.Tier) {
+			return 0, false, false, fmt.Errorf("article %d: tier %d is not a tier (0 to 3)", v.ID, *v.Tier)
+		}
+	}
 	cats, err := t.Categories(ctx)
 	if err != nil {
 		return 0, false, false, err
@@ -288,13 +340,21 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 		return 0, false, false, err
 	}
 	defer st.close()
+	for _, p := range []struct {
+		dst **sql.Stmt
+		sql string
+	}{{&st.tier, sortSetTierSQL}, {&st.rules, sortUnreadRulesSQL}} {
+		if *p.dst, err = t.tx.PrepareContext(ctx, p.sql); err != nil {
+			return 0, false, false, fmt.Errorf("prepare sorting statement: %w", err)
+		}
+	}
 	hits, err := t.tx.PrepareContext(ctx, sortHitsSQL)
 	if err != nil {
 		return 0, false, false, fmt.Errorf("prepare sorting statement: %w", err)
 	}
 	defer hits.Close()
 	for _, v := range vs {
-		read, ok, err := st.articleRead(ctx, v.ID)
+		read, tier, ok, err := st.articleRead(ctx, v.ID)
 		if err != nil {
 			return 0, false, false, err
 		}
@@ -302,12 +362,19 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 			continue
 		}
 		set := verdictSet(v.Categories, anc)
+		next := tier // the tier the article holds after the write
+		retier := false
+		if vt := verdictTier(cats, v); vt != nil && (tier == nil || *tier != *vt) {
+			next, retier = vt, true
+		}
 		same, err := holdsHits(ctx, hits, v.ID, set, read)
 		if err != nil {
 			return 0, false, false, err
 		}
 		if !same {
-			old, err := st.dropHits(ctx, v.ID, d)
+			// The old hits leave their old tier's bucket, the new ones join
+			// the new tier's.
+			old, err := st.dropHits(ctx, v.ID, tier, d)
 			if err != nil {
 				return 0, false, false, err
 			}
@@ -318,13 +385,29 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 				cd := d.cat(c)
 				cd.total++
 				if !read {
-					cd.unread++
+					cd.addUnread(1, next)
 				}
 			}
 			if !slices.Equal(old, set) {
 				changed = true
 				reached = reached || top.reaches(v.ID)
 			}
+		} else if retier && !read {
+			for _, c := range set {
+				moveTier(d.cat(c), tier, next)
+			}
+		}
+		if retier {
+			if err := st.writeTier(ctx, v.ID, read, tier, next, d); err != nil {
+				return 0, false, false, err
+			}
+			// tgen moves with every tier change, at any id: a lane under a
+			// threshold gains or loses this article wherever it sits, and
+			// the reader reopens such a lane when tgen moves (D189).
+			if _, err := t.bump(ctx, "tgen"); err != nil {
+				return 0, false, false, err
+			}
+			changed = true
 		}
 		if _, err := st.upsert.ExecContext(ctx, v.ID, tv); err != nil {
 			return 0, false, false, fmt.Errorf("article %d: sorts row: %w", v.ID, err)
@@ -332,6 +415,13 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 		applied++
 	}
 	return applied, changed, reached, nil
+}
+
+// moveTier moves one unread article from tier from's bucket to tier to's
+// on a counted row (D189): unread is left as it is.
+func moveTier(r *ruleDelta, from, to *int) {
+	r.addUnread(-1, from)
+	r.addUnread(1, to)
 }
 
 // RecordMisses counts one miss for each id (left out of an answer, or failing
@@ -395,9 +485,11 @@ func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 	var changed, reached bool
 	var fell []SortVerdict
 	for _, id := range ids {
-		if _, ok, err := st.articleRead(ctx, id); err != nil {
+		_, tier, ok, err := st.articleRead(ctx, id)
+		if err != nil {
 			return nil, nil, false, err
-		} else if !ok {
+		}
+		if !ok {
 			continue
 		}
 		upsert := st.upsert
@@ -419,7 +511,7 @@ func (t *Tx) RecordMisses(ctx context.Context, tv int64, ids, first []int64, fal
 			continue
 		}
 		unsortable = append(unsortable, id)
-		old, err := st.dropHits(ctx, id, d)
+		old, err := st.dropHits(ctx, id, tier, d)
 		if err != nil {
 			return nil, nil, false, err
 		}
@@ -484,20 +576,29 @@ func (t *Tx) categoryTop(ctx context.Context) (catTop, error) {
 	return catTop{id: v.Int64, ok: v.Valid}, nil
 }
 
-// removedHit is one category hit a DELETE … RETURNING took.
+// removedHit is one category hit a DELETE … RETURNING took, with its
+// article's tier (D189).
 type removedHit struct {
 	article, category int64
 	read              bool
+	tier              *int
 }
 
+// hitTierSQL is a category_hits RETURNING clause's article tier
+// (D189): one articles primary-key probe per hit, NULL for a hit
+// whose article is gone, which store check counts as unscored too.
+const hitTierSQL = `(SELECT a.tier FROM articles a WHERE a.id = category_hits.article_id)`
+
 // deleteHits runs q, a DELETE of category_hits … RETURNING article_id,
-// category, read, and takes each hit it removed off its category's counters
-// in d: the relative moves backend/CLAUDE.md's counter rule asks for, from
-// the rows the statement itself deleted. A branch deletion's batch and a
-// release batch (D138) share it; the caller applies d.
+// category, read and the article's tier (hitTierSQL), and takes each hit it
+// removed off its category's counters in d, unread from its tier's bucket:
+// the relative moves backend/CLAUDE.md's counter rule asks for, from the rows
+// the statement itself deleted. A branch deletion's batch and a release batch
+// (D138) share it; the caller applies d.
 func (t *Tx) deleteHits(ctx context.Context, d *deltas, q string, args ...any) ([]removedHit, error) {
-	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *removedHit) error { return r.Scan(&h.article, &h.category, &h.read) },
-		q, args...)
+	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *removedHit) error {
+		return r.Scan(&h.article, &h.category, &h.read, &h.tier)
+	}, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +606,7 @@ func (t *Tx) deleteHits(ctx context.Context, d *deltas, q string, args ...any) (
 		cd := d.cat(h.category)
 		cd.total--
 		if !h.read {
-			cd.unread--
+			cd.addUnread(-1, h.tier)
 		}
 	}
 	return hits, nil
@@ -538,6 +639,9 @@ func (t *Tx) bumpHitChange(ctx context.Context, changed, reached bool) error {
 // call: the driver has no statement cache (InsertArticles' note).
 type sortStmts struct {
 	read, deleteHits, insertHit, upsert *sql.Stmt
+	// tier and rules are a tier write's (writeTier, D189), which
+	// writeVerdicts alone compiles: no other sorting write changes a tier.
+	tier, rules *sql.Stmt
 }
 
 // prepareSortStmts compiles the shared statements and upsertSQL, the call's
@@ -562,7 +666,7 @@ func (t *Tx) prepareSortStmts(ctx context.Context, upsertSQL string) (*sortStmts
 }
 
 func (st *sortStmts) close() {
-	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert} {
+	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert, st.tier, st.rules} {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -594,21 +698,53 @@ func holdsHits(ctx context.Context, hits *sql.Stmt, id int64, set []int64, read 
 	return same && len(got) == len(set), nil
 }
 
-// articleRead is article id's read flag; ok is false when it has no row.
-func (st *sortStmts) articleRead(ctx context.Context, id int64) (read, ok bool, err error) {
-	err = st.read.QueryRowContext(ctx, id).Scan(&read)
+// articleRead is article id's read flag and its tier (D189); ok
+// is false when it has no row.
+func (st *sortStmts) articleRead(ctx context.Context, id int64) (read bool, tier *int, ok bool, err error) {
+	err = st.read.QueryRowContext(ctx, id).Scan(&read, &tier)
 	switch {
 	case err == nil:
-		return read, true, nil
+		return read, tier, true, nil
 	case errors.Is(err, sql.ErrNoRows):
-		return false, false, nil
+		return false, nil, false, nil
 	}
-	return false, false, fmt.Errorf("article %d: %w", id, err)
+	return false, nil, false, fmt.Errorf("article %d: %w", id, err)
+}
+
+// writeTier stores to, a tier, as article id's and, when the article is
+// unread, moves it from tier from's bucket to to's on its feed and on every
+// rule its unread watch hits name (D189), unread left as it is;
+// its branches' buckets are writeVerdicts'. A read article's change moves
+// no counter.
+func (st *sortStmts) writeTier(ctx context.Context, id int64, read bool, from, to *int, d *deltas) error {
+	var feed int
+	if err := st.tier.QueryRowContext(ctx, *to, id).Scan(&feed); err != nil {
+		return fmt.Errorf("article %d: tier: %w", id, err)
+	}
+	if read {
+		return nil
+	}
+	fd := d.feed(feed)
+	fd.addUnread(-1, from)
+	fd.addUnread(1, to)
+	rows, err := st.rules.QueryContext(ctx, id)
+	if err != nil {
+		return fmt.Errorf("article %d: watch hits: %w", id, err)
+	}
+	rules, err := collect(rows, func(r *sql.Rows, name *string) error { return r.Scan(name) })
+	if err != nil {
+		return fmt.Errorf("article %d: watch hits: %w", id, err)
+	}
+	for _, name := range rules {
+		moveTier(d.rule(name), from, to)
+	}
+	return nil
 }
 
 // dropHits deletes article id's category hits, takes them off their
-// branches' counters in d, and returns their categories, ascending.
-func (st *sortStmts) dropHits(ctx context.Context, id int64, d *deltas) ([]int64, error) {
+// branches' counters in d, the unread ones from the bucket of tier, the
+// article's (D189), and returns their categories, ascending.
+func (st *sortStmts) dropHits(ctx context.Context, id int64, tier *int, d *deltas) ([]int64, error) {
 	rows, err := st.deleteHits.QueryContext(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("article %d: delete category hits: %w", id, err)
@@ -626,7 +762,7 @@ func (st *sortStmts) dropHits(ctx context.Context, id int64, d *deltas) ([]int64
 		cd := d.cat(h.c)
 		cd.total--
 		if !h.read {
-			cd.unread--
+			cd.addUnread(-1, tier)
 		}
 		old = append(old, h.c)
 	}
@@ -679,10 +815,11 @@ const (
 	// category_hits primary-key range each, so a batch takes whole articles.
 	releaseHitCountsSQL = `SELECT j.value, (SELECT count(*) FROM category_hits h WHERE h.article_id = j.value) FROM json_each(?1) j`
 	// releaseHitsSQL deletes every hit of the articles ?1 names (a JSON
-	// array), returning each with its article and read flag for the
-	// counters: one category_hits primary-key range per article.
+	// array), returning each with its article, read flag and the article's
+	// tier for the counters (D189): one category_hits primary-key
+	// range per article.
 	releaseHitsSQL = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?1))
-RETURNING article_id, category, read`
+RETURNING article_id, category, read, ` + hitTierSQL
 	// releaseSortsSQL deletes the sorts rows of the articles ?1 names that
 	// hold no hit: those releaseHitsSQL emptied, and the pending and
 	// unsortable ones, which held none.

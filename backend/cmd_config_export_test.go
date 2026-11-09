@@ -431,7 +431,8 @@ func TestServeExportJSONCarriesTheTree(t *testing.T) {
 // sameBranch compares two exported branches, sources included.
 func sameBranch(a, b categoryConfig) bool {
 	return a.Path == b.Path && a.Description == b.Description && slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Feeds, b.Feeds) &&
-		(a.Closed == nil) == (b.Closed == nil) && (a.Closed == nil || *a.Closed == *b.Closed) // D141
+		(a.Closed == nil) == (b.Closed == nil) && (a.Closed == nil || *a.Closed == *b.Closed) && // D141
+		orZero(a.Tier) == orZero(b.Tier) // D189
 }
 
 // D140: transforms travel in the config backup, and one that does not
@@ -535,5 +536,56 @@ func TestImportRefusesSummaryUseForAStoredPipeRef(t *testing.T) {
 	doc.Recipes = map[string]Recipe{"offers": {Pipe: []string{"#sanitize"}}}
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) }); err != nil {
 		t.Fatalf("import replacing every reference: %v", err)
+	}
+}
+
+// D189: the profile and the branches' tiers travel in the backup:
+// absent leaves, "" clears the profile, "none" clears a tier.
+func TestRelevanceConfigRoundTrip(t *testing.T) {
+	setupEmptyDB(t)
+	if doc, raw := exportDoc(t); doc.RelevanceProfile != nil || strings.Contains(raw, "relevance_profile") || strings.Contains(raw, `"tier"`) {
+		t.Fatalf("an empty store exports %s", raw)
+	}
+	for _, args := range [][]string{{"add", "deals", "--tier", "skip"}, {"add", "news"}, {"profile", "set", "Go and security"}} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, raw := exportDoc(t)
+	if first.RelevanceProfile == nil || *first.RelevanceProfile != "Go and security" ||
+		len(first.Categories) != 2 || first.Categories[0].Tier == nil || *first.Categories[0].Tier != "skip" || first.Categories[1].Tier != nil {
+		t.Fatalf("export = %s", raw)
+	}
+	setupEmptyDB(t)
+	if err := importDoc(raw); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := exportDoc(t)
+	if second.RelevanceProfile == nil || *second.RelevanceProfile != "Go and security" || !slices.EqualFunc(first.Categories, second.Categories, sameBranch) {
+		t.Fatalf("round trip: %+v then %+v", first, second)
+	}
+	// Absent members leave both alone.
+	if err := importDoc(`{"version":1,"categories":[{"path":"deals"}],"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	third, _ := exportDoc(t)
+	if third.RelevanceProfile == nil || third.Categories[0].Tier == nil || *third.Categories[0].Tier != "skip" {
+		t.Fatalf("absent members changed things: %+v", third)
+	}
+	// "none" and "" clear.
+	if err := importDoc(`{"version":1,"relevance_profile":"","categories":[{"path":"deals","tier":"none"},{"path":"fresh","tier":"must"}],"feeds":[]}`); err != nil {
+		t.Fatal(err)
+	}
+	fourth, _ := exportDoc(t)
+	if fourth.RelevanceProfile != nil || fourth.Categories[0].Tier != nil || fourth.Categories[1].Path != "fresh" || fourth.Categories[1].Tier == nil || *fourth.Categories[1].Tier != "must" {
+		t.Fatalf("after clearing: %+v", fourth)
+	}
+	for _, bad := range []string{
+		`"relevance_profile":"` + strings.Repeat("x", 2001) + `","categories":[]`,
+		`"categories":[{"path":"deals","tier":"urgent"}]`,
+	} {
+		if err := importDoc(`{"version":1,` + bad + `,"feeds":[]}`); err == nil {
+			t.Errorf("import of %.40s... succeeded", bad)
+		}
 	}
 }

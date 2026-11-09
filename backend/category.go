@@ -110,6 +110,82 @@ func (r badRequest) Unwrap() []error { return []error{errValidation, r.err} }
 // refuse is a badRequest with the given text.
 func refuse(format string, a ...any) error { return badRequest{fmt.Errorf(format, a...)} }
 
+// profileMax is the longest relevance profile, in code points
+// (D189).
+const profileMax = 2000
+
+// validateProfile is the one check of a relevance profile, for the admin
+// route, the CLI, MCP and import alike: trimmed, at most profileMax code
+// points; a blank one comes back "", which clears the profile.
+func validateProfile(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > profileMax {
+		return "", refuse("profile is over %d characters", profileMax)
+	}
+	return s, nil
+}
+
+// parseTierArg is the tier a name stands for (skip, maybe, read, must; none
+// is engine.NoTier), the one parse of a tier on the wire, in the CLI and in
+// MCP (D189).
+func parseTierArg(s string) (int, error) {
+	t, ok := engine.ParseTierName(s)
+	if !ok {
+		return 0, refuse("tier must be skip, maybe, read, must or none, not %q", s)
+	}
+	return t, nil
+}
+
+// tierPatch is the patch value of a tier name: nil for an absent one (leave),
+// a pointer to engine.NoTier for "none" (clear), else the tier.
+func tierPatch(name *string) (*int, error) {
+	if name == nil {
+		return nil, nil
+	}
+	t, err := parseTierArg(*name)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// tierNew is the tier of a new branch from a name: nil for an absent name or
+// "none" (AddCategory would store engine.NoTier as -1).
+func tierNew(name *string) (*int, error) {
+	t, err := tierPatch(name)
+	if err != nil || t == nil || *t == engine.NoTier {
+		return nil, err
+	}
+	return t, nil
+}
+
+// tierView is a stored tier as its name, nil when none.
+func tierView(t *int) *string {
+	if t == nil {
+		return nil
+	}
+	n := engine.TierName(*t)
+	return &n
+}
+
+// storeProfile validates s (validateProfile) and stores it in one write
+// session; changed is whether the stored value differs. A non-empty change
+// makes the sorter score the window again, so it asks for a round as a tree
+// edit does.
+func storeProfile(ctx context.Context, s string) (stored string, changed bool, err error) {
+	if stored, err = validateProfile(s); err != nil {
+		return "", false, err
+	}
+	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+		changed, err = db.Tx().SetProfile(ctx, stored)
+		return err
+	})
+	if err == nil && changed && stored != "" {
+		kickSorter()
+	}
+	return stored, changed, err
+}
+
 // validateCategorySources checks a branch's tag sources before the write lock
 // is taken: none empty (the engine does not look), each passing validateTag,
 // none listed twice (D137).

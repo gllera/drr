@@ -270,6 +270,9 @@ type Item struct {
 	// D184), nil without one: its feed's write session stores it
 	// with the article (recordDedup).
 	dedupKey *int64
+	// tier is the item's stored relevance tier (mod.RawItem.Tier,
+	// D189), nil: unscored; prepareFeed carries it onto prep.
+	tier *int
 	// digestWindow is a #digest edition's window ids (D167), set by
 	// its feed's write session from the feed's digestDone (markEdition),
 	// stored as the member's "dw"; nil on every other item.
@@ -876,6 +879,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			Lang:      i.Lang,
 			guid:      i.GUID,
 			dedupKey:  i.DedupKey,
+			tier:      i.Tier,
 		})
 	}
 

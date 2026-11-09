@@ -41,7 +41,7 @@ var tsTypes = []struct {
 	{"IArticleWire", "one article member: the body's gzip member and an article listing record (backend ArticleData)", reflect.TypeFor[engine.ArticleData]()},
 	{"IStateFeedWire", "one feed in GET /api/state (backend stateFeedWire)", reflect.TypeFor[stateFeedWire]()},
 	{"IWatchStateWire", "one watch rule in GET /api/state (backend watchStateWire)", reflect.TypeFor[watchStateWire]()},
-	{"ICountsWire", "a total and an unread count: \"No category\" in the state (backend countsWire)", reflect.TypeFor[countsWire]()},
+	{"ICountsWire", "a total, an unread count and its tier buckets: \"No category\" in the state (backend countsWire)", reflect.TypeFor[countsWire]()},
 	{"ICategoryStateWire", "one live category branch in GET /api/state (backend categoryStateWire)", reflect.TypeFor[categoryStateWire]()},
 	{"IStateWire", "GET /api/state's body (backend stateWire)", reflect.TypeFor[stateWire]()},
 	{"ICardWire", "one list row (backend cardWire)", reflect.TypeFor[cardWire]()},
@@ -224,6 +224,11 @@ func tsType(t reflect.Type, wireNames map[reflect.Type]string) (ts string, nilab
 	case reflect.Slice:
 		ts, _, err = tsType(t.Elem(), wireNames)
 		return ts + "[]", true, err
+	case reflect.Array:
+		// A fixed-length array is a tuple of its length: the tier buckets
+		// (D189) are [number, number, number, number, number].
+		ts, _, err = tsType(t.Elem(), wireNames)
+		return "[" + strings.Repeat(ts+", ", t.Len()-1) + ts + "]", false, err
 	case reflect.Map:
 		var key string
 		switch t.Key().Kind() {

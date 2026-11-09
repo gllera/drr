@@ -19,6 +19,8 @@ type StateFeed struct {
 	LastNew                  int64
 	ContentBytes, AssetBytes int64
 	Total, Unread            int
+	// UT is Unread by tier bucket (D189): their sum is Unread.
+	UT Buckets
 }
 
 // State is GET /api/state's content (spec §4.1), read in one transaction.
@@ -37,8 +39,8 @@ type State struct {
 	// (the patterns are operator config, spec §4.1).
 	Watch []WatchRule
 	// Categories is every live branch depth first, with its counters; never
-	// nil. Uncategorized is the "No category" sentinel's counters (its ID is
-	// NoCategory). Descriptions are management data and stay out of the state
+	// nil. Uncategorized is the "No category" sentinel's counters, its unread
+	// buckets included (its ID is NoCategory; D189). Descriptions are management data and stay out of the state
 	// (D136).
 	Categories    []Category
 	Uncategorized Category
@@ -58,7 +60,7 @@ type SetPage struct {
 const (
 	stateFeedsSQL = `SELECT id, url, coalesce(title,''), coalesce(tag,''), coalesce(nt,0), coalesce(exp,0), coalesce(wm,0),
        coalesce(ferr,''), coalesce(last_ok,0), coalesce(fail_streak,0), coalesce(last_new,0),
-       cb, ab, total, unread
+       cb, ab, total, unread, ut0, ut1, ut2, ut3, ut4
 FROM feeds ORDER BY id`
 	stateSavedSQL = `SELECT id, feed_id FROM articles INDEXED BY articles_saved WHERE saved IS NOT NULL ORDER BY saved`
 	savedLaneSQL  = `SELECT ` + cardCols + ` FROM articles a INDEXED BY articles_saved WHERE a.saved IS NOT NULL
@@ -79,7 +81,7 @@ func (t *Tx) State(ctx context.Context) (State, error) {
 	feeds, err := queryAll(ctx, t.tx, func(r *sql.Rows, f *StateFeed) error {
 		return r.Scan(&f.ID, &f.URL, &f.Title, &f.Tag, &f.NoTitle, &f.ExpireDays, &f.Watermark,
 			&f.FetchError, &f.LastOK, &f.FailStreak, &f.LastNew,
-			&f.ContentBytes, &f.AssetBytes, &f.Total, &f.Unread)
+			&f.ContentBytes, &f.AssetBytes, &f.Total, &f.Unread, &f.UT[0], &f.UT[1], &f.UT[2], &f.UT[3], &f.UT[4])
 	}, stateFeedsSQL)
 	if err != nil {
 		return out, err
@@ -103,8 +105,7 @@ func (t *Tx) State(ctx context.Context) (State, error) {
 		return out, err
 	}
 	out.Categories = append(out.Categories, cats...)
-	out.Uncategorized.ID = NoCategory
-	if out.Uncategorized.Total, out.Uncategorized.Unread, err = t.Uncategorized(ctx); err != nil {
+	if out.Uncategorized, err = t.UncategorizedRow(ctx); err != nil {
 		return out, err
 	}
 	return out, nil

@@ -98,7 +98,9 @@ func TestStoreCheckReportsDriftAndRepairFixesIt(t *testing.T) {
 	if !errors.Is(err, errValidation) || exitCodeFor(err) != exitValidation {
 		t.Fatalf("store check on a drifted store = %v (exit %d), want errValidation (exit %d)", err, exitCodeFor(err), exitValidation)
 	}
-	if !strings.Contains(out.String(), "error: ") || !strings.Contains(out.String(), "store check: 2 errors") {
+	// Three: total, unread, and the unread buckets' sum against unread
+	// (D189).
+	if !strings.Contains(out.String(), "error: ") || !strings.Contains(out.String(), "store check: 3 errors") {
 		t.Errorf("report:\n%s\nwant the drift as an error", out)
 	}
 

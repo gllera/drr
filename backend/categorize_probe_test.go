@@ -105,8 +105,9 @@ func TestCategorizeEffortProbe(t *testing.T) {
 			got, use, failed = closed.classify(c, arts)
 		}
 		took := time.Since(start)
-		// Cache reads 0.1x input, 5-minute cache writes 1.25x.
-		cost := (float64(use.Input)*price[0] + float64(use.CacheCreation)*price[0]*1.25 + float64(use.CacheRead)*price[0]*0.1 + float64(use.Output)*price[1]) / 1e6
+		// Cache reads 0.1x input, 1-hour cache writes 2x (the sorter's
+		// system block is cached for an hour, D189).
+		cost := (float64(use.Input)*price[0] + float64(use.CacheCreation)*price[0]*2 + float64(use.CacheRead)*price[0]*0.1 + float64(use.Output)*price[1]) / 1e6
 		t.Logf("model %s effort %s: %d of %d articles answered, %d batches failed, %s; tokens in %d (cache write %d, read %d), out %d; cost $%.4f",
 			model, effort, len(got), len(arts), failed, took.Round(time.Second), use.Input, use.CacheCreation, use.CacheRead, use.Output, cost)
 		logProbeAgreement(t, effort, arts, labels, got, pathOf)
@@ -285,7 +286,7 @@ func probeClassify(c *classifier, tree []treePath, scope *treePath, arts []sortA
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			v, u, err := c.classify(context.Background(), tree, scope, batch)
+			v, u, err := c.classify(context.Background(), tree, scope, "", batch)
 			mu.Lock()
 			defer mu.Unlock()
 			addUsage(&use, u)
@@ -294,7 +295,8 @@ func probeClassify(c *classifier, tree []treePath, scope *treePath, arts []sortA
 				fmt.Fprintf(os.Stderr, "batch from id %d failed: %v\n", batch[0].ID, err)
 				return
 			}
-			for id, cats := range v {
+			for id, cv := range v {
+				cats := cv.Cats
 				if len(cats) == 0 && scope != nil {
 					cats = []int64{scope.ID}
 				}

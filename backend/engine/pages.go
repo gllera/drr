@@ -8,13 +8,15 @@ import (
 	"slices"
 )
 
-// Card is one list row (spec §4.1's {id, f, w, t, read}).
+// Card is one list row (spec §4.1's {id, f, w, t, read}) and its tier
+// (D189).
 type Card struct {
 	ID    int64
 	Feed  int
 	W     int64 // published, else fetched_at (ArticleData.DisplayTime)
 	Title string
 	Read  bool
+	Tier  *int // nil unscored; 0 (skip) is a value
 }
 
 // CursorKind is an ordered-lane request's cursor (spec §4.2).
@@ -51,6 +53,10 @@ type PageQuery struct {
 	Unread bool // unread=1: read = 0 at request time
 	Cursor Cursor
 	Limit  int // 1..MaxPageLimit
+	// MinTier is the tier threshold (D189): 0 is no filter, 1..3
+	// shows only the articles with tier >= MinTier (never an unscored one),
+	// and every count and flag of the page is the filtered lane's.
+	MinTier int
 }
 
 // Page is one ordered-lane response.
@@ -66,17 +72,27 @@ type Page struct {
 	NewerUnread int // CursorAt and CursorAfter only; ≤ NewerUnreadCap; 0 on an empty page
 }
 
-// cardCols is every list statement's column list (published is NULL for 0).
-const cardCols = `a.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read`
+// cardCols is every list statement's column list (published is NULL for 0),
+// the tier last (D189).
+const cardCols = `a.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce(a.title, ''), a.read, a.tier`
 
 // laneSQL is one ordered lane kind's statements (design §3.2). Each pins its
 // plan: INDEXED BY names the index, NOT INDEXED leaves the rowid, CROSS JOIN
 // fixes the loop order, and the unread variants spell the literal read = 0 a
-// partial index can be proved from. plan_lanes_test.go asserts every one.
+// partial index can be proved from. The T variants are their twins under a
+// tier threshold (D189): the same plan, with tierFilter after the
+// lane's filter, so the threshold's argument follows the lane's and precedes
+// the cursor's. plan_lanes_test.go asserts every one.
 type laneSQL struct {
-	below, above, belowU, aboveU, newerUnread string
-	exists                                    string // "" for all: it always exists
+	below, above, belowU, aboveU, newerUnread      string
+	belowT, aboveT, belowUT, aboveUT, newerUnreadT string
+	exists                                         string // "" for all: it always exists
 }
+
+// tierFilter is a threshold's test on the article row a (D189).
+// It holds no read = 0, so it leaves a statement's partial index provable,
+// and SQL's NULL >= ? is never true, so an unscored article never shows.
+const tierFilter = ` AND a.tier >= ?`
 
 // laneShape is the table design §3.2 generates the statements from.
 type laneShape struct {
@@ -85,7 +101,8 @@ type laneShape struct {
 	// fromU). The watch and category lanes count from their partial unread
 	// index without the join to articles, which reads one article page per
 	// hit; the counts differ only for a hit whose article is gone, corruption
-	// `store check` reports.
+	// `store check` reports. Under a threshold the tier is the article's, so
+	// newerUnreadT always counts from fromU, the join (D189).
 	countFrom string
 }
 
@@ -134,19 +151,27 @@ func buildLaneStmts() map[LaneKind]laneSQL {
 			return `SELECT ` + cardCols + ` FROM ` + from + ` WHERE ` + sh.filter + extra + ` AND ` + sh.idcol + ` ` + op +
 				` ? ORDER BY ` + sh.idcol + ` ` + dir + ` LIMIT ?`
 		}
+		count := func(from, extra string) string {
+			return `SELECT count(*) FROM (SELECT 1 FROM ` + from + ` WHERE ` + sh.filter + extra + ` AND ` + sh.idcol +
+				` > ? LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`
+		}
 		u := ` AND ` + sh.unread
 		countFrom := sh.countFrom
 		if countFrom == "" {
 			countFrom = sh.fromU
 		}
 		out[k] = laneSQL{
-			below:  sel(sh.from, "", "<", "DESC"),
-			above:  sel(sh.from, "", ">", "ASC"),
-			belowU: sel(sh.fromU, u, "<", "DESC"),
-			aboveU: sel(sh.fromU, u, ">", "ASC"),
-			newerUnread: `SELECT count(*) FROM (SELECT 1 FROM ` + countFrom + ` WHERE ` + sh.filter + u + ` AND ` + sh.idcol +
-				` > ? LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`,
-			exists: sh.exists,
+			below:        sel(sh.from, "", "<", "DESC"),
+			above:        sel(sh.from, "", ">", "ASC"),
+			belowU:       sel(sh.fromU, u, "<", "DESC"),
+			aboveU:       sel(sh.fromU, u, ">", "ASC"),
+			newerUnread:  count(countFrom, u),
+			belowT:       sel(sh.from, tierFilter, "<", "DESC"),
+			aboveT:       sel(sh.from, tierFilter, ">", "ASC"),
+			belowUT:      sel(sh.fromU, tierFilter+u, "<", "DESC"),
+			aboveUT:      sel(sh.fromU, tierFilter+u, ">", "ASC"),
+			newerUnreadT: count(sh.fromU, tierFilter+u),
+			exists:       sh.exists,
 		}
 	}
 	return out
@@ -177,6 +202,9 @@ func (q PageQuery) validate() error {
 	if q.Limit < 1 || q.Limit > MaxPageLimit {
 		return fmt.Errorf("ListPage: limit %d outside 1..%d", q.Limit, MaxPageLimit)
 	}
+	if q.MinTier < 0 || q.MinTier > TierMust {
+		return fmt.Errorf("ListPage: tier %d outside 0..%d", q.MinTier, TierMust)
+	}
 	switch q.Cursor.Kind {
 	case CursorAt:
 		if q.Cursor.Anchor > AtFirstUnread {
@@ -200,14 +228,31 @@ func (q PageQuery) validate() error {
 type pager struct {
 	t    *Tx
 	ls   laneSQL
-	args []any // every statement's leading arguments; the pager appends x, n
+	args []any // every statement's leading arguments; the pager appends x, n (after the threshold, if any)
 	q    PageQuery
+}
+
+// pick is the one place a request chooses its statements: of a statement's
+// plain, unread (U), tiered (T) and unread tiered (UT) variants, the one its
+// unread filter and threshold name, with its arguments: the leading ones, the
+// threshold for a T variant (D189), then rest. MinTier 0 runs the
+// untiered statements as they were.
+func (p *pager) pick(plain, u, t, ut string, rest ...any) (string, []any) {
+	args := slices.Clone(p.args)
+	if p.q.MinTier > 0 {
+		plain, u = t, ut
+		args = append(args, p.q.MinTier)
+	}
+	if p.q.Unread {
+		plain = u
+	}
+	return plain, append(args, rest...)
 }
 
 // cards runs a card-column statement; the result is never nil.
 func (t *Tx) cards(ctx context.Context, query string, args ...any) ([]Card, error) {
 	out, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *Card) error {
-		return r.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read)
+		return r.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read, &c.Tier)
 	}, query, args...)
 	if err != nil {
 		return nil, err
@@ -219,35 +264,32 @@ func (t *Tx) cards(ctx context.Context, query string, args ...any) ([]Card, erro
 }
 
 // below returns up to n members with id < x, newest first; above up to n with
-// id > x, oldest first; both under the request's unread filter.
+// id > x, oldest first; both under the request's unread filter and
+// threshold.
 func (p *pager) below(ctx context.Context, x int64, n int) ([]Card, error) {
-	q := p.ls.below
-	if p.q.Unread {
-		q = p.ls.belowU
-	}
-	return p.t.cards(ctx, q, append(slices.Clone(p.args), x, n)...)
+	q, args := p.pick(p.ls.below, p.ls.belowU, p.ls.belowT, p.ls.belowUT, x, n)
+	return p.t.cards(ctx, q, args...)
 }
 
 func (p *pager) above(ctx context.Context, x int64, n int) ([]Card, error) {
-	q := p.ls.above
-	if p.q.Unread {
-		q = p.ls.aboveU
-	}
-	return p.t.cards(ctx, q, append(slices.Clone(p.args), x, n)...)
+	q, args := p.pick(p.ls.above, p.ls.aboveU, p.ls.aboveT, p.ls.aboveUT, x, n)
+	return p.t.cards(ctx, q, args...)
 }
 
 // newerUnread counts the lane's unread members above x, whatever the
-// request's filter (spec §4.2), capped at NewerUnreadCap.
+// request's unread filter (spec §4.2), under its threshold (D189),
+// capped at NewerUnreadCap.
 func (p *pager) newerUnread(ctx context.Context, x int64) (int, error) {
+	q, args := p.pick(p.ls.newerUnread, p.ls.newerUnread, p.ls.newerUnreadT, p.ls.newerUnreadT, x)
 	var n int
-	err := p.t.tx.QueryRowContext(ctx, p.ls.newerUnread, append(slices.Clone(p.args), x)...).Scan(&n)
+	err := p.t.tx.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
 }
 
 // card is any row's card by id, nil when no row has it.
 func (p *pager) card(ctx context.Context, id int64) (*Card, error) {
 	var c Card
-	err := p.t.tx.QueryRowContext(ctx, cardSQL, id).Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read)
+	err := p.t.tx.QueryRowContext(ctx, cardSQL, id).Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read, &c.Tier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -315,6 +357,8 @@ func (p *pager) run(ctx context.Context) (Page, error) {
 			page.At = &c
 		}
 	case q.Cursor.Anchor == AtFirstUnread:
+		// The first unread member the request shows: u keeps the threshold,
+		// so under one it is the first unread at or above it (D189).
 		u := *p
 		u.q.Unread = true
 		var first []Card
@@ -322,7 +366,12 @@ func (p *pager) run(ctx context.Context) (Page, error) {
 			break
 		}
 		if len(first) == 0 {
-			err = p.newest(ctx, &page, limit)
+			// Under the unread filter u is the request itself: no unread
+			// member is no member, so the page is empty with no second scan
+			// (D189). Showing read, it is the newest page.
+			if !q.Unread {
+				err = p.newest(ctx, &page, limit)
+			}
 			break
 		}
 		err = p.at(ctx, &page, first[0].ID, limit)

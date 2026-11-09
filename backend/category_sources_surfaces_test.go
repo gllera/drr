@@ -524,8 +524,8 @@ func TestMCPSetTreeSources(t *testing.T) { // D138
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 30 {
-		t.Fatalf("registry holds %d tools, want 30", len(tools.Tools))
+	if len(tools.Tools) != 31 {
+		t.Fatalf("registry holds %d tools, want 31", len(tools.Tools))
 	}
 }
 

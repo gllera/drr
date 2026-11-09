@@ -523,12 +523,20 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 	if sh.DeepID > 0 {
 		ats, cursors = append(ats, strconv.FormatInt(sh.DeepID, 10)), []string{"before", "after"}
 	}
+	// Every list row has a sibling under the threshold 2, at the same budget
+	// (D189). A tiered statement reads the lane's own index and tests
+	// each row's tier, so a lane with no article at or above the threshold is
+	// its worst case: the page scans to the lane's end. The saved lane takes no
+	// tier (a 400), so its row has none.
+	tiers := []struct{ query, shape string }{{"", ""}, {"&tier=2", " tier=2"}}
 	for _, lane := range lanes {
 		for _, at := range ats {
 			for _, u := range []string{"0", "1"} {
-				path := "/api/list?lane=" + url.QueryEscape(lane) + "&at=" + at + "&unread=" + u + "&i={i}"
-				if err := add("list", lane+" at="+at+" unread="+u, 100, 200, getReq(path), perfListBudget); err != nil {
-					return rows, err
+				for _, tr := range tiers {
+					path := "/api/list?lane=" + url.QueryEscape(lane) + "&at=" + at + "&unread=" + u + tr.query + "&i={i}"
+					if err := add("list", lane+" at="+at+" unread="+u+tr.shape, 100, 200, getReq(path), perfListBudget); err != nil {
+						return rows, err
+					}
 				}
 			}
 		}
@@ -536,9 +544,11 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 	for _, lane := range lanes {
 		for _, cur := range cursors {
 			for _, u := range []string{"0", "1"} {
-				path := "/api/list?lane=" + url.QueryEscape(lane) + "&" + cur + "=" + strconv.FormatInt(sh.DeepID, 10) + "&unread=" + u + "&i={i}"
-				if err := add("list", lane+" "+cur+"=deep unread="+u, 100, 200, getReq(path), perfListBudget); err != nil {
-					return rows, err
+				for _, tr := range tiers {
+					path := "/api/list?lane=" + url.QueryEscape(lane) + "&" + cur + "=" + strconv.FormatInt(sh.DeepID, 10) + "&unread=" + u + tr.query + "&i={i}"
+					if err := add("list", lane+" "+cur+"=deep unread="+u+tr.shape, 100, 200, getReq(path), perfListBudget); err != nil {
+						return rows, err
+					}
 				}
 			}
 		}
@@ -771,7 +781,8 @@ func perfSearches(t *testing.T, c *perfClient, dist, dir string, sh perfdb.Shape
 
 // perfWrites is the write group on the backlog clone (D61 b): one mark of 10
 // random ids, alternating flags; the `all` lane mark up to last_id; its undo;
-// one expiry phase of the largest feed's oldest 5,000 rows. Under
+// the same lane mark under the threshold 2 (D189), then its undo,
+// untimed; one expiry phase of the largest feed's oldest 5,000 rows. Under
 // DRR_PERF_STORE the phase is sized to that feed — its oldest min(5,000,
 // rows − 1) rows — and skipped below 2 rows.
 func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Shapes, enforce bool) ([]perfRow, error) {
@@ -788,30 +799,44 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 		return rows, err
 	}
 	rows = append(rows, newPerfRow("mark", dist, "POST /api/read, 10 random ids", ds, perfMarkCeiling, gateBudget, 0, false, enforce))
-	code, body, d, err := c.do(ctx, "POST", "/api/read/lane?i={i}", fmt.Sprintf(`{"lane":"all","upto":%d}`, sh.LastID), nil)
-	if err == nil && code != http.StatusOK {
-		err = fmt.Errorf("lane mark = %d: %.200s", code, body)
+	// laneMark marks the `all` lane up to last_id, the body's extra members
+	// added, and undoes the mark, so the next write sees the same store; it
+	// returns both rows.
+	laneMark := func(extra, shape string) (mark, undoRow perfRow, err error) {
+		code, body, d, err := c.do(ctx, "POST", "/api/read/lane?i={i}", fmt.Sprintf(`{"lane":"all","upto":%d%s}`, sh.LastID, extra), nil)
+		if err == nil && code != http.StatusOK {
+			err = fmt.Errorf("lane mark%s = %d: %.200s", shape, code, body)
+		}
+		if err != nil {
+			return mark, undoRow, err
+		}
+		var lane markWire
+		if err := jsonx.Unmarshal(body, &lane); err != nil {
+			return mark, undoRow, err
+		}
+		mark = newPerfRow("mark", dist, fmt.Sprintf("lane mark all ≤ last_id (%d rows)%s", len(lane.Changed), shape), []time.Duration{d}, perfLaneCeiling, gateBudget, 0, false, enforce)
+		undo, err := jsonx.Marshal(readReq{IDs: lane.Changed, Read: new(bool)})
+		if err != nil {
+			return mark, undoRow, err
+		}
+		code, body, d, err = c.do(ctx, "POST", "/api/read?i={i}", string(undo), nil)
+		if err == nil && code != http.StatusOK {
+			err = fmt.Errorf("lane-mark undo%s = %d: %.200s", shape, code, body)
+		}
+		undoRow = newPerfRow("mark", dist, fmt.Sprintf("lane-mark undo (%d ids, %d KB)", len(lane.Changed), len(undo)>>10), []time.Duration{d}, perfUndoCeiling, gateBudget, 0, false, enforce)
+		return mark, undoRow, err
 	}
+	mark, undoRow, err := laneMark("", "")
 	if err != nil {
 		return rows, err
 	}
-	var lane markWire
-	if err := jsonx.Unmarshal(body, &lane); err != nil {
+	rows = append(rows, mark, undoRow)
+	// The sibling under the threshold 2; its undo is untimed, since the lane
+	// mark is the row (D189).
+	if mark, _, err = laneMark(`,"tier":2`, " tier=2"); err != nil {
 		return rows, err
 	}
-	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane mark all ≤ last_id (%d rows)", len(lane.Changed)), []time.Duration{d}, perfLaneCeiling, gateBudget, 0, false, enforce))
-	undo, err := jsonx.Marshal(readReq{IDs: lane.Changed, Read: new(bool)})
-	if err != nil {
-		return rows, err
-	}
-	code, body, d, err = c.do(ctx, "POST", "/api/read?i={i}", string(undo), nil)
-	if err == nil && code != http.StatusOK {
-		err = fmt.Errorf("lane-mark undo = %d: %.200s", code, body)
-	}
-	if err != nil {
-		return rows, err
-	}
-	rows = append(rows, newPerfRow("mark", dist, fmt.Sprintf("lane-mark undo (%d ids, %d KB)", len(lane.Changed), len(undo)>>10), []time.Duration{d}, perfUndoCeiling, gateBudget, 0, false, enforce))
+	rows = append(rows, mark)
 	// The category writes: one sort round's ApplySorts of 100 verdicts (the
 	// dense branch's), then one deletion batch of ExpireBudget hits of it,
 	// then one release batch of ExpireBudget hits (D138).
@@ -872,9 +897,26 @@ func perfWrites(c *perfClient, st *engine.Store, dir, dist string, sh perfdb.Sha
 	return rows, nil
 }
 
+// perfVerdictTier is the i-th verdict's tier in the sort round's mix
+// (D189): of every ten, two must, three read, three maybe, two skip.
+func perfVerdictTier(i int) int {
+	switch k := i % 10; {
+	case k < 2:
+		return engine.TierMust
+	case k < 5:
+		return engine.TierRead
+	case k < 8:
+		return engine.TierMaybe
+	}
+	return engine.TierSkip
+}
+
 // perfCategoryWrites is the category half of the write group (D136):
 // ApplySorts of 100 verdicts moving live articles from the deep anchor on to
-// the sparse branch, one DeleteCategoryBatch of engine.ExpireBudget hits of
+// the sparse branch, each with a tier in a realistic mix (perfVerdictTier:
+// 20 % must, 30 % read, 30 % maybe, 20 % skip), so the round writes tiers and
+// moves their buckets as a scored round does (D189), one
+// DeleteCategoryBatch of engine.ExpireBudget hits of
 // the dense one, and one ReleaseUnclaimedBatch of engine.ExpireBudget hits
 // (D138). The perf stores claim no source, so every sorted article is
 // claimed nowhere: the release's heaviest batch, its whole window unclaimed,
@@ -892,6 +934,7 @@ func perfCategoryWrites(st *engine.Store, dir, dist string, sh perfdb.Shapes, en
 		var v engine.SortVerdict
 		if err = dbRows.Scan(&v.ID); err == nil {
 			v.Categories = []int64{sh.SparseCategory}
+			v.Tier = new(perfVerdictTier(len(vs)))
 			vs = append(vs, v)
 		}
 	}

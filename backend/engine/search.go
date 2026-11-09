@@ -51,6 +51,12 @@ var searchScope = map[LaneKind]string{
 	LaneCategory: `EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = f.rowid AND h.category = ?)`,
 }
 
+// searchTierTest is a threshold's test on an FTS5 row f (D189):
+// its article's tier, one probe by rowid, inside the MATCH statement and
+// after the scope's test, so the cut's LIMIT counts only the matches the
+// threshold shows. Its argument follows the scope's, before the keyset's.
+const searchTierTest = ` AND EXISTS (SELECT 1 FROM articles s NOT INDEXED WHERE s.id = f.rowid AND s.tier >= ?)`
+
 // searchPageStmts are a search's statements, one laneSQL per scope kind
 // (D88), so the ordered-lane pager runs a search as it runs a lane: its
 // members are the scope's articles whose FTS row matches, and its arguments
@@ -76,7 +82,9 @@ var searchPageStmts = buildSearchPageStmts()
 // hold one, through a hit row, as f: and t: test the article's own feed. A
 // search has no unread filter (SearchPage refuses one), so the unread
 // variants are the plain ones (laneSQL is the pager's one type), and the
-// scope's exists is its lane's.
+// scope's exists is its lane's. The T variants (D189) add
+// searchTierTest to the cut and tierFilter to newer_unread's count, whose
+// join already holds the row.
 func buildSearchPageStmts() map[LaneKind]laneSQL {
 	out := map[LaneKind]laneSQL{}
 	for _, k := range []LaneKind{LaneAll, LaneFeed, LaneTag, LaneWatch, LaneCategory} {
@@ -84,18 +92,22 @@ func buildSearchPageStmts() map[LaneKind]laneSQL {
 		if pred, ok := searchScope[k]; ok {
 			scope = ` AND ` + pred
 		}
-		page := func(op, dir string) string {
+		page := func(tier, op, dir string) string {
 			return `SELECT ` + cardCols + `
-FROM (SELECT f.rowid AS id FROM articles_fts f WHERE f.articles_fts MATCH ?` + scope + ` AND f.rowid ` + op + ` ?
+FROM (SELECT f.rowid AS id FROM articles_fts f WHERE f.articles_fts MATCH ?` + scope + tier + ` AND f.rowid ` + op + ` ?
       ORDER BY f.rowid ` + dir + ` LIMIT ?) t
 CROSS JOIN articles a NOT INDEXED ON a.id = t.id
 ORDER BY a.id ` + dir
 		}
-		below, above := page("<", "DESC"), page(">", "ASC")
+		count := func(tier string) string {
+			return `SELECT count(*) FROM (SELECT 1 FROM articles_fts f CROSS JOIN articles a NOT INDEXED ON a.id = f.rowid
+WHERE f.articles_fts MATCH ?` + scope + tier + ` AND f.rowid > ? AND a.read = 0 LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`
+		}
+		below, above := page("", "<", "DESC"), page("", ">", "ASC")
+		belowT, aboveT := page(searchTierTest, "<", "DESC"), page(searchTierTest, ">", "ASC")
 		out[k] = laneSQL{
-			below: below, above: above, belowU: below, aboveU: above,
-			newerUnread: `SELECT count(*) FROM (SELECT 1 FROM articles_fts f CROSS JOIN articles a NOT INDEXED ON a.id = f.rowid
-WHERE f.articles_fts MATCH ?` + scope + ` AND f.rowid > ? AND a.read = 0 LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`,
+			below: below, above: above, belowU: below, aboveU: above, newerUnread: count(""),
+			belowT: belowT, aboveT: aboveT, belowUT: belowT, aboveUT: aboveT, newerUnreadT: count(tierFilter),
 			exists: laneStmts[k].exists,
 		}
 	}
@@ -107,7 +119,8 @@ WHERE f.articles_fts MATCH ?` + scope + ` AND f.rowid > ? AND a.read = 0 LIMIT `
 // inside the MATCH statement — paged as ListPage pages an ordered lane (spec
 // §4.2): by keyset on id, newest first, under at=, before= or after=, with
 // at, both flags and newer_unread defined as there, over the scope's
-// articles whose FTS row matches. A search has no unread filter and no
+// articles whose FTS row matches, at or above q.MinTier when it is set
+// (D189). A search has no unread filter and no
 // first_unread anchor (main answers both with a 400), so either is an error
 // here, as is any query ListPage refuses. It honours ctx: modernc interrupts
 // the running statement when ctx ends and SearchPage returns ctx's error.

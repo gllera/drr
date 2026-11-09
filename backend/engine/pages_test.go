@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -267,10 +268,194 @@ func TestListPageCountersAndValidation(t *testing.T) {
 		"after 2^53":    {Lane: fa, Cursor: Cursor{Kind: CursorAfter, ID: MaxCursorID + 1}, Limit: 3},
 		"cursor kind 9": {Lane: fa, Cursor: Cursor{Kind: 9}, Limit: 3},
 		"anchor kind 9": {Lane: fa, Cursor: Cursor{Kind: CursorAt, Anchor: 9}, Limit: 3},
+		"tier −1":       tierQ(atQ(fa, 1, 3), -1), // D189: 0..3
+		"tier 4":        tierQ(atQ(fa, 1, 3), TierMust+1),
 	} {
 		err := s.Read(ctx, func(tx *Tx) error { _, err := tx.ListPage(ctx, q); return err })
 		if err == nil {
 			t.Errorf("%s: ListPage accepted %+v", name, q)
+		}
+	}
+}
+
+// tierStore is the threshold fixture (D189): one feed tagged "tt"
+// holding six articles "kiwi 0" … "kiwi 5", ids ascending, with the tiers
+// [nil, 0, 1, 2, 3, nil]; rule "kiwi" and branch "news" hit every one. It
+// returns the ids and the five ordered lanes over them: all, f:, t:, w:, c:.
+func tierStore(t *testing.T) (*Store, []int64, []Lane) {
+	t.Helper()
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://tier.example/f", func(f *NewFeed) { f.Tag = "tt" })
+	setRule(t, s, "kiwi", "title=/kiwi/", 1)
+	var arts []tiered
+	for i, tr := range []*int{nil, tierOf(TierSkip), tierOf(TierMaybe), tierOf(TierRead), tierOf(TierMust), nil} {
+		arts = append(arts, tiered{fmt.Sprint("kiwi ", i), tr})
+	}
+	ids := appendTiered(t, s, 1000, feed, arts...)
+	news := addCat(t, s, TopLevel, "news")
+	vs := make([]SortVerdict, len(ids))
+	for i, id := range ids {
+		vs[i] = SortVerdict{ID: id, Categories: []int64{news}}
+	}
+	applySorts(t, s, treeVersion(t, s), vs...)
+	return s, ids, []Lane{{Kind: LaneAll}, {Kind: LaneFeed, Feed: feed}, {Kind: LaneTag, Name: "tt"},
+		{Kind: LaneWatch, Name: "kiwi"}, {Kind: LaneCategory, Category: news}}
+}
+
+// cardBuckets is each card's TierBucket: 0 unscored, tier+1 otherwise.
+func cardBuckets(cards []Card) []int {
+	out := []int{}
+	for _, c := range cards {
+		out = append(out, TierBucket(c.Tier))
+	}
+	return out
+}
+
+func tierQ(q PageQuery, minTier int) PageQuery {
+	q.MinTier = minTier
+	return q
+}
+
+// D189: a threshold shows only the articles at or above it, on
+// every ordered lane: an unscored article is under every threshold, tier 0
+// is a value, and MinTier 0 is no filter. The cards carry their tiers, and
+// the flags and the at card follow the filter.
+func TestListPageTierFilter(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	for _, l := range lanes {
+		for _, c := range []struct {
+			min  int
+			want []int64
+		}{
+			{TierMust, []int64{ids[4]}},
+			{TierRead, []int64{ids[4], ids[3]}},
+			{TierMaybe, []int64{ids[4], ids[3], ids[2]}},
+			{0, descIDs(ids)},
+		} {
+			p := listPage(t, s, tierQ(anchorQ(l, AtNewest, MaxPageLimit), c.min))
+			if !slices.Equal(cardIDs(p.Cards), c.want) || atID(p) != c.want[0] || p.MoreOlder || p.MoreNewer {
+				t.Errorf("%s tier %d newest: ids %v at %d older %v newer %v; want %v at %d, nothing more", l, c.min,
+					cardIDs(p.Cards), atID(p), p.MoreOlder, p.MoreNewer, c.want, c.want[0])
+			}
+		}
+		if p := listPage(t, s, anchorQ(l, AtNewest, MaxPageLimit)); !slices.Equal(cardBuckets(p.Cards), []int{0, 4, 3, 2, 1, 0}) {
+			t.Errorf("%s: card tier buckets %v, want [0 4 3 2 1 0] (nil, must, read, maybe, skip, nil)", l, cardBuckets(p.Cards))
+		}
+		for _, c := range []struct {
+			name                 string
+			q                    PageQuery
+			ids                  []int64
+			at                   int64
+			moreOlder, moreNewer bool
+		}{
+			{"before 4", PageQuery{Lane: l, Cursor: Cursor{Kind: CursorBefore, ID: ids[4]}, Limit: 1}, []int64{ids[3]}, -1, false, true},
+			{"before 5, L=1", PageQuery{Lane: l, Cursor: Cursor{Kind: CursorBefore, ID: ids[5]}, Limit: 1}, []int64{ids[4]}, -1, true, false},
+			{"after 0", PageQuery{Lane: l, Cursor: Cursor{Kind: CursorAfter, ID: ids[0]}, Limit: 1}, []int64{ids[3]}, -1, false, true},
+			{"after 3", PageQuery{Lane: l, Cursor: Cursor{Kind: CursorAfter, ID: ids[3]}, Limit: 5}, []int64{ids[4]}, -1, true, false},
+			{"oldest", anchorQ(l, AtOldest, 1), []int64{ids[3]}, ids[3], false, true},
+			// A hidden anchor is still the at card (spec §4.2: member or not).
+			{"at the hidden 1", atQ(l, ids[1], 2), []int64{ids[4], ids[3]}, ids[1], false, false},
+			{"at 4, L=1", atQ(l, ids[4], 1), []int64{ids[4]}, ids[4], true, false},
+		} {
+			p := listPage(t, s, tierQ(c.q, TierRead))
+			if !slices.Equal(cardIDs(p.Cards), c.ids) || atID(p) != c.at || p.MoreOlder != c.moreOlder || p.MoreNewer != c.moreNewer {
+				t.Errorf("%s tier read %s: ids %v at %d older %v newer %v; want %v at %d older %v newer %v", l, c.name,
+					cardIDs(p.Cards), atID(p), p.MoreOlder, p.MoreNewer, c.ids, c.at, c.moreOlder, c.moreNewer)
+			}
+		}
+	}
+	// The unread variants: with the read tier's article read, unread=1 under
+	// the read threshold shows the must one alone, both ways.
+	mark(t, s, true, ids[3])
+	for _, l := range lanes {
+		q := tierQ(anchorQ(l, AtNewest, MaxPageLimit), TierRead)
+		q.Unread = true
+		if p := listPage(t, s, q); !slices.Equal(cardIDs(p.Cards), []int64{ids[4]}) || p.MoreOlder {
+			t.Errorf("%s unread, tier read: ids %v older %v; want [%d] alone", l, cardIDs(p.Cards), p.MoreOlder, ids[4])
+		}
+		q = tierQ(PageQuery{Lane: l, Unread: true, Cursor: Cursor{Kind: CursorAfter, ID: ids[0]}, Limit: 1}, TierMaybe)
+		if p := listPage(t, s, q); !slices.Equal(cardIDs(p.Cards), []int64{ids[2]}) || !p.MoreNewer || p.MoreOlder || p.NewerUnread != 1 {
+			t.Errorf("%s unread after 0, tier maybe: %s; want [%d], more newer, newer_unread 1", l, pageString(p), ids[2])
+		}
+	}
+}
+
+// D189: first_unread under a threshold lands on the first unread
+// article the lane shows, not on the lane's first unread: with all six
+// unread and the read threshold, it is the tier-2 article, under either
+// unread filter; once that one is read, the must one.
+func TestListPageTierFirstUnread(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	for _, l := range lanes {
+		for _, unread := range []bool{false, true} {
+			q := tierQ(anchorQ(l, AtFirstUnread, 3), TierRead)
+			q.Unread = unread
+			p := listPage(t, s, q)
+			if atID(p) != ids[3] || !slices.Equal(cardIDs(p.Cards), []int64{ids[4], ids[3]}) || p.NewerUnread != 0 {
+				t.Errorf("%s unread=%v first_unread, tier read: %s; want [%d %d] at %d, newer_unread 0 (5 is unscored)",
+					l, unread, pageString(p), ids[4], ids[3], ids[3])
+			}
+		}
+	}
+	mark(t, s, true, ids[3])
+	for _, l := range lanes {
+		if p := listPage(t, s, tierQ(anchorQ(l, AtFirstUnread, 3), TierRead)); atID(p) != ids[4] {
+			t.Errorf("%s first_unread, tier read, 3 read: at %d, want %d", l, atID(p), ids[4])
+		}
+	}
+}
+
+// D189: first_unread with the unread filter, when the lane shows no
+// unread member, is the empty page from that one probe: the lane under the
+// request's own filter has no member, so the newest scan that answers a
+// show-read request is never run. A pager whose newest statements fail
+// proves it, with and without a threshold, on every ordered lane; the
+// real statements answer the same empty page.
+func TestFirstUnreadUnreadEmptyIsOneProbe(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	mark(t, s, true, ids...)
+	for _, l := range lanes {
+		for _, min := range []int{0, TierRead} {
+			q := tierQ(anchorQ(l, AtFirstUnread, 3), min)
+			q.Unread = true
+			ls := laneStmts[l.Kind]
+			ls.belowU, ls.belowUT = "SELECT * FROM no_such_table", "SELECT * FROM no_such_table"
+			var p Page
+			mustRead(t, s, func(tx *Tx) (err error) {
+				p, err = (&pager{t: tx, ls: ls, args: laneArgs(l), q: q}).run(ctx)
+				return err
+			})
+			want := Page{Cards: []Card{}, Gen: p.Gen, RGen: p.RGen}
+			if !reflect.DeepEqual(p, want) {
+				t.Errorf("%s tier %d: %s, want the empty page", l, min, pageString(p))
+			}
+			if real := listPage(t, s, q); !reflect.DeepEqual(real, want) {
+				t.Errorf("%s tier %d through ListPage: %s, want the empty page", l, min, pageString(real))
+			}
+		}
+	}
+}
+
+// D189: newer_unread under a threshold counts only the unread
+// articles at or above it, above the page's newest card: after the skip
+// article, one card a page.
+func TestListPageTierNewerUnread(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	for _, l := range lanes {
+		for _, c := range []struct {
+			min   int
+			card  int64
+			newer int
+		}{
+			{TierMust, ids[4], 0},
+			{TierRead, ids[3], 1},  // 4
+			{TierMaybe, ids[2], 2}, // 3 and 4, not the unscored 5
+			{0, ids[2], 3},         // 3, 4 and 5
+		} {
+			p := listPage(t, s, tierQ(PageQuery{Lane: l, Cursor: Cursor{Kind: CursorAfter, ID: ids[1]}, Limit: 1}, c.min))
+			if !slices.Equal(cardIDs(p.Cards), []int64{c.card}) || p.NewerUnread != c.newer {
+				t.Errorf("%s after 1, tier %d: %s; want [%d], newer_unread %d", l, c.min, pageString(p), c.card, c.newer)
+			}
 		}
 	}
 }

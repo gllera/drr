@@ -59,6 +59,9 @@ type configDoc struct {
 	// counters travel: an id is store-local and import matches branches by path
 	// (D136, the categories design §6.2).
 	Categories []categoryConfig `json:"categories,omitempty"`
+	// RelevanceProfile is the relevance profile (D189): omitted
+	// when empty. On import an absent member leaves the profile, "" clears it.
+	RelevanceProfile *string `json:"relevance_profile,omitzero"`
 	// CategorySources are the tags and feeds (by URL) the whole tree claims;
 	// omitted when it claims none. An absent member, or an absent list in it,
 	// leaves the tree's list alone on import (D138).
@@ -92,6 +95,9 @@ type categoryConfig struct {
 	// member, which leaves the branch as it is (as an absent list does),
 	// from false, which opens it.
 	Closed *bool `json:"closed,omitzero"`
+	// Tier is the branch's fixed relevance tier as a name, omitted when it
+	// has none (D189). On import absent leaves it, "none" clears.
+	Tier *string `json:"tier,omitzero"`
 }
 
 // ExportAllCmd writes the whole store configuration as one JSON document.
@@ -165,6 +171,7 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 		if c.Closed {
 			cc.Closed = new(true)
 		}
+		cc.Tier = tierView(c.Tier)
 		for _, id := range c.Feeds {
 			if f := all[int(id)]; f != nil {
 				cc.Feeds = append(cc.Feeds, f.URL)
@@ -203,15 +210,24 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	slices.SortFunc(feeds, func(a, b feedConfig) int {
 		return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Title, b.Title))
 	})
+	profile, err := db.Tx().Profile(ctx)
+	if err != nil {
+		return configDoc{}, err
+	}
+	var relevance *string
+	if profile != "" {
+		relevance = &profile
+	}
 	return configDoc{
-		Version:         configExportVersion,
-		DedupDays:       dd,
-		Recipes:         recipes,
-		Watch:           watch,
-		Transforms:      transforms,
-		Categories:      tree,
-		CategorySources: treeSrc,
-		Feeds:           feeds,
+		RelevanceProfile: relevance,
+		Version:          configExportVersion,
+		DedupDays:        dd,
+		Recipes:          recipes,
+		Watch:            watch,
+		Transforms:       transforms,
+		Categories:       tree,
+		CategorySources:  treeSrc,
+		Feeds:            feeds,
 	}, nil
 }
 
@@ -319,6 +335,14 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		parsed[name] = t
 	}
 
+	var profile *string
+	if doc.RelevanceProfile != nil {
+		v, err := validateProfile(*doc.RelevanceProfile)
+		if err != nil {
+			return err
+		}
+		profile = &v
+	}
 	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
 		return err
@@ -391,6 +415,13 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		}
 	}
 
+	if profile != nil {
+		// No kickSorter here: a store import runs in the CLI, which has no
+		// sorter, and drr serve's next fetch cycle scores the window again.
+		if _, err := db.Tx().SetProfile(ctx, *profile); err != nil {
+			return err
+		}
+	}
 	catIDs, err := applyCategoryTree(ctx, db, doc.Categories, cats)
 	if err != nil {
 		return err
@@ -477,6 +508,11 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 				return fmt.Errorf("category %q: %w", c.Path, err)
 			}
 		}
+		if c.Tier != nil {
+			if _, err := parseTierArg(*c.Tier); err != nil {
+				return fmt.Errorf("category %q: %w", c.Path, err)
+			}
+		}
 		key := categoryPathKey(c.Path)
 		if inDoc[key] {
 			return fmt.Errorf("category %q: listed twice in the document (names match ignoring case)", c.Path)
@@ -514,10 +550,14 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 		segs := splitCategoryPath(c.Path)
 		key := categoryPathKey(c.Path)
 		desc := strings.TrimSpace(c.Description)
+		patchTier, err := tierPatch(c.Tier)
+		if err != nil {
+			return nil, fmt.Errorf("category %q: %w", c.Path, err)
+		}
 		if id, ok := ids[key]; ok {
 			// UpdateCategory writes, and moves ctv and gen, only for a
 			// field that differs from the stored one.
-			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc, Closed: c.Closed}); err != nil {
+			if _, err := db.tx.UpdateCategory(ctx, id, engine.CategoryPatch{Description: &desc, Closed: c.Closed, Tier: patchTier}); err != nil {
 				return nil, fmt.Errorf("category %q: %w", c.Path, err)
 			}
 			continue
@@ -526,13 +566,21 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 		if len(segs) > 1 {
 			parent = ids[categoryPathKey(strings.Join(segs[:len(segs)-1], "/"))]
 		}
-		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc, Closed: orZero(c.Closed)})
+		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc, Closed: orZero(c.Closed), Tier: newTier(patchTier)})
 		if err != nil {
 			return nil, fmt.Errorf("category %q: %w", c.Path, err)
 		}
 		ids[key] = id
 	}
 	return ids, nil
+}
+
+// newTier is a patch tier as a new branch's: engine.NoTier means none.
+func newTier(p *int) *int {
+	if p == nil || *p == engine.NoTier {
+		return nil
+	}
+	return p
 }
 
 // importSourceKeys is a holder's claims in the document as

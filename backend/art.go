@@ -17,7 +17,7 @@ import (
 // follows the engine's (srr's) rule. needle is the folded title query, "" for
 // none.
 func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*articlesOutput, error) {
-	eq := engine.ArticleQuery{Limit: q.limit, Since: q.since, Until: q.until, Needle: needle, Unread: q.unread, Saved: q.saved}
+	eq := engine.ArticleQuery{Limit: q.limit, Since: q.since, Until: q.until, Needle: needle, Unread: q.unread, Saved: q.saved, MinTier: q.minTier}
 	if len(q.ids) > 0 || len(q.tags) > 0 || len(q.excludeIDs) > 0 || len(q.excludeTags) > 0 {
 		feeds, err := db.Feeds(ctx)
 		if err != nil {
@@ -47,7 +47,7 @@ func (db *DB) queryArticles(ctx context.Context, q artQuery, needle string) (*ar
 	}
 	out := &articlesOutput{Articles: make([]articleResult, 0, len(page.Articles)), Total: page.Total}
 	for _, a := range page.Articles {
-		out.Articles = append(out.Articles, articleResult{ArticleData: a.ArticleData, Idx: int(a.ID), Read: a.Read, Saved: a.Saved})
+		out.Articles = append(out.Articles, articleResult{ArticleData: a.ArticleData, Idx: int(a.ID), Read: a.Read, Saved: a.Saved, Tier: a.Tier})
 	}
 	if page.NextCursor != nil {
 		c := int(*page.NextCursor)

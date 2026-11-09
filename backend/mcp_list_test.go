@@ -367,3 +367,54 @@ func TestListExcerptPrefersSummary(t *testing.T) {
 		t.Errorf("row = %+v", a)
 	}
 }
+
+// D189: min_tier keeps the articles at or above a tier, never an
+// unscored one, and each article carries its tier as a name.
+func TestMCPListArticlesMinTier(t *testing.T) {
+	mcpTestStore(t)
+	other, conn := lockConn(t)
+	for id, tier := range map[int]int{0: 0, 1: 1, 2: 2, 3: 3, 4: 3} { // 5 stays unscored
+		if _, err := conn.ExecContext(ctx, `UPDATE articles SET tier = ? WHERE id = ?`, tier, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	other.Close()
+	_, out, err := mcpListArticles(ctx, nil, listArticlesIn{MinTier: new(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mcpIDs(out); !slices.Equal(got, []int{4, 3, 2}) || out.Total != 3 {
+		t.Fatalf("min_tier 2: ids %v total %d", got, out.Total)
+	}
+	for _, a := range out.Articles {
+		if a.Tier == nil || *a.Tier != map[int]string{2: "read", 3: "must", 4: "must"}[a.ChronIdx] {
+			t.Errorf("article %d tier = %v", a.ChronIdx, a.Tier)
+		}
+	}
+	_, all, err := mcpListArticles(ctx, nil, listArticlesIn{})
+	if err != nil || len(all.Articles) != 6 {
+		t.Fatalf("all: %v %d", err, len(all.Articles))
+	}
+	if a := all.Articles[0]; a.ChronIdx != 5 || a.Tier != nil {
+		t.Errorf("unscored article 5 carries tier %v", a.Tier)
+	}
+	if a := all.Articles[5]; a.ChronIdx != 0 || a.Tier == nil || *a.Tier != "skip" {
+		t.Errorf("article 0 tier = %v, want skip (0 is a value)", a.Tier)
+	}
+	_, out, err = mcpListArticles(ctx, nil, listArticlesIn{MinTier: new(1)})
+	if err != nil || len(out.Articles) != 4 {
+		t.Fatalf("min_tier 1: %v %v", err, mcpIDs(out))
+	}
+	// 0 is no filter, as an absent min_tier is: every article, the unscored
+	// one included, and the same total.
+	_, zero, err := mcpListArticles(ctx, nil, listArticlesIn{MinTier: new(0)})
+	if err != nil || !slices.Equal(mcpIDs(zero), mcpIDs(all)) || zero.Total != all.Total {
+		t.Fatalf("min_tier 0: %v ids %v total %d, want the unfiltered %v total %d", err, mcpIDs(zero), zero.Total, mcpIDs(all), all.Total)
+	}
+	for _, bad := range []int{4, -1} {
+		if _, _, err := mcpListArticles(ctx, nil, listArticlesIn{MinTier: new(bad)}); err == nil || !strings.Contains(err.Error(), "min_tier") {
+			t.Errorf("min_tier %d: %v, want a refusal", bad, err)
+		}
+	}
+}

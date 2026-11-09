@@ -87,7 +87,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
-  `mcp_categories.go`, `mcp_traces.go` (D176: `drr_list_traces`, `drr_get_trace`, `drr_replay`, `drr_keep_traces`, sharing their reads with `cmd_trace.go`), `cmd_mcp.go`: 30 tools over stdio and `/mcp`, each wrapping the function the
+  `mcp_categories.go`, `mcp_traces.go` (D176: `drr_list_traces`, `drr_get_trace`, `drr_replay`, `drr_keep_traces`, sharing their reads with `cmd_trace.go`), `cmd_mcp.go`: 31 tools over stdio and `/mcp`, each wrapping the function the
   CLI and the reader's dialogs call.
 - **AI transforms** (D140) — `ai.go` (`aiFlags`, the process's engine `procAI`, `installAI`,
   `loadTransforms`, `feedRewriter`, the one `mod.Rewriter` a fetch or preview runs), `transforms.go`
@@ -139,13 +139,24 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`testHookCoverage` is its test seam). The seams live in `mod/tape.go` (`WithHTTPClient`, `Recorder`, `Tape`) and
   `mod/notes.go` (`WithLogLevel`). Operator's guide: `docs/SELF-HOSTING.md` section 11.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
-  session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources`), `categorize.go` (the Claude API
+  session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources|profile`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,
   `errCategorizeConfig` and `errCategorizeTransient`) and `sorter.go` (the rounds `drr serve` runs
   after startup and every fetch cycle, `kickSorter`, probe-first isolation, the `--again` scope);
   `category_scope.go` (D137: the scope index and a scope's subtree); the engine's half is
   `engine/categories.go` (the tree and its sources) and `engine/sorting.go` (`ApplySorts`,
   `RecordMisses`, the hits and counters, `SortSources`, `ClaimedFeeds`, the release batches).
+- **Relevance tiers** (D189; schema 14, `addRelevance`: `articles.tier`, `categories.tier`,
+  the `ut0..ut4` unread-per-tier counters) — `engine/tier.go` (`NoTier`, `TierSkip..TierMust`,
+  `TierBuckets`, `TierBucket`, `Buckets.AtOrAbove`, `TierName`, `ParseTierName`, `EffectiveTier`,
+  `Tx.Profile` and `Tx.SetProfile`), `engine/tier_breakdown.go` (`TierBreakdown`, the 7-day shares
+  `/api/overview` carries as `relevance`); the sorter asks for a tier only with a profile
+  (`categorize.go`, `answerTier`). Surfaces: `PUT /api/relevance-profile` and `tier` on
+  `PUT/POST /api/categories` (`serve_categories.go`), `drr category profile` and `add|set --tier`
+  (`cmd_category.go`), `drr_set_relevance_profile`, `drr_set_category` `tier` and
+  `drr_list_articles` `min_tier` (`mcp_categories.go`, `mcp_tools.go`), the config export's
+  `relevance_profile` and branch `tier`, and the digest window's `[must]` labels
+  (`digest_source.go`).
 
 ## Invariants (preserve when editing)
 
@@ -415,6 +426,13 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   stays unread and a feed's own repost within the window is never marked, even when another feed
   has the deal. Every copy is stored, one INFO line per mark; the cycle end prunes rows past the
   window, `ExpireBudget` at a time. Nothing changes for a transform without `dedup:`.
+- **Tiers are never tested for truthiness** (D189): tier 0 is `skip` and a NULL
+  (`*int` nil) is unscored, a different thing; compare against `NoTier` or nil, and keep
+  `ParseTierName("none")` (`NoTier`) distinct from a tier. The fixed tier of a branch overrides the
+  model's; an unscored article is never inside a threshold. `tgen`, the tier generation, moves
+  with every write that changes an article's tier, at any id (`writeVerdicts`; never at an
+  article's store, the digest edition's tier included), and always with `gen`: a lane shown under
+  a threshold changes below its top, and the reader reopens it when `tgen` moves.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,

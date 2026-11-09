@@ -43,7 +43,7 @@ func getList(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Val
 	case lane.Ordered():
 		listOrdered(w, r, st, q, lane)
 	case lane.Kind == engine.LaneSaved:
-		listSaved(w, r, st)
+		listSaved(w, r, st, q)
 	default:
 		listSearch(w, r, st, q)
 	}
@@ -70,9 +70,10 @@ func listOrdered(w http.ResponseWriter, r *http.Request, st *engine.Store, q url
 }
 
 // parsePageQuery is D57's grammar for an ordered lane: unread 0 or 1 (absent:
-// 0); limit 1..MaxPageLimit in canonical decimal (absent: MaxPageLimit);
-// exactly one of at (newest, oldest, first_unread or an id), before and
-// after, every id canonical decimal in [0, MaxCursorID].
+// 0); tier 0..3 in canonical decimal (absent or 0: no threshold,
+// D189); limit 1..MaxPageLimit in canonical decimal (absent:
+// MaxPageLimit); exactly one of at (newest, oldest, first_unread or an id),
+// before and after, every id canonical decimal in [0, MaxCursorID].
 func parsePageQuery(q url.Values, lane engine.Lane) (engine.PageQuery, error) {
 	pq := engine.PageQuery{Lane: lane, Limit: engine.MaxPageLimit}
 	switch u, ok, err := param(q, "unread"); {
@@ -83,6 +84,13 @@ func parsePageQuery(q url.Values, lane engine.Lane) (engine.PageQuery, error) {
 		pq.Unread = true
 	default:
 		return pq, fmt.Errorf("unread must be 0 or 1, not %q", u)
+	}
+	if v, ok, err := param(q, "tier"); err != nil {
+		return pq, err
+	} else if ok {
+		if pq.MinTier, err = parseTier(v); err != nil {
+			return pq, err
+		}
 	}
 	if l, ok, err := param(q, "limit"); err != nil {
 		return pq, err
@@ -113,6 +121,22 @@ func parsePageQuery(q url.Values, lane engine.Lane) (engine.PageQuery, error) {
 	return pq, nil
 }
 
+// parseTier is GET /api/list's tier=, a threshold 0..TierMust in canonical
+// decimal (D189).
+func parseTier(v string) (int, error) {
+	n, err := engine.ParseID(v)
+	if err != nil || n > engine.TierMust {
+		return 0, errTier(v)
+	}
+	return int(n), nil
+}
+
+// errTier refuses a tier threshold, of the query or of a lane mark's body, in
+// one message (D189).
+func errTier(v string) error {
+	return fmt.Errorf("tier must be 0 to %d, not %q", engine.TierMust, v)
+}
+
 // parseCursor is one cursor parameter's value.
 func parseCursor(name, v string) (engine.Cursor, error) {
 	if name == "at" {
@@ -139,8 +163,14 @@ func parseCursor(name, v string) (engine.Cursor, error) {
 }
 
 // listSaved answers the saved lane: the first SavedCap saves in save order.
-// A set lane ignores the cursor parameters, unparsed (spec §4.2).
-func listSaved(w http.ResponseWriter, r *http.Request, st *engine.Store) {
+// A set lane ignores the cursor parameters, unparsed (spec §4.2), but any
+// tier is a 400, 0 included: the saved set is never filtered by relevance
+// (D189), and a reader that sends one has lost track of its lane.
+func listSaved(w http.ResponseWriter, r *http.Request, st *engine.Store, q url.Values) {
+	if q.Has("tier") {
+		writeErrStatus(w, http.StatusBadRequest, "the saved lane takes no tier")
+		return
+	}
 	var page engine.SetPage
 	if err := st.Read(r.Context(), func(tx *engine.Tx) (err error) { page, err = tx.ListSaved(r.Context()); return err }); err != nil {
 		readerErr(w, r, err)
@@ -152,8 +182,9 @@ func listSaved(w http.ResponseWriter, r *http.Request, st *engine.Store) {
 // listSearch answers lane=search (spec §4.3, D88): q builds the FTS5
 // expression (400 without a word of SearchMinRunes or more); scope, an
 // ordered lane, is applied inside the statement. The cursor grammar is an
-// ordered lane's (exactly one of at, before, after) minus what a search has
-// no use for: unread=1 and at=first_unread are 400. The answer is a
+// ordered lane's (exactly one of at, before, after; a tier threshold too,
+// D189) minus what a search has no use for: unread=1 and
+// at=first_unread are 400. The answer is a
 // listAtWire for at= and a listPageWire for before=/after=. The search runs under searchDeadline: past
 // it, 503 {"error":"timeout"} — decided after D55's client-gone rule and
 // before busy, since the engine reports a deadline at BEGIN as busy.

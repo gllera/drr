@@ -201,6 +201,8 @@ type digestSource struct {
 	ID                      int64
 	Feed, Title, Link, Text string
 	FetchedAt               int64
+	// Tier is the article's tier name, "" unscored (D189).
+	Tier string
 }
 
 // digestWindow is what an edition covers. After is the span's lower id
@@ -334,7 +336,7 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan)
 		for _, a := range page.Articles {
 			newestFirst = append(newestFirst, digestSource{
 				ID: a.ID, Feed: titles[a.FeedID], Title: a.Title, Link: a.Link, Text: digestText(a.Summary, a.Content),
-				FetchedAt: a.FetchedAt,
+				FetchedAt: a.FetchedAt, Tier: tierLabel(a.Tier),
 			})
 			// Every listed article, not only the lowest id: an imported
 			// store's fetched_at may dip.
@@ -350,6 +352,14 @@ func readDigestWindow(ctx context.Context, db *DB, p digestParams, s digestSpan)
 	slices.Reverse(newestFirst)
 	w.Sources = newestFirst
 	return w, nil
+}
+
+// tierLabel is a tier's name for the window, "" for an unscored article.
+func tierLabel(t *int) string {
+	if t == nil {
+		return ""
+	}
+	return engine.TierName(*t)
 }
 
 // readDigestPrev is the previous edition a window of the digest feed feedID

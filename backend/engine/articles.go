@@ -55,6 +55,10 @@ type ArticleQuery struct {
 	// time) or, for NoCategory, the unsorted ones (D136). It
 	// intersects with every other filter.
 	Category *int64
+	// MinTier keeps only the articles with tier >= MinTier, an unscored one
+	// never (D189); 0 filters nothing, and ListArticles refuses a
+	// value outside 0..3.
+	MinTier int
 }
 
 // ListedArticle is one listed article: its id, its read and saved flags
@@ -63,6 +67,8 @@ type ListedArticle struct {
 	ID int64
 	// Read and Saved are the row's flags: read = 1, saved IS NOT NULL.
 	Read, Saved bool
+	// Tier is the row's relevance tier, nil: unscored (D189).
+	Tier *int
 	ArticleData
 }
 
@@ -187,6 +193,9 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 	if q.Until != nil {
 		where, args = append(where, `fetched_at < ?`), append(args, *q.Until)
 	}
+	if q.MinTier > 0 {
+		where, args = append(where, `tier >= ?`), append(args, q.MinTier)
+	}
 	if q.After != nil {
 		where, args = append(where, `id > ?`), append(args, *q.After)
 	}
@@ -214,7 +223,7 @@ func listStatement(q ArticleQuery, kind listKind) (string, []any) {
 // row (D77), NULL when the row has none, which lists it from its row like any
 // unreadable body.
 const listRowSQL = `SELECT a.feed_id, a.fetched_at, coalesce(a.published, 0), coalesce(a.title, ''), coalesce(a.lang, ''),
-a.read, a.saved IS NOT NULL, b.body
+a.read, a.saved IS NOT NULL, a.tier, b.body
 FROM articles a NOT INDEXED LEFT JOIN bodies b ON b.id = a.id WHERE a.id = ?`
 
 // ListArticles lists articles newest first: Total over the whole window, the
@@ -225,6 +234,9 @@ FROM articles a NOT INDEXED LEFT JOIN bodies b ON b.id = a.id WHERE a.id = ?`
 // decode is listed from its row (no link or content) with a warning.
 func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, error) {
 	page := ArticlePage{Articles: []ListedArticle{}}
+	if q.MinTier < 0 || q.MinTier > TierMust {
+		return page, fmt.Errorf("ListArticles: tier %d outside 0..%d", q.MinTier, TierMust)
+	}
 	var ids []int64
 	var err error
 	if q.Needle == "" {
@@ -245,9 +257,10 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 		for _, id := range ids {
 			var row ArticleData
 			var read, saved bool
+			var tier *int
 			var m []byte
 			if err := readRow.QueryRowContext(ctx, id).Scan(&row.FeedID, &row.FetchedAt, &row.Published, &row.Title, &row.Lang,
-				&read, &saved, &m); err != nil {
+				&read, &saved, &tier, &m); err != nil {
 				return page, err
 			}
 			ad, _, err := DecodeMember(m)
@@ -255,7 +268,7 @@ func (t *Tx) ListArticles(ctx context.Context, q ArticleQuery) (ArticlePage, err
 				slog.Warn("article member unreadable; listed from its row", "article", id, "feed", row.FeedID, "error", err)
 				ad = row
 			}
-			page.Articles = append(page.Articles, ListedArticle{ID: id, Read: read, Saved: saved, ArticleData: ad})
+			page.Articles = append(page.Articles, ListedArticle{ID: id, Read: read, Saved: saved, Tier: tier, ArticleData: ad})
 		}
 	}
 	if n := len(ids); n > 0 && n == q.Limit && ids[n-1] > 0 {

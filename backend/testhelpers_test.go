@@ -128,6 +128,17 @@ func captureCmdStdout(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
+// captureCmdStderr redirects the `stderr` command seam for one test, as
+// captureCmdStdout does stdout's.
+func captureCmdStderr(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	saved := stderr
+	stderr = &out
+	t.Cleanup(func() { stderr = saved })
+	return &out
+}
+
 // captureOutput captures printJSON output by substituting stdout.
 func captureOutput(t *testing.T, fn func()) string {
 	t.Helper()

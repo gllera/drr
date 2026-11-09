@@ -363,6 +363,15 @@ func TestStateETagMovesOnEveryVisibleChange(t *testing.T) {
 			t.Fatalf("writer answered %d (%s)", rec.Code, rec.Body)
 		}
 	}
+	var wantRProf *bool // the body's rprof after a write that sets it
+	setProfile := func(v string) func() {
+		return func() {
+			if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.SetProfile(ctx, v); return err }); err != nil {
+				t.Fatal(err)
+			}
+			wantRProf = new(v != "")
+		}
+	}
 	for _, c := range []struct {
 		name    string
 		visible bool
@@ -401,8 +410,13 @@ func TestStateETagMovesOnEveryVisibleChange(t *testing.T) {
 		}},
 		{"a recipe edit", false, func() { mustOK(doReq(t, newMux(), "PUT", "/api/recipes/x", `{"pipe":["#sanitize"]}`)) }},
 		{"the dd default", false, func() { mustOK(doReq(t, newMux(), "PUT", "/api/dedup", `{"days":14}`)) }},
+		// rprof is in the body, so setting and clearing the relevance profile
+		// both move the ETag (D189).
+		{"a relevance profile set", true, setProfile("I follow example things")},
+		{"the relevance profile cleared", true, setProfile("")},
 	} {
 		tag := stateTag(t)
+		wantRProf = nil
 		c.write()
 		req := httptest.NewRequest("GET", "/api/state", nil)
 		req.Host = "localhost"
@@ -415,13 +429,22 @@ func TestStateETagMovesOnEveryVisibleChange(t *testing.T) {
 		case !c.visible && rec.Code != http.StatusNotModified:
 			t.Errorf("%s: conditional GET = %d, want 304 (state did not change)", c.name, rec.Code)
 		}
+		if wantRProf != nil && rec.Code == http.StatusOK {
+			var s stateWire
+			if err := jsonx.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if s.RProf != *wantRProf {
+				t.Errorf("%s: rprof = %v, want %v", c.name, s.RProf, *wantRProf)
+			}
+		}
 	}
 }
 
 // shapeErrs checks a decoded JSON value against a DTO's Go type: every key
 // without omitempty or omitzero present, no undeclared key, null only where the type is
 // a map, slice or pointer without ts:"nonnull", recursively into structs,
-// pointers, slices and map values.
+// pointers, slices, arrays (of exactly their length) and map values.
 func shapeErrs(path string, v any, typ reflect.Type) []string {
 	switch typ.Kind() {
 	case reflect.Pointer:
@@ -458,10 +481,13 @@ func shapeErrs(path string, v any, typ reflect.Type) []string {
 			}
 		}
 		return errs
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		a, ok := v.([]any)
 		if !ok {
 			return []string{fmt.Sprintf("%s: %T, want an array", path, v)}
+		}
+		if typ.Kind() == reflect.Array && len(a) != typ.Len() {
+			return []string{fmt.Sprintf("%s: %d elements, want %d", path, len(a), typ.Len())}
 		}
 		var errs []string
 		for i, e := range a {
@@ -511,16 +537,16 @@ func jsonKeys(typ reflect.Type) []string {
 // D56's always-present fields are seen at their zero values.
 func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	for typ, want := range map[reflect.Type]string{
-		reflect.TypeFor[stateWire]():         "v instance gen rgen fetched_at last_id feeds saved sf watch categories uncategorized csort cgen",
-		reflect.TypeFor[stateFeedWire]():     "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread",
-		reflect.TypeFor[watchStateWire]():    "total unread since",
-		reflect.TypeFor[categoryStateWire](): "name parent pos total unread",
-		reflect.TypeFor[countsWire]():        "total unread",
-		reflect.TypeFor[cardWire]():          "id f w t read",
+		reflect.TypeFor[stateWire]():         "v instance gen rgen fetched_at last_id feeds saved sf watch categories uncategorized csort cgen tgen rprof",
+		reflect.TypeFor[stateFeedWire]():     "title url tag nt exp wm ferr last_ok fail_streak last_new cb ab total unread ut",
+		reflect.TypeFor[watchStateWire]():    "total unread ut since",
+		reflect.TypeFor[categoryStateWire](): "name parent pos total unread ut",
+		reflect.TypeFor[countsWire]():        "total unread ut",
+		reflect.TypeFor[cardWire]():          "id f w t read tier",
 		reflect.TypeFor[listAtWire]():        "gen rgen cards at more_older more_newer newer_unread",
 		reflect.TypeFor[listPageWire]():      "gen rgen cards more_older more_newer newer_unread",
 		reflect.TypeFor[setLaneWire]():       "gen rgen cards truncated",
-		reflect.TypeFor[markWire]():          "rgen changed unread watch cat",
+		reflect.TypeFor[markWire]():          "rgen changed unread ut watch wut cat cut",
 		reflect.TypeFor[savedWire]():         "rgen",
 		reflect.TypeFor[errorWire]():         "error",
 	} {
@@ -565,9 +591,11 @@ func TestAPIResponsesMatchTheirDTOs(t *testing.T) {
 	check(get("/api/list?lane=saved&i={i}"), reflect.TypeFor[setLaneWire](), 200)
 	check(get("/api/list?lane=search&q=apple&at=newest&i={i}"), reflect.TypeFor[listAtWire](), 200)
 	check(get("/api/list?lane=search&q=apple&before=5&i={i}"), reflect.TypeFor[listPageWire](), 200)
+	check(get("/api/list?lane=all&at=newest&tier=2&i={i}"), reflect.TypeFor[listAtWire](), 200) // D189
 	check(post("/api/read?i={i}", `{"ids":[0,1],"read":true}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/read/lane?i={i}", `{"lane":"w:apple","upto":11}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/read/lane?i={i}", `{"lane":"c:none","upto":11}`), reflect.TypeFor[markWire](), 200)
+	check(post("/api/read/lane?i={i}", `{"lane":"all","upto":11,"tier":2}`), reflect.TypeFor[markWire](), 200)
 	check(post("/api/saved?i={i}", `{"id":0,"saved":true}`), reflect.TypeFor[savedWire](), 200)
 	check(get("/api/list?lane=all&i={i}"), reflect.TypeFor[errorWire](), 400)
 	check(get("/api/list?lane=all&at=newest&i=wrong"), reflect.TypeFor[errorWire](), 412)
@@ -645,6 +673,16 @@ func TestStateAndMarksCarryCategories(t *testing.T) {
 	state, tag1 := stateBody()
 	if state["cgen"].(float64) <= cgen0 || tag1 == tag0 {
 		t.Errorf("a sorting write below the top: cgen %v -> %v, ETag %s -> %s; want both moved", cgen0, state["cgen"], tag0, tag1)
+	}
+
+	// D189: a tier write moves tgen and the ETag, at any id; a
+	// hit set left as it was leaves cgen.
+	tgen0, cgen1 := state["tgen"].(float64), state["cgen"].(float64)
+	apply(engine.SortVerdict{ID: 2, Categories: []int64{shoes}, Tier: new(engine.TierMust)})
+	state, tag2 := stateBody()
+	if state["tgen"].(float64) <= tgen0 || state["cgen"].(float64) != cgen1 || tag2 == tag1 {
+		t.Errorf("a tier write: tgen %v -> %v, cgen %v -> %v, ETag %s -> %s; want tgen and the ETag moved, cgen not",
+			tgen0, state["tgen"], cgen1, state["cgen"], tag1, tag2)
 	}
 
 	for _, c := range []struct{ target, body string }{

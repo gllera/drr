@@ -26,6 +26,11 @@ import (
 // capture command output without spawning a subprocess.
 var stdout io.Writer = os.Stdout
 
+// stderr carries a command's note beside its stdout document, such as
+// `drr category ls`'s relevance line, so a script that reads the document
+// reads it whole. Tests substitute it as they do stdout.
+var stderr io.Writer = os.Stderr
+
 // resolveClient is the ONE client behind every subscribe-time probe (feed
 // add/upd -u, import, serve's /api/resolve, the MCP save path). Built on first
 // use, so it reads the resolved --workers: an OPML import probes that many URLs

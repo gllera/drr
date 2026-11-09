@@ -53,6 +53,12 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 		// at= always carries at, an object or null; after= alone carries newer_unread.
 		"   at: ICardWire | null // At", "   newer_unread: number // NewerUnread", "   newer_unread?: number // NewerUnread",
 		"export const API_VERSION = 2 // ", "export const SEARCH_MIN_RUNES = 3 // ",
+		// D189: a card's tier is null when unscored; the buckets are a
+		// five-tuple, by key in a mark; a lane mark's tier is optional.
+		"   tier: number | null // Tier", "   ut: [number, number, number, number, number] // UT",
+		"   ut: Record<number, [number, number, number, number, number]> // UT",
+		"   wut: Record<string, [number, number, number, number, number]> // WatchUT",
+		"   rprof: boolean // RProf", "   tier?: number // Tier",
 	} {
 		if !strings.Contains(src, "\n"+line) {
 			t.Errorf("the generated contract lacks the line %q", line)

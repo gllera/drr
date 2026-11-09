@@ -13,13 +13,16 @@ import (
 // text.
 const (
 	markArticlesSQL = `UPDATE articles SET read = ? WHERE id IN (SELECT value FROM json_each(?)) AND read <> ?
-  RETURNING id, feed_id`
+  RETURNING id, feed_id, tier`
+	// The hit mirrors return each hit's article, whose tier the article
+	// UPDATE before them returned (D189): a mirror only touches the
+	// hits of the articles that UPDATE flipped.
 	markHitsSQL = `UPDATE watch_hits SET read = ? WHERE article_id IN (SELECT value FROM json_each(?)) AND read <> ?
-  RETURNING rule`
+  RETURNING article_id, rule`
 	// markCatHitsSQL mirrors a mark into the changed articles' category hits,
 	// as markHitsSQL does into their watch hits (D136).
 	markCatHitsSQL = `UPDATE category_hits SET read = ? WHERE article_id IN (SELECT value FROM json_each(?)) AND read <> ?
-  RETURNING category`
+  RETURNING article_id, category`
 	saveSQL = `UPDATE articles SET saved = (SELECT coalesce(max(saved), 0) + 1 FROM articles WHERE saved IS NOT NULL)
 WHERE id = ? AND saved IS NULL`
 
@@ -32,65 +35,87 @@ WHERE id = ? AND saved IS NULL`
 	// begun (gone = 1) is in no state the reader holds (D136).
 	// Every branch is one pass over the table (at most a few hundred rows);
 	// NOT INDEXED keeps the planner off categories_sibling, which gone = 0
-	// alone would select, with a row lookup per branch.
-	namedFeedCountsSQL = `SELECT id, unread FROM feeds WHERE id IN
+	// alone would select, with a row lookup per branch. Each read returns
+	// the unread count's tier buckets after it (D189).
+	namedFeedCountsSQL = `SELECT id, unread, ut0, ut1, ut2, ut3, ut4 FROM feeds WHERE id IN
   (SELECT feed_id FROM articles NOT INDEXED WHERE id IN (SELECT value FROM json_each(?1)))`
-	namedRuleCountsSQL = `SELECT name, unread FROM watch_rules WHERE name IN
+	namedRuleCountsSQL = `SELECT name, unread, ut0, ut1, ut2, ut3, ut4 FROM watch_rules WHERE name IN
   (SELECT rule FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?1)))`
-	namedCatCountsSQL = `SELECT id, unread FROM categories WHERE gone = 0 AND id IN
+	namedCatCountsSQL = `SELECT id, unread, ut0, ut1, ut2, ut3, ut4 FROM categories WHERE gone = 0 AND id IN
   (SELECT category FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?1)))`
-	allFeedCountsSQL = `SELECT id, unread FROM feeds`
-	allRuleCountsSQL = `SELECT name, unread FROM watch_rules`
-	allCatCountsSQL  = `SELECT id, unread FROM categories NOT INDEXED WHERE gone = 0`
+	allFeedCountsSQL = `SELECT id, unread, ut0, ut1, ut2, ut3, ut4 FROM feeds`
+	allRuleCountsSQL = `SELECT name, unread, ut0, ut1, ut2, ut3, ut4 FROM watch_rules`
+	allCatCountsSQL  = `SELECT id, unread, ut0, ut1, ut2, ut3, ut4 FROM categories NOT INDEXED WHERE gone = 0`
 )
 
-// markLaneSQL marks read every unread member of an ordered lane up to an id
-// (spec §4.2), each pinned to the index spec §8 names for it.
-var markLaneSQL = map[LaneKind]string{
-	LaneAll: `UPDATE articles INDEXED BY articles_unread_id SET read = 1 WHERE read = 0 AND id <= ?
-  RETURNING id, feed_id`,
-	LaneFeed: `UPDATE articles INDEXED BY articles_unread SET read = 1 WHERE feed_id = ? AND read = 0 AND id <= ?
-  RETURNING id, feed_id`,
+// markLaneWhere is each ordered lane's mark (spec §4.2) up to the end of its
+// articles UPDATE's WHERE: every unread member up to an id, pinned to the
+// index spec §8 names for it.
+var markLaneWhere = map[LaneKind]string{
+	LaneAll:  `UPDATE articles INDEXED BY articles_unread_id SET read = 1 WHERE read = 0 AND id <= ?`,
+	LaneFeed: `UPDATE articles INDEXED BY articles_unread SET read = 1 WHERE feed_id = ? AND read = 0 AND id <= ?`,
 	LaneTag: `UPDATE articles INDEXED BY articles_unread SET read = 1
-  WHERE feed_id IN (SELECT id FROM feeds WHERE tag = ?) AND read = 0 AND id <= ?
-  RETURNING id, feed_id`,
+  WHERE feed_id IN (SELECT id FROM feeds WHERE tag = ?) AND read = 0 AND id <= ?`,
 	LaneWatch: `UPDATE articles NOT INDEXED SET read = 1
   WHERE id IN (SELECT article_id FROM watch_hits INDEXED BY watch_unread WHERE rule = ? AND read = 0 AND article_id <= ?)
-    AND read = 0
-  RETURNING id, feed_id`,
+    AND read = 0`,
 	LaneCategory: `UPDATE articles NOT INDEXED SET read = 1
   WHERE id IN (SELECT article_id FROM category_hits INDEXED BY category_unread WHERE category = ? AND read = 0 AND article_id <= ?)
-    AND read = 0
-  RETURNING id, feed_id`,
+    AND read = 0`,
+}
+
+// markLaneSQL marks read every unread member of an ordered lane up to an id;
+// markLaneTierSQL only those at or above a tier threshold (D189),
+// the members the lane shows under it: its test is on the articles UPDATE's
+// own row (the outer UPDATE of w: and c:), its argument after upto, and
+// SQL's NULL >= ? leaves an unscored article unread.
+var markLaneSQL, markLaneTierSQL = buildMarkLaneSQL()
+
+func buildMarkLaneSQL() (plain, tiered map[LaneKind]string) {
+	const returning = `
+  RETURNING id, feed_id, tier`
+	plain, tiered = map[LaneKind]string{}, map[LaneKind]string{}
+	for k, where := range markLaneWhere {
+		plain[k] = where + returning
+		tiered[k] = where + ` AND tier >= ?` + returning
+	}
+	return plain, tiered
 }
 
 // MarkResult is a mark's outcome (spec §4.1's mark response): the ids whose
 // flag flipped (ascending), the new unread counts of the feeds, rules and
 // branches the mark covers (D64: those of the named ids that have a row, or
 // every feed, rule and branch for a lane mark; Categories carries the
-// sentinel's under NoCategory, D136), and this transaction's rgen.
+// sentinel's under NoCategory, D136), each count's tier buckets under the
+// same key (UT, WatchUT, CatUT; D189), and this transaction's rgen.
 // The maps are never nil.
 type MarkResult struct {
 	Changed    []int64
 	Unread     map[int]int64
+	UT         map[int]Buckets
 	Watch      map[string]int64
+	WatchUT    map[string]Buckets
 	Categories map[int64]int64
+	CatUT      map[int64]Buckets
 	RGen       int64
 }
 
 func newMarkResult() MarkResult {
-	return MarkResult{Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
+	return MarkResult{Changed: []int64{}, Unread: map[int]int64{}, UT: map[int]Buckets{}, Watch: map[string]int64{},
+		WatchUT: map[string]Buckets{}, Categories: map[int64]int64{}, CatUT: map[int64]Buckets{}}
 }
 
-// markedRow is one row a mark's UPDATE … RETURNING id, feed_id flipped.
+// markedRow is one row a mark's UPDATE … RETURNING id, feed_id, tier
+// flipped.
 type markedRow struct {
 	id   int64
 	feed int
+	tier *int // D189: the bucket its counters move in
 }
 
 // marked runs a mark UPDATE and drains its RETURNING rows.
 func (t *Tx) marked(ctx context.Context, q string, args ...any) ([]markedRow, error) {
-	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *markedRow) error { return rows.Scan(&r.id, &r.feed) }, q, args...)
+	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *markedRow) error { return rows.Scan(&r.id, &r.feed, &r.tier) }, q, args...)
 }
 
 // MarkRead sets the read flag of ids. Only rows whose flag differs change (an
@@ -117,18 +142,28 @@ func (t *Tx) MarkRead(ctx context.Context, ids []int64, read bool) (MarkResult, 
 
 // MarkLane marks read every unread member of the ordered lane l with id ≤
 // upto (spec §4.2's POST /api/read/lane), through the same applyMark as
-// MarkRead. A token naming no feed, tag, rule or branch marks nothing (rgen
-// still moves, D52). Its counts are every feed's, rule's and branch's (D64).
-func (t *Tx) MarkLane(ctx context.Context, l Lane, upto int64) (MarkResult, error) {
+// MarkRead. Under a threshold, minTier 1..3, it marks only the members at or
+// above it, what the lane shows, and leaves the hidden ones unread; 0 is no
+// threshold (D189). A token naming no feed, tag, rule or branch
+// marks nothing (rgen still moves, D52). Its counts are every feed's, rule's
+// and branch's (D64).
+func (t *Tx) MarkLane(ctx context.Context, l Lane, upto int64, minTier int) (MarkResult, error) {
 	res := newMarkResult()
 	if err := t.mustWrite(); err != nil {
 		return res, err
+	}
+	if minTier < 0 || minTier > TierMust {
+		return res, fmt.Errorf("MarkLane: tier %d outside 0..%d", minTier, TierMust)
 	}
 	q, ok := markLaneSQL[l.Kind]
 	if !ok {
 		return res, fmt.Errorf("MarkLane: %s is not an ordered lane", l)
 	}
-	rows, err := t.marked(ctx, q, append(laneArgs(l), upto)...)
+	args := append(laneArgs(l), upto)
+	if minTier > 0 {
+		q, args = markLaneTierSQL[l.Kind], append(args, minTier)
+	}
+	rows, err := t.marked(ctx, q, args...)
 	if err != nil {
 		return res, err
 	}
@@ -141,7 +176,8 @@ func (t *Tx) MarkLane(ctx context.Context, l Lane, upto int64) (MarkResult, erro
 // applyMark is every mark's tail (design §3.7): Changed sorted; the changed
 // ids' watch hits mirrored in one statement and their category hits in
 // another (D136); the feeds', rules' and branches' unread counters
-// moved by relative SQL; rgen bumped. A mark changes read flags, never a
+// moved by relative SQL, each with the buckets of the flipped articles'
+// tiers (D189); rgen bumped. A mark changes read flags, never a
 // lane's membership, so it moves neither gen nor cgen. A hit naming a rule
 // or a branch that does not exist (corruption only: store check reports it)
 // moves no counter and is logged once, rather than failing the mark.
@@ -150,30 +186,36 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 	if read {
 		step = -1
 	}
-	perFeed := map[int]int64{}
+	perFeed := map[int]*Buckets{}
+	tiers := make(map[int64]*int, len(rows))
 	for _, r := range rows {
 		res.Changed = append(res.Changed, r.id)
-		perFeed[r.feed] += step
+		moveBucket(perFeed, r.feed, r.tier, step)
+		tiers[r.id] = r.tier
 	}
 	slices.Sort(res.Changed)
 	if len(res.Changed) > 0 {
 		flag, changed := boolInt(read), jsonInts(res.Changed)
-		perRule, err := mirrorHits[string](ctx, t, markHitsSQL, flag, changed, step)
+		perRule, err := mirrorHits[string](ctx, t, markHitsSQL, flag, changed, step, tiers)
 		if err != nil {
 			return err
 		}
-		perCat, err := mirrorHits[int64](ctx, t, markCatHitsSQL, flag, changed, step)
+		perCat, err := mirrorHits[int64](ctx, t, markCatHitsSQL, flag, changed, step, tiers)
 		if err != nil {
 			return err
 		}
 		for _, feed := range slices.Sorted(maps.Keys(perFeed)) {
-			if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET unread = unread + ? WHERE id = ?`, perFeed[feed], feed); err != nil {
+			b := perFeed[feed]
+			args := append([]any{b.sum()}, b.args()...)
+			if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET unread = unread + ?, `+utMoves+` WHERE id = ?`, append(args, feed)...); err != nil {
 				return err
 			}
 		}
 		var orphans []string
 		for _, rule := range slices.Sorted(maps.Keys(perRule)) {
-			n, err := t.execCount(ctx, `UPDATE watch_rules SET unread = unread + ? WHERE name = ?`, perRule[rule], rule)
+			b := perRule[rule]
+			args := append([]any{b.sum()}, b.args()...)
+			n, err := t.execCount(ctx, `UPDATE watch_rules SET unread = unread + ?, `+utMoves+` WHERE name = ?`, append(args, rule)...)
 			if err != nil {
 				return err
 			}
@@ -187,7 +229,9 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 		}
 		var lost []int64
 		for _, c := range slices.Sorted(maps.Keys(perCat)) {
-			n, err := t.execCount(ctx, `UPDATE categories SET unread = unread + ? WHERE id = ?`, perCat[c], c)
+			b := perCat[c]
+			args := append([]any{b.sum()}, b.args()...)
+			n, err := t.execCount(ctx, `UPDATE categories SET unread = unread + ?, `+utMoves+` WHERE id = ?`, append(args, c)...)
 			if err != nil {
 				return err
 			}
@@ -209,44 +253,62 @@ func (t *Tx) applyMark(ctx context.Context, res *MarkResult, rows []markedRow, r
 }
 
 // mirrorHits runs a hit mirror (markHitsSQL, markCatHitsSQL: UPDATE …
-// RETURNING the hit's rule or branch) over the changed ids and sums step per
-// rule or branch.
-func mirrorHits[K comparable](ctx context.Context, t *Tx, q string, flag int, changed string, step int64) (map[K]int64, error) {
-	ks, err := queryAll(ctx, t.tx, func(r *sql.Rows, k *K) error { return r.Scan(k) }, q, flag, changed, flag)
+// RETURNING the hit's article and its rule or branch) over the changed ids
+// and sums step per rule or branch, in the bucket of the article's tier,
+// tiers[article] (D189).
+func mirrorHits[K comparable](ctx context.Context, t *Tx, q string, flag int, changed string, step int64, tiers map[int64]*int) (map[K]*Buckets, error) {
+	type hit struct {
+		article int64
+		k       K
+	}
+	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *hit) error { return r.Scan(&h.article, &h.k) }, q, flag, changed, flag)
 	if err != nil {
 		return nil, err
 	}
-	out := map[K]int64{}
-	for _, k := range ks {
-		out[k] += step
+	out := map[K]*Buckets{}
+	for _, h := range hits {
+		moveBucket(out, h.k, tiers[h.article], step)
 	}
 	return out, nil
 }
 
-// markCounts reads the counts D64 returns, in this transaction, after the
-// counter updates: the feeds', the rules' and the branches'.
-func (t *Tx) markCounts(ctx context.Context, res *MarkResult, feedsSQL, rulesSQL, catsSQL string, args ...any) error {
-	if err := readCounts(ctx, t, res.Unread, feedsSQL, args...); err != nil {
-		return err
+// moveBucket adds step to key k's bucket of tier t in m (D189).
+func moveBucket[K comparable](m map[K]*Buckets, k K, t *int, step int64) {
+	b := m[k]
+	if b == nil {
+		b = &Buckets{}
+		m[k] = b
 	}
-	if err := readCounts(ctx, t, res.Watch, rulesSQL, args...); err != nil {
-		return err
-	}
-	return readCounts(ctx, t, res.Categories, catsSQL, args...)
+	b[TierBucket(t)] += step
 }
 
-// readCounts runs a count read (SELECT key, unread …) into dst.
-func readCounts[K comparable](ctx context.Context, t *Tx, dst map[K]int64, q string, args ...any) error {
+// markCounts reads the counts D64 returns, in this transaction, after the
+// counter updates: the feeds', the rules' and the branches', each with its
+// tier buckets (D189).
+func (t *Tx) markCounts(ctx context.Context, res *MarkResult, feedsSQL, rulesSQL, catsSQL string, args ...any) error {
+	if err := readCounts(ctx, t, res.Unread, res.UT, feedsSQL, args...); err != nil {
+		return err
+	}
+	if err := readCounts(ctx, t, res.Watch, res.WatchUT, rulesSQL, args...); err != nil {
+		return err
+	}
+	return readCounts(ctx, t, res.Categories, res.CatUT, catsSQL, args...)
+}
+
+// readCounts runs a count read (SELECT key, unread, ut0 … ut4 …) into dst
+// and the buckets into ut, under the same key.
+func readCounts[K comparable](ctx context.Context, t *Tx, dst map[K]int64, ut map[K]Buckets, q string, args ...any) error {
 	type count struct {
 		k K
 		n int64
+		b Buckets
 	}
-	counts, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *count) error { return r.Scan(&c.k, &c.n) }, q, args...)
+	counts, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *count) error { return r.Scan(scanBuckets([]any{&c.k, &c.n}, &c.b)...) }, q, args...)
 	if err != nil {
 		return err
 	}
 	for _, c := range counts {
-		dst[c.k] = c.n
+		dst[c.k], ut[c.k] = c.n, c.b
 	}
 	return nil
 }

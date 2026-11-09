@@ -76,6 +76,14 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   (D138): the tree itself claims tags and feeds too (sorted over the whole tree), and an
   article no source claims is never sent, holds no hit and is in no counter; with no source anywhere
   nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
+- **Relevance tiers** (D189; schema 14): the same sorter call also scores each article
+  `skip` 0, `maybe` 1, `read` 2 or `must` 3 against an operator-written **profile** (a settings
+  row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`
+  or `drr_set_relevance_profile`); an unscored article has a NULL tier, which
+  is not a tier. A branch may carry a fixed tier (`--tier`, inherited down the tree) that replaces the
+  model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
+  7 days. The state's `tgen` moves with every tier write.
+  The digest's window lines carry the tier and its edition is stored `must`. Setup: `docs/SELF-HOSTING.md` §2.
 - **AI transforms** (D140; schema 9): a pipe step `#ai name=<transform>` rewrites an article
   at fetch time through the Claude API (`--ai-key-file`): a stored transform (`drr transform`, MCP;
   prompt, field declaration, template) answers in a schema, drr checks the ids and verbatim
@@ -114,7 +122,7 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   `docs/SELF-HOSTING.md` section 11.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
-  a search is an ordered lane of the same pages, D88), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),
+  a search is an ordered lane of the same pages, D88; `tier=1..3` keeps the articles at or above it, D189, and cards carry `tier`), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),
   `POST /api/read`, `/api/read/lane`, `/api/saved`. Its wire types are `backend/api_dto.go`,
   generated into `frontend/src/js/format.gen.ts`; the frontend's fake server is pinned to the real
   handlers by `backend/testdata/api-vectors.json`.

@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 13, application_id 0x64727200
+-- user_version 14, application_id 0x64727200
 
 -- table ai_batches
 CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
@@ -34,7 +34,7 @@ CREATE TABLE "articles"(
   fetched_at INTEGER NOT NULL, published INTEGER, title TEXT, lang TEXT,
   read INTEGER NOT NULL DEFAULT 0,
   saved INTEGER,
-  isize INTEGER NOT NULL DEFAULT 0);
+  isize INTEGER NOT NULL DEFAULT 0, tier INTEGER);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|feed_id|INTEGER|1||0|0
@@ -45,6 +45,7 @@ CREATE TABLE "articles"(
 --   6|read|INTEGER|1|0|0|0
 --   7|saved|INTEGER|0||0|0
 --   8|isize|INTEGER|1|0|0|0
+--   9|tier|INTEGER|0||0|0
 
 -- index articles_feed on articles
 CREATE INDEX articles_feed      ON articles(feed_id, id);
@@ -138,7 +139,7 @@ CREATE TABLE bodies(id INTEGER PRIMARY KEY, body BLOB NOT NULL);
 CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT NULL DEFAULT -1,
   name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0,
   gone INTEGER NOT NULL DEFAULT 0,
-  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0);
+  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, tier INTEGER, ut0 INTEGER NOT NULL DEFAULT 0, ut1 INTEGER NOT NULL DEFAULT 0, ut2 INTEGER NOT NULL DEFAULT 0, ut3 INTEGER NOT NULL DEFAULT 0, ut4 INTEGER NOT NULL DEFAULT 0);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|parent|INTEGER|1|-1|0|0
@@ -149,6 +150,12 @@ CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, parent INTEGER NOT
 --   6|total|INTEGER|1|0|0|0
 --   7|unread|INTEGER|1|0|0|0
 --   8|closed|INTEGER|1|0|0|0
+--   9|tier|INTEGER|0||0|0
+--   10|ut0|INTEGER|1|0|0|0
+--   11|ut1|INTEGER|1|0|0|0
+--   12|ut2|INTEGER|1|0|0|0
+--   13|ut3|INTEGER|1|0|0|0
+--   14|ut4|INTEGER|1|0|0|0
 
 -- index categories_sibling on categories
 CREATE UNIQUE INDEX categories_sibling ON categories(parent, name COLLATE NOCASE) WHERE gone = 0;
@@ -225,7 +232,7 @@ CREATE TABLE feeds(
   ab INTEGER NOT NULL DEFAULT 0,
   total INTEGER NOT NULL DEFAULT 0,
   unread INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER, cm INTEGER NOT NULL DEFAULT 0, sm INTEGER NOT NULL DEFAULT 0);
+  created_at INTEGER, cm INTEGER NOT NULL DEFAULT 0, sm INTEGER NOT NULL DEFAULT 0, ut0 INTEGER NOT NULL DEFAULT 0, ut1 INTEGER NOT NULL DEFAULT 0, ut2 INTEGER NOT NULL DEFAULT 0, ut3 INTEGER NOT NULL DEFAULT 0, ut4 INTEGER NOT NULL DEFAULT 0);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|id|INTEGER|0||1|0
 --   1|url|TEXT|1||0|0
@@ -253,6 +260,11 @@ CREATE TABLE feeds(
 --   23|created_at|INTEGER|0||0|0
 --   24|cm|INTEGER|1|0|0|0
 --   25|sm|INTEGER|1|0|0|0
+--   26|ut0|INTEGER|1|0|0|0
+--   27|ut1|INTEGER|1|0|0|0
+--   28|ut2|INTEGER|1|0|0|0
+--   29|ut3|INTEGER|1|0|0|0
+--   30|ut4|INTEGER|1|0|0|0
 
 -- index sqlite_autoindex_feeds_1 on feeds
 -- (no sql: automatic)
@@ -338,13 +350,18 @@ CREATE INDEX watch_unread ON watch_hits(rule, article_id) WHERE read = 0;
 
 -- table watch_rules
 CREATE TABLE watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGER NOT NULL,
-  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0);
+  total INTEGER NOT NULL DEFAULT 0, unread INTEGER NOT NULL DEFAULT 0, ut0 INTEGER NOT NULL DEFAULT 0, ut1 INTEGER NOT NULL DEFAULT 0, ut2 INTEGER NOT NULL DEFAULT 0, ut3 INTEGER NOT NULL DEFAULT 0, ut4 INTEGER NOT NULL DEFAULT 0);
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|name|TEXT|0||1|0
 --   1|spec|TEXT|1||0|0
 --   2|since|INTEGER|1||0|0
 --   3|total|INTEGER|1|0|0|0
 --   4|unread|INTEGER|1|0|0|0
+--   5|ut0|INTEGER|1|0|0|0
+--   6|ut1|INTEGER|1|0|0|0
+--   7|ut2|INTEGER|1|0|0|0
+--   8|ut3|INTEGER|1|0|0|0
+--   9|ut4|INTEGER|1|0|0|0
 
 -- index sqlite_autoindex_watch_rules_1 on watch_rules
 -- (no sql: automatic)

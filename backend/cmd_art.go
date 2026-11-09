@@ -127,6 +127,9 @@ type artQuery struct {
 	// category keeps only the articles in that branch (engine.NoCategory, -1,
 	// the ones in none); nil filters nothing (D136).
 	category *int64
+	// minTier keeps the articles with tier >= minTier, never an unscored
+	// one; 0 filters nothing (D189).
+	minTier int
 }
 
 func (o *ArtCmd) Run() error {
@@ -160,6 +163,8 @@ type articleResult struct {
 	// Read and Saved are the row's flags for the MCP listing; json:"-" keeps
 	// `drr art`'s output unchanged.
 	Read, Saved bool `json:"-"`
+	// Tier is the row's relevance tier, nil unscored; the MCP listing's.
+	Tier *int `json:"-"`
 }
 
 // listArticles is the whole `drr art` collection body, factored out so other

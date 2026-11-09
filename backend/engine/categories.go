@@ -51,6 +51,8 @@ type Category struct {
 	Name, Description string
 	Pos               int
 	Total, Unread     int64
+	// UT is Unread by tier bucket (D189): their sum is Unread.
+	UT Buckets
 	// Tags and Feeds are the sources the branch claims (D137), each
 	// ascending and never nil.
 	Tags  []string
@@ -59,6 +61,10 @@ type Category struct {
 	// its own sources' articles, its own or a descendant's (D141).
 	// The tree, the sentinel, is never closed.
 	Closed bool
+	// Tier is the relevance tier its articles get from the sorter
+	// (D189); nil: none of its own, a descendant inherits the
+	// nearest ancestor's (EffectiveTier).
+	Tier *int
 }
 
 // NewCategory is a branch to add; its place is where its name sorts.
@@ -70,6 +76,8 @@ type NewCategory struct {
 	Feeds []int64
 	// Closed adds the branch closed (D141).
 	Closed bool
+	// Tier adds the branch with a tier (D189); nil: none.
+	Tier *int
 }
 
 // CategoryPatch names the fields to change; nil leaves one alone. Tags and
@@ -80,6 +88,9 @@ type CategoryPatch struct {
 	Tags              *[]string
 	Feeds             *[]int64
 	Closed            *bool
+	// Tier sets the branch's tier; nil leaves it, *Tier == NoTier clears
+	// it (D189).
+	Tier *int
 }
 
 // Categories returns the live branches depth first: siblings by
@@ -87,8 +98,9 @@ type CategoryPatch struct {
 // The stored pos column is never read; the sort is here, after the query.
 func (t *Tx) Categories(ctx context.Context) ([]Category, error) {
 	cs, err := queryAll(ctx, t.tx, func(r *sql.Rows, c *Category) error {
-		return r.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread, &c.Closed)
-	}, `SELECT id, parent, name, description, total, unread, closed
+		return r.Scan(&c.ID, &c.Parent, &c.Name, &c.Description, &c.Total, &c.Unread, &c.Closed, &c.Tier,
+			&c.UT[0], &c.UT[1], &c.UT[2], &c.UT[3], &c.UT[4])
+	}, `SELECT id, parent, name, description, total, unread, closed, tier, ut0, ut1, ut2, ut3, ut4
 FROM categories WHERE gone = 0 AND id >= 0`)
 	if err != nil {
 		return nil, fmt.Errorf("categories: %w", err)
@@ -412,11 +424,21 @@ func (t *Tx) bumpTree(ctx context.Context) error {
 
 // Uncategorized returns the sentinel row's counters.
 func (t *Tx) Uncategorized(ctx context.Context) (total, unread int64, err error) {
-	err = t.tx.QueryRowContext(ctx, `SELECT total, unread FROM categories WHERE id = ?`, NoCategory).Scan(&total, &unread)
+	c, err := t.UncategorizedRow(ctx)
+	return c.Total, c.Unread, err
+}
+
+// UncategorizedRow is the sentinel row as the state and the overview carry
+// it: its ID (NoCategory) and its counters, the unread buckets included
+// (D189).
+func (t *Tx) UncategorizedRow(ctx context.Context) (Category, error) {
+	c := Category{ID: NoCategory}
+	err := t.tx.QueryRowContext(ctx, `SELECT total, unread, ut0, ut1, ut2, ut3, ut4 FROM categories WHERE id = ?`, NoCategory).
+		Scan(&c.Total, &c.Unread, &c.UT[0], &c.UT[1], &c.UT[2], &c.UT[3], &c.UT[4])
 	if err != nil {
 		err = fmt.Errorf("uncategorized: %w", err)
 	}
-	return total, unread, err
+	return c, err
 }
 
 // CategoryTreeVersion is the settings row ctv.
@@ -488,8 +510,8 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 	}
 	// pos is written 0: the column is ignored (D139).
 	// siblingClash ran in this BEGIN IMMEDIATE transaction, so categories_sibling cannot fire here.
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos, closed) VALUES (?, ?, ?, ?, 0, ?)`,
-		id, c.Parent, c.Name, c.Description, boolInt(c.Closed)); err != nil {
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO categories(id, parent, name, description, pos, closed, tier) VALUES (?, ?, ?, ?, 0, ?, ?)`,
+		id, c.Parent, c.Name, c.Description, boolInt(c.Closed), c.Tier); err != nil {
 		return 0, fmt.Errorf("insert category: %w", err)
 	}
 	if _, err := t.setSources(ctx, id, &c.Tags, &c.Feeds); err != nil {
@@ -501,7 +523,7 @@ func (t *Tx) AddCategory(ctx context.Context, c NewCategory) (int64, error) {
 	return id, nil
 }
 
-// UpdateCategory applies p to a live branch. A name, description or closed
+// UpdateCategory applies p to a live branch. A name, description, closed or tier
 // change moves ctv and gen (a closed change is a tree edit, D141:
 // the window's claimed articles are sorted again, so other sources' leave a
 // newly closed branch), and a rename re-sorts the branch among its siblings
@@ -515,8 +537,9 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 	var parent int64
 	var name, desc string
 	var closed bool
-	err = t.tx.QueryRowContext(ctx, `SELECT parent, name, description, closed FROM categories WHERE id = ? AND id >= 0 AND gone = 0`, id).
-		Scan(&parent, &name, &desc, &closed)
+	var tier *int
+	err = t.tx.QueryRowContext(ctx, `SELECT parent, name, description, closed, tier FROM categories WHERE id = ? AND id >= 0 AND gone = 0`, id).
+		Scan(&parent, &name, &desc, &closed, &tier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("category %d: %w", id, fs.ErrNotExist)
 	}
@@ -536,8 +559,17 @@ func (t *Tx) UpdateCategory(ctx context.Context, id int64, p CategoryPatch) (cha
 	if p.Closed != nil && *p.Closed != closed {
 		closed, meta = *p.Closed, true
 	}
+	if p.Tier != nil {
+		var want *int
+		if *p.Tier != NoTier {
+			want = p.Tier
+		}
+		if (want == nil) != (tier == nil) || (want != nil && *want != *tier) {
+			tier, meta = want, true
+		}
+	}
 	if meta {
-		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET name = ?, description = ?, closed = ? WHERE id = ?`, name, desc, boolInt(closed), id); err != nil {
+		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET name = ?, description = ?, closed = ?, tier = ? WHERE id = ?`, name, desc, boolInt(closed), tier, id); err != nil {
 			return false, fmt.Errorf("update category %d: %w", id, err)
 		}
 	}
@@ -622,21 +654,36 @@ const (
 SELECT id FROM sub`
 	categoryGoneSQL = `UPDATE categories SET gone = 1 WHERE id IN (SELECT value FROM json_each(?)) AND gone = 0`
 	// catBatchSQL deletes up to ?2 hits of the subtree, walking category_lane
-	// branch by branch, and returns each with its article and read flag for
-	// the counters (backend/CLAUDE.md's counter rule) and the orphans.
+	// branch by branch, and returns each with its article, read flag and the
+	// article's tier for the counters (backend/CLAUDE.md's counter rule;
+	// D189) and the orphans.
 	catBatchSQL = `DELETE FROM category_hits WHERE (article_id, category) IN
   (SELECT article_id, category FROM category_hits INDEXED BY category_lane
    WHERE category IN (SELECT value FROM json_each(?1)) LIMIT ?2)
-RETURNING article_id, category, read`
+RETURNING article_id, category, read, ` + hitTierSQL
 	// catOrphansSQL gives each named article that holds no hit any more the
-	// sentinel's, carrying its read flag; an article that is gone gets none.
+	// sentinel's, carrying its read flag, and returns the article and the
+	// flag; an article that is gone gets none.
 	catOrphansSQL = `INSERT INTO category_hits(article_id, category, read)
 SELECT a.id, -1, a.read FROM articles a WHERE a.id IN (SELECT value FROM json_each(?))
   AND NOT EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = a.id)
-RETURNING read`
+RETURNING article_id, read`
 	catHitsLeftSQL      = `SELECT 1 FROM category_hits INDEXED BY category_lane WHERE category IN (SELECT value FROM json_each(?)) LIMIT 1`
 	deleteCategoriesSQL = `DELETE FROM categories WHERE id IN (SELECT value FROM json_each(?))`
 )
+
+// orphanHit is one No category hit catOrphansSQL gave an article.
+type orphanHit struct {
+	article int64
+	read    bool
+}
+
+// orphansToNoCategory runs catOrphansSQL over arts and returns the hits it
+// inserted.
+func (t *Tx) orphansToNoCategory(ctx context.Context, arts []int64) ([]orphanHit, error) {
+	return queryAll(ctx, t.tx, func(r *sql.Rows, o *orphanHit) error { return r.Scan(&o.article, &o.read) },
+		catOrphansSQL, jsonInts(arts))
+}
 
 // CategoryBatch is what one DeleteCategoryBatch removed: its hit count, and
 // Done when the subtree's rows went with the last of them.
@@ -717,19 +764,23 @@ func (t *Tx) DeleteCategoryBatch(ctx context.Context, id int64, budget int) (Cat
 	}
 	b.Hits = len(hits)
 	arts := make([]int64, 0, len(hits))
+	tiers := make(map[int64]*int, len(hits))
 	for _, h := range hits {
 		arts = append(arts, h.article)
+		tiers[h.article] = h.tier
 	}
 	if len(hits) > 0 {
-		orphans, err := queryAll(ctx, t.tx, func(r *sql.Rows, read *bool) error { return r.Scan(read) }, catOrphansSQL, jsonInts(arts))
+		orphans, err := t.orphansToNoCategory(ctx, arts)
 		if err != nil {
 			return b, fmt.Errorf("category %d: orphans to No category: %w", id, err)
 		}
+		// An orphan's tier is the one its deleted hits returned
+		// (D189).
 		cd := d.cat(NoCategory)
-		for _, read := range orphans {
+		for _, o := range orphans {
 			cd.total++
-			if !read {
-				cd.unread++
+			if !o.read {
+				cd.addUnread(1, tiers[o.article])
 			}
 		}
 	}

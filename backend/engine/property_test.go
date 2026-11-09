@@ -19,11 +19,17 @@ import (
 // sweeps and heals, sort verdicts and misses
 // over a small category tree with re-descriptions that move its version, and
 // budgeted branch deletions with sorts, expiry and marks between their
-// batches (D136) — with the SQL-only recount after every operation
+// batches (D136), the appended articles of every tier and unscored, and
+// sort verdicts with a model's tier or none under a branch with a fixed tier
+// that its child inherits (D189) — with the SQL-only recount after every operation
 // and between batches, and a full Check every 50 and at the end.
 func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(2026, 10)) //nolint:gosec // G404: a fixed seed is the point — the walk must replay
+	// Each appended article's tier, unscored or 0..3 (D189), comes
+	// from a source of its own, so the walk's operations are those of the
+	// same seed before tiers.
+	tiers := rand.New(rand.NewPCG(2026, 14)) //nolint:gosec // G404: as rng
 	s := openT(t, Options{})
 	now := int64(20_000) * day
 	var feeds []int
@@ -61,7 +67,12 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 				if p := tree[i].parent; p >= 0 {
 					parent = branches[p]
 				}
-				id, err := tx.AddCategory(ctx, NewCategory{Parent: parent, Name: tree[i].name})
+				// d holds a fixed tier, which e inherits (D189).
+				var fixed *int
+				if tree[i].name == "d" {
+					fixed = tierOf(TierMaybe)
+				}
+				id, err := tx.AddCategory(ctx, NewCategory{Parent: parent, Name: tree[i].name, Tier: fixed})
 				if err != nil {
 					return err
 				}
@@ -134,6 +145,9 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if v := tiers.IntN(TierMust + 2); v <= TierMust {
+				p.Tier = tierOf(v)
+			}
 			arts = append(arts, p)
 		}
 		return s.Write(ctx, func(tx *Tx) error {
@@ -166,7 +180,11 @@ func TestCountersEqualRecountsUnderRandomOperations(t *testing.T) {
 	applyRandomSorts := func() error {
 		var vs []SortVerdict
 		for _, id := range pickLive() {
-			vs = append(vs, SortVerdict{ID: id, Categories: pickBranches()})
+			v := SortVerdict{ID: id, Categories: pickBranches()}
+			if t := tiers.IntN(TierMust + 2); t <= TierMust {
+				v.Tier = tierOf(t) // the model's; else none, as with no profile
+			}
+			vs = append(vs, v)
 		}
 		return s.Write(ctx, func(tx *Tx) error {
 			tv, err := tx.CategoryTreeVersion(ctx)

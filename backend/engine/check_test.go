@@ -193,6 +193,151 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 	}
 }
 
+// D189: store check recounts each feed's, rule's and category
+// row's unread buckets, and checks that they sum to its unread. A bucket
+// broken by hand is two errors, the bucket against its recount and the sum
+// against unread; --repair rewrites the buckets from the recount, says so,
+// and the store checks clean.
+func TestCheckRecountsTierBuckets(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		table string
+		key   func(feed int, news int64) any
+		label func(feed int, news int64) string
+		want  Buckets // before the break
+	}{
+		{"feed", "feeds", func(f int, _ int64) any { return f }, func(f int, _ int64) string { return fmt.Sprintf("feed %d", f) },
+			Buckets{1, 0, 0, 1, 0}},
+		{"rule", "watch_rules", func(int, int64) any { return "x" }, func(int, int64) string { return `watch rule "x"` },
+			Buckets{0, 0, 0, 1, 0}},
+		{"branch", "categories", func(_ int, n int64) any { return n }, func(_ int, n int64) string { return fmt.Sprintf(`category %d "news"`, n) },
+			Buckets{0, 0, 0, 1, 0}},
+		{"No category", "categories", func(int, int64) any { return NoCategory }, func(int, int64) string { return "No category" },
+			Buckets{1, 0, 0, 0, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openT(t, Options{})
+			feed := addFeed(t, s, "https://a.example/f")
+			setRule(t, s, "x", "title=/x/", 1)
+			ids := appendTiered(t, s, 1000, feed, tiered{"x scored", tierOf(TierRead)}, tiered{"unscored", nil})
+			news := addCat(t, s, TopLevel, "news")
+			applySorts(t, s, treeVersion(t, s), SortVerdict{ID: ids[0], Categories: []int64{news}}, SortVerdict{ID: ids[1]})
+			requireClean(t, s)
+			key, label := tc.key(feed, news), tc.label(feed, news)
+			col := "id"
+			if tc.table == "watch_rules" {
+				col = "name"
+			}
+			exec(t, s, `UPDATE `+tc.table+` SET ut2 = ut2 + 1 WHERE `+col+` = ?`, key)
+
+			_, unread := utOf(t, s, tc.table, key)
+			want := []string{
+				fmt.Sprintf("%s: ut2 1, recount 0", label),
+				fmt.Sprintf("%s: ut sum %d, unread %d", label, unread+1, unread),
+			}
+			if r := checkOf(t, s); !slices.Equal(r.Errors, want) {
+				t.Errorf("errors = %q, want %q", r.Errors, want)
+			}
+
+			r, err := s.Repair(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !r.OK() || len(r.Warnings) != 0 {
+				var b bytes.Buffer
+				_, _ = r.WriteTo(&b)
+				t.Fatalf("repair left a finding:\n%s", b.String())
+			}
+			broken := tc.want
+			broken[2]++
+			if line := fmt.Sprintf("%s: ut %v → %v", label, broken, tc.want); !slices.Contains(r.Repaired, line) {
+				t.Errorf("repaired = %q, want %q", r.Repaired, line)
+			}
+			if ut, _ := utOf(t, s, tc.table, key); ut != tc.want {
+				t.Errorf("ut after the repair = %v, want %v", ut, tc.want)
+			}
+			requireRecount(t, s, "after the repair")
+		})
+	}
+}
+
+// D189: every write that takes unread articles or hits out of a
+// counter moves their tiers' buckets with unread: expiry, a rule's respec, a
+// miss that turns an article unsortable, a branch deletion (its orphans going
+// to No category with their buckets), the release of unclaimed hits and a feed
+// deletion. Each step is checked against the recount, over articles of every
+// tier, one of them read.
+func TestUnreadReleasesMoveTierBuckets(t *testing.T) {
+	s := openT(t, Options{})
+	old := addFeed(t, s, "https://r.example/old", func(f *NewFeed) { f.ExpireDays = 1 })
+	feed := addFeed(t, s, "https://r.example/f")
+	setRule(t, s, "x", "title=/x/", 1)
+	every := []tiered{{"x unscored", nil}, {"x skip", tierOf(TierSkip)}, {"x maybe", tierOf(TierMaybe)},
+		{"x read", tierOf(TierRead)}, {"x must", tierOf(TierMust)}}
+	expiring := appendTiered(t, s, 1000, old, every...)
+	ids := appendTiered(t, s, 1000+3*day, feed, append(every, tiered{"x read too", tierOf(TierRead)})...)
+	mark(t, s, true, ids[5])
+	news := addCat(t, s, TopLevel, "news")
+	sub := addCat(t, s, news, "sub")
+	tv := treeVersion(t, s)
+	var vs []SortVerdict
+	for i, id := range append(slices.Clone(expiring), ids...) {
+		switch i % 3 {
+		case 0:
+			vs = append(vs, SortVerdict{ID: id, Categories: []int64{sub}})
+		case 1:
+			vs = append(vs, SortVerdict{ID: id, Categories: []int64{news}})
+		default:
+			vs = append(vs, SortVerdict{ID: id})
+		}
+	}
+	applySorts(t, s, tv, vs...)
+	requireRecount(t, s, "sorted")
+	if ut, _ := utOf(t, s, "watch_rules", "x"); ut != (Buckets{2, 2, 2, 2, 2}) {
+		t.Fatalf("premise: rule x ut = %v, want two unread in each bucket", ut)
+	}
+
+	if d, _ := expire(t, s, 1000+3*day, ExpireBudget); d != len(expiring) {
+		t.Fatalf("premise: expired %d, want %d", d, len(expiring))
+	}
+	requireRecount(t, s, "expiry")
+	if ut, _ := utOf(t, s, "watch_rules", "x"); ut != (Buckets{1, 1, 1, 1, 1}) {
+		t.Errorf("rule x after the expiry: ut %v, want one unread in each bucket", ut)
+	}
+	setRule(t, s, "x", "title=/nothing/", 2)
+	requireRecount(t, s, "a rule's respec")
+	if ut, n := utOf(t, s, "watch_rules", "x"); ut != (Buckets{}) || n != 0 {
+		t.Errorf("rule x after its respec: ut %v, unread %d; want zeros", ut, n)
+	}
+	for range SortMissLimit {
+		recordMisses(t, s, tv, ids[3], ids[4])
+	}
+	requireRecount(t, s, "unsortable")
+	// news's subtree holds sub: its articles lose every hit and go to No
+	// category.
+	for {
+		b := deleteCatBatch(t, s, news, 1)
+		requireRecount(t, s, "a branch deletion's batch")
+		if b.Done {
+			break
+		}
+	}
+	for {
+		_, done := releaseBatch(t, s, 2)
+		requireRecount(t, s, "a release batch")
+		if done {
+			break
+		}
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM category_hits`); n != 0 {
+		t.Errorf("%d category hits after the release, want none: no source claims the feed", n)
+	}
+	mustWrite(t, s, func(tx *Tx) error { _, err := deleteFeedIn(tx, feed); return err })
+	requireRecount(t, s, "a feed deletion")
+	requireClean(t, s)
+}
+
 // The check reads each body's framing, inflating nothing (D74): a body too
 // short for a gzip member or without gzip's magic, and a member whose ISIZE
 // trailer differs from the row's isize, are each one error naming the

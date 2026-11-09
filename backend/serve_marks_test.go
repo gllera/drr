@@ -28,6 +28,21 @@ func markResp(t *testing.T, method, target, body string) markWire {
 	return m
 }
 
+// unscoredMark is the mark response over articles that are all unscored:
+// every count in its bucket maps' unscored bucket (D189).
+func unscoredMark(rgen int64, changed []int64, unread map[int]int64, watch map[string]int64, cats map[int64]int64) markWire {
+	return markWire{RGen: rgen, Changed: changed, Unread: unread, Watch: watch, Categories: cats,
+		UT: unscoredUT(unread), WatchUT: unscoredUT(watch), CatUT: unscoredUT(cats)}
+}
+
+func unscoredUT[K comparable](counts map[K]int64) map[K][5]int64 {
+	out := map[K][5]int64{}
+	for k, n := range counts {
+		out[k] = [5]int64{n}
+	}
+	return out
+}
+
 // POST /api/read flips what differs, ignores unknown ids, and reports the
 // counts of every feed and rule a NAMED id with a row belongs to, flipped or
 // not (D64); an empty ids is a no-op that still moves rgen (D52).
@@ -37,17 +52,17 @@ func TestPostReadFlipsAndCountsTheNamedIDs(t *testing.T) {
 	// The fixture: News 0,2,4,6,8,10 (2 and 6 read), Notes 1..11 odd (all
 	// unread); apple hits 0, 4 and 10.
 	got := markResp(t, "POST", "/api/read", `{"ids":[0,2,4,99],"read":true}`)
-	want := markWire{RGen: rgen + 1, Changed: []int64{0, 4}, Unread: map[int]int64{news.id: 2}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{}}
+	want := unscoredMark(rgen+1, []int64{0, 4}, map[int]int64{news.id: 2}, map[string]int64{"apple": 1}, map[int64]int64{})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark 0,2,4,99 read = %+v, want %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read", `{"ids":[1],"read":false}`)
-	want = markWire{RGen: rgen + 2, Changed: []int64{}, Unread: map[int]int64{notes.id: 6}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
+	want = unscoredMark(rgen+2, []int64{}, map[int]int64{notes.id: 6}, map[string]int64{}, map[int64]int64{})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("an already-unread id = %+v, want its feed's count all the same: %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read", `{"ids":[],"read":true}`)
-	want = markWire{RGen: rgen + 3, Changed: []int64{}, Unread: map[int]int64{}, Watch: map[string]int64{}, Categories: map[int64]int64{}}
+	want = unscoredMark(rgen+3, []int64{}, map[int]int64{}, map[string]int64{}, map[int64]int64{})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("an empty mark = %+v, want %+v", got, want)
 	}
@@ -62,13 +77,13 @@ func TestPostReadFlipsAndCountsTheNamedIDs(t *testing.T) {
 func TestPostReadLane(t *testing.T) {
 	news, notes, misc := seedReaderFixture(t)
 	got := markResp(t, "POST", "/api/read/lane", `{"lane":"t:news","upto":9}`)
-	want := markWire{RGen: got.RGen, Changed: []int64{0, 1, 3, 4, 5, 7, 8, 9},
-		Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{engine.NoCategory: 0}}
+	want := unscoredMark(got.RGen, []int64{0, 1, 3, 4, 5, 7, 8, 9},
+		map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, map[string]int64{"apple": 1}, map[int64]int64{engine.NoCategory: 0})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark t:news ≤ 9 = %+v, want %+v", got, want)
 	}
 	got = markResp(t, "POST", "/api/read/lane", `{"lane":"w:nothing","upto":13}`)
-	want = markWire{RGen: got.RGen, Changed: []int64{}, Unread: map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, Watch: map[string]int64{"apple": 1}, Categories: map[int64]int64{engine.NoCategory: 0}}
+	want = unscoredMark(got.RGen, []int64{}, map[int]int64{news.id: 1, notes.id: 1, misc.id: 0}, map[string]int64{"apple": 1}, map[int64]int64{engine.NoCategory: 0})
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("mark an unknown rule = %+v, want nothing changed and every count: %+v", got, want)
 	}
@@ -186,5 +201,44 @@ func TestMarkRoutesBusyIs409(t *testing.T) {
 		if rec := readerReq(t, newMux(), "POST", rt.path, rt.body); rec.Code != http.StatusOK {
 			t.Errorf("POST %s after the release = %d (%s)", rt.path, rec.Code, rec.Body)
 		}
+	}
+}
+
+// POST /api/read/lane's tier (D189): a lane mark under a threshold
+// marks only the members at or above it, what the lane shows, and leaves the
+// rest unread; 0 or absent marks every member; a tier outside 0..3 is a 400
+// that writes nothing. The response carries every count's unread buckets: ut
+// per feed, wut per rule and cut per branch, "No category" under -1.
+func TestReadLaneTier(t *testing.T) {
+	news := seedTierFixture(t)
+	rgen := readerSettings(t).RGen
+	for _, c := range []struct{ body, want string }{
+		{`{"lane":"all","upto":6,"tier":4}`, `tier must be 0 to 3, not "4"`},
+		{`{"lane":"all","upto":6,"tier":-1}`, `tier must be 0 to 3, not "-1"`},
+	} {
+		rec := readerReq(t, newMux(), "POST", "/api/read/lane", c.body)
+		if rec.Code != http.StatusBadRequest || errMsg(t, rec) != c.want {
+			t.Errorf("%s = %d %q, want 400 %q", c.body, rec.Code, rec.Body, c.want)
+		}
+	}
+	if got := readerSettings(t).RGen; got != rgen {
+		t.Errorf("rgen moved %d → %d: a refused tier wrote", rgen, got)
+	}
+	// Unread before: 0 and 5 unscored, 1 skip, 2 maybe, 3 read, 4 must.
+	got := markResp(t, "POST", "/api/read/lane", `{"lane":"all","upto":6,"tier":2}`)
+	want := markWire{RGen: rgen + 1, Changed: []int64{3, 4},
+		Unread: map[int]int64{news.id: 4}, UT: map[int][5]int64{news.id: {2, 1, 1, 0, 0}},
+		Watch: map[string]int64{"apple": 1}, WatchUT: map[string][5]int64{"apple": {1, 0, 0, 0, 0}},
+		Categories: map[int64]int64{engine.NoCategory: 0}, CatUT: map[int64][5]int64{engine.NoCategory: {}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("mark all ≤ 6 at tier 2 = %+v, want %+v", got, want)
+	}
+	got = markResp(t, "POST", "/api/read/lane", `{"lane":"w:apple","upto":6,"tier":3}`)
+	if len(got.Changed) != 0 || got.WatchUT["apple"] != [5]int64{1, 0, 0, 0, 0} {
+		t.Errorf("mark w:apple at tier 3 after its must was read = %+v, want nothing changed", got)
+	}
+	got = markResp(t, "POST", "/api/read/lane", `{"lane":"all","upto":6,"tier":0}`)
+	if !reflect.DeepEqual(got.Changed, []int64{0, 1, 2, 5}) || got.UT[news.id] != [5]int64{} || got.Unread[news.id] != 0 {
+		t.Errorf("mark all ≤ 6 at tier 0 = %+v, want the rest marked and every bucket at 0", got)
 	}
 }

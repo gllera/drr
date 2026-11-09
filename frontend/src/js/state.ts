@@ -73,9 +73,11 @@ const empty = (): Mutable => ({
    sf: [],
    watch: {},
    categories: {},
-   uncategorized: { total: 0, unread: 0 },
+   uncategorized: { total: 0, unread: 0, ut: [0, 0, 0, 0, 0] },
    csort: false,
    cgen: 0,
+   tgen: 0,
+   rprof: false,
 })
 
 let cur: Mutable = empty()

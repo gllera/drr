@@ -526,15 +526,28 @@ func TestListArticlesPlans(t *testing.T) {
 		{"since and until", new(int64(1003)), new(int64(1007)), `\(feed_id=\? AND fetched_at>\? AND fetched_at<\?\)`},
 	}
 	var rows []planRow
-	for flags := range 4 {
-		unread, saved := flags&1 != 0, flags&2 != 0
+	// MinTier (D189) adds tier >= ? as a test on the row: each case
+	// keeps its index, which no longer covers (no index holds tier); the
+	// count is drr_list_articles' total under min_tier.
+	for flags := range 8 {
+		unread, saved, tiered := flags&1 != 0, flags&2 != 0, flags&4 != 0
+		minTier := 0
+		plan := func(outer string, also ...string) planWant {
+			if tiered {
+				outer = strings.Replace(outer, "COVERING INDEX", "INDEX", 1)
+			}
+			return wantPlan(outer, also...)
+		}
+		if tiered {
+			minTier = TierRead
+		}
 		for _, w := range windows {
 			for _, feeds := range [][]int{nil, {1, 2}} {
 				for _, before := range []*int64{nil, new(int64(150))} {
 					for _, after := range []*int64{nil, new(int64(100))} {
 						q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, After: after, Limit: 7, Needle: "x",
-							Unread: unread, Saved: saved}
-						name := fmt.Sprintf("%s, feeds %v, before %s, after %s, unread %v, saved %v", w.name, feeds, deref(before), deref(after), unread, saved)
+							Unread: unread, Saved: saved, MinTier: minTier}
+						name := fmt.Sprintf("%s, feeds %v, before %s, after %s, unread %v, saved %v, tier %d", w.name, feeds, deref(before), deref(after), unread, saved, minTier)
 						feedLine := allFeeds
 						if feeds != nil {
 							feedLine = jsonFeeds
@@ -553,17 +566,17 @@ func TestListArticlesPlans(t *testing.T) {
 							if !unread && feeds == nil && w.key == "" {
 								index = `COVERING INDEX`
 							}
-							count = wantPlan(`SEARCH articles USING `+index+` `+savedKey, also...)
-							ids = wantPlan(`SEARCH articles USING `+index+` `+savedKey, also...).withTemp()
-							scan = wantPlan(`SEARCH articles USING INDEX `+savedKey, also...).withTemp()
+							count = plan(`SEARCH articles USING `+index+` `+savedKey, also...)
+							ids = plan(`SEARCH articles USING `+index+` `+savedKey, also...).withTemp()
+							scan = plan(`SEARCH articles USING INDEX `+savedKey, also...).withTemp()
 						case w.key != "":
 							index := `COVERING INDEX`
 							if unread {
 								index = `INDEX`
 							}
-							count = wantPlan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine)
-							ids = wantPlan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine).withTemp()
-							scan = wantPlan(`SEARCH articles USING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
+							count = plan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine)
+							ids = plan(`SEARCH articles USING `+index+` articles_feed_fetched `+w.key, feedLine).withTemp()
+							scan = plan(`SEARCH articles USING INDEX articles_feed_fetched `+w.key, feedLine).withTemp()
 						case feeds != nil:
 							index := `articles_feed`
 							if unread {
@@ -578,30 +591,30 @@ func TestListArticlesPlans(t *testing.T) {
 							} else if before != nil {
 								idsKey = `\(feed_id=\? AND id<\?\)`
 							}
-							count = wantPlan(`SEARCH articles USING COVERING INDEX `+index+` `+scanKey, jsonFeeds)
-							ids = wantPlan(`SEARCH articles USING COVERING INDEX `+index+` `+idsKey, jsonFeeds).withTemp()
-							scan = wantPlan(`SEARCH articles USING INDEX `+index+` `+scanKey, jsonFeeds).withTemp()
+							count = plan(`SEARCH articles USING COVERING INDEX `+index+` `+scanKey, jsonFeeds)
+							ids = plan(`SEARCH articles USING COVERING INDEX `+index+` `+idsKey, jsonFeeds).withTemp()
+							scan = plan(`SEARCH articles USING INDEX `+index+` `+scanKey, jsonFeeds).withTemp()
 						case unread:
-							count = wantPlan(`SCAN articles USING COVERING INDEX articles_unread_id`)
-							scan = wantPlan(`SCAN articles USING INDEX articles_unread_id`)
+							count = plan(`SCAN articles USING COVERING INDEX articles_unread_id`)
+							scan = plan(`SCAN articles USING INDEX articles_unread_id`)
 							if after != nil {
-								count = wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_id \(id>\?\)`)
-								scan = wantPlan(`SEARCH articles USING INDEX articles_unread_id \(id>\?\)`)
+								count = plan(`SEARCH articles USING COVERING INDEX articles_unread_id \(id>\?\)`)
+								scan = plan(`SEARCH articles USING INDEX articles_unread_id \(id>\?\)`)
 							}
-							ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_id ` + idRange(before, after))
+							ids = plan(`SEARCH articles USING COVERING INDEX articles_unread_id ` + idRange(before, after))
 							if before == nil && after == nil {
-								ids = wantPlan(`SCAN articles USING COVERING INDEX articles_unread_id`)
+								ids = plan(`SCAN articles USING COVERING INDEX articles_unread_id`)
 							}
 						default:
-							count = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
-							scan = wantPlan(`SCAN articles`)
+							count = plan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+							scan = plan(`SCAN articles`)
 							if after != nil {
-								count = wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id>\?\)`)
-								scan = wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid>\?\)`)
+								count = plan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id>\?\)`)
+								scan = plan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid>\?\)`)
 							}
-							ids = wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed ` + idRange(before, after))
+							ids = plan(`SEARCH articles USING COVERING INDEX articles_id_feed ` + idRange(before, after))
 							if before == nil && after == nil {
-								ids = wantPlan(`SCAN articles USING COVERING INDEX articles_id_feed`)
+								ids = plan(`SCAN articles USING COVERING INDEX articles_id_feed`)
 							}
 						}
 						for _, st := range []struct {
@@ -620,8 +633,11 @@ func TestListArticlesPlans(t *testing.T) {
 	// and leaves the FROM of each case as it was (D136): the
 	// outer loop is still a SEARCH on that case's articles index (never a
 	// SCAN of articles), and the hits are one covering search on category_lane.
-	for flags := range 4 {
-		unread, saved := flags&1 != 0, flags&2 != 0
+	for flags := range 8 {
+		unread, saved, minTier := flags&1 != 0, flags&2 != 0, 0
+		if flags&4 != 0 {
+			minTier = TierRead
+		}
 		for _, w := range windows {
 			for _, feeds := range [][]int{nil, {1, 2}} {
 				for _, before := range []*int64{nil, new(int64(150))} {
@@ -645,8 +661,8 @@ func TestListArticlesPlans(t *testing.T) {
 						}
 						for _, cat := range []int64{1, NoCategory} {
 							q := ArticleQuery{FeedIDs: feeds, Since: w.since, Until: w.until, Before: before, After: after, Limit: 7, Needle: "x",
-								Unread: unread, Saved: saved, Category: new(cat)}
-							name := fmt.Sprintf("category %d, %s, feeds %v, before %s, after %s, unread %v, saved %v", cat, w.name, feeds, deref(before), deref(after), unread, saved)
+								Unread: unread, Saved: saved, Category: new(cat), MinTier: minTier}
+							name := fmt.Sprintf("category %d, %s, feeds %v, before %s, after %s, unread %v, saved %v, tier %d", cat, w.name, feeds, deref(before), deref(after), unread, saved, minTier)
 							for _, k := range []listKind{listCount, listIDs, listScan} {
 								outer := `SEARCH articles USING (COVERING )?INDEX ` + index + ` .+`
 								if k == listScan && index == `articles_id_feed` {

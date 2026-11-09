@@ -71,6 +71,10 @@ type Prepared struct {
 	// spec, and matches every other live rule itself; nil (a Prepare outside
 	// the fetch path) matches every rule there.
 	Watch []WatchMatch
+	// Tier is the article's relevance tier, 0..3, or nil, unscored
+	// (D189): written to articles.tier, and the bucket an unread
+	// insert moves on its feed's and rules' counters.
+	Tier *int
 }
 
 // Prepare encodes and compresses one article. It is pure (CPU only), so the

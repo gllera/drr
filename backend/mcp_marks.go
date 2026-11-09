@@ -86,7 +86,7 @@ func mcpMarkLaneRead(ctx context.Context, _ *mcp.CallToolRequest, in markLaneIn)
 			}
 			upto = last
 		}
-		res, err := db.Tx().MarkLane(ctx, lane, upto)
+		res, err := db.Tx().MarkLane(ctx, lane, upto, 0)
 		out = markLaneOut{Changed: len(res.Changed), Upto: upto, RGen: res.RGen}
 		return err
 	})

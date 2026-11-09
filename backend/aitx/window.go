@@ -18,10 +18,12 @@ var ErrEmptyWindow = errors.New("aitx: the digest window has no article")
 
 // WindowArticle is one article of a digest's window: its id, its feed's
 // title, its own title and link, and the short text the model reads (the
-// caller cuts it).
+// caller cuts it). Tier is the article's relevance tier name ("skip",
+// "maybe", "read", "must"), "" when it is unscored (D189).
 type WindowArticle struct {
 	ID                      int64
 	Feed, Title, Link, Text string
+	Tier                    string
 }
 
 // Window is a digest's input: the articles numbered 1..N in their order,
@@ -73,12 +75,12 @@ func ComposeWindow(lang, date string, arts []WindowArticle, maxBytes int) (*Wind
 //	  <a line of its text>
 //	  …
 //
-//	[1] <feed> — <title>
+//	[1] <feed> — <title> [<tier>]
 //	  <text>
 //
 //	[2] …
 //
-// The Covers line is there when the header has a period, the previous block
+// The tier is there when the article has one (D189). The Covers line is there when the header has a period, the previous block
 // when it has a previous edition with text (D164); an article with no
 // text has no text line. Every value (lang, date, the previous title, each
 // line of the previous text, feed, title, text) is one line, its runs of
@@ -106,7 +108,11 @@ func (h Header) Compose(arts []WindowArticle, maxBytes int) (*Window, error) {
 		return nil, fmt.Errorf("%w: the digest window's header passes %d bytes", ErrTooLarge, maxBytes)
 	}
 	for i, a := range arts {
-		fmt.Fprintf(&b, "\n[%d] %s — %s\n", i+1, oneLine(a.Feed), oneLine(a.Title))
+		fmt.Fprintf(&b, "\n[%d] %s — %s", i+1, oneLine(a.Feed), oneLine(a.Title))
+		if t := oneLine(a.Tier); t != "" {
+			fmt.Fprintf(&b, " [%s]", t) // D189
+		}
+		b.WriteByte('\n')
 		if s := oneLine(a.Text); s != "" {
 			b.WriteString("  ")
 			b.WriteString(s)

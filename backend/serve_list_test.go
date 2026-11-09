@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"drr/engine"
+	"drr/internal/jsonx"
 )
 
 // fixtureStamp is the reader fixture's first batch stamp.
@@ -329,4 +331,163 @@ func TestListClientGoneWritesNothing(t *testing.T) {
 func setSearchDeadlineForTest(d time.Duration) (restore func()) {
 	old := searchDeadline.Swap(int64(d))
 	return func() { searchDeadline.Store(old) }
+}
+
+// seedTierFixture seeds feed "News" (tag news) with seven articles, ids 0..6,
+// of tiers unscored, 0, 1, 2, 3, unscored and 2 (D189); the watch
+// rule "apple" hits 0, 3 and 4 (every "Apple" title); 6 is read.
+func seedTierFixture(t *testing.T) (news *Feed) {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	news = &Feed{Title: "News", URL: "https://news.example/feed", Tag: "news"}
+	seedFeed(t, db, news)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return setWatchRule(ctx, db, "apple", "title=/apple/i")
+	}); err != nil {
+		t.Fatalf("watch rule: %v", err)
+	}
+	tiers := []*int{nil, new(0), new(1), new(2), new(3), nil, new(2)}
+	titles := []string{"Apple zero", "One", "Two", "Apple three", "Apple four", "Five", "Six"}
+	items := make([]*Item, len(tiers))
+	for id, tier := range tiers {
+		items[id] = &Item{Feed: news, Title: titles[id], Content: "<p>x</p>", Link: "https://news.example/a", tier: tier}
+	}
+	putArticlesAt(t, fixtureStamp, items...)
+	st, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.MarkRead(ctx, []int64{6}, true); return err }); err != nil {
+		t.Fatal(err)
+	}
+	return news
+}
+
+// GET /api/list's tier= (D189): canonical 0..3 after unread, 0 or
+// absent no filter; a tiered page holds only cards at or above the threshold,
+// each card carries "tier" (null when unscored), a search takes it like an
+// ordered lane, and the saved lane refuses any tier, 0 included.
+func TestListTierParam(t *testing.T) {
+	seedTierFixture(t)
+	h := newMux()
+	cards := func(q string) []map[string]any {
+		t.Helper()
+		rec := readerReq(t, h, "GET", "/api/list?"+q, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d (%s)", q, rec.Code, rec.Body)
+		}
+		var out []map[string]any
+		for _, c := range decodeBody(t, rec)["cards"].([]any) {
+			out = append(out, c.(map[string]any))
+		}
+		return out
+	}
+	idsAndTiers := func(cs []map[string]any) string {
+		var parts []string
+		for _, c := range cs {
+			tier, ok := c["tier"]
+			if !ok {
+				t.Errorf("card %v has no tier key", c)
+			}
+			parts = append(parts, fmt.Sprintf("%v:%v", c["id"], tier))
+		}
+		return strings.Join(parts, " ")
+	}
+	for q, want := range map[string]string{
+		"lane=all&at=newest&tier=2":                     "6:2 4:3 3:2",
+		"lane=all&at=newest&tier=2&unread=1":            "4:3 3:2",
+		"lane=all&at=newest&tier=3":                     "4:3",
+		"lane=all&at=newest&tier=1":                     "6:2 4:3 3:2 2:1",
+		"lane=all&at=newest&tier=0":                     "6:2 5:<nil> 4:3 3:2 2:1 1:0 0:<nil>",
+		"lane=all&at=newest":                            "6:2 5:<nil> 4:3 3:2 2:1 1:0 0:<nil>",
+		"lane=t:news&before=6&tier=2":                   "4:3 3:2",
+		"lane=w:apple&at=newest&tier=2":                 "4:3 3:2",
+		"lane=search&q=apple&at=newest&tier=2":          "4:3 3:2",
+		"lane=search&q=apple&scope=w%3Aapple&at=newest": "4:3 3:2 0:<nil>",
+	} {
+		if got := idsAndTiers(cards(q)); got != want {
+			t.Errorf("%s: cards %s, want %s", q, got, want)
+		}
+	}
+	for _, c := range []struct{ query, want string }{
+		{"lane=all&at=newest&tier=4", `tier must be 0 to 3, not "4"`},
+		{"lane=all&at=newest&tier=01", `tier must be 0 to 3, not "01"`},
+		{"lane=all&at=newest&tier=%2B1", `tier must be 0 to 3, not "+1"`},
+		{"lane=all&at=newest&tier=1.0", `tier must be 0 to 3, not "1.0"`},
+		{"lane=all&at=newest&tier=x", `tier must be 0 to 3, not "x"`},
+		{"lane=all&at=newest&tier=", `tier must be 0 to 3, not ""`},
+		{"lane=all&at=newest&tier=-1", `tier must be 0 to 3, not "-1"`},
+		{"lane=all&at=newest&tier=1&tier=2", "parameter tier given 2 times"},
+		{"lane=search&q=apple&at=newest&tier=4", `tier must be 0 to 3, not "4"`},
+		{"lane=saved&tier=1", "the saved lane takes no tier"},
+		{"lane=saved&tier=0", "the saved lane takes no tier"},
+		{"lane=saved&tier=x", "the saved lane takes no tier"},
+	} {
+		rec := readerReq(t, h, "GET", "/api/list?"+c.query, "")
+		if rec.Code != http.StatusBadRequest || errMsg(t, rec) != c.want {
+			t.Errorf("%s = %d %q, want 400 %q", c.query, rec.Code, rec.Body, c.want)
+		}
+	}
+}
+
+// GET /api/state carries each feed's, rule's, branch's and "No category"'s
+// unread buckets [unscored, skip, maybe, read, must] (their sum is unread),
+// and rprof, whether a relevance profile is set (D189).
+func TestStateCarriesTierBuckets(t *testing.T) {
+	news := seedTierFixture(t)
+	st, err := openStore(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var branch int64
+	if err := st.Write(ctx, func(tx *engine.Tx) (err error) {
+		if branch, err = tx.AddCategory(ctx, engine.NewCategory{Parent: engine.TopLevel, Name: "tech"}); err != nil {
+			return err
+		}
+		tv, err := tx.CategoryTreeVersion(ctx)
+		if err != nil {
+			return err
+		}
+		_, _, err = tx.ApplySorts(ctx, tv, []engine.SortVerdict{
+			{ID: 0, Categories: []int64{branch}}, {ID: 2, Categories: []int64{branch}}, {ID: 3, Categories: []int64{branch}}, {ID: 5},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state := func() stateWire {
+		t.Helper()
+		rec := readerReq(t, newMux(), "GET", "/api/state", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("state %d (%s)", rec.Code, rec.Body)
+		}
+		var s stateWire
+		if err := jsonx.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := state()
+	// Unread: 0 and 5 unscored, 1 skip, 2 maybe, 3 read, 4 must (6 is read).
+	if f := s.Feeds[news.id]; f.UT != [5]int64{2, 1, 1, 1, 1} || f.Unread != 6 {
+		t.Errorf("feed ut %v unread %d, want [2 1 1 1 1] and 6", f.UT, f.Unread)
+	}
+	if w := s.Watch["apple"]; w.UT != [5]int64{1, 0, 0, 1, 1} || w.Unread != 3 {
+		t.Errorf("rule ut %v unread %d, want [1 0 0 1 1] and 3", w.UT, w.Unread)
+	}
+	if c := s.Categories[branch]; c.UT != [5]int64{1, 0, 1, 1, 0} || c.Unread != 3 {
+		t.Errorf("branch ut %v unread %d, want [1 0 1 1 0] and 3", c.UT, c.Unread)
+	}
+	if u := s.Uncategorized; u.UT != [5]int64{1, 0, 0, 0, 0} || u.Unread != 1 {
+		t.Errorf("No category ut %v unread %d, want [1 0 0 0 0] and 1", u.UT, u.Unread)
+	}
+	if s.RProf {
+		t.Error("rprof = true with no profile")
+	}
+	if err := st.Write(ctx, func(tx *engine.Tx) error { _, err := tx.SetProfile(ctx, "I follow example things"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if !state().RProf {
+		t.Error("rprof = false after the profile was set")
+	}
 }

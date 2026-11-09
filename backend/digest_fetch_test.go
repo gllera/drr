@@ -1590,3 +1590,49 @@ func TestDigestSendPeriodHoldsOldestArticle(t *testing.T) {
 		t.Errorf("request:\n%s\nwant it to hold\n%s", text, want)
 	}
 }
+
+// D189: the stored edition is tier 3 by rule, no model call, so its
+// feed's must bucket counts it while it is unread.
+func TestDigestEditionStoredAsMust(t *testing.T) {
+	x := newDigestFixture(t)
+	dg, _ := x.sent(t)
+	x.clock(7*time.Hour + 5*time.Minute)
+	x.end("msgbatch_1", digestSucceeded(t, dg, digestAnswer(t, 2, 1), 1000, 200))
+	x.clock(7*time.Hour + 10*time.Minute)
+	x.cycle(t, dg)
+	if eds := editionsOf(t, dg); len(eds) != 1 {
+		t.Fatalf("%d editions, want 1", len(eds))
+	}
+	var tiers []int
+	var ut engine.Buckets
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		page, err := db.Tx().ListArticles(ctx, engine.ArticleQuery{FeedIDs: []int{dg.id}, Limit: 10})
+		if err != nil {
+			return err
+		}
+		for _, a := range page.Articles {
+			if a.Tier == nil {
+				return fmt.Errorf("edition %d unscored", a.ID)
+			}
+			tiers = append(tiers, *a.Tier)
+		}
+		st, err := db.Tx().State(ctx)
+		if err != nil {
+			return err
+		}
+		for _, f := range st.Feeds {
+			if f.ID == dg.id {
+				ut = f.UT
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(tiers) != "[3]" {
+		t.Errorf("edition tiers %v, want [3]", tiers)
+	}
+	if want := (engine.Buckets{0, 0, 0, 0, 1}); ut != want {
+		t.Errorf("digest feed ut %v, want %v", ut, want)
+	}
+}

@@ -314,10 +314,14 @@ describe("category counts", () => {
       s.cgen = 3
       await boot()
       expect(state.db.categories).toEqual({
-         0: { name: "offers", parent: -1, pos: 0, total: 2, unread: 2 },
-         1: { name: "shoes", parent: 0, pos: 0, total: 1, unread: 1 },
+         0: { name: "offers", parent: -1, pos: 0, total: 2, unread: 2, ut: [2, 0, 0, 0, 0] },
+         1: { name: "shoes", parent: 0, pos: 0, total: 1, unread: 1, ut: [1, 0, 0, 0, 0] },
       })
-      expect([state.db.uncategorized, state.db.csort, state.db.cgen]).toEqual([{ total: 1, unread: 1 }, true, 3])
+      expect([state.db.uncategorized, state.db.csort, state.db.cgen]).toEqual([
+         { total: 1, unread: 1, ut: [1, 0, 0, 0, 0] },
+         true,
+         3,
+      ])
    })
 
    it("a mark response's cat moves the branches it names and No category; one the state lists not, nothing", async () => {
@@ -354,7 +358,7 @@ describe("category counts", () => {
       expect(state.db.categories[0]).toMatchObject({ total: 2, unread: 0 })
       expect(state.db.categories[1]).toMatchObject({ total: 1, unread: 1 })
       expect(state.db.categories[2]).toMatchObject({ name: "music", total: 1, unread: 0 }) // 6 is read
-      expect(state.db.uncategorized).toEqual({ total: 1, unread: 0 })
+      expect(state.db.uncategorized).toMatchObject({ total: 1, unread: 0 }) // ut is the state's; the reader keeps no per-tier counts yet
    })
 
    it("a server older than this reader's API minor reads as an empty tree", async () => {

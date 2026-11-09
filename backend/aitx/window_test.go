@@ -202,3 +202,30 @@ func TestComposeWindowCapCountsPrevious(t *testing.T) {
 		t.Fatalf("cap %d below the header's %d bytes: w %v, err %v; want ErrTooLarge naming the header", header-1, header, w, err)
 	}
 }
+
+// D189: an article with a tier prints its name on its header
+// line, in brackets; one without prints byte-identically to before.
+func TestWindowPrintsTier(t *testing.T) {
+	w, err := ComposeWindow("Spanish", "2026-11-10", []WindowArticle{
+		{ID: 1, Feed: "A", Title: "Big", Text: "body", Tier: "must"},
+		{ID: 2, Feed: "B", Title: "Zero", Tier: "skip"},
+		{ID: 3, Feed: "C", Title: "Unscored", Text: "plain"},
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Output language: Spanish\n" +
+		"Edition date: 2026-11-10\n" +
+		"Articles: 3\n" +
+		"\n" +
+		"[1] A — Big [must]\n" +
+		"  body\n" +
+		"\n" +
+		"[2] B — Zero [skip]\n" +
+		"\n" +
+		"[3] C — Unscored\n" +
+		"  plain\n"
+	if got := w.Text(); got != want {
+		t.Fatalf("Text() =\n%q\nwant\n%q", got, want)
+	}
+}

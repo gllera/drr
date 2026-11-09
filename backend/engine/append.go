@@ -19,7 +19,7 @@ type NewArticle struct {
 	// LastID (ids are never reused).
 	ID int64
 	// Prep is the article; the row's feed_id, fetched_at, … are
-	// Prep.Article's.
+	// Prep.Article's, and its tier is Prep.Tier (D189).
 	Prep *Prepared
 	// Read is the row's and its hits' read flag (fetch: false; a test
 	// fixture's imported shape: true).
@@ -29,10 +29,29 @@ type NewArticle struct {
 // feedDelta and ruleDelta aggregate one call's counter changes, applied with
 // one relative UPDATE per feed, rule or category (spec §3.4 rule (a)); a
 // category's is a ruleDelta keyed by its id, the sentinel NoCategory included
-// (D136).
-type feedDelta struct{ total, unread, cb, ab int64 }
+// (D136). ut is unread by tier bucket (D189): every unread move
+// goes through addUnread, so ut always sums to unread.
+type feedDelta struct {
+	total, unread, cb, ab int64
+	ut                    Buckets
+}
 
-type ruleDelta struct{ total, unread int64 }
+type ruleDelta struct {
+	total, unread int64
+	ut            Buckets
+}
+
+// addUnread moves n unread articles of tier t: unread and t's bucket.
+func (f *feedDelta) addUnread(n int64, t *int) {
+	f.unread += n
+	f.ut[TierBucket(t)] += n
+}
+
+// addUnread moves n unread hits of articles of tier t: unread and t's bucket.
+func (r *ruleDelta) addUnread(n int64, t *int) {
+	r.unread += n
+	r.ut[TierBucket(t)] += n
+}
 
 type deltas struct {
 	feeds map[int]*feedDelta
@@ -90,8 +109,9 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 		if *f == (feedDelta{}) {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE feeds SET total = total + ?, unread = unread + ?, cb = cb + ?, ab = ab + ? WHERE id = ?`,
-			f.total, f.unread, f.cb, f.ab, id); err != nil {
+		args := append([]any{f.total, f.unread, f.cb, f.ab}, f.ut.args()...)
+		if _, err := tx.ExecContext(ctx, `UPDATE feeds SET total = total + ?, unread = unread + ?, cb = cb + ?, ab = ab + ?, `+utMoves+` WHERE id = ?`,
+			append(args, id)...); err != nil {
 			return err
 		}
 	}
@@ -100,8 +120,9 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 		if *r == (ruleDelta{}) {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ? WHERE name = ?`,
-			r.total, r.unread, name); err != nil {
+		args := append([]any{r.total, r.unread}, r.ut.args()...)
+		if _, err := tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ?, `+utMoves+` WHERE name = ?`,
+			append(args, name)...); err != nil {
 			return err
 		}
 	}
@@ -110,8 +131,9 @@ func (d *deltas) apply(ctx context.Context, tx *sql.Tx) error {
 		if *c == (ruleDelta{}) {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE categories SET total = total + ?, unread = unread + ? WHERE id = ?`,
-			c.total, c.unread, id); err != nil {
+		args := append([]any{c.total, c.unread}, c.ut.args()...)
+		if _, err := tx.ExecContext(ctx, `UPDATE categories SET total = total + ?, unread = unread + ?, `+utMoves+` WHERE id = ?`,
+			append(args, id)...); err != nil {
 			return err
 		}
 	}
@@ -149,6 +171,9 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 		if a.ID <= prev {
 			return fmt.Errorf("article id %d is not above %d: ids ascend and are never reused", a.ID, prev)
 		}
+		if !validTier(a.Prep.Tier) {
+			return fmt.Errorf("article %d: tier %d is not 0..3 (D189)", a.ID, *a.Prep.Tier)
+		}
 		prev = a.ID
 	}
 	rules, err := t.watchMatchers(ctx)
@@ -158,8 +183,8 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 	// One statement per row shape, compiled once for the whole batch: the
 	// driver has no statement cache, so ExecContext would compile each one
 	// per article.
-	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, isize, read)
-VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
+	insArticle, err := t.tx.PrepareContext(ctx, `INSERT INTO articles(id, feed_id, fetched_at, published, title, lang, isize, read, tier)
+VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -188,7 +213,7 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
 	for _, a := range arts {
 		ad := a.Prep.Article
 		if _, err := insArticle.ExecContext(ctx, a.ID, ad.FeedID, ad.FetchedAt, ad.Published, ad.Title, ad.Lang,
-			a.Prep.ISize, boolInt(a.Read)); err != nil {
+			a.Prep.ISize, boolInt(a.Read), a.Prep.Tier); err != nil {
 			return fmt.Errorf("article %d (feed %d): %w", a.ID, ad.FeedID, err)
 		}
 		if _, err := insBody.ExecContext(ctx, a.ID, a.Prep.Member); err != nil {
@@ -207,13 +232,13 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?)`)
 			rd := d.rule(r.name)
 			rd.total++
 			if !a.Read {
-				rd.unread++
+				rd.addUnread(1, a.Prep.Tier)
 			}
 		}
 		fd := d.feed(ad.FeedID)
 		fd.total++
 		if !a.Read {
-			fd.unread++
+			fd.addUnread(1, a.Prep.Tier)
 		}
 		fd.cb += a.Prep.ISize
 		for _, key := range a.Prep.Keys {
@@ -333,11 +358,13 @@ func (t *Tx) Append(ctx context.Context, stamp int64, arts []*Prepared, sizes ma
 			if gz == nil {
 				gz = gzip.NewWriter(io.Discard)
 			}
-			watch := p.Watch // no rule reads fetched_at: the pre-match stands
+			// No rule reads fetched_at: the pre-match stands, and so does the
+			// tier (D189).
+			watch, tier := p.Watch, p.Tier
 			if p, err = prepare(ad, gz, p.Keys); err != nil {
 				return AppendResult{}, err
 			}
-			p.Watch = watch
+			p.Watch, p.Tier = watch, tier
 		}
 		ids[i] = next + int64(i)
 		news[i] = NewArticle{ID: ids[i], Prep: p}

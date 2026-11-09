@@ -172,6 +172,7 @@ func putArticlesAt(t *testing.T, stamp int64, items ...*Item) {
 			if preps[i], err = engine.Prepare(cp.articleData(stamp), gz); err != nil {
 				return err
 			}
+			preps[i].Tier = it.tier
 		}
 		_, err := db.Tx().Append(ctx, stamp, preps, nil)
 		return err

@@ -115,15 +115,21 @@ func (t *Tx) mustWrite() error {
 	return nil
 }
 
-// bump increments settings[key] (gen or rgen) once per transaction, eagerly,
-// and returns the new value; later calls return the cached value. A rolled
-// back transaction rolls the bump back with it.
+// bump increments settings[key] (gen, rgen, cgen or tgen) once per
+// transaction, eagerly, and returns the new value; later calls return the
+// cached value. A rolled back transaction rolls the bump back with it. tgen's
+// row is written by its first bump: no migration adds it, and a store without
+// it reads 0 (Settings, D189).
 func (t *Tx) bump(ctx context.Context, key string) (int64, error) {
 	if v, ok := t.bumped[key]; ok {
 		return v, nil
 	}
+	q := `UPDATE settings SET value = value + 1 WHERE key = ? RETURNING value`
+	if key == "tgen" {
+		q = `INSERT INTO settings(key, value) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET value = value + 1 RETURNING value`
+	}
 	var v int64
-	if err := t.tx.QueryRowContext(ctx, `UPDATE settings SET value = value + 1 WHERE key = ? RETURNING value`, key).Scan(&v); err != nil {
+	if err := t.tx.QueryRowContext(ctx, q, key).Scan(&v); err != nil {
 		return 0, fmt.Errorf("bump %s: %w", key, err)
 	}
 	if t.bumped == nil {
@@ -143,6 +149,14 @@ type Settings struct {
 	// of a category reopens when it moves. Every write that moves it also
 	// moves Gen, so the state's ETag needs no part of its own.
 	CGen int64
+	// TGen is the tier generation (D189): every write that
+	// changes an article's tier moves it, whatever the article's id, and a
+	// lane shown under a relevance threshold reopens when it moves, since
+	// its members change below its top. 0 while the store has no tgen row.
+	// Every write that moves it also moves Gen, as CGen's do.
+	TGen int64
+	// Profile is the relevance profile (settings rprofile, D189), "" when absent.
+	Profile string
 }
 
 // queryAll runs q and collects every row, scanned by scan, into a slice (nil
@@ -189,7 +203,7 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 		v   any
 	}
 	kvs, err := queryAll(ctx, t.tx, func(r *sql.Rows, kv *setting) error { return r.Scan(&kv.key, &kv.v) },
-		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd','cgen')`)
+		`SELECT key, value FROM settings WHERE key IN ('instance','gen','rgen','fetched_at','dd','cgen','tgen','rprofile')`)
 	if err != nil {
 		return st, err
 	}
@@ -197,6 +211,12 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 		key, v := kv.key, kv.v
 		if key == "instance" {
 			st.Instance = fmt.Sprint(v)
+			continue
+		}
+		if key == "rprofile" {
+			if b, ok := settingText(v); ok {
+				st.Profile = string(b)
+			}
 			continue
 		}
 		n, err := settingInt(v)
@@ -214,6 +234,8 @@ func (t *Tx) Settings(ctx context.Context) (Settings, error) {
 			st.DedupDays = int(n)
 		case "cgen":
 			st.CGen = n
+		case "tgen":
+			st.TGen = n
 		}
 	}
 	return st, nil

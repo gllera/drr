@@ -42,8 +42,10 @@ func seedHits(t *testing.T, s *Store, feed int, rule string, ids []int64, read [
 				unread++
 			}
 		}
-		_, err := tx.tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ? WHERE name = ?`,
-			len(ids), unread, rule)
+		// Its articles are unscored: their unread hits are bucket 0's
+		// (D189).
+		_, err := tx.tx.ExecContext(ctx, `UPDATE watch_rules SET total = total + ?, unread = unread + ?, ut0 = ut0 + ? WHERE name = ?`,
+			len(ids), unread, unread, rule)
 		return err
 	})
 }

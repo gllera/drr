@@ -1351,3 +1351,225 @@ func TestRetagKeepsClaimedFeed(t *testing.T) {
 	}
 	requireRecount(t, s, "after the retag")
 }
+
+// articleTier reads article id's tier (D189): nil is unscored.
+func articleTier(t *testing.T, s *Store, id int64) *int {
+	t.Helper()
+	var tier *int
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, `SELECT tier FROM articles WHERE id = ?`, id).Scan(&tier)
+	})
+	return tier
+}
+
+// wantTier fails unless article id's tier is want (nil: unscored).
+func wantTier(t *testing.T, s *Store, id int64, want *int, when string) {
+	t.Helper()
+	got := articleTier(t, s, id)
+	if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+		g, w := "nil", "nil"
+		if got != nil {
+			g = fmt.Sprint(*got)
+		}
+		if want != nil {
+			w = fmt.Sprint(*want)
+		}
+		t.Fatalf("%s: article %d tier %s, want %s", when, id, g, w)
+	}
+}
+
+// addTieredCat adds a branch with a fixed tier (nil: none).
+func addTieredCat(t *testing.T, s *Store, parent int64, name string, tier *int) int64 {
+	t.Helper()
+	var id int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		id, err = tx.AddCategory(ctx, NewCategory{Parent: parent, Name: name, Tier: tier})
+		return err
+	})
+	return id
+}
+
+// D189: a verdict's tier is written with its hits, a "No
+// category" verdict's included, and tier 0 (skip) is a value; a verdict
+// with no tier (no profile) leaves the stored tier as it is.
+func TestApplySortsWritesTier(t *testing.T) {
+	s, _ := sortStore(t, 2)
+	news := addCat(t, s, TopLevel, "news")
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv, SortVerdict{ID: 0, Categories: []int64{news}, Tier: tierOf(TierRead)},
+		SortVerdict{ID: 1, Tier: tierOf(TierSkip)})
+	wantTier(t, s, 0, tierOf(TierRead), "tier 2")
+	wantTier(t, s, 1, tierOf(TierSkip), "No category with tier 0")
+	applySorts(t, s, tv, SortVerdict{ID: 0, Categories: []int64{news}}, SortVerdict{ID: 1})
+	wantTier(t, s, 0, tierOf(TierRead), "no tier keeps 2")
+	wantTier(t, s, 1, tierOf(TierSkip), "no tier keeps 0")
+	if got := catHits(t, s, 1); len(got) != 1 {
+		t.Fatalf("article 1 hits %v, want No category alone", got)
+	}
+	requireRecount(t, s, "end")
+}
+
+// D189: a fixed branch tier wins over the model's: the highest
+// effective fixed tier among the verdict's branches (a branch with none of
+// its own inherits its nearest ancestor's); only when none has one is the
+// model's tier written. A tier outside 0..3 is refused.
+func TestApplySortsFixedTierWins(t *testing.T) {
+	s, _ := sortStore(t, 4)
+	a := addTieredCat(t, s, TopLevel, "a", tierOf(TierMaybe))
+	b := addTieredCat(t, s, a, "b", nil)
+	c := addTieredCat(t, s, TopLevel, "c", tierOf(TierMust))
+	plain := addTieredCat(t, s, TopLevel, "plain", nil)
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv,
+		SortVerdict{ID: 0, Categories: []int64{b, c}, Tier: tierOf(TierSkip)},
+		SortVerdict{ID: 1, Categories: []int64{b}, Tier: tierOf(TierSkip)},
+		SortVerdict{ID: 2, Categories: []int64{plain}, Tier: tierOf(TierRead)},
+		SortVerdict{ID: 3, Categories: []int64{b}})
+	wantTier(t, s, 0, tierOf(TierMust), "b and c: the highest fixed")
+	wantTier(t, s, 1, tierOf(TierMaybe), "b alone: inherited from a")
+	wantTier(t, s, 2, tierOf(TierRead), "a tierless branch: the model's")
+	wantTier(t, s, 3, tierOf(TierMaybe), "b with no model tier: the fixed one")
+	requireRecount(t, s, "fixed")
+
+	for _, bad := range []int{-1, 4} {
+		err := s.Write(ctx, func(tx *Tx) error {
+			_, _, err := tx.ApplySorts(ctx, tv, []SortVerdict{{ID: 2, Categories: []int64{plain}, Tier: tierOf(bad)}})
+			return err
+		})
+		if err == nil {
+			t.Fatalf("tier %d was written", bad)
+		}
+	}
+	wantTier(t, s, 2, tierOf(TierRead), "after the refused writes")
+}
+
+// D189 (Review Focus 3): an unread article whose tier changes
+// moves its old bucket down and its new one up on its feed, on every rule it
+// hits and on every branch of its new hit set, unread untouched, whether its
+// hits stay or change; a read article's change moves no counter. gen moves
+// with the change; cgen does not, the hits being the same.
+func TestApplySortsTierMovesBuckets(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	setRule(t, s, "x", "title=/x/", 1)
+	ids := appendTiered(t, s, 1000, feed, tiered{"x one", nil}, tiered{"x two", nil})
+	news := addCat(t, s, TopLevel, "news")
+	sport := addCat(t, s, TopLevel, "sport")
+	tv := treeVersion(t, s)
+	applySorts(t, s, tv, SortVerdict{ID: ids[0], Categories: []int64{news}}, SortVerdict{ID: ids[1], Categories: []int64{news}})
+	mark(t, s, true, ids[1])
+	type row struct {
+		table string
+		key   any
+	}
+	feedRow, ruleRow, newsRow, sportRow := row{"feeds", feed}, row{"watch_rules", "x"}, row{"categories", news}, row{"categories", sport}
+	want := func(when string, rows map[row]Buckets) {
+		t.Helper()
+		for r, b := range rows {
+			if ut, n := utOf(t, s, r.table, r.key); ut != b || n != b.sum() {
+				t.Errorf("%s: %s %v ut = %v, unread %d; want %v, %d", when, r.table, r.key, ut, n, b, b.sum())
+			}
+		}
+		requireRecount(t, s, when)
+	}
+	unscored := Buckets{1, 0, 0, 0, 0}
+	want("before", map[row]Buckets{feedRow: unscored, ruleRow: unscored, newsRow: unscored, sportRow: {}})
+
+	cgen := cgenOf(t, s)
+	gen, _ := catCounters(t, s)
+	applySorts(t, s, tv, SortVerdict{ID: ids[0], Categories: []int64{news}, Tier: tierOf(TierRead)})
+	read := Buckets{0, 0, 0, 1, 0}
+	want("same hits, unscored to read", map[row]Buckets{feedRow: read, ruleRow: read, newsRow: read, sportRow: {}})
+	if g, _ := catCounters(t, s); g == gen {
+		t.Error("a tier change did not move gen")
+	}
+	if c := cgenOf(t, s); c != cgen {
+		t.Errorf("a tier change with the same hits moved cgen %d -> %d", cgen, c)
+	}
+
+	applySorts(t, s, tv, SortVerdict{ID: ids[0], Categories: []int64{sport}, Tier: tierOf(TierMust)})
+	must := Buckets{0, 0, 0, 0, 1}
+	want("new hits, read to must", map[row]Buckets{feedRow: must, ruleRow: must, newsRow: {}, sportRow: must})
+
+	gen, _ = catCounters(t, s)
+	applySorts(t, s, tv, SortVerdict{ID: ids[1], Categories: []int64{news}, Tier: tierOf(TierMaybe)})
+	wantTier(t, s, ids[1], tierOf(TierMaybe), "the read article")
+	want("a read article's change", map[row]Buckets{feedRow: must, ruleRow: must, newsRow: {}, sportRow: must})
+	if g, _ := catCounters(t, s); g != gen+1 {
+		t.Errorf("a read article's tier change moved gen %d -> %d, want one bump: its card's tier changed", gen, g)
+	}
+
+	applySorts(t, s, tv, SortVerdict{ID: ids[0], Categories: []int64{sport}, Tier: tierOf(TierMust)})
+	if g, _ := catCounters(t, s); g != gen+1 {
+		t.Errorf("an unchanged verdict and tier moved gen to %d", g)
+	}
+	want("unchanged", map[row]Buckets{feedRow: must, ruleRow: must, newsRow: {}, sportRow: must})
+}
+
+// D189: tgen, the tier generation, moves once per write that
+// changes any article's tier (unscored to a tier, or one tier to another),
+// whatever the article's id: above category_hits' top as well as below it,
+// since a thresholded lane's top need not hold a hit. A verdict batch that
+// changes no tier leaves it, and so does a hit-only change; gen moves as
+// ever. A store with no tgen row reads 0, and the first change writes it.
+func TestTgenMovesOnEveryTierChange(t *testing.T) {
+	s, feed := sortStore(t, 6)
+	news := addCat(t, s, TopLevel, "news")
+	sport := addCat(t, s, TopLevel, "sport")
+	fixed := addTieredCat(t, s, TopLevel, "fixed", tierOf(TierMust))
+	tv := treeVersion(t, s)
+	if g := settingsOf(t, s).TGen; g != 0 {
+		t.Fatalf("a fresh store's tgen = %d, want 0", g)
+	}
+	step := func(name string, want int64, write func()) {
+		t.Helper()
+		write()
+		if got := settingsOf(t, s).TGen; got != want {
+			t.Fatalf("%s: tgen = %d, want %d", name, got, want)
+		}
+	}
+	step("hits alone, no tier", 0, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 4, Categories: []int64{news}}, SortVerdict{ID: 5, Categories: []int64{news}})
+	})
+	step("5 unscored to read, above every hit but its own", 1, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 5, Categories: []int64{news}, Tier: tierOf(TierRead)})
+	})
+	step("two tier changes in one batch, below the top: one bump", 2, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 1, Categories: []int64{news}, Tier: tierOf(TierSkip)},
+			SortVerdict{ID: 2, Tier: tierOf(TierMaybe)})
+	})
+	gen := settingsOf(t, s).Gen
+	step("the same tiers again: no change", 2, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 1, Categories: []int64{news}, Tier: tierOf(TierSkip)},
+			SortVerdict{ID: 5, Categories: []int64{news}, Tier: tierOf(TierRead)})
+	})
+	if g := settingsOf(t, s).Gen; g != gen {
+		t.Errorf("an unchanged batch moved gen %d -> %d", gen, g)
+	}
+	step("a hit-only change: 1 moves branch, same tier", 2, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 1, Categories: []int64{sport}, Tier: tierOf(TierSkip)})
+	})
+	if g := settingsOf(t, s).Gen; g != gen+1 {
+		t.Errorf("a hit change moved gen %d -> %d, want one bump", gen, g)
+	}
+	step("a fixed branch tier wins: 1 skip to must", 3, func() {
+		applySorts(t, s, tv, SortVerdict{ID: 1, Categories: []int64{fixed}, Tier: tierOf(TierSkip)})
+	})
+	step("a newer article scored above everything", 4, func() {
+		more := phase(t, s, 2000, feed, "n6").IDs
+		applySorts(t, s, tv, SortVerdict{ID: more[0], Categories: []int64{news}, Tier: tierOf(TierMaybe)})
+	})
+	// A placement by code (D137's fallback) takes its scope's fixed tier: a
+	// tier change like any other.
+	step("the third miss of 0 placed under the fixed branch", 5, func() {
+		for range SortMissLimit {
+			mustWrite(t, s, func(tx *Tx) error {
+				_, _, _, err := tx.RecordMisses(ctx, tv, []int64{0}, nil, map[int64]int64{0: fixed})
+				return err
+			})
+		}
+	})
+	wantTier(t, s, 0, tierOf(TierMust), "the placed article")
+	step("misses that change no tier", 5, func() { recordMisses(t, s, tv, 3) })
+	requireRecount(t, s, "end")
+}

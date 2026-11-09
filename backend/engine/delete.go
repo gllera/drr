@@ -25,22 +25,25 @@ const (
 	expireProbeSQL = `SELECT id FROM articles INDEXED BY articles_feed_fetched WHERE feed_id = ? AND fetched_at >= ? ORDER BY id LIMIT 1`
 	expireBelowSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND id < ? AND saved IS NULL ORDER BY id LIMIT ?)
-  RETURNING id, feed_id, isize, read`
+  RETURNING id, feed_id, isize, read, tier`
 	expireAllSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles WHERE feed_id = ? AND saved IS NULL ORDER BY id LIMIT ?)
-  RETURNING id, feed_id, isize, read`
+  RETURNING id, feed_id, isize, read, tier`
 	deleteFeedBatchSQL = `DELETE FROM articles WHERE id IN
   (SELECT id FROM articles INDEXED BY articles_feed WHERE feed_id = ? ORDER BY id LIMIT ?)
-  RETURNING id, feed_id, isize, read, saved IS NOT NULL`
+  RETURNING id, feed_id, isize, read, tier, saved IS NOT NULL`
 	feedHasArticlesSQL = `SELECT 1 FROM articles INDEXED BY articles_feed WHERE feed_id = ? LIMIT 1`
 	deleteFTSSQL       = `DELETE FROM articles_fts WHERE rowid IN (SELECT value FROM json_each(?))`
-	deleteHitsSQL      = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING rule, read`
-	deleteAssetsSQL    = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
-	deleteBodiesSQL    = `DELETE FROM bodies WHERE id IN (SELECT value FROM json_each(?))`
-	deleteCatHitsSQL   = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING category, read`
-	deleteCatSortsSQL  = `DELETE FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?))`
-	deleteQueueSQL     = `DELETE FROM summary_queue WHERE article_id IN (SELECT value FROM json_each(?))`
-	deleteDedupSQL     = `DELETE FROM dedup_keys WHERE article_id IN (SELECT value FROM json_each(?))`
+	// The hit deletes return each hit's article: its tier is the one the
+	// article's own DELETE returned, the row being gone by then
+	// (D189).
+	deleteHitsSQL     = `DELETE FROM watch_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING article_id, rule, read`
+	deleteAssetsSQL   = `DELETE FROM article_assets WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING key`
+	deleteBodiesSQL   = `DELETE FROM bodies WHERE id IN (SELECT value FROM json_each(?))`
+	deleteCatHitsSQL  = `DELETE FROM category_hits WHERE article_id IN (SELECT value FROM json_each(?)) RETURNING article_id, category, read`
+	deleteCatSortsSQL = `DELETE FROM category_sorts WHERE article_id IN (SELECT value FROM json_each(?))`
+	deleteQueueSQL    = `DELETE FROM summary_queue WHERE article_id IN (SELECT value FROM json_each(?))`
+	deleteDedupSQL    = `DELETE FROM dedup_keys WHERE article_id IN (SELECT value FROM json_each(?))`
 )
 
 // deletedRow is one article row a DELETE … RETURNING removed. saved is
@@ -51,14 +54,15 @@ type deletedRow struct {
 	feed  int
 	isize int64
 	read  bool
+	tier  *int // D189: the bucket its unread counters move in
 	saved bool
 }
 
-// deleteReturning runs a DELETE … RETURNING id, feed_id, isize, read and
-// drains its rows before any follow-up statement runs.
+// deleteReturning runs a DELETE … RETURNING id, feed_id, isize, read, tier
+// and drains its rows before any follow-up statement runs.
 func (t *Tx) deleteReturning(ctx context.Context, q string, args ...any) ([]deletedRow, error) {
 	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
-		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read)
+		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read, &r.tier)
 	}, q, args...)
 }
 
@@ -162,7 +166,7 @@ func (t *Tx) DeleteFeedBatch(ctx context.Context, id, budget int) (FeedBatch, er
 		return b, fmt.Errorf("feed %d: %w", id, fs.ErrNotExist)
 	}
 	drs, err := queryAll(ctx, t.tx, func(rows *sql.Rows, r *deletedRow) error {
-		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read, &r.saved)
+		return rows.Scan(&r.id, &r.feed, &r.isize, &r.read, &r.tier, &r.saved)
 	}, deleteFeedBatchSQL, id, budget)
 	if err != nil {
 		return b, err
@@ -213,9 +217,10 @@ func (t *Tx) DeleteFeedBatch(ctx context.Context, id, budget int) (FeedBatch, er
 // deltas taken from RETURNING, and so do their sorts rows (D136), their
 // summary queue rows (D158) and their dedup rows (D184);
 // their article_assets rows go and each returned key is released, once per
-// article that held it; cb drops by each row's isize. No body is read or
-// decoded under the write lock (D74, the storage-collapse spec §2.2):
-// everything a delete needs is in the rows and in article_assets.
+// article that held it; cb drops by each row's isize. Every unread move takes
+// the bucket of the article's tier, as the rows returned it (D189).
+// No body is read or decoded under the write lock (D74, the storage-collapse
+// spec §2.2): everything a delete needs is in the rows and in article_assets.
 //
 // Releasing a category hit here moves gen with the caller's bump and never
 // cgen (D136): an article that leaves the store leaves every lane
@@ -227,12 +232,14 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 		return nil
 	}
 	ids := make([]int64, len(rows))
+	tiers := make(map[int64]*int, len(rows))
 	for i, r := range rows {
 		ids[i] = r.id
+		tiers[r.id] = r.tier
 		fd := d.feed(r.feed)
 		fd.total--
 		if !r.read {
-			fd.unread--
+			fd.addUnread(-1, r.tier)
 		}
 		fd.cb -= r.isize
 	}
@@ -243,10 +250,10 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 	if _, err := t.tx.ExecContext(ctx, deleteFTSSQL, list); err != nil {
 		return err
 	}
-	if err := releaseHits(ctx, t, deleteHitsSQL, list, d.rule); err != nil {
+	if err := releaseHits(ctx, t, deleteHitsSQL, list, tiers, d.rule); err != nil {
 		return err
 	}
-	if err := releaseHits(ctx, t, deleteCatHitsSQL, list, d.cat); err != nil {
+	if err := releaseHits(ctx, t, deleteCatHitsSQL, list, tiers, d.cat); err != nil {
 		return err
 	}
 	if _, err := t.tx.ExecContext(ctx, deleteCatSortsSQL, list); err != nil {
@@ -270,14 +277,17 @@ func (t *Tx) dropArticles(ctx context.Context, rows []deletedRow, d *deltas) err
 	return nil
 }
 
-// releaseHits runs a hit delete (DELETE … RETURNING the rule or branch, and
-// read) over list and takes each deleted hit off its counter in delta.
-func releaseHits[K any](ctx context.Context, t *Tx, q, list string, delta func(K) *ruleDelta) error {
+// releaseHits runs a hit delete (DELETE … RETURNING the article, the rule or
+// branch, and read) over list and takes each deleted hit off its counter in
+// delta, an unread one from the bucket of its article's tier, tiers[article]
+// (D189).
+func releaseHits[K any](ctx context.Context, t *Tx, q, list string, tiers map[int64]*int, delta func(K) *ruleDelta) error {
 	type hit struct {
-		key  K
-		read bool
+		article int64
+		key     K
+		read    bool
 	}
-	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *hit) error { return r.Scan(&h.key, &h.read) }, q, list)
+	hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *hit) error { return r.Scan(&h.article, &h.key, &h.read) }, q, list)
 	if err != nil {
 		return err
 	}
@@ -285,7 +295,7 @@ func releaseHits[K any](ctx context.Context, t *Tx, q, list string, delta func(K
 		rd := delta(h.key)
 		rd.total--
 		if !h.read {
-			rd.unread--
+			rd.addUnread(-1, tiers[h.article])
 		}
 	}
 	return nil

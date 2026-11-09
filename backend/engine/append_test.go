@@ -393,6 +393,73 @@ func TestInsertMaintainsFeedCounters(t *testing.T) {
 	}
 }
 
+// D189: an unread insert moves its tier's bucket with unread, on
+// its feed and on every rule it hits; a read one moves neither. The tier is
+// stored (nil as NULL, unscored), survives Append's re-encode under a later
+// stamp (D1), and the state carries the buckets.
+func TestAppendMovesTierBuckets(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	setRule(t, s, "x", "title=/x/", 1)
+	// Prepared at 900 and appended at 1000: Append re-encodes both.
+	scored := prepT(t, ArticleData{FeedID: feed, FetchedAt: 900, Title: "x scored"})
+	scored.Tier = tierOf(TierRead)
+	unscored := prepT(t, ArticleData{FeedID: feed, FetchedAt: 900, Title: "x unscored"})
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.Append(ctx, 1000, []*Prepared{scored, unscored}, nil)
+		return err
+	})
+	if got := queryStrings(t, s, `SELECT coalesce(tier, 'null') FROM articles ORDER BY id`); !slices.Equal(got, []string{"2", "null"}) {
+		t.Errorf("stored tiers = %v, want [2 null]", got)
+	}
+	want := Buckets{1, 0, 0, 1, 0}
+	buckets := func(when string) {
+		t.Helper()
+		for _, row := range []struct {
+			table string
+			key   any
+		}{{"feeds", feed}, {"watch_rules", "x"}} {
+			if ut, unread := utOf(t, s, row.table, row.key); ut != want || unread != 2 {
+				t.Errorf("%s: %s ut = %v, unread %d; want %v, 2", when, row.table, ut, unread, want)
+			}
+		}
+	}
+	buckets("after the unread inserts")
+	st := stateOf(t, s)
+	if st.Feeds[0].UT != want || st.Watch[0].UT != want {
+		t.Errorf("state ut = feed %v, rule %v; want %v", st.Feeds[0].UT, st.Watch[0].UT, want)
+	}
+
+	read := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1000, Title: "x read"})
+	read.Tier = tierOf(TierMust)
+	mustWrite(t, s, func(tx *Tx) error {
+		return tx.InsertArticles(ctx, []NewArticle{{ID: 2, Prep: read, Read: true}}, nil)
+	})
+	buckets("after a read insert")
+	requireRecount(t, s, "end")
+}
+
+// D189: a tier is 0..3 or nil; any other value is refused before
+// anything is written, as a bad id is.
+func TestInsertArticlesRefusesATierOffTheScale(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	gen := settingsOf(t, s).Gen
+	for _, v := range []int{NoTier, TierMust + 1} {
+		p := prepT(t, ArticleData{FeedID: feed, FetchedAt: 1, Title: "x"})
+		p.Tier = tierOf(v)
+		if err := s.Write(ctx, func(tx *Tx) error { return tx.InsertArticles(ctx, []NewArticle{{ID: 0, Prep: p}}, nil) }); err == nil {
+			t.Errorf("tier %d: InsertArticles succeeded", v)
+		}
+	}
+	if rows := articleRows(t, s); len(rows) != 0 {
+		t.Errorf("%d rows after refused inserts, want 0", len(rows))
+	}
+	if st := settingsOf(t, s); st.Gen != gen {
+		t.Errorf("a refused insert moved gen %d → %d", gen, st.Gen)
+	}
+}
+
 func TestInsertArticlesRefusesBadIDs(t *testing.T) {
 	s := openT(t, Options{})
 	feed := addFeed(t, s, "https://a.example/f")

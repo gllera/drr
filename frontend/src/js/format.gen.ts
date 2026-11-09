@@ -50,19 +50,22 @@ export interface IStateFeedWire {
    ab: number // AssetBytes
    total: number // Total
    unread: number // Unread
+   ut: [number, number, number, number, number] // UT
 }
 
 // Wire shape of one watch rule in GET /api/state (backend watchStateWire).
 export interface IWatchStateWire {
    total: number // Total
    unread: number // Unread
+   ut: [number, number, number, number, number] // UT
    since: number // Since
 }
 
-// Wire shape of a total and an unread count: "No category" in the state (backend countsWire).
+// Wire shape of a total, an unread count and its tier buckets: "No category" in the state (backend countsWire).
 export interface ICountsWire {
    total: number // Total
    unread: number // Unread
+   ut: [number, number, number, number, number] // UT
 }
 
 // Wire shape of one live category branch in GET /api/state (backend categoryStateWire).
@@ -72,6 +75,7 @@ export interface ICategoryStateWire {
    pos: number // Pos
    total: number // Total
    unread: number // Unread
+   ut: [number, number, number, number, number] // UT
 }
 
 // Wire shape of GET /api/state's body (backend stateWire).
@@ -90,6 +94,8 @@ export interface IStateWire {
    uncategorized: ICountsWire // Uncategorized
    csort: boolean // Sorting
    cgen: number // CGen
+   tgen: number // TGen
+   rprof: boolean // RProf
 }
 
 // Wire shape of one list row (backend cardWire).
@@ -99,6 +105,7 @@ export interface ICardWire {
    w: number // W
    t: string // Title
    read: boolean // Read
+   tier: number | null // Tier
 }
 
 // Wire shape of an ordered lane's at= page (backend listAtWire).
@@ -135,8 +142,11 @@ export interface IMarkWire {
    rgen: number // RGen
    changed: number[] // Changed
    unread: Record<number, number> // Unread
+   ut: Record<number, [number, number, number, number, number]> // UT
    watch: Record<string, number> // Watch
+   wut: Record<string, [number, number, number, number, number]> // WatchUT
    cat: Record<number, number> // Categories
+   cut: Record<number, [number, number, number, number, number]> // CatUT
 }
 
 // Wire shape of POST /api/saved's answer (backend savedWire).
@@ -159,6 +169,7 @@ export interface IReadReq {
 export interface ILaneReadReq {
    lane: string // Lane
    upto: number // Upto
+   tier?: number // Tier
 }
 
 // Wire shape of POST /api/saved's body (backend savedReq).

@@ -920,3 +920,68 @@ func TestMigrate11To12AddsSummaryQueue(t *testing.T) {
 		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
 	}
 }
+
+// D189: migration 14 adds articles.tier (NULL, unscored) and the
+// per-tier unread buckets ut0..ut4 to feeds, categories and watch_rules,
+// seeding ut0 = unread: every existing article is unscored.
+func TestMigration14SeedsUnscoredBuckets(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:9:9] // the baseline and migrations 6 to 13
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 13: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO feeds(url, title, total, unread) VALUES ('https://a.example/f', 'A', 3, 3), ('https://b.example/f', 'B', 0, 0);
+INSERT INTO articles(feed_id, fetched_at) VALUES (1, 100), (1, 101), (1, 102);
+INSERT INTO watch_rules(name, spec, since, total, unread) VALUES ('r', 'x', 0, 2, 2);
+INSERT INTO categories(name, total, unread) VALUES ('kept', 3, 2);`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	for _, table := range []string{"feeds", "categories", "watch_rules"} {
+		if n := queryInt(t, s, `SELECT count(*) FROM `+table+` WHERE ut0 <> unread OR ut1 <> 0 OR ut2 <> 0 OR ut3 <> 0 OR ut4 <> 0`); n != 0 {
+			t.Errorf("%s: %d rows not seeded as unscored", table, n)
+		}
+	}
+	if n := queryInt(t, s, `SELECT sum(ut0) FROM feeds`); n != 3 {
+		t.Errorf("feeds ut0 sum = %d, want 3", n)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM articles WHERE tier IS NOT NULL`); n != 0 {
+		t.Errorf("%d articles scored after the migration", n)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM articles`); n != 3 {
+		t.Errorf("%d articles, want 3", n)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}

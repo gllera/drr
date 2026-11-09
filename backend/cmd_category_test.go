@@ -7,12 +7,16 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"drr/engine"
 	"drr/internal/jsonx"
@@ -474,5 +478,124 @@ func TestConfigPrintsTheCategorizeFlagsNotTheKey(t *testing.T) {
 	cmd.Key = "categorize-model"
 	if out := captureStdout(t, func() { _ = cmd.Run() }); out != "claude-haiku-5-5\n" {
 		t.Errorf("config categorize-model = %q", out)
+	}
+}
+
+// D189: --tier takes a name on add and set; ls shows it after
+// closed, and "none" clears it.
+func TestCategoryTierFlag(t *testing.T) {
+	setupTestDB(t)
+	if _, err := runCategory(t, "add", "deals", "--tier", "maybe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCategory(t, "add", "news", "--tier", "none"); err != nil {
+		t.Fatal(err)
+	}
+	got := categoryLs(t)
+	if len(got) != 2 || got[0].Tier == nil || *got[0].Tier != "maybe" || got[1].Tier != nil {
+		t.Fatalf("ls = %+v", got)
+	}
+	if _, err := runCategory(t, "set", "0", "--closed", "--tier", "skip"); err != nil {
+		t.Fatal(err)
+	}
+	if got = categoryLs(t); got[0].Tier == nil || *got[0].Tier != "skip" {
+		t.Fatalf("tier 0 (skip) is a value: %+v", got[0])
+	}
+	out, err := runCategory(t, "ls")
+	if err != nil || !strings.Contains(out, `"closed":true`) || !strings.Contains(out, `"tier":"skip"`) {
+		t.Fatalf("ls text = %q, %v", out, err)
+	}
+	_, err = runCategory(t, "set", "0", "--tier", "urgent")
+	wantErr(t, err, "tier must be skip, maybe, read, must or none")
+	if _, err := runCategory(t, "set", "0", "--tier", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if got = categoryLs(t); got[0].Tier != nil {
+		t.Fatalf("after none, tier = %v", *got[0].Tier)
+	}
+}
+
+// D189: `drr category ls` prints the relevance line on stderr,
+// after its document, in every format; stdout stays the bare document.
+func TestCategoryLsRelevanceLine(t *testing.T) {
+	sortFixture(t, 4, "science")
+	errOut := captureCmdStderr(t)
+	ls := func(format string) string {
+		t.Helper()
+		errOut.Reset()
+		out, err := runCategory(t, "ls", "-f", format)
+		if err != nil {
+			t.Fatalf("category ls -f %s: %v", format, err)
+		}
+		var v []categoryLsView
+		if format == "json" {
+			err = jsonx.Unmarshal([]byte(out), &v)
+		} else {
+			err = yaml.Unmarshal([]byte(out), &v)
+		}
+		if err != nil || len(v) != 1 || v[0].Name != "science" {
+			t.Fatalf("ls -f %s stdout = %q (%v), want the one-branch document", format, out, err)
+		}
+		return errOut.String()
+	}
+	want := func(line string) {
+		t.Helper()
+		for _, f := range []string{"json", "yaml"} {
+			if got := ls(f); got != line+"\n" {
+				t.Fatalf("ls -f %s stderr = %q, want %q", f, got, line+"\n")
+			}
+		}
+	}
+	want("relevance: no profile")
+	if _, err := runCategory(t, "profile", "set", "I", "follow", "example", "things."); err != nil {
+		t.Fatal(err)
+	}
+	want("relevance: 4 unscored") // nothing scored: the unscored count alone
+	other, conn := lockConn(t)
+	for id, tier := range map[int]any{0: 0, 1: 3, 2: 3} {
+		if _, err := conn.ExecContext(ctx, `UPDATE articles SET tier = ? WHERE id = ?`, tier, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("relevance: must 67 % · read 0 % · maybe 0 % · skip 33 % · 1 unscored")
+	if _, err := conn.ExecContext(ctx, `UPDATE articles SET tier = 2 WHERE id = 3`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	other.Close()
+	want("relevance: must 50 % · read 25 % · maybe 0 % · skip 25 %") // no unscored: no tail
+}
+
+func TestCategoryProfileCmd(t *testing.T) {
+	setupTestDB(t)
+	out, err := runCategory(t, "profile")
+	if err != nil || out != "(none)\n" {
+		t.Fatalf("profile = %q, %v; want (none)", out, err)
+	}
+	if _, err := runCategory(t, "profile", "set", "I", "follow", "Go."); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = runCategory(t, "profile"); err != nil || out != "I follow Go.\n" {
+		t.Fatalf("profile = %q, %v", out, err)
+	}
+	file := filepath.Join(t.TempDir(), "p.txt")
+	if err := os.WriteFile(file, []byte("From a file.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCategory(t, "profile", "set", "--file", file); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ = runCategory(t, "profile"); out != "From a file.\n" {
+		t.Fatalf("profile = %q", out)
+	}
+	_, err = runCategory(t, "profile", "set", strings.Repeat("x", 2001))
+	wantErr(t, err, "profile is over 2000 characters")
+	_, err = runCategory(t, "profile", "set")
+	wantErr(t, err, "give the profile text")
+	if _, err := runCategory(t, "profile", "--clear"); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ = runCategory(t, "profile"); out != "(none)\n" {
+		t.Fatalf("after --clear, profile = %q", out)
 	}
 }

@@ -12,7 +12,7 @@ import (
 func markLane(t *testing.T, s *Store, l Lane, upto int64) MarkResult {
 	t.Helper()
 	var r MarkResult
-	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.MarkLane(ctx, l, upto); return err })
+	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.MarkLane(ctx, l, upto, 0); return err })
 	return r
 }
 
@@ -247,8 +247,13 @@ func TestMarkLaneUnknownTokensAndBounds(t *testing.T) {
 		t.Errorf("upto −1 changed %v", got.Changed)
 	}
 	for _, l := range []Lane{{Kind: LaneSaved}, {Kind: LaneSearch}, {}} {
-		if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.MarkLane(ctx, l, 100); return err }); err == nil {
+		if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.MarkLane(ctx, l, 100, 0); return err }); err == nil {
 			t.Errorf("MarkLane accepted %s", l)
+		}
+	}
+	for _, minTier := range []int{-1, TierMust + 1} { // D189: 0..3
+		if err := s.Write(ctx, func(tx *Tx) error { _, err := tx.MarkLane(ctx, Lane{Kind: LaneAll}, 100, minTier); return err }); err == nil {
+			t.Errorf("MarkLane accepted tier %d", minTier)
 		}
 	}
 }
@@ -314,6 +319,20 @@ func markPlanRows() []planRow {
 			`SEARCH watch_hits USING COVERING INDEX watch_unread \(rule=\? AND article_id<\?\)`)},
 		{"markLane c:", markLaneSQL[LaneCategory], []any{int64(0), 50}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH category_hits USING COVERING INDEX category_unread \(category=\? AND article_id<\?\)`)},
+		// Under a threshold (D189) the same paths, the tier read
+		// from the row each one visits; its argument comes after upto.
+		{"markLane all, tier", markLaneTierSQL[LaneAll], []any{50, TierRead},
+			wantPlan(`SEARCH articles USING INDEX articles_unread_id \(id<\?\)`)},
+		{"markLane f:, tier", markLaneTierSQL[LaneFeed], []any{0, 50, TierRead},
+			wantPlan(`SEARCH articles USING INDEX articles_unread \(feed_id=\? AND id<\?\)`)},
+		{"markLane t:, tier", markLaneTierSQL[LaneTag], []any{"big", 50, TierRead},
+			wantPlan(`SEARCH articles USING INDEX articles_unread \(feed_id=\? AND id<\?\)`)},
+		{"markLane w:, tier", markLaneTierSQL[LaneWatch], []any{"x", 50, TierRead},
+			wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+				`SEARCH watch_hits USING COVERING INDEX watch_unread \(rule=\? AND article_id<\?\)`)},
+		{"markLane c:, tier", markLaneTierSQL[LaneCategory], []any{int64(0), 50, TierRead},
+			wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+				`SEARCH category_hits USING COVERING INDEX category_unread \(category=\? AND article_id<\?\)`)},
 		{"D64 named feed counts", namedFeedCountsSQL, []any{"[1,2]"}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"D64 named rule counts", namedRuleCountsSQL, []any{"[1,2]"},
@@ -339,15 +358,15 @@ func TestPlanGateCoversEveryMarkStatement(t *testing.T) {
 		planned[r.sql] = true
 	}
 	stmts := []string{namedFeedCountsSQL, namedRuleCountsSQL, namedCatCountsSQL, allFeedCountsSQL, allRuleCountsSQL, allCatCountsSQL}
-	for _, q := range markLaneSQL {
-		stmts = append(stmts, q)
+	for k, q := range markLaneSQL {
+		stmts = append(stmts, q, markLaneTierSQL[k])
 	}
 	for _, q := range stmts {
 		if !planned[q] {
 			t.Errorf("no plan row asserts:\n%s", q)
 		}
 	}
-	if len(markLaneSQL) != 5 {
-		t.Errorf("markLaneSQL has %d kinds, want the 5 ordered ones", len(markLaneSQL))
+	if len(markLaneSQL) != 5 || len(markLaneTierSQL) != 5 {
+		t.Errorf("markLaneSQL has %d kinds and markLaneTierSQL %d, want the 5 ordered ones", len(markLaneSQL), len(markLaneTierSQL))
 	}
 }

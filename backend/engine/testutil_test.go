@@ -149,6 +149,48 @@ func phase(t *testing.T, s *Store, stamp int64, feed int, titles ...string) Appe
 	return r
 }
 
+// tierOf is a tier for a fixture (D189): tierOf(TierSkip) is a
+// value, and a nil *int is unscored.
+func tierOf(v int) *int { return &v }
+
+// tiered is one article for appendTiered: its title and its tier.
+type tiered struct {
+	title string
+	tier  *int
+}
+
+// appendTiered appends one article per entry for feed at stamp, in one Write
+// (Prepare + Append), each with its tier (D189), and returns the
+// ids.
+func appendTiered(t *testing.T, s *Store, stamp int64, feed int, arts ...tiered) []int64 {
+	t.Helper()
+	preps := make([]*Prepared, len(arts))
+	for i, a := range arts {
+		preps[i] = prepT(t, ArticleData{FeedID: feed, FetchedAt: stamp, Title: a.title, Content: "<p>" + a.title + "</p>"})
+		preps[i].Tier = a.tier
+	}
+	var r AppendResult
+	mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.Append(ctx, stamp, preps, nil); return err })
+	return r.IDs
+}
+
+// utOf reads one counted row's unread buckets and unread (D189):
+// table is feeds or categories, keyed by id, or watch_rules, by name.
+func utOf(t *testing.T, s *Store, table string, key any) (Buckets, int64) {
+	t.Helper()
+	col := "id"
+	if table == "watch_rules" {
+		col = "name"
+	}
+	var b Buckets
+	var unread int64
+	mustRead(t, s, func(tx *Tx) error {
+		return tx.tx.QueryRowContext(ctx, `SELECT ut0, ut1, ut2, ut3, ut4, unread FROM `+table+` WHERE `+col+` = ?`, key).
+			Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &unread)
+	})
+	return b, unread
+}
+
 // assetKey is the n-th test asset key.
 func assetKey(n int) string { return fmt.Sprintf("assets/%02x/%016x.webp", n%256, n) }
 
@@ -324,7 +366,9 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 // sentinel and gone rows included) against its hits, with no hit naming a
 // missing row or article, every hit mirroring its article's read flag and no
 // sorts row naming a missing article (D136), and no dedup row naming a
-// missing article or disagreeing with its feed or fetched_at (D184).
+// missing article or disagreeing with its feed or fetched_at (D184), and
+// each feed's, rule's and category row's unread buckets against the unread
+// rows or hits of each tier (D189).
 // It returns one line per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
@@ -376,6 +420,30 @@ func recountSQL(t *testing.T, s *Store) []string {
 			   || ' vs article ' || coalesce(a.feed_id || '/' || a.fetched_at, 'none')
 			 FROM dedup_keys k LEFT JOIN articles a ON a.id = k.article_id
 			 WHERE a.id IS NULL OR a.feed_id <> k.feed_id OR a.fetched_at <> k.fetched_at`,
+			// The unread buckets: unscored, then tiers 0..3 (D189).
+			// A hit's tier is its article's; a hit with no article is
+			// unscored, as store check counts it.
+			`SELECT 'feed ' || f.id || ' ut ' || f.ut0 || '/' || f.ut1 || '/' || f.ut2 || '/' || f.ut3 || '/' || f.ut4
+			   || ' vs ' || coalesce(c.u0, 0) || '/' || coalesce(c.u1, 0) || '/' || coalesce(c.u2, 0) || '/' || coalesce(c.u3, 0) || '/' || coalesce(c.u4, 0)
+			 FROM feeds f LEFT JOIN (SELECT feed_id, sum(read = 0 AND tier IS NULL) AS u0, sum(read = 0 AND tier = 0) AS u1,
+			   sum(read = 0 AND tier = 1) AS u2, sum(read = 0 AND tier = 2) AS u3, sum(read = 0 AND tier = 3) AS u4
+			   FROM articles GROUP BY feed_id) c ON c.feed_id = f.id
+			 WHERE f.ut0 <> coalesce(c.u0, 0) OR f.ut1 <> coalesce(c.u1, 0) OR f.ut2 <> coalesce(c.u2, 0)
+			   OR f.ut3 <> coalesce(c.u3, 0) OR f.ut4 <> coalesce(c.u4, 0)`,
+			`SELECT 'rule ' || r.name || ' ut ' || r.ut0 || '/' || r.ut1 || '/' || r.ut2 || '/' || r.ut3 || '/' || r.ut4
+			   || ' vs ' || coalesce(c.u0, 0) || '/' || coalesce(c.u1, 0) || '/' || coalesce(c.u2, 0) || '/' || coalesce(c.u3, 0) || '/' || coalesce(c.u4, 0)
+			 FROM watch_rules r LEFT JOIN (SELECT h.rule, sum(h.read = 0 AND a.tier IS NULL) AS u0, sum(h.read = 0 AND a.tier = 0) AS u1,
+			   sum(h.read = 0 AND a.tier = 1) AS u2, sum(h.read = 0 AND a.tier = 2) AS u3, sum(h.read = 0 AND a.tier = 3) AS u4
+			   FROM watch_hits h LEFT JOIN articles a ON a.id = h.article_id GROUP BY h.rule) c ON c.rule = r.name
+			 WHERE r.ut0 <> coalesce(c.u0, 0) OR r.ut1 <> coalesce(c.u1, 0) OR r.ut2 <> coalesce(c.u2, 0)
+			   OR r.ut3 <> coalesce(c.u3, 0) OR r.ut4 <> coalesce(c.u4, 0)`,
+			`SELECT 'category ' || g.id || ' ut ' || g.ut0 || '/' || g.ut1 || '/' || g.ut2 || '/' || g.ut3 || '/' || g.ut4
+			   || ' vs ' || coalesce(c.u0, 0) || '/' || coalesce(c.u1, 0) || '/' || coalesce(c.u2, 0) || '/' || coalesce(c.u3, 0) || '/' || coalesce(c.u4, 0)
+			 FROM categories g LEFT JOIN (SELECT h.category, sum(h.read = 0 AND a.tier IS NULL) AS u0, sum(h.read = 0 AND a.tier = 0) AS u1,
+			   sum(h.read = 0 AND a.tier = 1) AS u2, sum(h.read = 0 AND a.tier = 2) AS u3, sum(h.read = 0 AND a.tier = 3) AS u4
+			   FROM category_hits h LEFT JOIN articles a ON a.id = h.article_id GROUP BY h.category) c ON c.category = g.id
+			 WHERE g.ut0 <> coalesce(c.u0, 0) OR g.ut1 <> coalesce(c.u1, 0) OR g.ut2 <> coalesce(c.u2, 0)
+			   OR g.ut3 <> coalesce(c.u3, 0) OR g.ut4 <> coalesce(c.u4, 0)`,
 		} {
 			rows, err := tx.tx.QueryContext(ctx, q)
 			if err != nil {

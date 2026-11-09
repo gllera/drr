@@ -18,13 +18,15 @@ import (
 type WatchRule struct {
 	Name, Spec           string
 	Since, Total, Unread int64
+	// UT is Unread by tier bucket (D189): their sum is Unread.
+	UT Buckets
 }
 
 // WatchRules returns every rule, sorted by name (byte order).
 func (t *Tx) WatchRules(ctx context.Context) ([]WatchRule, error) {
 	return queryAll(ctx, t.tx, func(rows *sql.Rows, r *WatchRule) error {
-		return rows.Scan(&r.Name, &r.Spec, &r.Since, &r.Total, &r.Unread)
-	}, `SELECT name, spec, since, total, unread FROM watch_rules ORDER BY name`)
+		return rows.Scan(&r.Name, &r.Spec, &r.Since, &r.Total, &r.Unread, &r.UT[0], &r.UT[1], &r.UT[2], &r.UT[3], &r.UT[4])
+	}, `SELECT name, spec, since, total, unread, ut0, ut1, ut2, ut3, ut4 FROM watch_rules ORDER BY name`)
 }
 
 // SetWatchRule sets a rule's spec with spec §3.4's apply-forward semantics:
@@ -53,20 +55,28 @@ func (t *Tx) SetWatchRule(ctx context.Context, name, spec string, now int64) (ch
 	case cur == spec:
 		return false, nil
 	default:
-		reads, err := queryAll(ctx, t.tx, func(r *sql.Rows, read *int) error { return r.Scan(read) },
-			`DELETE FROM watch_hits WHERE rule = ? RETURNING read`, name)
+		// Each hit with its article's tier, the bucket an unread one leaves
+		// (D189): one articles primary-key probe per hit.
+		type hit struct {
+			read bool
+			tier *int
+		}
+		hits, err := queryAll(ctx, t.tx, func(r *sql.Rows, h *hit) error { return r.Scan(&h.read, &h.tier) },
+			`DELETE FROM watch_hits WHERE rule = ?
+RETURNING read, (SELECT a.tier FROM articles a WHERE a.id = watch_hits.article_id)`, name)
 		if err != nil {
 			return false, err
 		}
-		deleted := int64(len(reads))
-		var deletedUnread int64
-		for _, read := range reads {
-			if read == 0 {
-				deletedUnread++
+		var rd ruleDelta
+		for _, h := range hits {
+			rd.total--
+			if !h.read {
+				rd.addUnread(-1, h.tier)
 			}
 		}
+		args := append([]any{spec, now, rd.total, rd.unread}, rd.ut.args()...)
 		if _, err := t.tx.ExecContext(ctx, `UPDATE watch_rules SET spec = ?, since = ?,
-       total = total - ?, unread = unread - ? WHERE name = ?`, spec, now, deleted, deletedUnread, name); err != nil {
+       total = total + ?, unread = unread + ?, `+utMoves+` WHERE name = ?`, append(args, name)...); err != nil {
 			return false, err
 		}
 	}

@@ -535,7 +535,7 @@ func (o *oracle) opMarkLane() {
 		upto = members[o.pick(len(members))]
 	}
 	o.write(func(tx *Tx) error {
-		got, err := tx.MarkLane(ctx, l, upto)
+		got, err := tx.MarkLane(ctx, l, upto, 0)
 		if err == nil {
 			o.seen.lanes += min(len(got.Changed), 1)
 			o.seen.catLanes += boolInt(l.Kind == LaneCategory && len(got.Changed) > 0)

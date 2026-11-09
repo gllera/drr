@@ -125,3 +125,47 @@ func TestMCPNegativeCategoryIDIsRefused(t *testing.T) {
 		t.Errorf("an add without an id was refused: %s", e)
 	}
 }
+
+// D189: drr_set_relevance_profile stores the profile through the
+// one validation and answers what is stored; empty clears.
+func TestMCPSetRelevanceProfile(t *testing.T) {
+	sortFixture(t, 0)
+	cs := mcpSessionWith(t, addCategoryTools)
+	var out relevanceProfileOut
+	if e := callConfig(t, cs, "drr_set_relevance_profile", map[string]any{"profile": "  Go and security  "}, &out); e != "" || out.Profile != "Go and security" || !out.Changed {
+		t.Fatalf("set = %+v, %q", out, e)
+	}
+	if e := callConfig(t, cs, "drr_set_relevance_profile", map[string]any{"profile": "Go and security"}, &out); e != "" || out.Changed {
+		t.Fatalf("same = %+v, %q; want changed false", out, e)
+	}
+	if e := callConfig(t, cs, "drr_set_relevance_profile", map[string]any{"profile": strings.Repeat("x", 2001)}, nil); !strings.Contains(e, "profile is over 2000 characters") {
+		t.Fatalf("long: %q", e)
+	}
+	if e := callConfig(t, cs, "drr_set_relevance_profile", map[string]any{"profile": ""}, &out); e != "" || out.Profile != "" || !out.Changed {
+		t.Fatalf("clear = %+v, %q", out, e)
+	}
+}
+
+func TestMCPSetCategoryTier(t *testing.T) {
+	sortFixture(t, 0)
+	cs := mcpSessionWith(t, addCategoryTools)
+	var c setCategoryOut
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"name": "deals", "tier": "maybe"}, &c); e != "" || c.Tier == nil || *c.Tier != "maybe" {
+		t.Fatalf("add = %+v, %q", c, e)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": c.ID, "tier": "skip"}, &c); e != "" || c.Tier == nil || *c.Tier != "skip" {
+		t.Fatalf("set skip = %+v, %q", c, e)
+	}
+	var list struct {
+		Categories []mcpCategory `json:"categories"`
+	}
+	if e := callConfig(t, cs, "drr_list_categories", map[string]any{}, &list); e != "" || len(list.Categories) != 1 || list.Categories[0].Tier == nil || *list.Categories[0].Tier != "skip" {
+		t.Fatalf("list = %+v, %q", list, e)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": c.ID, "tier": "urgent"}, nil); !strings.Contains(e, "tier must be skip, maybe, read, must or none") {
+		t.Fatalf("urgent: %q", e)
+	}
+	if e := callConfig(t, cs, "drr_set_category", map[string]any{"id": c.ID, "tier": "none"}, &c); e != "" || c.Tier != nil {
+		t.Fatalf("none = %+v, %q", c, e)
+	}
+}

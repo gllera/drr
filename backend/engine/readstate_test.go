@@ -92,6 +92,74 @@ func TestMarkReadMirrorsCategoryHits(t *testing.T) {
 	requireRecount(t, s, "end")
 }
 
+// D189: a mark moves the article's tier bucket with unread, on its
+// feed, on each rule it hits and on each branch it is sorted into, and
+// marking it unread again moves them back.
+func TestMarkReadMovesTierBuckets(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	setRule(t, s, "x", "title=/x/", 1)
+	ids := appendTiered(t, s, 1000, feed, tiered{"x scored", tierOf(TierRead)}, tiered{"x unscored", nil})
+	news := addCat(t, s, TopLevel, "news")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: ids[0], Categories: []int64{news}}, SortVerdict{ID: ids[1], Categories: []int64{news}})
+	buckets := func(when string, want Buckets, unread int64) {
+		t.Helper()
+		for _, row := range []struct {
+			table string
+			key   any
+		}{{"feeds", feed}, {"watch_rules", "x"}, {"categories", news}} {
+			if ut, n := utOf(t, s, row.table, row.key); ut != want || n != unread {
+				t.Errorf("%s: %s ut = %v, unread %d; want %v, %d", when, row.table, ut, n, want, unread)
+			}
+		}
+	}
+	buckets("before", Buckets{1, 0, 0, 1, 0}, 2)
+	mark(t, s, true, ids[0])
+	buckets("read", Buckets{1, 0, 0, 0, 0}, 1)
+	mark(t, s, false, ids[0])
+	buckets("unread again", Buckets{1, 0, 0, 1, 0}, 2)
+	requireRecount(t, s, "end")
+}
+
+// D189: a category lane mark moves each flipped article's bucket
+// on the branches it hits: the branch's buckets go to zeros while No
+// category's, which holds another article, stay as they were; the feed keeps
+// that article's alone, and the state carries both rows' buckets.
+func TestMarkLaneMovesBucketsByHit(t *testing.T) {
+	s := openT(t, Options{})
+	feed := addFeed(t, s, "https://a.example/f")
+	ids := appendTiered(t, s, 1000, feed,
+		tiered{"must", tierOf(TierMust)}, tiered{"unscored", nil}, tiered{"maybe", tierOf(TierMaybe)})
+	news := addCat(t, s, TopLevel, "news")
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: ids[0], Categories: []int64{news}}, SortVerdict{ID: ids[1], Categories: []int64{news}},
+		SortVerdict{ID: ids[2]})
+	sentinel := Buckets{0, 0, 1, 0, 0}
+	if ut, n := utOf(t, s, "categories", news); ut != (Buckets{1, 0, 0, 0, 1}) || n != 2 {
+		t.Fatalf("premise: news ut = %v, unread %d; want [1 0 0 0 1], 2", ut, n)
+	}
+	if ut, n := utOf(t, s, "categories", NoCategory); ut != sentinel || n != 1 {
+		t.Fatalf("premise: No category ut = %v, unread %d; want %v, 1", ut, n, sentinel)
+	}
+	markLane(t, s, Lane{Kind: LaneCategory, Category: news}, ids[2])
+	if ut, n := utOf(t, s, "categories", news); ut != (Buckets{}) || n != 0 {
+		t.Errorf("news ut = %v, unread %d; want zeros", ut, n)
+	}
+	if ut, n := utOf(t, s, "categories", NoCategory); ut != sentinel || n != 1 {
+		t.Errorf("No category ut = %v, unread %d; want %v, 1 (untouched)", ut, n, sentinel)
+	}
+	if ut, n := utOf(t, s, "feeds", feed); ut != sentinel || n != 1 {
+		t.Errorf("feed ut = %v, unread %d; want %v, 1", ut, n, sentinel)
+	}
+	st := stateOf(t, s)
+	if len(st.Categories) != 1 || st.Categories[0].UT != (Buckets{}) || st.Uncategorized.UT != sentinel {
+		t.Errorf("state: categories %+v, No category ut %v; want news at zeros, No category %v",
+			st.Categories, st.Uncategorized.UT, sentinel)
+	}
+	requireRecount(t, s, "end")
+}
+
 // A branch whose deletion has begun (gone = 1, its hits not yet released) is
 // no branch of the tree: a mark still mirrors its hits and moves its counter,
 // so the counters stay exact, but no mark reports it (D136).
@@ -249,7 +317,7 @@ func TestReadStateMutatorsOnAReadTxFail(t *testing.T) {
 		if _, _, err := tx.SetSaved(ctx, 0, true); err == nil {
 			t.Error("SetSaved on a read Tx succeeded")
 		}
-		if _, err := tx.MarkLane(ctx, Lane{Kind: LaneAll}, 0); err == nil {
+		if _, err := tx.MarkLane(ctx, Lane{Kind: LaneAll}, 0, 0); err == nil {
 			t.Error("MarkLane on a read Tx succeeded")
 		}
 		if _, err := tx.Expire(ctx, 0, 1); err == nil {
@@ -302,5 +370,51 @@ func TestMarkBetweenSnapshotAndWritePhase(t *testing.T) {
 	}
 	if got := ids(t, s); len(got) != 2 || got[0] != old.IDs[2] {
 		t.Errorf("ids = %v, want the saved article to survive expiry", got)
+	}
+}
+
+// D189: a lane mark under a threshold marks only what the lane
+// shows, on every ordered lane kind: the read and must articles flip, up to
+// upto; the unscored, skip and maybe ones stay unread, so the feed's, the
+// rule's and the branch's counters move only in the read and must buckets.
+func TestMarkLaneTierLeavesHidden(t *testing.T) {
+	for i := range 5 {
+		s, ids, lanes := tierStore(t)
+		l := lanes[i]
+		markTier := func(upto int64) MarkResult {
+			t.Helper()
+			var r MarkResult
+			mustWrite(t, s, func(tx *Tx) (err error) { r, err = tx.MarkLane(ctx, l, upto, TierRead); return err })
+			return r
+		}
+		if got := markTier(ids[3]); !slices.Equal(got.Changed, []int64{ids[3]}) {
+			t.Errorf("%s up to 3, tier read: Changed %v, want [%d]", l, got.Changed, ids[3])
+		}
+		got := markTier(ids[5])
+		if !slices.Equal(got.Changed, []int64{ids[4]}) {
+			t.Errorf("%s up to 5, tier read: Changed %v, want [%d]", l, got.Changed, ids[4])
+		}
+		var unread []int64
+		for _, r := range articleRows(t, s) {
+			if !r.Read {
+				unread = append(unread, r.ID)
+			}
+		}
+		if want := []int64{ids[0], ids[1], ids[2], ids[5]}; !slices.Equal(unread, want) {
+			t.Errorf("%s: unread %v, want %v (the hidden ones)", l, unread, want)
+		}
+		feed, news := lanes[1].Feed, lanes[4].Category
+		for _, row := range []struct {
+			table string
+			key   any
+		}{{"feeds", feed}, {"watch_rules", "kiwi"}, {"categories", news}} {
+			if ut, n := utOf(t, s, row.table, row.key); ut != (Buckets{2, 1, 1, 0, 0}) || n != 4 {
+				t.Errorf("%s: %s ut = %v, unread %d; want [2 1 1 0 0], 4", l, row.table, ut, n)
+			}
+		}
+		if got.Unread[feed] != 4 || got.Watch["kiwi"] != 4 || got.Categories[news] != 4 {
+			t.Errorf("%s: counts %v %v %v, want 4 for the feed, the rule and the branch", l, got.Unread, got.Watch, got.Categories)
+		}
+		requireRecount(t, s, l.String())
 	}
 }

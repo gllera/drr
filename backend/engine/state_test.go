@@ -43,7 +43,8 @@ func TestStateOfAnEmptyStore(t *testing.T) {
 }
 
 // Every reader-facing field comes from the feed row; total and unread are the
-// counters, which equal a recount.
+// counters, which equal a recount, and so are the unread buckets, all
+// unscored here (D189).
 func TestStateCarriesTheFeedRows(t *testing.T) {
 	s := openT(t, Options{})
 	a := addFeed(t, s, "https://s.example/a", func(f *NewFeed) {
@@ -67,7 +68,7 @@ func TestStateCarriesTheFeedRows(t *testing.T) {
 	fa := feedRow(t, s, a)
 	want := StateFeed{ID: a, Title: "Feed A", URL: "https://s.example/a", Tag: "news", NoTitle: true, ExpireDays: 7,
 		Watermark: 11, FetchError: "boom", LastOK: 12, FailStreak: 3, LastNew: 13,
-		ContentBytes: fa.ContentBytes, AssetBytes: fa.AssetBytes, Total: 3, Unread: 2}
+		ContentBytes: fa.ContentBytes, AssetBytes: fa.AssetBytes, Total: 3, Unread: 2, UT: Buckets{2, 0, 0, 0, 0}}
 	if st.Feeds[0] != want {
 		t.Errorf("feed a = %+v\nwant %+v", st.Feeds[0], want)
 	}
@@ -77,7 +78,7 @@ func TestStateCarriesTheFeedRows(t *testing.T) {
 	if !slices.Equal(st.Saved, []int64{r.IDs[2]}) {
 		t.Errorf("saved = %v", st.Saved)
 	}
-	if len(st.Watch) != 1 || st.Watch[0] != (WatchRule{Name: "x", Spec: "title=/x/", Since: 99, Total: 2, Unread: 1}) {
+	if len(st.Watch) != 1 || st.Watch[0] != (WatchRule{Name: "x", Spec: "title=/x/", Since: 99, Total: 2, Unread: 1, UT: Buckets{1, 0, 0, 0, 0}}) {
 		t.Errorf("watch = %+v", st.Watch)
 	}
 	if bad := recountSQL(t, s); len(bad) > 0 {

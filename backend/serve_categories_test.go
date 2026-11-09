@@ -238,3 +238,108 @@ func TestCategoryRouteRefusesPos(t *testing.T) {
 		t.Fatalf("PUT name = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// D189: PUT /api/relevance-profile stores the trimmed profile and
+// answers it with whether it changed; the overview carries it.
+func TestPutRelevanceProfile(t *testing.T) {
+	setupTestDB(t)
+	mux := newMux()
+	rec := doReq(t, mux, "PUT", "/api/relevance-profile", `{"profile":"  I follow Go and security.  "}`)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"profile":"I follow Go and security.","changed":true}` {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	rec = doReq(t, mux, "PUT", "/api/relevance-profile", `{"profile":"I follow Go and security."}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"changed":false`) {
+		t.Fatalf("same PUT = %d %s", rec.Code, rec.Body)
+	}
+	if rec = doReq(t, mux, "PUT", "/api/relevance-profile", `{"profile":"`+strings.Repeat("x", 2001)+`"}`); rec.Code != 400 {
+		t.Fatalf("2001 characters = %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec = doReq(t, mux, "PUT", "/api/relevance-profile", `not json`); rec.Code != 400 {
+		t.Fatalf("bad body = %d", rec.Code)
+	}
+	// A body without the member, or with a misspelt one, clears nothing.
+	for _, body := range []string{`{}`, `{"profil":"x"}`, `{"profile":"x","extra":1}`} {
+		if rec = doReq(t, mux, "PUT", "/api/relevance-profile", body); rec.Code != 400 {
+			t.Fatalf("PUT %s = %d %s, want 400", body, rec.Code, rec.Body)
+		}
+	}
+	var ov overviewView
+	if err := jsonx.Unmarshal(doReq(t, mux, "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if ov.Relevance.Profile != "I follow Go and security." || ov.Relevance.Breakdown != (engine.Buckets{}) {
+		t.Fatalf("overview relevance = %+v", ov.Relevance)
+	}
+	if ov.Relevance.Profile == "" {
+		t.Fatal("a refused body cleared the profile")
+	}
+	rec = doReq(t, mux, "PUT", "/api/relevance-profile", `{"profile":"  "}`)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"profile":"","changed":true}` {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// D189: the overview's breakdown counts the sorter's window by tier.
+func TestOverviewRelevanceBreakdown(t *testing.T) {
+	sortFixture(t, 4)
+	other, conn := lockConn(t)
+	for id, tier := range map[int]any{0: 0, 1: 3, 2: 3} {
+		if _, err := conn.ExecContext(ctx, `UPDATE articles SET tier = ? WHERE id = ?`, tier, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close()
+	other.Close()
+	var ov overviewView
+	if err := jsonx.Unmarshal(doReq(t, newMux(), "GET", "/api/overview", "").Body.Bytes(), &ov); err != nil {
+		t.Fatal(err)
+	}
+	if want := (engine.Buckets{1, 1, 0, 0, 2}); ov.Relevance.Breakdown != want {
+		t.Fatalf("breakdown = %v, want %v", ov.Relevance.Breakdown, want)
+	}
+}
+
+// D189: a branch's fixed tier is a name on the wire.
+func TestPutCategoryTier(t *testing.T) {
+	setupTestDB(t)
+	mux := newMux()
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"deals","tier":"maybe"}`); rec.Code != 200 {
+		t.Fatalf("POST with a tier = %d %s", rec.Code, rec.Body)
+	}
+	tierOf := func() *string {
+		t.Helper()
+		got := categoryLs(t)
+		if len(got) != 1 {
+			t.Fatalf("ls = %+v", got)
+		}
+		return got[0].Tier
+	}
+	if got := tierOf(); got == nil || *got != "maybe" {
+		t.Fatalf("after POST, tier = %v, want maybe", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tier":"must"}`); rec.Code != 200 {
+		t.Fatalf("PUT must = %d %s", rec.Code, rec.Body)
+	}
+	if got := tierOf(); got == nil || *got != "must" {
+		t.Fatalf("tier = %v, want must", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tier":"urgent"}`); rec.Code != 400 {
+		t.Fatalf("PUT urgent = %d %s, want 400", rec.Code, rec.Body)
+	}
+	if got := tierOf(); got == nil || *got != "must" {
+		t.Fatalf("a refused PUT changed the tier to %v", got)
+	}
+	if rec := doReq(t, mux, "PUT", "/api/categories/0", `{"tier":"none"}`); rec.Code != 200 {
+		t.Fatalf("PUT none = %d %s", rec.Code, rec.Body)
+	}
+	if got := tierOf(); got != nil {
+		t.Fatalf("after none, tier = %v, want null", *got)
+	}
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"x","tier":"none"}`); rec.Code != 200 {
+		t.Fatalf("POST none = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doReq(t, mux, "POST", "/api/categories", `{"name":"y","tier":"bogus"}`); rec.Code != 400 {
+		t.Fatalf("POST bogus = %d %s", rec.Code, rec.Body)
+	}
+}

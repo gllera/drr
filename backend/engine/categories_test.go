@@ -1087,3 +1087,69 @@ func TestCategoryClosedRoundTrip(t *testing.T) {
 		t.Errorf("closing the tree: %v, want fs.ErrNotExist", err)
 	}
 }
+
+// D189: a tier change is a tree edit, as Closed is.
+func TestCategoryTierPatchBumpsTree(t *testing.T) {
+	s := openT(t, Options{})
+	id := addCat(t, s, TopLevel, "a")
+	patch := func(v int) {
+		mustWrite(t, s, func(tx *Tx) error {
+			_, err := tx.UpdateCategory(ctx, id, CategoryPatch{Tier: &v})
+			return err
+		})
+	}
+	_, c0 := catCounters(t, s)
+	patch(TierMust)
+	_, c1 := catCounters(t, s)
+	if c1 != c0+1 || listCats(t, s)[0].Tier == nil || *listCats(t, s)[0].Tier != TierMust {
+		t.Fatalf("after set: ctv %d->%d tier %v", c0, c1, listCats(t, s)[0].Tier)
+	}
+	patch(TierMust)
+	if _, c := catCounters(t, s); c != c1 {
+		t.Errorf("same tier moved ctv to %d", c)
+	}
+	patch(NoTier)
+	_, c2 := catCounters(t, s)
+	if c2 != c1+1 || listCats(t, s)[0].Tier != nil {
+		t.Errorf("after clear: ctv %d->%d tier %v", c1, c2, listCats(t, s)[0].Tier)
+	}
+}
+
+func TestAddCategoryWithTier(t *testing.T) {
+	s := openT(t, Options{})
+	tier := TierMaybe
+	mustWrite(t, s, func(tx *Tx) error {
+		_, err := tx.AddCategory(ctx, NewCategory{Parent: TopLevel, Name: "a", Tier: &tier})
+		return err
+	})
+	if got := listCats(t, s)[0].Tier; got == nil || *got != TierMaybe {
+		t.Errorf("tier = %v", got)
+	}
+}
+
+func TestEffectiveTierInherits(t *testing.T) {
+	s := openT(t, Options{})
+	p := addCat(t, s, TopLevel, "p")
+	var c int64
+	mustWrite(t, s, func(tx *Tx) (err error) {
+		c, err = tx.AddCategory(ctx, NewCategory{Parent: p, Name: "c"})
+		return err
+	})
+	setTier := func(id int64, v int) {
+		mustWrite(t, s, func(tx *Tx) error {
+			_, err := tx.UpdateCategory(ctx, id, CategoryPatch{Tier: &v})
+			return err
+		})
+	}
+	if got := EffectiveTier(listCats(t, s), c); got != nil {
+		t.Errorf("neither: %d", *got)
+	}
+	setTier(p, TierMaybe)
+	if got := EffectiveTier(listCats(t, s), c); got == nil || *got != TierMaybe {
+		t.Errorf("inherited: %v", got)
+	}
+	setTier(c, TierMust)
+	if got := EffectiveTier(listCats(t, s), c); got == nil || *got != TierMust {
+		t.Errorf("own: %v", got)
+	}
+}

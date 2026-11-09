@@ -730,3 +730,52 @@ func TestReplaySpan(t *testing.T) {
 		t.Fatalf("(%d, %d], want (0, 1]", s.After, *s.Upto)
 	}
 }
+
+// D189: the window reads each article's tier with the rest of its
+// row and names it ("" for an unscored one); tier 0 is a value, not absence.
+func TestDigestWindowCarriesTiers(t *testing.T) {
+	d, _ := setupTestDB(t)
+	seedDigestTransform(t, "digest", digestSpec)
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	f := &Feed{Title: "Uno", URL: "https://example.com/1.xml", Tag: "spanish"}
+	if err := d.AddFeed(f); err != nil {
+		t.Fatal(err)
+	}
+	tier := func(n int) *int { return &n }
+	at := now.Add(-time.Hour).Unix()
+	for _, it := range []*Item{
+		{Feed: f, Title: "skipped", tier: tier(0)},
+		{Feed: f, Title: "must", tier: tier(3)},
+		{Feed: f, Title: "unscored"},
+	} {
+		putArticlesAt(t, at, it)
+	}
+	p, err := parseDigestURL("digest:spanish?lang=Spanish")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w digestWindow
+	if err := withDBCtx(context.Background(), false, func(ctx context.Context, db *DB) error {
+		var err error
+		w, err = readDigestWindow(ctx, db, p, liveSpan(now, nil))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range w.Sources {
+		got = append(got, s.Title+"="+s.Tier)
+	}
+	if want := "[skipped=skip must=must unscored=]"; fmt.Sprint(got) != want {
+		t.Fatalf("source tiers %v, want %s", got, want)
+	}
+	win, _, err := composeDigestWindow(digestParams{Lang: "Spanish"}, "2026-11-10", w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"[1] Uno — skipped [skip]\n", "[2] Uno — must [must]\n", "[3] Uno — unscored\n"} {
+		if !strings.Contains(win.Text(), line) {
+			t.Errorf("window text lacks %q:\n%s", line, win.Text())
+		}
+	}
+}

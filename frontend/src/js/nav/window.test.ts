@@ -90,7 +90,7 @@ describe("absorbing a page (§6.2)", () => {
       expect(v.rows(0, "up", 2)).toEqual([1, 2])
       expect([v.edge(1, "down"), v.edge(0, "down"), v.edge(3, "up")]).toEqual(["resident", "end", "more"])
       expect([v.back(0), v.back(1), v.forward(2), v.forward(3)]).toEqual([-1, 0, 3, null])
-      expect(v.card(2)).toEqual({ id: 2, f: 0, w: fake.articles[2].w, t: "", read: false, rgen: fake.rgen })
+      expect(v.card(2)).toEqual({ id: 2, f: 0, w: fake.articles[2].w, t: "", read: false, tier: null, rgen: fake.rgen })
       expect([v.isMember(0), v.isMember(4), v.card(4)]).toEqual([true, false, undefined])
       expect([v.unread, v.dividers, v.note, v.compare(5, 3) > 0]).toEqual([false, true, "", true])
       expect(v.key).toBe(["", "all", "0", "0", "", ""].join("\0"))

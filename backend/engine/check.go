@@ -170,21 +170,43 @@ func (t *Tx) count(ctx context.Context, q string) (n int64, err error) {
 	return n, err
 }
 
+// The unread buckets in the recounts (D189), bucketed as TierBucket
+// buckets a tier: unscored (NULL, or a value off the scale, which only
+// corruption writes), then tiers 0..3. A hit's tier is its article's, and a
+// hit whose article is gone counts as unscored. utRewrite is the repair's
+// absolute write of the five, whose args are Buckets.args.
+const (
+	utRecountArticles = `sum(read = 0 AND (tier IS NULL OR tier NOT BETWEEN 0 AND 3)) AS u0, sum(read = 0 AND tier = 0) AS u1,
+  sum(read = 0 AND tier = 1) AS u2, sum(read = 0 AND tier = 2) AS u3, sum(read = 0 AND tier = 3) AS u4`
+	utRecountHits = `sum(h.read = 0 AND (a.tier IS NULL OR a.tier NOT BETWEEN 0 AND 3)) AS u0, sum(h.read = 0 AND a.tier = 0) AS u1,
+  sum(h.read = 0 AND a.tier = 1) AS u2, sum(h.read = 0 AND a.tier = 2) AS u3, sum(h.read = 0 AND a.tier = 3) AS u4`
+	utRewrite = `ut0 = ?, ut1 = ?, ut2 = ?, ut3 = ?, ut4 = ?`
+)
+
+// scanBuckets appends b's five cells to a scan's destinations.
+func scanBuckets(dst []any, b *Buckets) []any {
+	return append(dst, &b[0], &b[1], &b[2], &b[3], &b[4])
+}
+
 // feedRecount is one feed's stored row-backed counters beside their recounts:
 // total, unread and cb from its article rows (cb is Σ isize, D74, the
-// storage-collapse spec §2.2), and ab's owner sum, the size of the asset_refs
-// rows it owns with n > 0.
+// storage-collapse spec §2.2), the unread buckets (D189), and ab's
+// owner sum, the size of the asset_refs rows it owns with n > 0.
 type feedRecount struct {
 	id                    int
 	total, unread, cb, ab int64
 	rTotal, rUnread, rCB  int64
 	owned                 int64
+	ut, rUT               Buckets
 }
 
 const feedRecountSQL = `SELECT f.id, f.total, f.unread, f.cb, f.ab,
-       coalesce(a.n, 0), coalesce(a.u, 0), coalesce(a.s, 0), coalesce(o.s, 0)
+       coalesce(a.n, 0), coalesce(a.u, 0), coalesce(a.s, 0), coalesce(o.s, 0),
+       f.ut0, f.ut1, f.ut2, f.ut3, f.ut4,
+       coalesce(a.u0, 0), coalesce(a.u1, 0), coalesce(a.u2, 0), coalesce(a.u3, 0), coalesce(a.u4, 0)
 FROM feeds f
-LEFT JOIN (SELECT feed_id, count(*) AS n, sum(read = 0) AS u, sum(isize) AS s FROM articles GROUP BY feed_id) a
+LEFT JOIN (SELECT feed_id, count(*) AS n, sum(read = 0) AS u, sum(isize) AS s, ` + utRecountArticles + `
+  FROM articles GROUP BY feed_id) a
   ON a.feed_id = f.id
 LEFT JOIN (SELECT owner_feed, sum(size) AS s FROM asset_refs WHERE n > 0 GROUP BY owner_feed) o
   ON o.owner_feed = f.id
@@ -192,45 +214,72 @@ ORDER BY f.id`
 
 func (t *Tx) feedRecounts(ctx context.Context) ([]feedRecount, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, f *feedRecount) error {
-		return r.Scan(&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.rTotal, &f.rUnread, &f.rCB, &f.owned)
+		dst := []any{&f.id, &f.total, &f.unread, &f.cb, &f.ab, &f.rTotal, &f.rUnread, &f.rCB, &f.owned}
+		return r.Scan(scanBuckets(scanBuckets(dst, &f.ut), &f.rUT)...)
 	}, feedRecountSQL)
 }
 
-// ruleCount is one rule's stored counters and their recount from its hits.
+// ruleCount is one rule's stored counters and their recount from its hits,
+// the unread buckets included (D189).
 type ruleCount struct {
 	name                         string
 	total, unread, hits, unreadH int64
+	ut, utH                      Buckets
 }
 
-const ruleCountSQL = `SELECT r.name, r.total, r.unread, coalesce(h.n, 0), coalesce(h.u, 0) FROM watch_rules r
-LEFT JOIN (SELECT rule, count(*) AS n, sum(read = 0) AS u FROM watch_hits GROUP BY rule) h ON h.rule = r.name
+const ruleCountSQL = `SELECT r.name, r.total, r.unread, coalesce(x.n, 0), coalesce(x.u, 0),
+       r.ut0, r.ut1, r.ut2, r.ut3, r.ut4,
+       coalesce(x.u0, 0), coalesce(x.u1, 0), coalesce(x.u2, 0), coalesce(x.u3, 0), coalesce(x.u4, 0)
+FROM watch_rules r
+LEFT JOIN (SELECT h.rule, count(*) AS n, sum(h.read = 0) AS u, ` + utRecountHits + `
+  FROM watch_hits h LEFT JOIN articles a ON a.id = h.article_id GROUP BY h.rule) x ON x.rule = r.name
 ORDER BY r.name`
 
 func (t *Tx) ruleCounts(ctx context.Context) ([]ruleCount, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, c *ruleCount) error {
-		return r.Scan(&c.name, &c.total, &c.unread, &c.hits, &c.unreadH)
+		return r.Scan(scanBuckets(scanBuckets([]any{&c.name, &c.total, &c.unread, &c.hits, &c.unreadH}, &c.ut), &c.utH)...)
 	}, ruleCountSQL)
 }
 
 // categoryRecount is one categories row, the sentinel and gone rows
 // included, with its stored counters and their recount from its hits
-// (D136).
+// (D136), the unread buckets included (D189).
 type categoryRecount struct {
 	id, parent                   int64
 	name                         string
 	gone                         bool
 	total, unread, hits, unreadH int64
+	ut, utH                      Buckets
 }
 
-const categoryRecountSQL = `SELECT c.id, c.parent, c.name, c.gone, c.total, c.unread, coalesce(h.n, 0), coalesce(h.u, 0)
+const categoryRecountSQL = `SELECT c.id, c.parent, c.name, c.gone, c.total, c.unread, coalesce(x.n, 0), coalesce(x.u, 0),
+       c.ut0, c.ut1, c.ut2, c.ut3, c.ut4,
+       coalesce(x.u0, 0), coalesce(x.u1, 0), coalesce(x.u2, 0), coalesce(x.u3, 0), coalesce(x.u4, 0)
 FROM categories c
-LEFT JOIN (SELECT category, count(*) AS n, sum(read = 0) AS u FROM category_hits GROUP BY category) h ON h.category = c.id
+LEFT JOIN (SELECT h.category, count(*) AS n, sum(h.read = 0) AS u, ` + utRecountHits + `
+  FROM category_hits h LEFT JOIN articles a ON a.id = h.article_id GROUP BY h.category) x ON x.category = c.id
 ORDER BY c.id`
 
 func (t *Tx) categoryRecounts(ctx context.Context) ([]categoryRecount, error) {
 	return queryAll(ctx, t.tx, func(r *sql.Rows, c *categoryRecount) error {
-		return r.Scan(&c.id, &c.parent, &c.name, &c.gone, &c.total, &c.unread, &c.hits, &c.unreadH)
+		dst := []any{&c.id, &c.parent, &c.name, &c.gone, &c.total, &c.unread, &c.hits, &c.unreadH}
+		return r.Scan(scanBuckets(scanBuckets(dst, &c.ut), &c.utH)...)
 	}, categoryRecountSQL)
+}
+
+// checkBuckets reports a counted row's unread buckets (D189), as
+// the unread count beside them is reported: each bucket against its recount,
+// then their sum against the row's unread, which every unread move keeps
+// equal.
+func checkBuckets(r *Report, label string, unread int64, ut, recount Buckets) {
+	for i := range TierBuckets {
+		if ut[i] != recount[i] {
+			r.errorf("%s: ut%d %d, recount %d", label, i, ut[i], recount[i])
+		}
+	}
+	if sum := ut.sum(); sum != unread {
+		r.errorf("%s: ut sum %d, unread %d", label, sum, unread)
+	}
 }
 
 // label names the row in a report line: the sentinel is "No category".
@@ -347,7 +396,9 @@ func (t *Tx) keyCounts(ctx context.Context, q string) ([]keyCount, error) {
 // mismatched hits; each categories row's counters against its hits, the
 // category hits naming a missing branch or article or mismatching their
 // article's read flag, and the sorts rows naming a missing article, with an
-// interrupted branch deletion named as a warning (D136);
+// interrupted branch deletion named as a warning (D136); the counters of
+// feeds, rules and categories rows include their unread buckets, each against
+// its recount and their sum against unread (checkBuckets, D189);
 // asset_refs rows that name no asset key or whose n differs
 // from the key's live article_assets rows; a referenced key with no
 // asset_refs row (a warning, §3.5); article_assets rows naming no article.
@@ -394,6 +445,7 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 		if f.unread != f.rUnread {
 			r.errorf("feed %d: unread %d, recount %d", f.id, f.unread, f.rUnread)
 		}
+		checkBuckets(r, fmt.Sprintf("feed %d", f.id), f.unread, f.ut, f.rUT)
 		if f.cb != f.rCB {
 			r.errorf("feed %d: cb %d, recount %d", f.id, f.cb, f.rCB)
 		}
@@ -412,6 +464,7 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 		if c.unread != c.unreadH {
 			r.errorf("watch rule %q: unread %d, recount %d", c.name, c.unread, c.unreadH)
 		}
+		checkBuckets(r, fmt.Sprintf("watch rule %q", c.name), c.unread, c.ut, c.utH)
 	}
 	ghosts, err := t.keyCounts(ctx, ghostHitsSQL)
 	if err != nil {
@@ -507,6 +560,7 @@ func (t *Tx) checkCategories(ctx context.Context, r *Report) error {
 		if c.unread != c.unreadH {
 			r.errorf("%s: unread %d, recount %d", c.label(), c.unread, c.unreadH)
 		}
+		checkBuckets(r, c.label(), c.unread, c.ut, c.utH)
 	}
 	missing, err := t.count(ctx, sentinelMissingSQL)
 	if err != nil {
@@ -652,7 +706,8 @@ func (s *Store) Repair(ctx context.Context) (*Report, error) {
 // counters; does the same for the category hits (whose branch or article is
 // gone, an article that loses its last hit getting No category's) and each
 // categories row, and deletes the sorts rows whose article is gone
-// (D136); deletes the article_assets rows and the body rows
+// (D136); each feed's, rule's and categories row's counters include its
+// unread buckets (D189); deletes the article_assets rows and the body rows
 // whose article is gone (D77); sets every EXISTING asset_refs.n to its live references (it
 // creates no row, §3.5; an unreferenced key gets 0, for the sweep); rewrites
 // each feed's ab from its owner sum, after n, which decides which rows count;
@@ -679,14 +734,21 @@ func (t *Tx) rewrite(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	for _, f := range feeds {
-		if f.total == f.rTotal && f.unread == f.rUnread && f.cb == f.rCB {
+		counts := f.total == f.rTotal && f.unread == f.rUnread && f.cb == f.rCB
+		if counts && f.ut == f.rUT {
 			continue
 		}
-		if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET total = ?, unread = ?, cb = ? WHERE id = ?`,
-			f.rTotal, f.rUnread, f.rCB, f.id); err != nil {
+		args := append([]any{f.rTotal, f.rUnread, f.rCB}, f.rUT.args()...)
+		if _, err := t.tx.ExecContext(ctx, `UPDATE feeds SET total = ?, unread = ?, cb = ?, `+utRewrite+` WHERE id = ?`,
+			append(args, f.id)...); err != nil {
 			return nil, err
 		}
-		note("feed %d: total/unread/cb %d/%d/%d → %d/%d/%d", f.id, f.total, f.unread, f.cb, f.rTotal, f.rUnread, f.rCB)
+		if !counts {
+			note("feed %d: total/unread/cb %d/%d/%d → %d/%d/%d", f.id, f.total, f.unread, f.cb, f.rTotal, f.rUnread, f.rCB)
+		}
+		if f.ut != f.rUT {
+			note("feed %d: ut %v → %v", f.id, f.ut, f.rUT)
+		}
 	}
 	if _, err := affected(`DELETE FROM watch_hits
 WHERE rule NOT IN (SELECT name FROM watch_rules) OR article_id NOT IN (SELECT id FROM articles)`,
@@ -703,14 +765,21 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		return nil, err
 	}
 	for _, c := range rules {
-		if c.total == c.hits && c.unread == c.unreadH {
+		counts := c.total == c.hits && c.unread == c.unreadH
+		if counts && c.ut == c.utH {
 			continue
 		}
-		if _, err := t.tx.ExecContext(ctx, `UPDATE watch_rules SET total = ?, unread = ? WHERE name = ?`,
-			c.hits, c.unreadH, c.name); err != nil {
+		args := append([]any{c.hits, c.unreadH}, c.utH.args()...)
+		if _, err := t.tx.ExecContext(ctx, `UPDATE watch_rules SET total = ?, unread = ?, `+utRewrite+` WHERE name = ?`,
+			append(args, c.name)...); err != nil {
 			return nil, err
 		}
-		note("watch rule %q: total/unread %d/%d → %d/%d", c.name, c.total, c.unread, c.hits, c.unreadH)
+		if !counts {
+			note("watch rule %q: total/unread %d/%d → %d/%d", c.name, c.total, c.unread, c.hits, c.unreadH)
+		}
+		if c.ut != c.utH {
+			note("watch rule %q: ut %v → %v", c.name, c.ut, c.utH)
+		}
 	}
 	// The sentinel's row first (D136): its hits are not ghosts, and
 	// deleting them to write them back would run on every repair.
@@ -735,7 +804,7 @@ RETURNING article_id`)
 		if err != nil {
 			return nil, err
 		}
-		orphans, err := queryAll(ctx, t.tx, func(r *sql.Rows, read *bool) error { return r.Scan(read) }, catOrphansSQL, jsonInts(sorted))
+		orphans, err := t.orphansToNoCategory(ctx, sorted)
 		if err != nil {
 			return nil, err
 		}
@@ -754,14 +823,21 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		return nil, err
 	}
 	for _, c := range cats {
-		if c.total == c.hits && c.unread == c.unreadH {
+		counts := c.total == c.hits && c.unread == c.unreadH
+		if counts && c.ut == c.utH {
 			continue
 		}
-		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET total = ?, unread = ? WHERE id = ?`,
-			c.hits, c.unreadH, c.id); err != nil {
+		args := append([]any{c.hits, c.unreadH}, c.utH.args()...)
+		if _, err := t.tx.ExecContext(ctx, `UPDATE categories SET total = ?, unread = ?, `+utRewrite+` WHERE id = ?`,
+			append(args, c.id)...); err != nil {
 			return nil, err
 		}
-		note("%s: total/unread %d/%d → %d/%d", c.label(), c.total, c.unread, c.hits, c.unreadH)
+		if !counts {
+			note("%s: total/unread %d/%d → %d/%d", c.label(), c.total, c.unread, c.hits, c.unreadH)
+		}
+		if c.ut != c.utH {
+			note("%s: ut %v → %v", c.label(), c.ut, c.utH)
+		}
 	}
 	if _, err := affected(`DELETE FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`,
 		"deleted %d category_sorts rows whose article does not exist"); err != nil {

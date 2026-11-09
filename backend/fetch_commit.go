@@ -224,6 +224,7 @@ func (o *FetchCmd) prepareFeed(items []*Item, stamp int64, pools *fetchPools) er
 			return fmt.Errorf("encode article %q of feed %d: %w", it.Title, it.Feed.id, err)
 		}
 		p.Watch = it.watch
+		p.Tier = it.tier // D189
 		it.prep = p
 	}
 	return nil

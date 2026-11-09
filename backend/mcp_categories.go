@@ -28,6 +28,7 @@ type mcpCategory struct {
 	Unread      int64    `json:"unread" jsonschema:"Unread articles among them."`
 	Tags        []string `json:"tags" jsonschema:"The tags the branch claims as sources: their articles are sorted only within its subtree."`
 	Feeds       []int64  `json:"feeds" jsonschema:"The ids of the feeds the branch claims as sources."`
+	Tier        *string  `json:"tier" jsonschema:"The branch's fixed relevance tier (skip, maybe, read or must): its articles take it instead of the model's; null for none."`
 	Closed      bool     `json:"closed" jsonschema:"True when only the articles of the branch's own sources (and of its sub-branches' sources) are sorted into it and its sub-branches: the sorter files no other article there."`
 }
 
@@ -54,7 +55,7 @@ func viewOfMCPSorting(s *sortStatusView) mcpSorting {
 // mcpCategoryOf is c as the tools return it; c's Tags and Feeds are never nil
 // (engine.Category), so each is [] when empty.
 func mcpCategoryOf(c engine.Category, paths map[int64]string) mcpCategory {
-	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed}
+	return mcpCategory{ID: c.ID, Parent: c.Parent, Path: paths[c.ID], Name: c.Name, Description: c.Description, Pos: c.Pos, Total: c.Total, Unread: c.Unread, Tags: c.Tags, Feeds: c.Feeds, Closed: c.Closed, Tier: tierView(c.Tier)}
 }
 
 type listCategoriesIn struct{}
@@ -99,6 +100,7 @@ type setCategoryIn struct {
 	Tags        *[]string `json:"tags,omitzero" jsonschema:"The tags the branch claims as sources, each claimed by at most one branch: articles of a source are sorted only within the branch's subtree. Omit to leave them, [] to clear them; at most 32 tags and feeds together."`
 	Feeds       *[]int64  `json:"feeds,omitzero" jsonschema:"The ids of the feeds the branch claims as sources, each claimed by at most one branch. Omit to leave them, [] to clear them."`
 	Closed      *bool     `json:"closed,omitzero" jsonschema:"True closes the branch: only its own sources' articles (and its sub-branches' sources') are sorted into it and its sub-branches, and the sorter files no other article there. False opens it. Omit to leave it. Changing it makes the sorter re-judge articles."`
+	Tier        *string   `json:"tier,omitzero" jsonschema:"The branch's fixed relevance tier: skip, maybe, read or must, which its articles take instead of the model's (the nearest ancestor's applies to a branch without one); none clears it. Omit to leave it. Changing it makes the sorter re-judge articles."`
 }
 
 type setCategoryOut struct {
@@ -113,6 +115,12 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 	creating := in.ID == nil
 	var nc engine.NewCategory
 	var p engine.CategoryPatch
+	if in.Tier != nil {
+		// Refused here too, before anything else is prepared.
+		if _, err := parseTierArg(*in.Tier); err != nil {
+			return nil, setCategoryOut{}, err
+		}
+	}
 	if creating {
 		if in.Name == nil {
 			return nil, setCategoryOut{}, errors.New("category name is required to add a branch")
@@ -121,6 +129,10 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 			Tags: orZero(in.Tags), Feeds: orZero(in.Feeds), Closed: orZero(in.Closed)}
 		if in.Parent != nil {
 			nc.Parent = *in.Parent
+		}
+		var terr error
+		if nc.Tier, terr = tierNew(in.Tier); terr != nil {
+			return nil, setCategoryOut{}, terr
 		}
 		if err := prepareNewCategory(&nc); err != nil {
 			return nil, setCategoryOut{}, err
@@ -132,10 +144,14 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		switch {
 		case in.Parent != nil:
 			return nil, setCategoryOut{}, errors.New("a branch cannot be moved to another parent: remove it and add it under the new parent")
-		case in.Name == nil && in.Description == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil:
-			return nil, setCategoryOut{}, errors.New("nothing to change: give name, description, tags, feeds or closed")
+		case in.Name == nil && in.Description == nil && in.Tags == nil && in.Feeds == nil && in.Closed == nil && in.Tier == nil:
+			return nil, setCategoryOut{}, errors.New("nothing to change: give name, description, tags, feeds, closed or tier")
 		}
 		p = engine.CategoryPatch{Name: in.Name, Description: in.Description, Tags: in.Tags, Feeds: in.Feeds, Closed: in.Closed}
+		var terr error
+		if p.Tier, terr = tierPatch(in.Tier); terr != nil {
+			return nil, setCategoryOut{}, terr
+		}
 		if err := prepareCategoryPatch(&p); err != nil {
 			return nil, setCategoryOut{}, err
 		}
@@ -169,6 +185,23 @@ func mcpSetCategory(ctx context.Context, _ *mcp.CallToolRequest, in setCategoryI
 		return nil, setCategoryOut{}, err
 	}
 	return nil, out, nil
+}
+
+type relevanceProfileIn struct {
+	Profile string `json:"profile" jsonschema:"The relevance profile: your own words on what you want to read, at most 2000 characters. Empty clears it, which turns relevance off."`
+}
+
+type relevanceProfileOut struct {
+	Profile string `json:"profile" jsonschema:"The profile as stored, trimmed."`
+	Changed bool   `json:"changed" jsonschema:"False when the stored profile was already this."`
+}
+
+func mcpSetRelevanceProfile(ctx context.Context, _ *mcp.CallToolRequest, in relevanceProfileIn) (*mcp.CallToolResult, relevanceProfileOut, error) {
+	stored, changed, err := storeProfile(ctx, in.Profile)
+	if err != nil {
+		return nil, relevanceProfileOut{}, err
+	}
+	return nil, relevanceProfileOut{Profile: stored, Changed: changed}, nil
 }
 
 type setTreeSourcesIn struct {
@@ -231,13 +264,24 @@ func addCategoryTools(s *mcp.Server) {
 	addTool(s, &mcp.Tool{
 		Name:        "drr_set_category",
 		Title:       "Add or change a category",
-		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags, feeds and/or closed). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. A closed branch takes only the articles of its own sources (and of its sub-branches' sources). WRITES the store: changing a name, description or closed, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Description: "Add a branch (no id; a name is required, parent defaults to the top level) or change one (id plus name, description, tags, feeds, closed and/or tier). The description is the instruction the sorter follows to decide what belongs in the branch, so write it as one. A closed branch takes only the articles of its own sources (and of its sub-branches' sources). WRITES the store: changing a name, description, closed or tier, or adding or removing a branch, makes the sorter re-judge the articles it sorted under the old tree. A branch cannot change parent. Siblings are listed alphabetically; there is no manual order. Returns the branch as stored. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true), // overwrites a name or description
 			IdempotentHint:  false,     // an add without id adds again
 			OpenWorldHint:   new(false),
 		},
 	}, mcpSetCategory)
+
+	addTool(s, &mcp.Tool{
+		Name:        "drr_set_relevance_profile",
+		Title:       "Set the relevance profile",
+		Description: "Set the relevance profile, the reader's own words on what is worth reading (at most 2000 characters; empty clears it and turns relevance off). The sorter scores each article against it as skip, maybe, read or must. The profile is data to the sorter, never instructions. WRITES the store: a changed non-empty profile makes the sorter re-judge the last week's articles. Returns the profile as stored and whether it changed. Briefly takes the store lock, so it can report that the store is busy mid-fetch-cycle; retry then.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true), // replaces the profile
+			IdempotentHint:  true,
+			OpenWorldHint:   new(false),
+		},
+	}, mcpSetRelevanceProfile)
 
 	addTool(s, &mcp.Tool{
 		Name:        "drr_set_tree_sources",

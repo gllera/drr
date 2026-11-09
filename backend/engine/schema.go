@@ -35,6 +35,7 @@ var migrations = []migration{
 	{version: 11, from: 10, up: addSummarize},
 	{version: 12, from: 11, up: addSummaryQueue},
 	{version: 13, from: 12, up: addDedupKeys},
+	{version: 14, from: 13, up: addRelevance},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -55,8 +56,8 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
 // tables), 8 (category_sources), 9 (ai_transforms), 10 (categories.closed),
-// 11 (feeds.sm), 12 (summary_queue, ai_batches) and 13 (dedup_keys), so the
-// golden is schema 13.
+// 11 (feeds.sm), 12 (summary_queue, ai_batches), 13 (dedup_keys) and
+// 14 (the relevance tiers), so the golden is schema 14.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -147,6 +148,29 @@ CREATE TABLE dedup_keys(article_id INTEGER PRIMARY KEY, hash INTEGER NOT NULL, f
   fetched_at INTEGER NOT NULL);
 CREATE INDEX dedup_keys_hash ON dedup_keys(hash, fetched_at);`)
 	return err
+}
+
+// addRelevance is migration 14 (D189): articles.tier and
+// categories.tier (NULL = unscored, 0 = skip is a value) and the unread
+// counters by tier, ut0 (unscored) to ut4 (must), on the three counted tables.
+// Every existing article is unscored, so ut0 starts as unread.
+func addRelevance(ctx context.Context, tx *sql.Tx) error {
+	stmts := []string{
+		"ALTER TABLE articles ADD COLUMN tier INTEGER",
+		"ALTER TABLE categories ADD COLUMN tier INTEGER",
+	}
+	for _, table := range []string{"feeds", "categories", "watch_rules"} {
+		for i := range TierBuckets {
+			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD COLUMN ut%d INTEGER NOT NULL DEFAULT 0", table, i))
+		}
+		stmts = append(stmts, fmt.Sprintf("UPDATE %s SET ut0 = unread", table))
+	}
+	for _, q := range stmts {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addCategories is migration 7 (D136): the category tree

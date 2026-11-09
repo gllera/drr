@@ -124,9 +124,10 @@ func sqlScopeNames(tx *Tx, scope Lane) (bool, error) {
 	return n > 0, err
 }
 
-// sqlCards is every article's card by id, from plain SQL of its own.
+// sqlCards is every article's card by id, its tier included
+// (D189), from plain SQL of its own.
 func sqlCards(tx *Tx) (map[int64]Card, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT id, feed_id, coalesce(published, fetched_at), coalesce(title, ''), read FROM articles`)
+	rows, err := tx.tx.QueryContext(ctx, `SELECT id, feed_id, coalesce(published, fetched_at), coalesce(title, ''), read, tier FROM articles`)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +135,7 @@ func sqlCards(tx *Tx) (map[int64]Card, error) {
 	out := map[int64]Card{}
 	for rows.Next() {
 		var c Card
-		if err := rows.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read); err != nil {
+		if err := rows.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read, &c.Tier); err != nil {
 			return nil, err
 		}
 		out[c.ID] = c
@@ -144,8 +145,9 @@ func sqlCards(tx *Tx) (map[int64]Card, error) {
 
 // referenceSearchPage is the selection check (design §6.1 (a)) for one
 // search page (D88). In tx it reads every match's rowid from FTS5, keeps the
-// members — ascending, which is fetch order under D1's invariant (fetched_at
-// is non-decreasing in id) — and applies spec §4.2 to them literally, the
+// members — those at or above q.MinTier when it is set (D189);
+// ascending, which is fetch order under D1's invariant (fetched_at is
+// non-decreasing in id) — and applies spec §4.2 to them literally, the
 // arithmetic of the oracle model's page: before= the limit members below the
 // cursor, newest first; after= the limit above it, oldest first, then
 // reversed; at= up to ceil(limit/2) at or below the anchor and the rest above
@@ -161,17 +163,17 @@ func referenceSearchPage(tx *Tx, match string, q PageQuery, member func(int64) b
 	if err != nil {
 		return p, err
 	}
-	var mem []int64 // ascending
-	for id := range fts {
-		if member(id) {
-			mem = append(mem, id)
-		}
-	}
-	slices.Sort(mem)
 	cards, err := sqlCards(tx)
 	if err != nil {
 		return p, err
 	}
+	var mem []int64 // ascending
+	for id := range fts {
+		if member(id) && tierShown(cards[id].Tier, q.MinTier) {
+			mem = append(mem, id)
+		}
+	}
+	slices.Sort(mem)
 	desc := func(ids []int64) []int64 {
 		out := slices.Clone(ids)
 		slices.Reverse(out)
@@ -248,6 +250,11 @@ func referenceSearchPage(tx *Tx, match string, q PageQuery, member func(int64) b
 	return p, nil
 }
 
+// tierShown reports whether an article of tier t shows under the threshold
+// min (D189): every article under 0, else a scored one at or
+// above it.
+func tierShown(t *int, min int) bool { return min == 0 || (t != nil && *t >= min) }
+
 // checkSearchPage runs SearchPage and the reference in one read transaction
 // and fails unless they agree exactly: every card field for field and in
 // order, at, both flags and newer_unread (gen and rgen aside).
@@ -263,7 +270,7 @@ func checkSearchPage(t *testing.T, s *Store, match string, q PageQuery) Page {
 		if err != nil {
 			return err
 		}
-		call := fmt.Sprintf("SearchPage(%s, %s cursor=%+v limit=%d)", match, q.Lane, q.Cursor, q.Limit)
+		call := fmt.Sprintf("SearchPage(%s, %s cursor=%+v limit=%d tier=%d)", match, q.Lane, q.Cursor, q.Limit, q.MinTier)
 		if d := diffPages(call, p, want); d != "" {
 			t.Error(d)
 		}
@@ -694,7 +701,8 @@ ORDER BY f.rowid DESC LIMIT ?4`
 	return out
 }
 
-// scanSearch runs a search statement and reads every row's card.
+// scanSearch runs a search statement and reads every row's card, its tier
+// included (cardCols, D189).
 func scanSearch(tx *Tx, q string, args ...any) ([]Card, error) {
 	rows, err := tx.tx.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -704,7 +712,7 @@ func scanSearch(tx *Tx, q string, args ...any) ([]Card, error) {
 	cards := []Card{}
 	for rows.Next() {
 		var c Card
-		if err := rows.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read); err != nil {
+		if err := rows.Scan(&c.ID, &c.Feed, &c.W, &c.Title, &c.Read, &c.Tier); err != nil {
 			return nil, err
 		}
 		cards = append(cards, c)
@@ -864,6 +872,10 @@ func searchPlanRows() []planRow {
 		// c: is one probe of category_hits' key, as w: is of watch_hits'
 		// (D136).
 		cExists = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND category=\?\)`
+		// Under a threshold (D189) the cut reads each candidate's
+		// tier from its articles row, one probe by rowid; the count reads it
+		// from the row its join already holds.
+		sTier = `SEARCH s EXISTS USING INTEGER PRIMARY KEY \(rowid=\?\)`
 	)
 	scopeLine := map[LaneKind]string{LaneFeed: sFeed, LaneTag: sTag, LaneWatch: hExists, LaneCategory: cExists}
 	names := map[LaneKind]string{LaneAll: "all", LaneFeed: "f:", LaneTag: "t:", LaneWatch: "w:", LaneCategory: "c:"}
@@ -874,11 +886,11 @@ func searchPlanRows() []planRow {
 		with := func(extra ...any) []any { return append(append([]any{m}, laneArg[k]...), extra...) }
 		// below and above: the cut's ≤ n rows sorted once by the outer ORDER
 		// BY; newer_unread: no temp b-tree.
-		page := func(fts string) planWant {
+		page := func(fts string, more ...string) planWant {
 			if line, ok := scopeLine[k]; ok {
-				return wantPlan(fts, line, cut, aJoin).withTemp()
+				more = append(more, line)
 			}
-			return wantPlan(fts, cut, aJoin).withTemp()
+			return wantPlan(fts, append(more, cut, aJoin)...).withTemp()
 		}
 		count := wantPlan(ftsCount, aJoin)
 		if line, ok := scopeLine[k]; ok {
@@ -889,6 +901,10 @@ func searchPlanRows() []planRow {
 			planRow{name + " below", ls.below, with(5, 100), page(ftsBelow)},
 			planRow{name + " above", ls.above, with(5, 100), page(ftsAbove)},
 			planRow{name + " newer_unread", ls.newerUnread, with(5), count},
+			// The threshold's argument comes before the cursor's.
+			planRow{name + " tier below", ls.belowT, with(TierRead, 5, 100), page(ftsBelow, sTier)},
+			planRow{name + " tier above", ls.aboveT, with(TierRead, 5, 100), page(ftsAbove, sTier)},
+			planRow{name + " tier newer_unread", ls.newerUnreadT, with(TierRead, 5), count},
 		)
 	}
 	return rows
@@ -932,21 +948,22 @@ func TestPlanSearch(t *testing.T) {
 }
 
 // Every statement SearchPage can run has a plan row: below, above and
-// newer_unread here; the unread variants are below and above themselves (a
-// search has no unread filter), and the scope's exists is the lane's own,
-// which TestPlanOrderedLanes asserts.
+// newer_unread here, and each under a threshold (D189); the unread
+// variants are below and above themselves, tiered or not (a search has no
+// unread filter), and the scope's exists is the lane's own, which
+// TestPlanOrderedLanes asserts.
 func TestPlanGateCoversEverySearchStatement(t *testing.T) {
 	planned := map[string]bool{}
 	for _, r := range searchPlanRows() {
 		planned[r.sql] = true
 	}
 	for k, ls := range searchPageStmts {
-		for _, q := range []string{ls.below, ls.above, ls.newerUnread} {
+		for _, q := range []string{ls.below, ls.above, ls.newerUnread, ls.belowT, ls.aboveT, ls.newerUnreadT} {
 			if !planned[q] {
 				t.Errorf("no plan row asserts scope %d's statement:\n%s", k, q)
 			}
 		}
-		if ls.belowU != ls.below || ls.aboveU != ls.above {
+		if ls.belowU != ls.below || ls.aboveU != ls.above || ls.belowUT != ls.belowT || ls.aboveUT != ls.aboveT {
 			t.Errorf("scope %d has unread variants of its own, which no plan row asserts", k)
 		}
 		if ls.exists != laneStmts[k].exists {
@@ -955,5 +972,32 @@ func TestPlanGateCoversEverySearchStatement(t *testing.T) {
 	}
 	if len(searchPageStmts) != 5 {
 		t.Errorf("searchPageStmts has %d scopes, want all, f:, t:, w:, c:", len(searchPageStmts))
+	}
+}
+
+// D189: a search under a threshold pages only the matches at or
+// above it, in every scope: the must article alone at the must threshold,
+// and at each threshold and cursor exactly the reference's page with the
+// tier in its membership (an unscored match is under every threshold).
+func TestSearchTierFilter(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	match, _ := BuildMatch("kiwi")
+	for _, l := range lanes {
+		q := searchAt(l, AtNewest, 0, MaxPageLimit)
+		q.MinTier = TierMust
+		if p := checkSearchPage(t, s, match, q); !slices.Equal(cardIDs(p.Cards), []int64{ids[4]}) {
+			t.Errorf("%s tier must: %v, want [%d]", l, cardIDs(p.Cards), ids[4])
+		}
+		for _, limit := range []int{1, 2} {
+			for _, q := range []PageQuery{
+				searchAt(l, AtNewest, 0, limit), searchAt(l, AtOldest, 0, limit), searchAt(l, AtID, ids[1], limit),
+				searchAt(l, AtID, ids[3], limit), searchBefore(l, ids[5], limit), searchAfter(l, ids[0], limit),
+			} {
+				for _, min := range []int{TierSkip, TierMaybe, TierRead, TierMust} {
+					q.MinTier = min
+					checkSearchPage(t, s, match, q)
+				}
+			}
+		}
 	}
 }

@@ -67,7 +67,8 @@
       "1": {
         "name": "shoes",
         "parent": 0,
-        "pos": 0
+        "pos": 0,
+        "tier": 3
       }
     },
     "articles": [
@@ -78,6 +79,7 @@
         "t": "Apple pie recipe",
         "read": false,
         "saved": null,
+        "tier": 3,
         "hits": [
           "apple"
         ],
@@ -100,6 +102,7 @@
         "t": "",
         "read": false,
         "saved": null,
+        "tier": null,
         "hits": [],
         "cats": [
           -1
@@ -118,6 +121,7 @@
         "t": "Banana bread",
         "read": true,
         "saved": null,
+        "tier": 0,
         "hits": [],
         "body": {
           "f": 0,
@@ -133,6 +137,7 @@
         "t": "Apple orchard news",
         "read": false,
         "saved": 1,
+        "tier": 2,
         "hits": [
           "apple"
         ],
@@ -150,10 +155,10 @@
         "t": "Concert in the park",
         "read": false,
         "saved": null,
+        "tier": 1,
         "hits": [],
         "cats": [
-          0,
-          1
+          0
         ],
         "body": {
           "f": 0,
@@ -169,6 +174,7 @@
         "t": "",
         "read": true,
         "saved": null,
+        "tier": 2,
         "hits": [],
         "body": {
           "f": 1,
@@ -183,6 +189,7 @@
         "t": "De la concertación",
         "read": false,
         "saved": null,
+        "tier": null,
         "hits": [],
         "body": {
           "f": 2,
@@ -198,6 +205,7 @@
         "t": "Green apple tart",
         "read": false,
         "saved": 3,
+        "tier": 1,
         "hits": [
           "apple"
         ],
@@ -218,7 +226,12 @@
         "t": "",
         "read": false,
         "saved": null,
+        "tier": 3,
         "hits": [],
+        "cats": [
+          0,
+          1
+        ],
         "body": {
           "f": 1,
           "a": 1700000200,
@@ -232,6 +245,7 @@
         "t": "Late news",
         "read": true,
         "saved": null,
+        "tier": 3,
         "hits": [],
         "body": {
           "f": 0,
@@ -253,6 +267,7 @@
         "t": "Apple late",
         "read": false,
         "saved": null,
+        "tier": 0,
         "hits": [
           "apple"
         ],
@@ -296,7 +311,14 @@
             "cb": 344,
             "ab": 0,
             "total": 5,
-            "unread": 3
+            "unread": 3,
+            "ut": [
+              0,
+              0,
+              2,
+              0,
+              1
+            ]
           },
           "1": {
             "title": "Beta",
@@ -312,7 +334,14 @@
             "cb": 157,
             "ab": 0,
             "total": 3,
-            "unread": 2
+            "unread": 2,
+            "ut": [
+              1,
+              0,
+              0,
+              0,
+              1
+            ]
           },
           "2": {
             "title": "Gamma",
@@ -328,7 +357,14 @@
             "cb": 190,
             "ab": 0,
             "total": 3,
-            "unread": 3
+            "unread": 3,
+            "ut": [
+              1,
+              1,
+              0,
+              1,
+              0
+            ]
           }
         },
         "saved": [
@@ -343,11 +379,25 @@
           "apple": {
             "total": 4,
             "unread": 4,
+            "ut": [
+              0,
+              1,
+              1,
+              1,
+              1
+            ],
             "since": 1700000000
           },
           "zebra": {
             "total": 0,
             "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
             "since": 1700000001
           }
         },
@@ -356,23 +406,46 @@
             "name": "offers",
             "parent": -1,
             "pos": 0,
-            "total": 3,
-            "unread": 3
+            "total": 4,
+            "unread": 4,
+            "ut": [
+              0,
+              0,
+              2,
+              0,
+              2
+            ]
           },
           "1": {
             "name": "shoes",
             "parent": 0,
             "pos": 0,
             "total": 2,
-            "unread": 2
+            "unread": 2,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              2
+            ]
           }
         },
         "uncategorized": {
           "total": 2,
-          "unread": 2
+          "unread": 2,
+          "ut": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ]
         },
         "csort": false,
-        "cgen": 0
+        "cgen": 0,
+        "tgen": 0,
+        "rprof": false
       }
     },
     {
@@ -397,21 +470,24 @@
             "f": 2,
             "w": 1700000300,
             "t": "Apple late",
-            "read": false
+            "read": false,
+            "tier": 0
           },
           {
             "id": 12,
             "f": 0,
             "w": 1700000300,
             "t": "Late news",
-            "read": true
+            "read": true,
+            "tier": 3
           },
           {
             "id": 11,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -419,7 +495,8 @@
           "f": 2,
           "w": 1700000300,
           "t": "Apple late",
-          "read": false
+          "read": false,
+          "tier": 0
         },
         "more_older": true,
         "more_newer": false,
@@ -439,21 +516,24 @@
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -461,7 +541,8 @@
           "f": 0,
           "w": 1699000000,
           "t": "Apple pie recipe",
-          "read": false
+          "read": false,
+          "tier": 3
         },
         "more_older": false,
         "more_newer": true,
@@ -481,28 +562,32 @@
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 3,
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -510,7 +595,8 @@
           "f": 0,
           "w": 1699000000,
           "t": "Apple pie recipe",
-          "read": false
+          "read": false,
+          "tier": 3
         },
         "more_older": false,
         "more_newer": true,
@@ -530,28 +616,32 @@
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -559,7 +649,8 @@
           "f": 0,
           "w": 1699000000,
           "t": "Apple pie recipe",
-          "read": false
+          "read": false,
+          "tier": 3
         },
         "more_older": false,
         "more_newer": true,
@@ -579,35 +670,40 @@
             "f": 2,
             "w": 1700000200,
             "t": "De la concertación",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 7,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": true
+            "read": true,
+            "tier": 2
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 3,
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           }
         ],
         "at": {
@@ -615,7 +711,8 @@
           "f": 0,
           "w": 1700000200,
           "t": "Concert in the park",
-          "read": false
+          "read": false,
+          "tier": 1
         },
         "more_older": true,
         "more_newer": true,
@@ -635,28 +732,32 @@
             "f": 2,
             "w": 1700000300,
             "t": "Apple late",
-            "read": false
+            "read": false,
+            "tier": 0
           },
           {
             "id": 12,
             "f": 0,
             "w": 1700000300,
             "t": "Late news",
-            "read": true
+            "read": true,
+            "tier": 3
           },
           {
             "id": 11,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": 3
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           }
         ],
         "at": {
@@ -664,7 +765,8 @@
           "f": 0,
           "w": 1700000300,
           "t": "Late news",
-          "read": true
+          "read": true,
+          "tier": 3
         },
         "more_older": true,
         "more_newer": false,
@@ -684,28 +786,32 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 8,
             "f": 2,
             "w": 1700000200,
             "t": "De la concertación",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           }
         ],
         "at": {
@@ -713,7 +819,8 @@
           "f": 1,
           "w": 1700000200,
           "t": "",
-          "read": true
+          "read": true,
+          "tier": 2
         },
         "more_older": true,
         "more_newer": true,
@@ -733,28 +840,32 @@
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": true
+            "read": true,
+            "tier": 2
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 3,
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           }
         ],
         "at": null,
@@ -790,7 +901,8 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           }
         ],
         "at": {
@@ -798,7 +910,8 @@
           "f": 0,
           "w": 1700000200,
           "t": "Green apple tart",
-          "read": false
+          "read": false,
+          "tier": 1
         },
         "more_older": true,
         "more_newer": true,
@@ -818,21 +931,24 @@
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 3,
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           }
         ],
         "more_older": true,
@@ -852,21 +968,24 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 8,
             "f": 2,
             "w": 1700000200,
             "t": "De la concertación",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 7,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": true
+            "read": true,
+            "tier": 2
           }
         ],
         "more_older": true,
@@ -912,56 +1031,64 @@
             "f": 0,
             "w": 1700000300,
             "t": "Late news",
-            "read": true
+            "read": true,
+            "tier": 3
           },
           {
             "id": 11,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": 3
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 7,
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": true
+            "read": true,
+            "tier": 2
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 3,
             "f": 0,
             "w": 1700000100,
             "t": "Banana bread",
-            "read": true
+            "read": true,
+            "tier": 0
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -969,7 +1096,8 @@
           "f": 0,
           "w": 1700000300,
           "t": "Late news",
-          "read": true
+          "read": true,
+          "tier": 3
         },
         "more_older": false,
         "more_newer": false,
@@ -989,28 +1117,32 @@
             "f": 2,
             "w": 1700000300,
             "t": "Apple late",
-            "read": false
+            "read": false,
+            "tier": 0
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -1018,7 +1150,8 @@
           "f": 2,
           "w": 1700000300,
           "t": "Apple late",
-          "read": false
+          "read": false,
+          "tier": 0
         },
         "more_older": false,
         "more_newer": false,
@@ -1052,14 +1185,16 @@
             "f": 1,
             "w": 1700000200,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": 3
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": false
+            "read": false,
+            "tier": null
           }
         ],
         "at": {
@@ -1067,7 +1202,8 @@
           "f": 1,
           "w": 1700000050,
           "t": "",
-          "read": false
+          "read": false,
+          "tier": null
         },
         "more_older": false,
         "more_newer": false,
@@ -1101,14 +1237,16 @@
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           }
         ],
         "truncated": false
@@ -1127,28 +1265,32 @@
             "f": 2,
             "w": 1700000300,
             "t": "Apple late",
-            "read": false
+            "read": false,
+            "tier": 0
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -1156,7 +1298,8 @@
           "f": 2,
           "w": 1700000300,
           "t": "Apple late",
-          "read": false
+          "read": false,
+          "tier": 0
         },
         "more_older": false,
         "more_newer": false,
@@ -1176,14 +1319,16 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -1191,7 +1336,8 @@
           "f": 0,
           "w": 1700000200,
           "t": "Green apple tart",
-          "read": false
+          "read": false,
+          "tier": 1
         },
         "more_older": false,
         "more_newer": false,
@@ -1211,14 +1357,16 @@
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "more_older": false,
@@ -1238,14 +1386,16 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           }
         ],
         "more_older": true,
@@ -1266,7 +1416,8 @@
             "f": 2,
             "w": 1700000200,
             "t": "De la concertación",
-            "read": false
+            "read": false,
+            "tier": null
           }
         ],
         "at": {
@@ -1274,7 +1425,8 @@
           "f": 2,
           "w": 1700000200,
           "t": "De la concertación",
-          "read": false
+          "read": false,
+          "tier": null
         },
         "more_older": false,
         "more_newer": false,
@@ -1294,21 +1446,24 @@
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": false
+            "read": false,
+            "tier": 2
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": false
+            "read": false,
+            "tier": 3
           }
         ],
         "at": {
@@ -1316,7 +1471,8 @@
           "f": 0,
           "w": 1700000100,
           "t": "Banana bread",
-          "read": true
+          "read": true,
+          "tier": 0
         },
         "more_older": false,
         "more_newer": true,
@@ -1353,6 +1509,555 @@
       "status": 400,
       "response": {
         "error": "an ordered lane takes exactly one of at, before and after, not 0"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true,
+            "tier": 3
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false,
+            "tier": 3
+          },
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true,
+            "tier": 2
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 12,
+          "f": 0,
+          "w": 1700000300,
+          "t": "Late news",
+          "read": true,
+          "tier": 3
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=f%3A0\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true,
+            "tier": 3
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 12,
+          "f": 0,
+          "w": 1700000300,
+          "t": "Late news",
+          "read": true,
+          "tier": 3
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=t%3Anews\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true,
+            "tier": 3
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false,
+            "tier": 3
+          },
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true,
+            "tier": 2
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 12,
+          "f": 0,
+          "w": 1700000300,
+          "t": "Late news",
+          "read": true,
+          "tier": 3
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=w%3Aapple\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 4,
+          "f": 2,
+          "w": 1700000100,
+          "t": "Apple orchard news",
+          "read": false,
+          "tier": 2
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3A0\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false,
+            "tier": 3
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 11,
+          "f": 1,
+          "w": 1700000200,
+          "t": "",
+          "read": false,
+          "tier": 3
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=c%3Anone\u0026unread=0\u0026tier=1\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [],
+        "at": null,
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=1\u0026tier=2\u0026at=first_unread\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 0,
+          "f": 0,
+          "w": 1699000000,
+          "t": "Apple pie recipe",
+          "read": false,
+          "tier": 3
+        },
+        "more_older": false,
+        "more_newer": true,
+        "newer_unread": 1
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=1\u0026at=6\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true,
+            "tier": 2
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false,
+            "tier": 1
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          }
+        ],
+        "at": {
+          "id": 6,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Concert in the park",
+          "read": false,
+          "tier": 1
+        },
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 2
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=2\u0026at=6\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true,
+            "tier": 2
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          }
+        ],
+        "at": {
+          "id": 6,
+          "f": 0,
+          "w": 1700000200,
+          "t": "Concert in the park",
+          "read": false,
+          "tier": 1
+        },
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 1
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=1\u0026before=9\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 7,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": true,
+            "tier": 2
+          },
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false,
+            "tier": 1
+          }
+        ],
+        "more_older": true,
+        "more_newer": true
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=1\u0026after=0\u0026limit=2\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 6,
+            "f": 0,
+            "w": 1700000200,
+            "t": "Concert in the park",
+            "read": false,
+            "tier": 1
+          },
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          }
+        ],
+        "more_older": true,
+        "more_newer": true,
+        "newer_unread": 2
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=0\u0026at=newest\u0026limit=3\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 13,
+            "f": 2,
+            "w": 1700000300,
+            "t": "Apple late",
+            "read": false,
+            "tier": 0
+          },
+          {
+            "id": 12,
+            "f": 0,
+            "w": 1700000300,
+            "t": "Late news",
+            "read": true,
+            "tier": 3
+          },
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 13,
+          "f": 2,
+          "w": 1700000300,
+          "t": "Apple late",
+          "read": false,
+          "tier": 0
+        },
+        "more_older": true,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026unread=0\u0026tier=2\u0026at=newest\u0026i=INSTANCE",
+      "status": 200,
+      "response": {
+        "gen": 7,
+        "rgen": 5,
+        "cards": [
+          {
+            "id": 4,
+            "f": 2,
+            "w": 1700000100,
+            "t": "Apple orchard news",
+            "read": false,
+            "tier": 2
+          },
+          {
+            "id": 0,
+            "f": 0,
+            "w": 1699000000,
+            "t": "Apple pie recipe",
+            "read": false,
+            "tier": 3
+          }
+        ],
+        "at": {
+          "id": 4,
+          "f": 2,
+          "w": 1700000100,
+          "t": "Apple orchard news",
+          "read": false,
+          "tier": 2
+        },
+        "more_older": false,
+        "more_newer": false,
+        "newer_unread": 0
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=saved\u0026tier=1\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "the saved lane takes no tier"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=saved\u0026tier=0\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "the saved lane takes no tier"
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=4\u0026at=newest\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "tier must be 0 to 3, not \"4\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=all\u0026unread=0\u0026tier=x\u0026at=newest\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "tier must be 0 to 3, not \"x\""
+      }
+    },
+    {
+      "method": "GET",
+      "url": "/api/list?lane=search\u0026q=apple\u0026tier=01\u0026at=newest\u0026i=INSTANCE",
+      "status": 400,
+      "response": {
+        "error": "tier must be 0 to 3, not \"01\""
       }
     },
     {
@@ -1513,6 +2218,109 @@
     },
     {
       "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"t:news\",\"upto\":9,\"tier\":2}",
+      "status": 200,
+      "response": {
+        "rgen": 6,
+        "changed": [
+          0
+        ],
+        "unread": {
+          "0": 2,
+          "1": 2,
+          "2": 3
+        },
+        "ut": {
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            1,
+            0,
+            0,
+            0,
+            1
+          ],
+          "2": [
+            1,
+            1,
+            0,
+            1,
+            0
+          ]
+        },
+        "watch": {
+          "apple": 3,
+          "zebra": 0
+        },
+        "wut": {
+          "apple": [
+            0,
+            1,
+            1,
+            1,
+            0
+          ],
+          "zebra": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "cat": {
+          "-1": 2,
+          "0": 3,
+          "1": 1
+        },
+        "cut": {
+          "-1": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            1
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "url": "/api/read/lane?i=INSTANCE",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"lane\":\"t:news\",\"upto\":9,\"tier\":4}",
+      "status": 400,
+      "response": {
+        "error": "tier must be 0 to 3, not \"4\""
+      }
+    },
+    {
+      "method": "POST",
       "url": "/api/read?i=INSTANCE",
       "headers": {
         "Content-Type": "application/json"
@@ -1520,9 +2328,8 @@
       "body": "{\"ids\":[0,2,4,99],\"read\":true}",
       "status": 200,
       "response": {
-        "rgen": 6,
+        "rgen": 7,
         "changed": [
-          0,
           2,
           4
         ],
@@ -1531,13 +2338,68 @@
           "1": 1,
           "2": 2
         },
+        "ut": {
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "2": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ]
+        },
         "watch": {
           "apple": 2
         },
+        "wut": {
+          "apple": [
+            0,
+            1,
+            1,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 1,
-          "0": 2,
+          "0": 3,
           "1": 1
+        },
+        "cut": {
+          "-1": [
+            0,
+            1,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            1
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
         }
       }
     },
@@ -1550,7 +2412,7 @@
       "body": "{\"ids\":[3,13],\"read\":true}",
       "status": 200,
       "response": {
-        "rgen": 7,
+        "rgen": 8,
         "changed": [
           13
         ],
@@ -1558,11 +2420,45 @@
           "0": 2,
           "2": 1
         },
+        "ut": {
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "2": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
         "watch": {
           "apple": 1
         },
+        "wut": {
+          "apple": [
+            0,
+            0,
+            1,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 0
+        },
+        "cut": {
+          "-1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         }
       }
     },
@@ -1575,11 +2471,14 @@
       "body": "{\"ids\":[],\"read\":false}",
       "status": 200,
       "response": {
-        "rgen": 8,
+        "rgen": 9,
         "changed": [],
         "unread": {},
+        "ut": {},
         "watch": {},
-        "cat": {}
+        "wut": {},
+        "cat": {},
+        "cut": {}
       }
     },
     {
@@ -1588,29 +2487,32 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 8,
+        "rgen": 9,
         "cards": [
           {
-            "id": 6,
-            "f": 0,
+            "id": 11,
+            "f": 1,
             "w": 1700000200,
-            "t": "Concert in the park",
-            "read": false
+            "t": "",
+            "read": false,
+            "tier": 3
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": true
+            "read": true,
+            "tier": 3
           }
         ],
         "at": {
-          "id": 6,
-          "f": 0,
+          "id": 11,
+          "f": 1,
           "w": 1700000200,
-          "t": "Concert in the park",
-          "read": false
+          "t": "",
+          "read": false,
+          "tier": 3
         },
         "more_older": false,
         "more_newer": false,
@@ -1623,28 +2525,31 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 8,
+        "rgen": 9,
         "cards": [
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 0,
             "f": 0,
             "w": 1699000000,
             "t": "Apple pie recipe",
-            "read": true
+            "read": true,
+            "tier": 3
           }
         ],
         "at": {
@@ -1652,11 +2557,12 @@
           "f": 0,
           "w": 1699000000,
           "t": "Apple pie recipe",
-          "read": true
+          "read": true,
+          "tier": 3
         },
         "more_older": false,
-        "more_newer": false,
-        "newer_unread": 0
+        "more_newer": true,
+        "newer_unread": 1
       }
     },
     {
@@ -1665,21 +2571,31 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 8,
+        "rgen": 9,
         "cards": [
+          {
+            "id": 11,
+            "f": 1,
+            "w": 1700000200,
+            "t": "",
+            "read": false,
+            "tier": 3
+          },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": false
+            "read": false,
+            "tier": 1
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": false
+            "read": false,
+            "tier": 1
           }
         ],
         "at": {
@@ -1687,7 +2603,8 @@
           "f": 0,
           "w": 1700000200,
           "t": "Concert in the park",
-          "read": false
+          "read": false,
+          "tier": 1
         },
         "more_older": false,
         "more_newer": false,
@@ -1700,21 +2617,23 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 8,
+        "rgen": 9,
         "cards": [
           {
             "id": 13,
             "f": 2,
             "w": 1700000300,
             "t": "Apple late",
-            "read": true
+            "read": true,
+            "tier": 0
           },
           {
             "id": 2,
             "f": 1,
             "w": 1700000050,
             "t": "",
-            "read": true
+            "read": true,
+            "tier": null
           }
         ],
         "at": {
@@ -1722,7 +2641,8 @@
           "f": 2,
           "w": 1700000300,
           "t": "Apple late",
-          "read": true
+          "read": true,
+          "tier": 0
         },
         "more_older": false,
         "more_newer": false,
@@ -1735,7 +2655,7 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 8,
+        "rgen": 9,
         "cards": [],
         "at": null,
         "more_older": false,
@@ -1749,26 +2669,88 @@
       "headers": {
         "Content-Type": "application/json"
       },
-      "body": "{\"lane\":\"c:1\",\"upto\":6}",
+      "body": "{\"lane\":\"c:1\",\"upto\":11}",
       "status": 200,
       "response": {
-        "rgen": 9,
+        "rgen": 10,
         "changed": [
-          6
+          11
         ],
         "unread": {
-          "0": 1,
-          "1": 1,
+          "0": 2,
+          "1": 0,
           "2": 1
+        },
+        "ut": {
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "2": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ]
         },
         "watch": {
           "apple": 1,
           "zebra": 0
         },
+        "wut": {
+          "apple": [
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          "zebra": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 0,
-          "0": 1,
+          "0": 2,
           "1": 0
+        },
+        "cut": {
+          "-1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         }
       }
     },
@@ -1781,21 +2763,83 @@
       "body": "{\"lane\":\"c:none\",\"upto\":13}",
       "status": 200,
       "response": {
-        "rgen": 10,
+        "rgen": 11,
         "changed": [],
         "unread": {
-          "0": 1,
-          "1": 1,
+          "0": 2,
+          "1": 0,
           "2": 1
+        },
+        "ut": {
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "2": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ]
         },
         "watch": {
           "apple": 1,
           "zebra": 0
         },
+        "wut": {
+          "apple": [
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          "zebra": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 0,
-          "0": 1,
+          "0": 2,
           "1": 0
+        },
+        "cut": {
+          "-1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         }
       }
     },
@@ -1808,23 +2852,86 @@
       "body": "{\"lane\":\"t:news\",\"upto\":9}",
       "status": 200,
       "response": {
-        "rgen": 11,
+        "rgen": 12,
         "changed": [
+          6,
           9
         ],
         "unread": {
           "0": 0,
-          "1": 1,
+          "1": 0,
           "2": 1
+        },
+        "ut": {
+          "0": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "2": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ]
         },
         "watch": {
           "apple": 0,
           "zebra": 0
         },
+        "wut": {
+          "apple": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "zebra": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 0,
           "0": 0,
           "1": 0
+        },
+        "cut": {
+          "-1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         }
       }
     },
@@ -1849,21 +2956,83 @@
       "body": "{\"lane\":\"w:nothing\",\"upto\":13}",
       "status": 200,
       "response": {
-        "rgen": 12,
+        "rgen": 13,
         "changed": [],
         "unread": {
           "0": 0,
-          "1": 1,
+          "1": 0,
           "2": 1
+        },
+        "ut": {
+          "0": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "2": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ]
         },
         "watch": {
           "apple": 0,
           "zebra": 0
         },
+        "wut": {
+          "apple": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "zebra": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
         "cat": {
           "-1": 0,
           "0": 0,
           "1": 0
+        },
+        "cut": {
+          "-1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "0": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "1": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         }
       }
     },
@@ -1876,7 +3045,7 @@
       "body": "{\"id\":6,\"saved\":true}",
       "status": 200,
       "response": {
-        "rgen": 13
+        "rgen": 14
       }
     },
     {
@@ -1888,7 +3057,7 @@
       "body": "{\"id\":4,\"saved\":true}",
       "status": 200,
       "response": {
-        "rgen": 14
+        "rgen": 15
       }
     },
     {
@@ -1912,19 +3081,19 @@
       "body": "{\"id\":99,\"saved\":false}",
       "status": 200,
       "response": {
-        "rgen": 15
+        "rgen": 16
       }
     },
     {
       "method": "GET",
       "url": "/api/state",
       "status": 200,
-      "etag": "\"INSTANCE.7.15.1700000300.0\"",
+      "etag": "\"INSTANCE.7.16.1700000300.0\"",
       "response": {
         "v": 2,
         "instance": "INSTANCE",
         "gen": 7,
-        "rgen": 15,
+        "rgen": 16,
         "fetched_at": 1700000300,
         "last_id": 13,
         "feeds": {
@@ -1942,7 +3111,14 @@
             "cb": 344,
             "ab": 0,
             "total": 5,
-            "unread": 0
+            "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
           },
           "1": {
             "title": "Beta",
@@ -1958,7 +3134,14 @@
             "cb": 157,
             "ab": 0,
             "total": 3,
-            "unread": 1
+            "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
           },
           "2": {
             "title": "Gamma",
@@ -1974,7 +3157,14 @@
             "cb": 190,
             "ab": 0,
             "total": 3,
-            "unread": 1
+            "unread": 1,
+            "ut": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ]
           }
         },
         "saved": [
@@ -1991,11 +3181,25 @@
           "apple": {
             "total": 4,
             "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
             "since": 1700000000
           },
           "zebra": {
             "total": 0,
             "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
             "since": 1700000001
           }
         },
@@ -2004,23 +3208,46 @@
             "name": "offers",
             "parent": -1,
             "pos": 0,
-            "total": 3,
-            "unread": 0
+            "total": 4,
+            "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
           },
           "1": {
             "name": "shoes",
             "parent": 0,
             "pos": 0,
             "total": 2,
-            "unread": 0
+            "unread": 0,
+            "ut": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
           }
         },
         "uncategorized": {
           "total": 2,
-          "unread": 0
+          "unread": 0,
+          "ut": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
         },
         "csort": false,
-        "cgen": 0
+        "cgen": 0,
+        "tgen": 0,
+        "rprof": false
       }
     },
     {
@@ -2029,21 +3256,15 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 15,
+        "rgen": 16,
         "cards": [
-          {
-            "id": 11,
-            "f": 1,
-            "w": 1700000200,
-            "t": "",
-            "read": false
-          },
           {
             "id": 8,
             "f": 2,
             "w": 1700000200,
             "t": "De la concertación",
-            "read": false
+            "read": false,
+            "tier": null
           }
         ],
         "at": {
@@ -2051,7 +3272,8 @@
           "f": 2,
           "w": 1700000200,
           "t": "De la concertación",
-          "read": false
+          "read": false,
+          "tier": null
         },
         "more_older": false,
         "more_newer": false,
@@ -2064,28 +3286,31 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 15,
+        "rgen": 16,
         "cards": [
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": true
+            "read": true,
+            "tier": 2
           },
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": true
+            "read": true,
+            "tier": 1
           },
           {
             "id": 6,
             "f": 0,
             "w": 1700000200,
             "t": "Concert in the park",
-            "read": true
+            "read": true,
+            "tier": 1
           }
         ],
         "truncated": false
@@ -2097,21 +3322,23 @@
       "status": 200,
       "response": {
         "gen": 7,
-        "rgen": 15,
+        "rgen": 16,
         "cards": [
           {
             "id": 9,
             "f": 0,
             "w": 1700000200,
             "t": "Green apple tart",
-            "read": true
+            "read": true,
+            "tier": 1
           },
           {
             "id": 4,
             "f": 2,
             "w": 1700000100,
             "t": "Apple orchard news",
-            "read": true
+            "read": true,
+            "tier": 2
           }
         ],
         "more_older": true,

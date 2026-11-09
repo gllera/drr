@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { apiGet } from "../api"
-import { API_VERSION } from "../format.gen"
+import { API_VERSION, type IStateWire } from "../format.gen"
 import { MAX_ID, FakeServer, buildMatch, type NewArticle } from "./fake-server"
 import type { Cursor } from "../core-types"
 
@@ -286,8 +286,27 @@ describe("marks (D52, D64)", () => {
    it("POST /api/read: changed lists only flips; the counts of every feed and rule a named id with a row touches", () => {
       const s = fixture()
       const r = s.markRead([3, 2, 99], true)
-      expect(r).toEqual({ rgen: 2, changed: [3], unread: { 0: 4, 1: 3 }, watch: { apple: 1 }, cat: {} })
-      expect(s.markRead([], false)).toEqual({ rgen: 3, changed: [], unread: {}, watch: {}, cat: {} })
+      // Every article of the fixture is unscored: each count is its first bucket (D189).
+      expect(r).toEqual({
+         rgen: 2,
+         changed: [3],
+         unread: { 0: 4, 1: 3 },
+         ut: { 0: [4, 0, 0, 0, 0], 1: [3, 0, 0, 0, 0] },
+         watch: { apple: 1 },
+         wut: { apple: [1, 0, 0, 0, 0] },
+         cat: {},
+         cut: {},
+      })
+      expect(s.markRead([], false)).toEqual({
+         rgen: 3,
+         changed: [],
+         unread: {},
+         ut: {},
+         watch: {},
+         wut: {},
+         cat: {},
+         cut: {},
+      })
    })
 
    it("POST /api/read/lane: every unread member ≤ upto; every feed's and rule's count; an unknown token is a no-op", () => {
@@ -296,8 +315,11 @@ describe("marks (D52, D64)", () => {
          rgen: 2,
          changed: [3],
          unread: { 0: 4, 1: 3, 2: 0 },
+         ut: { 0: [4, 0, 0, 0, 0], 1: [3, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0] },
          watch: { apple: 1 },
+         wut: { apple: [1, 0, 0, 0, 0] },
          cat: { [-1]: 0 }, // every live branch and No category, which always exists
+         cut: { [-1]: [0, 0, 0, 0, 0] },
       })
       expect(s.markLane("f:0", 4)).toMatchObject({ changed: [0, 4], unread: { 0: 2 } })
       expect(s.markLane("t:nothing", 11)).toMatchObject({ rgen: 4, changed: [] })
@@ -516,10 +538,10 @@ describe("categories (D136)", () => {
       const s = sorted()
       const st = s.state()
       expect(st.categories).toEqual({
-         0: { name: "offers", parent: -1, pos: 0, total: 3, unread: 3 },
-         1: { name: "shoes", parent: 0, pos: 0, total: 2, unread: 2 },
+         0: { name: "offers", parent: -1, pos: 0, total: 3, unread: 3, ut: [3, 0, 0, 0, 0] },
+         1: { name: "shoes", parent: 0, pos: 0, total: 2, unread: 2, ut: [2, 0, 0, 0, 0] },
       })
-      expect(st.uncategorized).toEqual({ total: 2, unread: 1 }) // 2 is read
+      expect(st.uncategorized).toEqual({ total: 2, unread: 1, ut: [1, 0, 0, 0, 0] }) // 2 is read
       expect([st.csort, st.cgen]).toEqual([false, 0])
       const before = s.etag()
       s.csort = true
@@ -556,6 +578,28 @@ describe("categories (D136)", () => {
       expect(at()).toEqual([g + 4, 2])
    })
 
+   // D189: a verdict's tier, when it carries one, is written like
+   // the real ApplySorts writes it; tgen moves once per sort that changed a
+   // tier, at any id, and gen with it; one that changes none leaves both.
+   it("a sort's tiers move tgen at any id, and gen with it; unchanged tiers and hit-only changes do not", () => {
+      const s = fixture().category(0, "offers")
+      const at = () => [s.gen, s.cgen, s.tgen]
+      const g = s.gen
+      expect(s.state().tgen).toBe(0)
+      s.sort([{ id: 5, cats: [0], tier: 2 }]) // the first hits and a tier
+      expect(at()).toEqual([g + 1, 0, 1])
+      expect(s.articles.find((a) => a.id === 5)?.tier).toBe(2)
+      s.sort([{ id: 5, cats: [0], tier: 2 }]) // the same hits and tier: no write
+      expect(at()).toEqual([g + 1, 0, 1])
+      s.sort([{ id: 9, cats: [0] }]) // hits alone, above the top
+      expect(at()).toEqual([g + 2, 0, 1])
+      s.sort([{ id: 9, cats: [0], tier: 0 }]) // the top's tier, skip: a value
+      expect(at()).toEqual([g + 3, 0, 2])
+      s.sort([{ id: 9, cats: [0] }]) // no tier: the stored one stays
+      expect([...at(), s.articles.find((a) => a.id === 9)?.tier]).toEqual([g + 3, 0, 2, 0])
+      expect(s.state().tgen).toBe(2)
+   })
+
    it("pages c:<id> and c:none by their members; a branch the state does not list is an empty lane", () => {
       const s = sorted()
       expect(ids(s.list({ lane: "c:1", unread: false, cursor: { at: "newest" } }))).toEqual([6, 0])
@@ -588,5 +632,156 @@ describe("categories (D136)", () => {
          expect((await get(s, `/api/list?lane=${t}&at=newest${i}`)).status, t).toBe(400)
       const r = await post(s, `/api/read/lane?i=inst-1`, JSON.stringify({ lane: "c:none", upto: 11 }))
       expect(r).toMatchObject({ status: 200, json: { changed: [10], cat: { [-1]: 0 } } })
+   })
+})
+
+// Relevance tiers (D189): seven articles of feed 0, ids 0..6, of
+// tiers unscored, 0, 1, 2, 3, unscored and 2; the rule "apple" hits 3 and 4;
+// 5 and 6 are read.
+describe("relevance tiers (D189)", () => {
+   function tiered(): FakeServer {
+      const s = new FakeServer().feed(0, { tag: "news" }).rule("apple", 1_600_000_000)
+      s.commit([
+         { f: 0, t: "zero" },
+         { f: 0, t: "one", tier: 0 },
+         { f: 0, t: "two", tier: 1 },
+         { f: 0, t: "apple three", tier: 2, hits: ["apple"] },
+         { f: 0, t: "apple four", tier: 3, hits: ["apple"] },
+         { f: 0, t: "five", tier: null, read: true },
+         { f: 0, t: "six", tier: 2, read: true },
+      ])
+      return s
+   }
+   const newest: Cursor = { at: "newest" }
+
+   it("page() with a tier holds only the members at or above it, never an unscored one; 0 is no filter", () => {
+      const s = tiered()
+      const page = (tier: number, unread = false, cursor = newest, limit?: number) =>
+         s.list({ lane: "all", unread, cursor, tier, limit })
+      expect(ids(page(2))).toEqual([6, 4, 3])
+      expect(ids(page(3))).toEqual([4])
+      expect(ids(page(1))).toEqual([6, 4, 3, 2])
+      expect(ids(page(0))).toEqual([6, 5, 4, 3, 2, 1, 0])
+      expect(ids(page(2, true))).toEqual([4, 3])
+      // newer_unread, the more flags and first_unread are the filtered lane's.
+      expect(page(2, false, { at: 3 }, 1)).toMatchObject({ cards: [{ id: 3 }], newer_unread: 1, more_newer: true })
+      expect(page(3, false, { at: "first_unread" })).toMatchObject({ at: { id: 4 }, more_older: false })
+      expect(page(1, false, { before: 3 })).toMatchObject({ cards: [{ id: 2 }], more_older: false })
+      // A search takes the threshold like an ordered lane (D88).
+      expect(ids(s.list({ lane: "search", search: { q: "apple" }, unread: false, cursor: newest, tier: 3 }))).toEqual([
+         4,
+      ])
+   })
+
+   it("every card carries its tier, null when unscored and 0 for skip", () => {
+      const cards = tiered().list({ lane: "all", unread: false, cursor: newest }).cards
+      expect(cards.map((c) => [c.id, c.tier])).toEqual([
+         [6, 2],
+         [5, null],
+         [4, 3],
+         [3, 2],
+         [2, 1],
+         [1, 0],
+         [0, null],
+      ])
+   })
+
+   it("the state counts the unread buckets [unscored, skip, maybe, read, must] and says whether a profile is set", () => {
+      const s = tiered().category(0, "tech")
+      s.sort([
+         { id: 0, cats: [0] },
+         { id: 3, cats: [0] },
+         { id: 1, cats: [] },
+      ])
+      const st = s.state()
+      expect(st.feeds[0]).toMatchObject({ unread: 5, ut: [1, 1, 1, 1, 1] })
+      expect(st.watch.apple).toMatchObject({ unread: 2, ut: [0, 0, 0, 1, 1] })
+      expect(st.categories[0]).toMatchObject({ unread: 2, ut: [1, 0, 0, 1, 0] })
+      expect(st.uncategorized).toEqual({ total: 1, unread: 1, ut: [0, 1, 0, 0, 0] })
+      expect(st.rprof).toBe(false)
+      s.setProfile("I follow example things")
+      expect(s.state().rprof).toBe(true)
+   })
+
+   it("setting and clearing the profile each move gen, so the state's ETag moves with rprof; the same value moves neither", async () => {
+      const s = tiered()
+      const get = async (tag: string): Promise<[number, string, boolean | undefined]> => {
+         const res = await s.fetch(`/api/state`, { headers: { "If-None-Match": tag } })
+         const rprof = res.status === 200 ? ((await res.json()) as IStateWire).rprof : undefined
+         return [res.status, res.headers.get("ETag") ?? "", rprof]
+      }
+      const t0 = s.etag()
+      s.setProfile("  I follow example things ")
+      const [c1, t1, r1] = await get(t0)
+      expect([c1, t1 !== t0, r1]).toEqual([200, true, true])
+      s.setProfile("I follow example things") // the same value, trimmed
+      expect(await get(t1)).toEqual([304, t1, undefined])
+      s.setProfile("")
+      const [c2, t2, r2] = await get(t1)
+      expect([c2, t2 !== t1, r2]).toEqual([200, true, false])
+      s.setProfile(" ") // clearing again
+      expect(await get(t2)).toEqual([304, t2, undefined])
+   })
+
+   it("a lane mark under a threshold marks only what the lane shows; marks answer every count's buckets", () => {
+      const s = tiered()
+      expect(s.markLane("all", 6, 2)).toEqual({
+         rgen: 2,
+         changed: [3, 4],
+         unread: { 0: 3 },
+         ut: { 0: [1, 1, 1, 0, 0] },
+         watch: { apple: 0 },
+         wut: { apple: [0, 0, 0, 0, 0] },
+         cat: { [-1]: 0 },
+         cut: { [-1]: [0, 0, 0, 0, 0] },
+      })
+      expect(s.markRead([2, 3], false)).toMatchObject({
+         changed: [3], // 2, under the threshold, was never marked
+         ut: { 0: [1, 1, 1, 1, 0] },
+         wut: { apple: [0, 0, 0, 1, 0] },
+         cut: {},
+      })
+      expect(s.markLane("all", 6, 0)).toMatchObject({ changed: [0, 1, 2, 3], ut: { 0: [0, 0, 0, 0, 0] } })
+   })
+
+   it("over HTTP: tier= after unread, the saved lane's refusal, the lane mark's tier, both messages verbatim", async () => {
+      const s = tiered()
+      const I = "i=inst-1"
+      expect((await get(s, `/api/list?lane=all&unread=1&tier=2&at=newest&${I}`)).json).toMatchObject({
+         cards: [
+            { id: 4, tier: 3 },
+            { id: 3, tier: 2 },
+         ],
+      })
+      expect((await get(s, `/api/list?lane=all&tier=0&at=newest&limit=1&${I}`)).json).toMatchObject({
+         cards: [{ id: 6 }],
+      })
+      expect((await get(s, `/api/list?lane=search&q=apple&tier=3&at=newest&${I}`)).json).toMatchObject({
+         cards: [{ id: 4 }],
+      })
+      for (const [q, error] of [
+         ["lane=all&at=newest&tier=4", 'tier must be 0 to 3, not "4"'],
+         ["lane=all&at=newest&tier=01", 'tier must be 0 to 3, not "01"'],
+         ["lane=all&at=newest&tier=%2B1", 'tier must be 0 to 3, not "+1"'],
+         ["lane=all&at=newest&tier=x", 'tier must be 0 to 3, not "x"'],
+         ["lane=all&at=newest&tier=", 'tier must be 0 to 3, not ""'],
+         ["lane=search&q=apple&at=newest&tier=-1", 'tier must be 0 to 3, not "-1"'],
+         ["lane=saved&tier=1", "the saved lane takes no tier"],
+         ["lane=saved&tier=0", "the saved lane takes no tier"],
+      ])
+         expect([q, await get(s, `/api/list?${q}&${I}`)]).toMatchObject([q, { status: 400, json: { error } }])
+      for (const [tier, error] of [
+         [4, 'tier must be 0 to 3, not "4"'],
+         [-1, 'tier must be 0 to 3, not "-1"'],
+      ] as const)
+         expect(await post(s, `/api/read/lane?${I}`, JSON.stringify({ lane: "all", upto: 6, tier }))).toMatchObject({
+            status: 400,
+            json: { error },
+         })
+      expect(s.rgen).toBe(1) // a refused tier wrote nothing
+      expect(await post(s, `/api/read/lane?${I}`, '{"lane":"all","upto":6,"tier":2}')).toMatchObject({
+         status: 200,
+         json: { changed: [3, 4] },
+      })
    })
 })

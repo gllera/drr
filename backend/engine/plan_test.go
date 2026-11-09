@@ -292,6 +292,7 @@ func TestPlanDigestSeed(t *testing.T) {
 	t.Parallel()
 	runPlanRows(t, planStore(t), []planRow{
 		{"last id fetched by", lastIDFetchedBySQL, []any{1000}, wantPlan(`SCAN articles`)},
+		{"tier breakdown", tierBreakdownSQL, []any{5}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid>\?\)`, `USE TEMP B-TREE FOR GROUP BY`)},
 	})
 }
 
@@ -391,6 +392,10 @@ func TestPlanSorting(t *testing.T) {
 		{"category hits' top", categoryTopSQL, nil, wantPlan(`SEARCH category_hits USING PRIMARY KEY`)},
 		{"unsortable count", unsortableCountSQL, nil, wantPlan(`SCAN category_sorts USING COVERING INDEX category_sorts_unsortable`)},
 		{"an article's hits", sortHitsSQL, []any{1}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		// A tier write (D189): the article by rowid, its unread
+		// watch hits by their primary key's range.
+		{"an article's tier", sortSetTierSQL, []any{2, 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"an article's unread rules", sortUnreadRulesSQL, []any{1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
 	})
 }
 
@@ -409,9 +414,12 @@ func TestPlanCategoryDeletion(t *testing.T) {
 		{"category subtree", categorySubtreeSQL, []any{0}, wantPlan(`SCAN CONSTANT ROW`,
 			`SETUP`, `RECURSIVE STEP`, `SCAN c`, `SCAN sub`, `SCAN sub`)},
 		{"category gone mark", categoryGoneSQL, []any{"[0,1]"}, wantPlan(`SEARCH categories USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		// The RETURNING's article tier is one articles probe per hit
+		// (hitTierSQL, D189).
 		{"category batch hit delete", catBatchSQL, []any{"[0,1]", 7}, wantPlan(
 			`SEARCH category_hits USING PRIMARY KEY \(article_id=\? AND category=\?\)`,
-			`SEARCH category_hits USING COVERING INDEX category_lane \(category=\?\)`)},
+			`SEARCH category_hits USING COVERING INDEX category_lane \(category=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"category orphans to No category", catOrphansSQL, []any{"[1,2]"}, wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
 		{"repair sorted ghost articles", repairSortedSQL, []any{"[1,2]", sortSorted}, wantPlan(`SCAN j VIRTUAL TABLE INDEX 1:`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
@@ -476,7 +484,8 @@ func TestPlanCategoryOptIn(t *testing.T) {
 		{"release window", releaseWindowSQL, []any{0, 300, 20}, wantPlan(`SEARCH articles USING COVERING INDEX articles_id_feed \(id>\? AND id<\?\)`)},
 		{"release hit counts", releaseHitCountsSQL, []any{"[3,2,1]"}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
-		{"release hit delete", releaseHitsSQL, []any{"[3,2,1]"}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"release hit delete", releaseHitsSQL, []any{"[3,2,1]"}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"release sorts delete", releaseSortsSQL, []any{"[3,2,1]"}, wantPlan(`SEARCH category_sorts USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH h USING PRIMARY KEY \(article_id=\?\)`)},
 		{"crel read", releasePendingSQL, nil, wantPlan(`SEARCH settings USING INDEX sqlite_autoindex_settings_1 \(key=\?\)`)},

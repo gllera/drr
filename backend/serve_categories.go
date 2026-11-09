@@ -39,11 +39,18 @@ func postCategory(w http.ResponseWriter, r *http.Request) {
 		Description string   `json:"description"`
 		Tags        []string `json:"tags"`
 		Feeds       []int64  `json:"feeds"`
+		// Tier is a name (D189); absent or "none" adds no tier.
+		Tier *string `json:"tier"`
 	}{Parent: engine.TopLevel}
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	id, err := addCategory(r.Context(), engine.NewCategory{Parent: body.Parent, Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds})
+	tier, err := tierNew(body.Tier)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	id, err := addCategory(r.Context(), engine.NewCategory{Parent: body.Parent, Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds, Tier: tier})
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -70,15 +77,50 @@ func putCategory(w http.ResponseWriter, r *http.Request) {
 		// Closed: absent leaves the branch as it is, present opens or
 		// closes it (D141).
 		Closed *bool `json:"closed"`
+		// Tier: a name, "none" clears, absent or null leaves
+		// (D189).
+		Tier *string `json:"tier"`
 	}
 	if !decodeJSON(w, r, &body, json.RejectUnknownMembers(true)) {
 		return
 	}
-	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds, Closed: body.Closed}); err != nil {
+	tier, err := tierPatch(body.Tier)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if err := updateCategory(r.Context(), id, engine.CategoryPatch{Name: body.Name, Description: body.Description, Tags: body.Tags, Feeds: body.Feeds, Closed: body.Closed, Tier: tier}); err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// putRelevanceProfile stores the relevance profile (D189): store
+// data the dialog edits, not a setting that costs money. The answer is the
+// stored text and whether it changed.
+func putRelevanceProfile(w http.ResponseWriter, r *http.Request) {
+	// Strict (D139): a body without "profile", or with a misspelt member,
+	// is refused rather than clearing the profile; "" clears it.
+	var body struct {
+		Profile *string `json:"profile"`
+	}
+	if !decodeJSON(w, r, &body, json.RejectUnknownMembers(true)) {
+		return
+	}
+	if body.Profile == nil {
+		writeErrStatus(w, http.StatusBadRequest, `"profile" is required: "" clears the profile`)
+		return
+	}
+	stored, changed, err := storeProfile(r.Context(), *body.Profile)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Profile string `json:"profile"`
+		Changed bool   `json:"changed"`
+	}{stored, changed})
 }
 
 // putTreeSources sets the tree's own sources (D138): absent leaves a
@@ -150,9 +192,11 @@ func readCategoryBlock(ctx context.Context, db *DB) (b categoryBlock, err error)
 	if b.cats, err = db.Tx().Categories(ctx); err != nil {
 		return b, err
 	}
-	if b.uncategorized.Total, b.uncategorized.Unread, err = db.tx.Uncategorized(ctx); err != nil {
+	u, err := db.tx.UncategorizedRow(ctx)
+	if err != nil {
 		return b, err
 	}
+	b.uncategorized = countsWireOf(u)
 	if b.sorting, err = viewOfSorting(ctx, db); err != nil {
 		return b, err
 	}

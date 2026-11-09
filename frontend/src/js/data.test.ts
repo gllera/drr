@@ -125,7 +125,9 @@ describe("projections over the resident state", () => {
 
    it("watchRules is the state's watch map", async () => {
       await boot()
-      expect(data.watchRules()).toEqual({ apple: { total: 1, unread: 1, since: s.watch.get("apple")!.since } })
+      expect(data.watchRules()).toEqual({
+         apple: { total: 1, unread: 1, ut: [1, 0, 0, 0, 0], since: s.watch.get("apple")!.since },
+      })
    })
 })
 
@@ -183,7 +185,7 @@ describe("categories (D136)", () => {
       expect(data.categories()).toEqual([])
       expect(data.categoryLabel(0)).toBe("[DELETED]")
       expect(data.categoryLabel(-1)).toBe("No category")
-      expect(data.db.uncategorized).toEqual({ total: 0, unread: 0 })
+      expect(data.db.uncategorized).toEqual({ total: 0, unread: 0, ut: [0, 0, 0, 0, 0] })
       expect([data.categorySorting(), data.categoryGen()]).toEqual([false, 0])
       expect(data.hasLane("c:0")).toBe(false)
    })
@@ -220,7 +222,7 @@ describe("categories (D136)", () => {
       s.cgen = 4
       vi.stubGlobal("fetch", s.fetch)
       await boot()
-      expect(data.db.uncategorized).toEqual({ total: 1, unread: 1 })
+      expect(data.db.uncategorized).toEqual({ total: 1, unread: 1, ut: [1, 0, 0, 0, 0] })
       expect([data.categorySorting(), data.categoryGen()]).toEqual([true, 4])
    })
 

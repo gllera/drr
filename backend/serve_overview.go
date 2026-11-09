@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"drr/aitx"
+	"drr/engine"
 )
 
 // overviewView is the whole-store snapshot the reader's management dialogs
@@ -50,6 +51,17 @@ type overviewView struct {
 	// AI is the #ai engine's health in this process (D140): the
 	// counters since it started and for today's UTC day.
 	AI aiStatusView `json:"ai"`
+	// Relevance is the profile and how the sorter's window scored
+	// (D189).
+	Relevance relevanceView `json:"relevance"`
+}
+
+// relevanceView is the overview's relevance block: the profile ("" when
+// relevance is off) and the count of the last sortWindow's articles by
+// engine.TierBucket (unscored, skip, maybe, read, must).
+type relevanceView struct {
+	Profile   string         `json:"profile"`
+	Breakdown engine.Buckets `json:"breakdown"`
 }
 
 // aiStatusView is the overview's ai block; without a key it is
@@ -235,6 +247,13 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 	if err != nil {
 		return overviewView{}, err
 	}
+	var rel relevanceView
+	if rel.Profile, err = db.Tx().Profile(ctx); err != nil {
+		return overviewView{}, err
+	}
+	if rel.Breakdown, err = db.Tx().TierBreakdown(ctx, time.Now().Add(-sortWindow).Unix()); err != nil {
+		return overviewView{}, err
+	}
 	return overviewView{
 		Feeds:     feeds,
 		Tags:      tags,
@@ -251,6 +270,7 @@ func buildOverview(ctx context.Context, db *DB) (overviewView, error) {
 		Sorting:       cb.sorting,
 		AI:            ai,
 		TreeSources:   cb.treeSources,
+		Relevance:     rel,
 	}, nil
 }
 

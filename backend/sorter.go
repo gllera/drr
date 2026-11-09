@@ -670,6 +670,11 @@ type sortRun struct {
 	// The tree the round's calls are made under, and its version.
 	tree []treePath
 	tv   int64
+	// profile is the relevance profile read with the tree, under tv
+	// (D189): each call scores against it, and none when it is
+	// empty. A profile edit moves ctv, so an answer made under the old one
+	// is stale as after a tree edit.
+	profile string
 	// closed and anc are the tree's closed branches and each branch's
 	// ancestors (treeShape), read with it: what callableTree filters a call's
 	// tree by (D141).
@@ -753,8 +758,9 @@ func (r *sortRun) plan(ctx context.Context) (work, placed bool, err error) {
 	}
 }
 
-// planOnce reads the tree, its version, the claims and the work in one read
-// session: the carried groups (only their ids still unsorted under the tree,
+// planOnce reads the tree, its version, the relevance profile
+// (D189), the claims and the work in one read session: the
+// carried groups (only their ids still unsorted under the tree,
 // in the range and claimed, D138), then the other candidates, newest
 // first, of the claimed feeds only, and each article's scope (D137), in the
 // order order gives; a carried group spanning scopes is split by scope
@@ -782,6 +788,9 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 		}
 		r.closed, r.anc = treeShape(cats)
 		if r.tv, err = db.Tx().CategoryTreeVersion(ctx); err != nil {
+			return err
+		}
+		if r.profile, err = db.Tx().Profile(ctx); err != nil {
 			return err
 		}
 		rootTags, rootFeeds, err := db.Tx().RootSources(ctx)
@@ -921,7 +930,9 @@ func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 // has no live children a call of it may see (D137, D141): each at
 // its scope, rolled up to the scope's ancestors as any verdict is, or on No
 // category for a tree-claimed article whose top-level branches are all
-// closed (an empty verdict), with no call. It writes them in
+// closed (an empty verdict), with no call. A placed verdict carries no
+// tier, so the article takes its scope's effective fixed tier, or keeps the
+// one it had (D189: no tier-only call). It writes them in
 // sessions of at most sortBatch verdicts, as a call's write is, so no
 // placement holds the write lock longer however large the budget, and
 // ascending by id: ApplySorts reads the hits' top once per session, and an
@@ -1246,7 +1257,7 @@ func (r *sortRun) call(ctx context.Context, g sortGroup, first bool) (callOutcom
 	}
 	r.scope.sent(g.ids)
 	r.budget--
-	verdicts, use, err := r.s.cls.classify(ctx, tree, scope, arts)
+	verdicts, use, err := r.s.cls.classify(ctx, tree, scope, r.profile, arts)
 	r.s.account(use)
 	if err != nil {
 		// A shutdown's cancellation is no failure of the batch: nothing is
@@ -1343,23 +1354,26 @@ func (r *sortRun) fallback(ids []int64) map[int64]int64 {
 // which are the articles the answer left out and the lone failures this
 // success answers for. In a call of a scope, an empty verdict is the scope
 // itself, never No category, and a scoped miss carries its scope as its
-// fallback (D137); an article a miss placed counts as sorted. When
-// the tree moved meanwhile, nothing is written and the round reads the tree
-// again.
-func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[int64][]int64, scope int64) error {
+// fallback (D137); an article a miss placed counts as sorted. Each
+// verdict carries the model's tier, a No category one's included, which
+// the engine writes unless a branch's fixed tier wins (D189).
+// When the tree moved meanwhile, nothing is written and the round reads the
+// tree again.
+func (r *sortRun) write(ctx context.Context, arts []sortArticle, verdicts map[int64]classVerdict, scope int64) error {
 	vs := make([]engine.SortVerdict, 0, len(arts))
 	var misses []int64
 	for _, a := range arts {
-		cats, ok := verdicts[a.ID]
+		v, ok := verdicts[a.ID]
 		if !ok {
 			misses = append(misses, a.ID)
 			continue
 		}
+		cats := v.Cats
 		if len(cats) == 0 && scope != engine.NoCategory {
 			// No sub-branch fits: the article belongs to its scope.
 			cats = []int64{scope}
 		}
-		vs = append(vs, engine.SortVerdict{ID: a.ID, Categories: cats})
+		vs = append(vs, engine.SortVerdict{ID: a.ID, Categories: cats, Tier: v.Tier})
 	}
 	alone := r.waiting
 	misses = append(misses, alone...)

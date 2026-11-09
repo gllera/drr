@@ -329,7 +329,23 @@ func (m *model) markRead(ids []int64, read bool) MarkResult {
 	for c := range res.Categories {
 		res.Categories[c] = m.catUnread(c)
 	}
+	unscoredBuckets(&res)
 	return res
+}
+
+// unscoredBuckets sets res's bucket maps from its counts: the model's
+// articles are all unscored, so each count is its unscored bucket, the first
+// (D189).
+func unscoredBuckets(res *MarkResult) {
+	for f, n := range res.Unread {
+		res.UT[f] = Buckets{n}
+	}
+	for r, n := range res.Watch {
+		res.WatchUT[r] = Buckets{n}
+	}
+	for c, n := range res.Categories {
+		res.CatUT[c] = Buckets{n}
+	}
 }
 
 // markLane is POST /api/read/lane: every unread member ≤ upto; every feed's,
@@ -353,6 +369,7 @@ func (m *model) markLane(l Lane, upto int64) MarkResult {
 		res.Categories[c] = m.catUnread(c)
 	}
 	res.Categories[NoCategory] = m.catUnread(NoCategory)
+	unscoredBuckets(&res)
 	return res
 }
 

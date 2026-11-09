@@ -1722,6 +1722,7 @@ type branchSpec struct {
 	tags       []string
 	feeds      []*Feed
 	closed     bool // D141
+	tier       *int // D189: the branch's fixed tier; nil none
 }
 
 func feedIDs(feeds []*Feed) []int64 {
@@ -1790,7 +1791,7 @@ func addTreeIn(ctx context.Context, db *DB, specs []branchSpec) (map[string]int6
 			}
 			parent, name = p, s.path[i+1:]
 		}
-		id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds), Closed: s.closed})
+		id, err := db.Tx().AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: s.desc, Tags: s.tags, Feeds: feedIDs(s.feeds), Closed: s.closed, Tier: s.tier})
 		if err != nil {
 			return nil, fmt.Errorf("add %q: %w", s.path, err)
 		}
@@ -3301,4 +3302,193 @@ func TestAllTopLevelClosedPlacesOnNoCategory(t *testing.T) {
 		t.Fatalf("No category = %d/%d, want 3/3", total, unread)
 	}
 	assertStoreClean(t)
+}
+
+// articleTiers reads every article's tier through a connection of its own
+// (D189): nil is unscored.
+func articleTiers(t *testing.T) map[int64]*int {
+	t.Helper()
+	other, conn := lockConn(t)
+	defer other.Close()
+	defer conn.Close()
+	rows, err := conn.QueryContext(ctx, `SELECT id, tier FROM articles`)
+	if err != nil {
+		t.Fatalf("read articles' tiers: %v", err)
+	}
+	defer rows.Close()
+	out := map[int64]*int{}
+	for rows.Next() {
+		var id int64
+		var tier *int
+		if err := rows.Scan(&id, &tier); err != nil {
+			t.Fatal(err)
+		}
+		out[id] = tier
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// tierString prints a tier for a failure message: "nil" when unscored.
+func tierString(p *int) string {
+	if p == nil {
+		return "nil"
+	}
+	return fmt.Sprint(*p)
+}
+
+// setProfile stores the relevance profile through the engine
+// (D189): a changed non-empty one moves ctv.
+func setProfile(t *testing.T, profile string) {
+	t.Helper()
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, err := db.Tx().SetProfile(ctx, profile)
+		return err
+	}); err != nil {
+		t.Fatalf("set the profile: %v", err)
+	}
+}
+
+// D189: an article placed by code, with no call (a leaf
+// scope, D137), takes its scope's effective fixed tier, and stays unscored
+// when the scope has none: there is no tier-only call.
+func TestSorterLeafPlacementTakesFixedTier(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tier *int
+	}{
+		{"a fixed tier", tierPtr(engine.TierMaybe)},
+		{"no fixed tier", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fs := scopeFeeds(t)
+			addTree(t, branchSpec{path: "deals", feeds: []*Feed{fs.deals}, closed: true, tier: c.tier}, branchSpec{path: "news"})
+			addCycle(t, 3, fs.deals)
+			fake := newFakeMessages(t, enumAnswer(t, firstOffered))
+			s := newTestSorter(t, fake.srv.URL, 10)
+			if n, err := allRound(t, s); err != nil || n != 3 {
+				t.Fatalf("round = %d, %v; want the 3 placed at their scope", n, err)
+			}
+			if n := len(fake.requests()); n != 0 {
+				t.Fatalf("%d requests, want none: a leaf scope needs no call", n)
+			}
+			wantSorted(t, 2, 1, 0)
+			tiers := articleTiers(t)
+			for id := range int64(3) {
+				if got := tiers[id]; tierString(got) != tierString(c.tier) {
+					t.Errorf("article %d: tier %s, want %s", id, tierString(got), tierString(c.tier))
+				}
+			}
+		})
+	}
+}
+
+// tierAnswer answers each article of a request with paths(a) and, when
+// the request's schema asks for one, the tier tier(a) names
+// (D189).
+func tierAnswer(t *testing.T, paths func(sortArticle) []string, tier func(sortArticle) string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read the request: %v", err)
+		}
+		asks := requestTierEnum(t, body) != nil
+		results := []map[string]any{}
+		for _, a := range requestBatch(t, body) {
+			res := map[string]any{"id": a.ID, "paths": paths(a)}
+			if asks {
+				res["tier"] = tier(a)
+			}
+			results = append(results, res)
+		}
+		b, err := jsonEncode(map[string]any{"results": results})
+		if err != nil {
+			t.Errorf("encode the answer: %v", err)
+		}
+		replyMessage("end_turn", strings.TrimSpace(string(b)))(w, r)
+	}
+}
+
+// D189: a profile edit is a tree edit. After a round with no
+// profile (no tier asked for, none written), setting one moves ctv, so the
+// window's articles are candidates again, and the next round sends each
+// call the profile and the tier schema and writes the tiers it answers,
+// a No category verdict's included.
+func TestProfileEditRescoresWindow(t *testing.T) {
+	_, br := sortFixture(t, 3, "news")
+	fake := newFakeMessages(t, tierAnswer(t,
+		func(a sortArticle) []string {
+			if a.ID == 0 {
+				return []string{} // No category, still scored
+			}
+			return []string{"news"}
+		},
+		func(a sortArticle) string {
+			if a.ID == 0 {
+				return "skip"
+			}
+			return "read"
+		}))
+	s := newTestSorter(t, fake.srv.URL, 10)
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("first round = %d, %v; want 3", n, err)
+	}
+	for _, r := range sortRequests(t, fake) {
+		if strings.Contains(r.system, "Profile (") {
+			t.Fatalf("no profile: a call asks for a tier:\n%s", r.system)
+		}
+	}
+	for id, tier := range articleTiers(t) {
+		if tier != nil {
+			t.Fatalf("no profile: article %d scored %d", id, *tier)
+		}
+	}
+
+	before := treeVersion(t)
+	setProfile(t, "I follow\n  the news.")
+	tv := treeVersion(t)
+	if tv == before {
+		t.Fatal("a profile edit did not move ctv")
+	}
+	var cands []int64
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		claimed, err := db.Tx().ClaimedFeeds(ctx)
+		if err != nil {
+			return err
+		}
+		cands, err = db.Tx().SortCandidates(ctx, 0, math.MaxInt64, tv, sortBatch, claimed)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cands, desc(2, 0)) {
+		t.Fatalf("candidates under the new ctv = %v, want the window again %v", cands, desc(2, 0))
+	}
+
+	calls := len(fake.requests())
+	if n, err := allRound(t, s); err != nil || n != 3 {
+		t.Fatalf("round after the edit = %d, %v; want 3", n, err)
+	}
+	reqs := fake.requests()[calls:]
+	if len(reqs) != 1 {
+		t.Fatalf("%d calls after the edit, want 1", len(reqs))
+	}
+	if sys := requestSystemText(t, reqs[0].body); !strings.HasSuffix(sys, "\nI follow the news.") {
+		t.Fatalf("the call does not carry the profile:\n%s", sys)
+	}
+	if enum := requestTierEnum(t, reqs[0].body); len(enum) != 4 {
+		t.Fatalf("the call's schema asks for no tier: %v", enum)
+	}
+	want := map[int64]int{0: engine.TierSkip, 1: engine.TierRead, 2: engine.TierRead}
+	tiers := articleTiers(t)
+	for id, w := range want {
+		if got := tiers[id]; got == nil || *got != w {
+			t.Errorf("article %d: tier %s, want %d", id, tierString(got), w)
+		}
+	}
+	if hits := catHits(t); !slices.Equal(hits[1], []int64{br["news"]}) || !slices.Equal(hits[0], []int64{engine.NoCategory}) {
+		t.Errorf("hits = %v, want 1 and 2 in news, 0 on No category", hits)
+	}
 }

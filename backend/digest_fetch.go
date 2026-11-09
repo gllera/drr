@@ -448,7 +448,7 @@ func composeDigestWindow(p digestParams, day string, win digestWindow) (*aitx.Wi
 	arts := make([]aitx.WindowArticle, len(win.Sources))
 	recorded := make([]digestArt, len(win.Sources))
 	for i, s := range win.Sources {
-		arts[i] = aitx.WindowArticle{ID: s.ID, Feed: s.Feed, Title: s.Title, Link: s.Link, Text: s.Text}
+		arts[i] = aitx.WindowArticle{ID: s.ID, Feed: s.Feed, Title: s.Title, Link: s.Link, Text: s.Text, Tier: s.Tier}
 		recorded[i] = digestArt{ID: s.ID, Feed: s.Feed, Title: s.Title, Link: s.Link}
 	}
 	h := aitx.Header{Lang: p.Lang, Date: day, From: win.From, To: win.To, Prev: win.Prev}
@@ -460,7 +460,8 @@ func composeDigestWindow(p digestParams, day string, win digestWindow) (*aitx.Wi
 // title and HTML of the answer, published at the edition's due instant, with
 // no link (shared by a received batch and a preview).
 func digestEditionItem(guid uint32, ed aitx.Edition, due time.Time) *mod.RawItem {
-	return &mod.RawItem{GUID: guid, Title: ed.Title, Content: ed.HTML, Published: &due}
+	must := engine.TierMust // the edition is must by rule, no model call (D189)
+	return &mod.RawItem{GUID: guid, Title: ed.Title, Content: ed.HTML, Published: &due, Tier: &must}
 }
 
 // receiveDigest handles the feed's open batch, polled first whatever its age:

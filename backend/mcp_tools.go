@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"drr/engine"
 	"drr/internal/jsonx"
 	"drr/mod"
 )
@@ -86,23 +87,25 @@ type listArticlesIn struct {
 	ExcludeTags    []string `json:"exclude_tags,omitempty" jsonschema:"Remove every feed carrying one of these tags (exact match) from the selection; exclusion wins over feed_ids and tags. A tag no feed carries is refused. Use it to drop noise such as a chatty tag when summarising."`
 	ExcerptChars   int      `json:"excerpt_chars,omitzero" jsonschema:"Add to each article an excerpt: the first 1-1000 characters of its summary when it has one, else of its content, as one line of plain text (links keep their text, images vanish), with excerpt_truncated set when text was cut. 0 or omitted: no excerpts. Titleless posts get their text this way. With excerpts, the page is also limited to about 48 KiB of articles: it can end early with fewer than limit articles, and next_cursor then continues right after the last one returned (total is unchanged)."`
 	CategoryID     *int64   `json:"category_id,omitzero" jsonschema:"Only articles in this category branch (an id from drr_list_categories; its sub-branches' articles are in it), or -1 for the articles in no category. Combined with every other filter by intersection, and total counts the articles inside it. An id no branch has is refused. Omit for no category filter."`
+	MinTier        *int     `json:"min_tier,omitzero" jsonschema:"Only articles scored at or above this relevance tier: 1 maybe, 2 read, 3 must. An unscored article never passes, and skip (0) is the tier below every threshold. Combined with every other filter, and total counts the articles inside it. 0, or omitted, is no tier filter."`
 	IncludeContent bool     `json:"include_content,omitzero" jsonschema:"Include each article's full HTML content. Off by default: content dominates the payload, so leave it off to browse or count and turn it on only when the text is actually going to be read."`
 }
 
 type mcpArticle struct {
-	ChronIdx         int    `json:"chron_idx" jsonschema:"The article's id: permanent, never reused, and increasing with ingest order across the whole store. Feed it back as the before cursor to page."`
-	FeedID           int    `json:"feed_id" jsonschema:"Id of the feed this article came from."`
-	FeedTitle        string `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
-	Title            string `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
-	Link             string `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
-	Published        int64  `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
-	FetchedAt        int64  `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
-	Lang             string `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
-	Read             bool   `json:"read" jsonschema:"Whether the article is marked read."`
-	Saved            bool   `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
-	Excerpt          string `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
-	ExcerptTruncated bool   `json:"excerpt_truncated,omitzero" jsonschema:"True when the excerpt left text out of the article."`
-	Content          string `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
+	ChronIdx         int     `json:"chron_idx" jsonschema:"The article's id: permanent, never reused, and increasing with ingest order across the whole store. Feed it back as the before cursor to page."`
+	FeedID           int     `json:"feed_id" jsonschema:"Id of the feed this article came from."`
+	FeedTitle        string  `json:"feed_title,omitempty" jsonschema:"Title of that feed, resolved from the same store read. Absent if the feed has since been removed."`
+	Title            string  `json:"title,omitempty" jsonschema:"Article title. Absent on titleless microblog-style feeds (the feed's no_title flag)."`
+	Link             string  `json:"link,omitempty" jsonschema:"Canonical URL of the article at its origin."`
+	Published        int64   `json:"published,omitzero" jsonschema:"Publisher's date, unix seconds. Absent when the source item carried no date."`
+	FetchedAt        int64   `json:"fetched_at" jsonschema:"When drr ingested the article, unix seconds. This is the clock the since/until window filters on."`
+	Lang             string  `json:"lang,omitempty" jsonschema:"ISO 639-1 language code detected at ingest. Absent means unknown — detection is fail-open and short texts are left unstamped."`
+	Read             bool    `json:"read" jsonschema:"Whether the article is marked read."`
+	Saved            bool    `json:"saved" jsonschema:"Whether the article is in ★ Saved."`
+	Tier             *string `json:"tier,omitzero" jsonschema:"The article's relevance tier: skip, maybe, read or must. Absent when it is unscored."`
+	Excerpt          string  `json:"excerpt,omitempty" jsonschema:"Plain-text opening of the article on one line, at most excerpt_chars characters. Present only when excerpt_chars was set and the article has text."`
+	ExcerptTruncated bool    `json:"excerpt_truncated,omitzero" jsonschema:"True when the excerpt left text out of the article."`
+	Content          string  `json:"content,omitempty" jsonschema:"Article HTML as the feed's pipeline stored it (the default recipe sanitises it). Present only when include_content was set."`
 }
 
 type listArticlesOut struct {
@@ -138,6 +141,13 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 		return nil, listArticlesOut{}, rawToolErr(fmt.Errorf("excerpt_chars must be between 0 and %d", mcpMaxExcerptChars))
 	}
 
+	minTier := 0 // no filter, as min_tier 0 is (D189)
+	if in.MinTier != nil {
+		if minTier = *in.MinTier; minTier < 0 || minTier > engine.TierMust {
+			return nil, listArticlesOut{}, rawToolErr(errors.New("min_tier must be 0 (no filter), 1 (maybe), 2 (read) or 3 (must)"))
+		}
+	}
+
 	var out listArticlesOut
 	err = withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		res, e := listArticles(ctx, db, artQuery{
@@ -153,6 +163,7 @@ func mcpListArticles(ctx context.Context, _ *mcp.CallToolRequest, in listArticle
 			saved:  in.SavedOnly,
 
 			category: in.CategoryID,
+			minTier:  minTier,
 
 			excludeIDs:  in.ExcludeFeedIDs,
 			excludeTags: in.ExcludeTags,
@@ -195,6 +206,7 @@ func mcpListPage(ctx context.Context, res *articlesOutput, feeds map[int]*Feed, 
 			Lang:      a.Lang,
 			Read:      a.Read,
 			Saved:     a.Saved,
+			Tier:      tierView(a.Tier),
 		}
 		if ch := feeds[a.FeedID]; ch != nil {
 			m.FeedTitle = ch.Title

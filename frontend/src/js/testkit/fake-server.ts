@@ -40,6 +40,7 @@ export interface FakeArticle {
    t: string
    read: boolean
    saved: number | null // the save sequence; null = not saved
+   tier: number | null // the relevance tier 0..3; null = unscored (D189)
    hits: string[] // the watch rules this article hits
    // The category branches it sits in, ancestors included; [−1] = "No
    // category" (sorted into none); [] = never sorted, in no category lane
@@ -48,8 +49,9 @@ export interface FakeArticle {
    body?: IArticleWire // what GET /api/article answers; built from the card when absent
 }
 
-// A branch's tree fields; total and unread are counted from the articles.
-export type FakeCategory = Omit<ICategoryStateWire, "total" | "unread">
+// A branch's tree fields; total, unread and its buckets are counted from the
+// articles.
+export type FakeCategory = Omit<ICategoryStateWire, "total" | "unread" | "ut">
 
 // "No category": the sentinel branch id in `cats`, a mark's `cat` and c:none.
 const NO_CATEGORY = -1
@@ -57,8 +59,12 @@ const NO_CATEGORY = -1
 // A new article for commit(): every field but the feed has a default.
 export type NewArticle = Partial<Omit<FakeArticle, "id">> & { f: number }
 
-// A feed's reader-facing fields; total and unread are counted from the articles.
-export type FakeFeed = Omit<IStateFeedWire, "total" | "unread">
+// A feed's reader-facing fields; total, unread and its buckets are counted
+// from the articles.
+export type FakeFeed = Omit<IStateFeedWire, "total" | "unread" | "ut">
+
+// Unread counts by tier bucket: unscored, then each tier 0..3 (D189).
+type Buckets = [number, number, number, number, number]
 
 export interface FakeFault {
    status?: number
@@ -78,7 +84,7 @@ export interface ApiVectorsStore {
    last_id: number
    feeds: Record<string, FakeFeed>
    watch: Record<string, { since: number }>
-   categories: Record<string, FakeCategory>
+   categories: Record<string, FakeCategory & { tier?: number }> // a branch's fixed tier, which the fake never reads
    articles: Array<Omit<FakeArticle, "cats"> & { cats?: number[] }> // no cats: never sorted
 }
 
@@ -146,7 +152,24 @@ export function buildMatch(q: string): { words: string[]; prefix: boolean } | nu
    return { words, prefix: !shortQuery(words[words.length - 1]) }
 }
 
-const card = (a: FakeArticle): ICardWire => ({ id: a.id, f: a.f, w: a.w, t: a.t, read: a.read })
+const card = (a: FakeArticle): ICardWire => ({ id: a.id, f: a.f, w: a.w, t: a.t, read: a.read, tier: a.tier })
+
+const TIER_MUST = 3
+
+// GET /api/list's tier= (D189): 0..3 in canonical decimal, absent 0.
+const TIER = /^[0-3]$/
+const tierError = (v: unknown): string => `tier must be 0 to ${TIER_MUST}, not ${JSON.stringify(String(v))}`
+
+// Whether a is shown under the threshold `tier`: 0 shows every article; 1..3
+// only those scored at or above it, never an unscored one.
+const shownAt = (tier: number, a: FakeArticle): boolean => tier === 0 || (a.tier !== null && a.tier >= tier)
+
+// The unread buckets of rows: [unscored, skip, maybe, read, must].
+function buckets(rows: readonly FakeArticle[]): Buckets {
+   const b: Buckets = [0, 0, 0, 0, 0]
+   for (const a of rows) if (!a.read) b[a.tier === null ? 0 : a.tier + 1]++
+   return b
+}
 
 const emptyFeed = (): FakeFeed => ({
    title: "",
@@ -197,6 +220,8 @@ export class FakeServer {
    categories = new Map<number, FakeCategory>() // the live branches
    csort = false // GET /api/state's csort: a sorter runs
    cgen = 0 // the category-membership generation (sort)
+   tgen = 0 // the tier generation (sort's tiers, D189)
+   private profile = "" // the relevance profile (setProfile); the state's rprof says whether one is set (D189)
    articles: FakeArticle[] = [] // id ascending; ids may skip (gaps)
    requests: FakeRequest[] = []
    private faults: Array<{ route: RegExp; fault: FakeFault; times: number }> = []
@@ -212,7 +237,8 @@ export class FakeServer {
       s.lastId = d.last_id
       for (const [id, f] of Object.entries(d.feeds)) s.feeds.set(Number(id), { ...f })
       for (const [name, r] of Object.entries(d.watch)) s.watch.set(name, { since: r.since })
-      for (const [id, c] of Object.entries(d.categories)) s.categories.set(Number(id), { ...c })
+      for (const [id, c] of Object.entries(d.categories))
+         s.categories.set(Number(id), { name: c.name, parent: c.parent, pos: c.pos })
       s.articles = d.articles
          .map((a) => ({ ...a, hits: [...a.hits], cats: [...(a.cats ?? [])] }))
          .sort((x, y) => x.id - y.id)
@@ -249,6 +275,7 @@ export class FakeServer {
             w: this.fetchedAt,
             read: false,
             saved: null,
+            tier: null,
             hits: [],
             cats: [],
             ...c,
@@ -268,15 +295,19 @@ export class FakeServer {
 
    // A sorting write (engine.ApplySorts): each article's hits become the named
    // branches the fake lists, with their ancestors, or "No category" when
-   // none is left; an id with no row is skipped. gen moves when any article's
-   // hits changed, and cgen when a changed article's id is at or below the
-   // highest id holding any hit when the write starts (D136: the
-   // reader's lane window sees a change above that by paging newer).
-   sort(verdicts: ReadonlyArray<{ id: number; cats: readonly number[] }>): void {
+   // none is left, and its tier becomes the verdict's when it carries one
+   // (none leaves it as it is, D189); an id with no row is
+   // skipped. gen moves when any article's hits or tier changed; cgen when a
+   // changed hit set's article id is at or below the highest id holding any
+   // hit when the write starts (D136: the reader's lane window sees a change
+   // above that by paging newer); tgen when any tier changed, at any id (a
+   // thresholded lane's members change wherever the article sits).
+   sort(verdicts: ReadonlyArray<{ id: number; cats: readonly number[]; tier?: number }>): void {
       const held = this.articles.filter((a) => a.cats.length > 0).map((a) => a.id)
       const top = held.length > 0 ? Math.max(...held) : null
       let changed = false
       let reached = false
+      let retiered = false
       for (const v of verdicts) {
          const a = this.articles.find((x) => x.id === v.id)
          if (a === undefined) continue
@@ -285,13 +316,31 @@ export class FakeServer {
             for (let up = c; this.categories.has(up) && !cats.has(up); up = this.categories.get(up)!.parent)
                cats.add(up)
          const next = cats.size > 0 ? [...cats].sort((x, y) => x - y) : [NO_CATEGORY]
-         if (next.length === a.cats.length && next.every((c, k) => c === a.cats[k])) continue
-         a.cats = next
-         changed = true
-         if (top !== null && a.id <= top) reached = true
+         if (next.length !== a.cats.length || next.some((c, k) => c !== a.cats[k])) {
+            a.cats = next
+            changed = true
+            if (top !== null && a.id <= top) reached = true
+         }
+         if (v.tier !== undefined && v.tier !== a.tier) {
+            a.tier = v.tier
+            changed = true
+            retiered = true
+         }
       }
       if (changed) this.gen++
       if (reached) this.cgen++
+      if (retiered) this.tgen++
+   }
+
+   // The relevance profile (engine.SetProfile): trimmed, "" clears it. Any
+   // change moves gen, setting (a tree edit) and clearing (rprof flips)
+   // alike, so the state's ETag moves with rprof as the real handler's does;
+   // the same value moves nothing (D189).
+   setProfile(v: string): void {
+      const next = v.trim()
+      if (next === this.profile) return
+      this.profile = next
+      this.gen++
    }
 
    // A new instance over the same ids, as a restore or a swapped data dir is;
@@ -325,16 +374,21 @@ export class FakeServer {
       const feeds: Record<number, IStateFeedWire> = {}
       for (const [id, f] of this.feeds) {
          const own = this.articles.filter((a) => a.f === id)
-         feeds[id] = { ...f, total: own.length, unread: own.filter((a) => !a.read).length }
+         feeds[id] = { ...f, total: own.length, unread: own.filter((a) => !a.read).length, ut: buckets(own) }
       }
       const watch: Record<string, IWatchStateWire> = {}
       for (const [name, r] of this.watch) {
          const hits = this.articles.filter((a) => a.hits.includes(name))
-         watch[name] = { total: hits.length, unread: hits.filter((a) => !a.read).length, since: r.since }
+         watch[name] = {
+            total: hits.length,
+            unread: hits.filter((a) => !a.read).length,
+            ut: buckets(hits),
+            since: r.since,
+         }
       }
       const counts = (id: number) => {
          const members = this.articles.filter((a) => a.cats.includes(id))
-         return { total: members.length, unread: members.filter((a) => !a.read).length }
+         return { total: members.length, unread: members.filter((a) => !a.read).length, ut: buckets(members) }
       }
       const categories: Record<number, ICategoryStateWire> = {}
       for (const [id, c] of this.categories) categories[id] = { ...c, ...counts(id) }
@@ -353,20 +407,26 @@ export class FakeServer {
          uncategorized: counts(NO_CATEGORY),
          csort: this.csort,
          cgen: this.cgen,
+         tgen: this.tgen,
+         rprof: this.profile !== "",
       }
    }
 
    // The real handler's tag: instance, gen, rgen, fetched_at and whether a
-   // sorter runs (csort, D136). The reader treats it as opaque.
+   // sorter runs (csort, D136). The reader treats it as opaque. rprof moves
+   // it through gen (setProfile), as on the real server, whose tag has no
+   // rprof part: the vectors compare the two tags byte for byte.
    etag(): string {
       return `"${this.instance}.${this.gen}.${this.rgen}.${this.fetchedAt}.${this.csort ? 1 : 0}"`
    }
 
    // A PageReq, or any limit 1..MAX_PAGE_LIMIT (the client only ever sends 1).
    // A search is a page request of lane=search (D88): the page algorithm over
-   // the scope's members that match, newest first like any lane.
-   list(r: Omit<PageReq, "limit"> & { limit?: number }): Page {
+   // the scope's members that match, newest first like any lane. `tier` is the
+   // threshold, 0 (or absent) none (D189).
+   list(r: Omit<PageReq, "limit"> & { limit?: number; tier?: number }): Page {
       const limit = r.limit ?? MAX_PAGE_LIMIT
+      const tier = r.tier ?? 0
       if (r.lane === "search") {
          if (r.search === undefined) throw new Error("a search page request carries its search")
          const m = new TextEncoder().encode(r.search.q).length > MAX_Q_BYTES ? null : buildMatch(r.search.q)
@@ -374,11 +434,11 @@ export class FakeServer {
          if ("at" in r.cursor && r.cursor.at === "first_unread") throw new Error("a search has no first_unread anchor")
          const scope = parseLane(r.search.scope ?? "all")
          if (!ordered(scope)) throw new Error(`not an ordered scope: ${r.search.scope}`)
-         return this.page(scope, false, r.cursor, limit, this.matcher(m))
+         return this.page(scope, false, tier, r.cursor, limit, this.matcher(m))
       }
       const lane = parseLane(r.lane)
       if (!ordered(lane)) throw new Error(`not an ordered lane token: ${r.lane}`)
-      return this.page(lane, r.unread, r.cursor, limit)
+      return this.page(lane, r.unread, tier, r.cursor, limit)
    }
 
    saved(): ISetLaneWire {
@@ -400,35 +460,34 @@ export class FakeServer {
       const changed = rows.filter((a) => a.read !== read).map((a) => a.id)
       for (const a of rows) a.read = read
       this.rgen++
-      return {
-         rgen: this.rgen,
+      return this.marked(
          changed,
-         unread: this.feedCounts(new Set(rows.map((a) => a.f))),
-         watch: this.ruleCounts(new Set(rows.flatMap((a) => a.hits))),
-         cat: this.catCounts(new Set(rows.flatMap((a) => a.cats))),
-      }
+         new Set(rows.map((a) => a.f)),
+         new Set(rows.flatMap((a) => a.hits)),
+         new Set(rows.flatMap((a) => a.cats)),
+      )
    }
 
    // POST /api/read/lane (spec §4.2, D64): every unread member ≤ upto; every
    // feed's, rule's and live branch's count, and "No category"'s. A token
-   // naming nothing is a no-op.
-   markLane(token: string, upto: number): IMarkWire {
+   // naming nothing is a no-op. Under a threshold, tier 1..3, only the
+   // members at or above it are marked: what the lane shows (D189).
+   markLane(token: string, upto: number, tier = 0): IMarkWire {
       const lane = parseLane(token)
       if (!ordered(lane)) throw new Error(`not an ordered lane token: ${token}`)
       const changed: number[] = []
       for (const a of this.articles)
-         if (a.id <= upto && !a.read && this.member(lane, a)) {
+         if (a.id <= upto && !a.read && this.member(lane, a) && shownAt(tier, a)) {
             a.read = true
             changed.push(a.id)
          }
       this.rgen++
-      return {
-         rgen: this.rgen,
+      return this.marked(
          changed,
-         unread: this.feedCounts(new Set(this.feeds.keys())),
-         watch: this.ruleCounts(new Set(this.watch.keys())),
-         cat: this.catCounts(new Set([NO_CATEGORY, ...this.categories.keys()])),
-      }
+         new Set(this.feeds.keys()),
+         new Set(this.watch.keys()),
+         new Set([NO_CATEGORY, ...this.categories.keys()]),
+      )
    }
 
    // POST /api/saved: null when `saved: true` names an id with no row (the
@@ -496,7 +555,10 @@ export class FakeServer {
       if (path === "/api/read/lane") {
          const lane = typeof o.lane === "string" ? parseLane(o.lane) : null
          if (!ordered(lane) || !Number.isInteger(o.upto)) return fail(400, "an ordered lane and upto are required")
-         return json(200, this.markLane(o.lane as string, o.upto as number), "no-store")
+         const tier = o.tier ?? 0
+         if (!Number.isInteger(tier)) return fail(400, "decode request body")
+         if ((tier as number) < 0 || (tier as number) > TIER_MUST) return fail(400, tierError(tier))
+         return json(200, this.markLane(o.lane as string, o.upto as number, tier as number), "no-store")
       }
       if (!Number.isInteger(o.id) || typeof o.saved !== "boolean") return fail(400, "id and saved are required")
       const r = this.setSaved(o.id as number, o.saved)
@@ -592,25 +654,28 @@ export class FakeServer {
       }
    }
 
-   private feedCounts(ids: Set<number>): Record<number, number> {
-      const out: Record<number, number> = {}
-      for (const id of ids) out[id] = this.articles.filter((a) => a.f === id && !a.read).length
-      return out
-   }
-
-   private ruleCounts(rules: Set<string>): Record<string, number> {
-      const out: Record<string, number> = {}
-      for (const r of rules)
-         if (this.watch.has(r)) out[r] = this.articles.filter((a) => a.hits.includes(r) && !a.read).length
-      return out
-   }
-
-   // The unread count of each live branch named, and of "No category".
-   private catCounts(ids: Set<number>): Record<number, number> {
-      const out: Record<number, number> = {}
-      for (const id of ids)
-         if (this.exists({ kind: "c", id }))
-            out[id] = this.articles.filter((a) => a.cats.includes(id) && !a.read).length
+   // A mark's answer: rgen, the flips, and the unread count and its buckets
+   // (D189) of each feed, live rule and live branch or "No
+   // category" named.
+   private marked(changed: number[], feeds: Set<number>, rules: Set<string>, cats: Set<number>): IMarkWire {
+      const out: IMarkWire = { rgen: this.rgen, changed, unread: {}, ut: {}, watch: {}, wut: {}, cat: {}, cut: {} }
+      for (const id of feeds) {
+         const own = this.articles.filter((a) => a.f === id)
+         out.unread[id] = own.filter((a) => !a.read).length
+         out.ut[id] = buckets(own)
+      }
+      for (const r of rules) {
+         if (!this.watch.has(r)) continue
+         const hits = this.articles.filter((a) => a.hits.includes(r))
+         out.watch[r] = hits.filter((a) => !a.read).length
+         out.wut[r] = buckets(hits)
+      }
+      for (const id of cats) {
+         if (!this.exists({ kind: "c", id })) continue
+         const members = this.articles.filter((a) => a.cats.includes(id))
+         out.cat[id] = members.filter((a) => !a.read).length
+         out.cut[id] = buckets(members)
+      }
       return out
    }
 
@@ -625,27 +690,29 @@ export class FakeServer {
    }
 
    // The page algorithm (step-3 design §3.3), over the lane's members in id
-   // order; `inSet` narrows them to a search's matches (D88).
+   // order; `inSet` narrows them to a search's matches (D88), and `tier` to
+   // those shown under the threshold (D189), for every count and
+   // flag of the page alike.
    private page(
       lane: Ordered,
       unread: boolean,
+      tier: number,
       cursor: Cursor,
       L: number,
       inSet: (a: FakeArticle) => boolean = () => true,
    ): Page {
-      const m = this.articles.filter((a) => this.member(lane, a) && inSet(a) && (!unread || !a.read))
+      const shown = (a: FakeArticle): boolean => this.member(lane, a) && inSet(a) && shownAt(tier, a)
+      const m = this.articles.filter((a) => shown(a) && (!unread || !a.read))
       const below = (x: number, n: number): FakeArticle[] =>
          m
             .filter((a) => a.id < x)
             .reverse()
             .slice(0, n)
       const above = (x: number, n: number): FakeArticle[] => m.filter((a) => a.id > x).slice(0, n)
-      // Unread members above `id` whatever the request's filter, capped.
+      // Unread shown members above `id` whatever the request's unread filter,
+      // capped.
       const newerUnread = (id: number): number =>
-         Math.min(
-            NEWER_UNREAD_CAP,
-            this.articles.filter((a) => a.id > id && !a.read && this.member(lane, a) && inSet(a)).length,
-         )
+         Math.min(NEWER_UNREAD_CAP, this.articles.filter((a) => a.id > id && !a.read && shown(a)).length)
       const { gen, rgen } = this
       const before = (x: number): IListPageWire => {
          const B = below(x, L + 1)
@@ -683,7 +750,7 @@ export class FakeServer {
          return { ...p, at: p.cards[p.cards.length - 1] ?? null }
       }
       if (cursor.at === "first_unread") {
-         const first = this.articles.find((x) => !x.read && this.member(lane, x) && inSet(x))
+         const first = this.articles.find((x) => !x.read && shown(x))
          if (first === undefined) return newest()
          a = first.id
       } else a = cursor.at
@@ -715,7 +782,8 @@ export class FakeServer {
    private getList(q: URLSearchParams): Answer {
       const lane = parseLane(q.get("lane") ?? "")
       if (lane === null) return fail(400, "invalid lane")
-      if (lane.kind === "saved") return json(200, this.saved(), "no-store")
+      if (lane.kind === "saved")
+         return q.has("tier") ? fail(400, "the saved lane takes no tier") : json(200, this.saved(), "no-store")
       let inSet: ((a: FakeArticle) => boolean) | undefined
       let scoped: Ordered | undefined
       if (lane.kind === "search") {
@@ -729,6 +797,9 @@ export class FakeServer {
       }
       const u = q.get("unread")
       if (u !== null && u !== "0" && u !== "1") return fail(400, "unread must be 0 or 1")
+      const tv = q.get("tier")
+      if (tv !== null && !TIER.test(tv)) return fail(400, tierError(tv))
+      const tier = tv === null ? 0 : Number(tv)
       if (inSet !== undefined && u === "1") return fail(400, "a search ignores unread")
       const named = (["at", "before", "after"] as const).filter((k) => q.has(k))
       if (named.length !== 1) return fail(400, "exactly one of at, before, after")
@@ -745,10 +816,10 @@ export class FakeServer {
       if (limit < 1 || limit > MAX_PAGE_LIMIT) return fail(400, "limit outside 1..100")
       if (inSet !== undefined && scoped !== undefined) {
          if ("at" in cursor && cursor.at === "first_unread") return fail(400, "a search has no first_unread anchor")
-         return json(200, this.page(scoped, false, cursor, limit, inSet), "no-store")
+         return json(200, this.page(scoped, false, tier, cursor, limit, inSet), "no-store")
       }
       if (!ordered(lane)) return fail(400, "invalid lane")
-      return json(200, this.page(lane, u === "1", cursor, limit), "no-store")
+      return json(200, this.page(lane, u === "1", tier, cursor, limit), "no-store")
    }
 
    private getArticle(seg: string): Answer {

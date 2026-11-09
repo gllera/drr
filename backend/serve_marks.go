@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"drr/engine"
 )
@@ -42,7 +43,9 @@ func postRead(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Va
 // postReadLane is POST /api/read/lane: {lane, upto} marks read every member
 // of an ordered lane with id ≤ upto (spec §4.2; 400 for saved and search). A
 // token naming no feed, tag or rule marks nothing and answers 200. The counts
-// cover every feed and rule (D64).
+// cover every feed and rule (D64). An optional tier 1..3 marks only the
+// members at or above it, what the lane shows under that threshold; absent
+// or 0 is none, and anything else a 400 (D189).
 func postReadLane(w http.ResponseWriter, r *http.Request, st *engine.Store, _ url.Values) {
 	var req laneReadReq
 	if !decodeJSON(w, r, &req) {
@@ -56,12 +59,18 @@ func postReadLane(w http.ResponseWriter, r *http.Request, st *engine.Store, _ ur
 	if err == nil && !lane.Ordered() {
 		err = fmt.Errorf("a lane mark takes an ordered lane (all, f:, t:, w:), not %q", req.Lane)
 	}
+	if err == nil && (req.Tier < 0 || req.Tier > engine.TierMust) {
+		err = errTier(strconv.Itoa(req.Tier))
+	}
 	if err != nil {
 		writeErrStatus(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var res engine.MarkResult
-	if err := st.Write(r.Context(), func(tx *engine.Tx) (err error) { res, err = tx.MarkLane(r.Context(), lane, *req.Upto); return err }); err != nil {
+	if err := st.Write(r.Context(), func(tx *engine.Tx) (err error) {
+		res, err = tx.MarkLane(r.Context(), lane, *req.Upto, req.Tier)
+		return err
+	}); err != nil {
 		readerErr(w, r, err)
 		return
 	}
