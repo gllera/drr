@@ -35,8 +35,11 @@
       "jsdom": "^29.0.1",
       "parcel": "^2.16.4",
       "prettier": "^3.8.1",
-      "puppeteer": "25.0.2",
+      "puppeteer": "25.16.0",
       "typescript-eslint": "^8.58.0",
       "vitest": "^4.1.2"
+   },
+   "overrides": {
+      "minimatch": "^11.0.1"
    }
 }
