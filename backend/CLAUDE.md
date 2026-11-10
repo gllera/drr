@@ -36,7 +36,10 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
   lane of `make gate`), `make fuzz-be` (`FUZZTIME` per target; the nightly `fuzz.yml` runs it at
   5m), `make bench-be` and `make perf` (the read API's performance gate, see Tests).
 - `make release VERSION=…` — the gated cross-compile; `make release-bins` — the ungated one
-  `release.yml` runs (linux/darwin, amd64/arm64; `CGO_ENABLED=0`).
+  `release.yml` runs (linux/darwin, amd64/arm64; `CGO_ENABLED=0`). It ends with
+  `scripts/third-party-notices.sh`, which writes `dist/drr-THIRD-PARTY-NOTICES.txt` (the licence
+  texts of everything linked in) and fails on a linked module with no licence text: a module
+  version that ships none keeps its text under `licenses/modules/<module path>/`.
 
 Inside `backend/`: `go test ./engine`, `go test -run TestName .`, `go build -o /tmp/drr .` (an
 untagged binary serves the stub page instead of the reader), `go doc ./engine` for a package's tour.

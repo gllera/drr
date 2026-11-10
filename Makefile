@@ -366,7 +366,10 @@ build-be: embed-fe | dist
 # the release build. release-bins stays callable on its own: it builds the
 # frontend itself, through embed-fe, since every binary embeds the reader, and
 # release.yml runs it directly, since its `verify` job has already passed
-# verify-be on the same commit.
+# verify-be on the same commit. It ends by writing the notices a binary is
+# distributed with (scripts/third-party-notices.sh: the licence text of
+# everything linked in), named dist/drr-* so release.yml uploads it too; a
+# linked module with no licence text fails the target, and so the gate.
 release: verify-be
 
 release-bins: embed-fe | dist
@@ -376,6 +379,7 @@ release-bins: embed-fe | dist
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -tags webui -trimpath \
 	    -ldflags "-s -w -X main.version=$(VERSION)" -o ../dist/drr-$$os-$$arch .; \
 	done
+	@PLATFORMS='$(PLATFORMS)' scripts/third-party-notices.sh dist/drr-THIRD-PARTY-NOTICES.txt
 
 clean:
 	rm -rf frontend/.parcel-cache dist $(WEBUI_DIST)
