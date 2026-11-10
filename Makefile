@@ -213,7 +213,7 @@ test-race-be:
 # crasher it writes to testdata/. Override the budget per target with
 # `make fuzz-be FUZZTIME=5m`.
 FUZZTIME ?= 20s
-FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifyIdempotent ./mod:FuzzPipelineBoundsTheTree ./doctor:FuzzCoverageOf
+FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifySettles ./mod:FuzzPipelineBoundsTheTree ./doctor:FuzzCoverageOf
 
 fuzz-be:
 	@cd backend && for t in $(FUZZ_TARGETS); do \
