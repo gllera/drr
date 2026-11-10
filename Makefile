@@ -115,16 +115,23 @@ typecheck-fe lint-fe format-check-fe format-fe test-fe smoke-fe: frontend/node_m
 # browser and design harnesses resolve from frontend/; concurrently stops
 # both together — and strips a quote that starts or ends a command, hence the
 # leading `exec`); without it, start your own `drr serve` at DRR_SERVE_ADDR.
+#
+# Parcel listens on DEV_HOST, loopback by default (D192): the proxy
+# forwards with the loopback Host drr requires, so a dev server on every
+# interface, Parcel's own default, would hand the store's read and admin API
+# to the whole network with no login. Pass DEV_HOST=<address> to reach it
+# from another machine, on a network you trust.
 DEV_DRR_BIN ?= dist/drr
 DRR_SERVE_ADDR ?= 127.0.0.1:8089
+DEV_HOST ?= 127.0.0.1
 
 dev-fe: frontend/node_modules/.package-lock.json
 	@if [ -z "$(DRR_DATA)" ]; then \
-	  cd frontend && DRR_SERVE_ADDR='$(DRR_SERVE_ADDR)' DRR_DESIGN_DIR='$(abspath $(DRR_DESIGN_DIR))' npm run serve; \
+	  cd frontend && DRR_SERVE_ADDR='$(DRR_SERVE_ADDR)' DRR_DESIGN_DIR='$(abspath $(DRR_DESIGN_DIR))' npm run serve -- --host '$(DEV_HOST)'; \
 	else \
 	  test -x '$(DEV_DRR_BIN)' || { echo "dev-fe: no $(DEV_DRR_BIN) to serve $(DRR_DATA) with: run make build-be, or pass DEV_DRR_BIN="; exit 2; }; \
 	  cd frontend && DRR_SERVE_ADDR='$(DRR_SERVE_ADDR)' DRR_DESIGN_DIR='$(abspath $(DRR_DESIGN_DIR))' \
-	    npx concurrently -k -n parcel,drr 'npm run serve' \
+	    npx concurrently -k -n parcel,drr 'npm run serve -- --host $(DEV_HOST)' \
 	    "exec '$(abspath $(DEV_DRR_BIN))' -o '$(abspath $(DRR_DATA))' serve -a $(DRR_SERVE_ADDR)"; \
 	fi
 

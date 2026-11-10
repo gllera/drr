@@ -27,9 +27,11 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 - `make test-browser` — the browser suite (`e2e/browser/`): headless Chrome against a real
   `drr serve` per test file, four files at a time unless `DRR_BROWSER_WORKERS` says otherwise. Part
   of the merge gate (`make gate`), outside `make verify`.
-- `make dev-fe [DRR_DATA=<data dir>]` — Parcel's dev server on `:1234`, serving `index.html` and
+- `make dev-fe [DRR_DATA=<data dir>]` — Parcel's dev server on `127.0.0.1:1234`, serving `index.html` and
   `design.html` and proxying `/api/` and `/assets/` to a `drr serve` (started on `DRR_DATA` when
-  given, else expected at `DRR_SERVE_ADDR`, default `127.0.0.1:8089`) through `.proxyrc.js`.
+  given, else expected at `DRR_SERVE_ADDR`, default `127.0.0.1:8089`) through `.proxyrc.js`. It
+  listens on `DEV_HOST`, loopback by default (D192): the proxy forwards with a loopback
+  `Host`, so a dev server other machines reach gives them the admin API with no login.
 - `make design-fixture` / `make design` / `make design-shots` — the design harness: build the
   curated fixture data dir, serve `/design.html` over it, screenshot every state. `design.html`
   is a dev-only page (never embedded); its states come from the generated, git-ignored
