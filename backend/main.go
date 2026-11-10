@@ -293,7 +293,7 @@ func main() {
 	// Identify this build to feed publishers: "drr/<version> (+repo)" is the
 	// shape feed readers are expected to send, and the version is the same one
 	// `drr version` prints.
-	ingest.SetUserAgent("drr/" + version + " (+https://github.com/gllera/srr)")
+	ingest.SetUserAgent(ingest.UserAgentFor(version))
 
 	// Apply the resolved config into the mod package (its external-command
 	// timeout + SSRF opt-out were formerly read straight from the environment).

@@ -109,8 +109,16 @@ type Result struct {
 // that reconfigures it alongside a fetch would otherwise trip -race).
 var userAgent atomic.Pointer[string]
 
+// contactURL is where a publisher who sees drr in a log finds out what it is:
+// drr's own repository (D190; srr's until the repository went public, as the
+// design's rename list left it "decided with the repo").
+const contactURL = "https://github.com/gllera/drr"
+
+// UserAgentFor is the identifier of a build: "drr/<version> (+<contactURL>)".
+func UserAgentFor(version string) string { return "drr/" + version + " (+" + contactURL + ")" }
+
 func init() {
-	def := "drr/dev (+https://github.com/gllera/srr)"
+	def := UserAgentFor("dev")
 	userAgent.Store(&def)
 }
 

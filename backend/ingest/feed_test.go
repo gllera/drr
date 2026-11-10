@@ -1172,13 +1172,14 @@ func TestFeedFetchSendsIdentifyingHeaders(t *testing.T) {
 
 	old := getUserAgent()
 	defer SetUserAgent(old)
-	SetUserAgent("SRR/9.9.9 (+https://github.com/gllera/srr)")
+	SetUserAgent(UserAgentFor("9.9.9"))
 
 	if _, err := fn(context.Background(), srv.Client(), buf, Request{URL: srv.URL, MaxSize: cap(buf) - 1}); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	if gotUA != "SRR/9.9.9 (+https://github.com/gllera/srr)" {
-		t.Errorf("User-Agent = %q, want the version+contact form set by SetUserAgent", gotUA)
+	// The contact URL is drr's own repository (D190).
+	if want := "drr/9.9.9 (+https://github.com/gllera/drr)"; gotUA != want {
+		t.Errorf("User-Agent = %q, want %q, the version+contact form set by SetUserAgent", gotUA, want)
 	}
 	for _, want := range []string{"application/rss+xml", "application/atom+xml", "application/rdf+xml;q=0.9", "text/html;q=0.4"} {
 		if !strings.Contains(gotAccept, want) {
