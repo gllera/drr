@@ -39,20 +39,21 @@ All from the repository root:
 | `make perf` | The read API's performance gate (spec §8): p95 budgets and write ceilings on four pinned cores |
 | `make typecheck-fe`, `make lint-fe`, `make lint-be`, `make format-fe`, `make format-be` | One check or fixer each (`format-check-*` check only) |
 | `make build-fe` / `make build-be` | `dist/drrf/` / `dist/drr` with the reader embedded |
-| `make dev-fe [DRR_DATA=<dir>]` | Parcel's dev server, proxying `/api/` and `/assets/` to a `drr serve` |
+| `make dev-fe [DRR_DATA=<dir>]` | Parcel's dev server on loopback (`DEV_HOST`), proxying `/api/` and `/assets/` to a `drr serve` |
 | `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go` |
 | `make check-docs` | The docs gate (`scripts/check-docs.sh`, with its own test first) |
 | `make design-fixture` / `make design` / `make design-shots` | The design harness (`frontend/CLAUDE.md`) |
 | `make test-race-be` | `-race -shuffle=on`: a lane of `make gate`, outside `make verify` (`backend/CLAUDE.md`) |
 | `make fuzz-be`, `make bench-be` | Outside every gate (`backend/CLAUDE.md`) |
-| `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) |
+| `make release VERSION=…` / `make release-bins` | The cross-compile (linux, darwin; amd64, arm64) and the binaries' third-party notices (`scripts/third-party-notices.sh`) |
 
 **The merge gate** is `make gate` (D120): one make runs `verify-fe`, `verify-be`, `test-browser`
 and `test-race-be` in parallel, then `make perf` alone, and only when the landing's commits
 (`git diff --name-only $(git merge-base HEAD main)..HEAD`) touch `backend/`, `scripts/`, the
 `Makefile` or a root `go.*` file (D121); `PERF=1` forces perf, `PERF=0` skips it. It is
-local: the integrator runs it before every merge to `main` (sessions never push, so no CI runs
-it; see Conventions). A `make perf`
+local: the integrator runs it before every merge to `main`. CI on GitHub (`ci.yml`: verify, the
+browser suite and the race run; never perf) sees only what the operator pushes, since sessions
+never push (see Conventions), so it confirms a landing and never replaces the gate. A `make perf`
 breach goes to the operator, never worked around (D61). `make perf`'s search rows warn instead of
 failing: informational by the operator's decision (D77 (4)) until the store passes ~500k articles.
 

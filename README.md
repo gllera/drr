@@ -1,5 +1,7 @@
 # drr
 
+[![CI](https://github.com/gllera/drr/actions/workflows/ci.yml/badge.svg)](https://github.com/gllera/drr/actions/workflows/ci.yml)
+
 A self-hosted RSS reader with a server-read API. One binary fetches RSS/Atom/RDF feeds through a
 configurable processing pipeline, stores them in a local data dir, and serves the reader from the
 same process: read state lives on the server and is shared by every device, title search runs
@@ -24,7 +26,34 @@ on the server, and every read goes through one API behind your reverse proxy's l
 drr is a fork of srr, which served the same reader from static files; it ran beside srr, on a
 store imported from srr's, until srr was retired.
 
+## What it does
+
+- **A pipeline per feed.** A recipe is an ingest and a pipe of steps: `#sanitize`, `#minify`,
+  `#readability` (the whole article, for a feed that syndicates a teaser), `#filter`, `#strip`
+  (boilerplate removal that keeps the article whole when a rule would take too much), media
+  self-hosting, or any shell command. An ingest can be a shell command too, so anything that can
+  print items is a feed.
+- **One reading position on every device.** Read flags and ★ Saved live on the server. Lanes by
+  feed, tag, keyword watch rule and title search; a split view, a swipe pager, an image lightbox,
+  an audio and video player, dark mode, and a light offline copy of what you have viewed.
+- **Optional AI, through the Claude API.** With a key file: a topic tree that sorts articles into
+  categories, relevance tiers scored against a profile you write, `#ai` transforms that rewrite an
+  article into a structured card, per-feed article summaries (live, or in half-price batches) and a
+  daily digest. Without a key file none of it runs and nothing is sent to the API.
+- **Made to be operated.** One binary, one SQLite file and an `assets/` tree. Consistent backups
+  while it runs, an integrity check that repairs what a recount can, a notify hook for failing
+  feeds, OPML and JSON import and export, and a flight recorder that replays a past fetch through a
+  candidate pipe without making a request.
+- **Three surfaces, one implementation.** The CLI, the reader's management dialogs and the MCP
+  tools call the same functions.
+
+[`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) covers the setup of each.
+
 ## Quick start
+
+You need Go 1.21 or later, Node 22 or later with npm, GNU make and bash, on Linux (the Makefile
+assumes GNU coreutils). The first build downloads the Go toolchain `backend/go.mod` names, the Go
+modules and the frontend's packages.
 
 ```bash
 make build-be                                   # dist/drr, with the reader embedded
@@ -42,16 +71,16 @@ unit, the backups and their restore. The CLI is documented in
 
 ## MCP
 
-`drr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a small tool set, so an
+`drr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a set of tools, so an
 assistant can read the store and manage subscriptions without shelling out. The tools wrap the
 same functions the CLI and the reader's management dialogs call, so the three surfaces cannot drift.
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
-| `drr_list_articles` | Stored articles, newest first, with feed/tag, title-query, `since`/`until`, `unread_only` and `saved_only` filters, `after` an article id, `exclude_feed_ids` and `exclude_tags`, and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`, or a short plain-text `excerpt` with `excerpt_chars` (the page then stays near 48 KiB). | no | read |
+| `drr_list_articles` | Stored articles, newest first, with feed/tag, category (`category_id`), relevance (`min_tier`), title-query, `since`/`until`, `unread_only` and `saved_only` filters, `after` an article id, `exclude_feed_ids` and `exclude_tags`, and cursor pagination; each article carries its `read` and `saved` flags; content only with `include_content`, or a short plain-text `excerpt` with `excerpt_chars` (the page then stays near 48 KiB). | no | read |
 | `drr_get_article` | One article by id, as plain text (default) or the stored HTML, cut at `max_chars`. Carries the feed's AI summary beside the content when it has one. Never marks it read. | no | read |
 | `drr_mark_read` | Mark 1 to 1000 articles read or unread, as the reader does; every reader sees it on its next poll. | no | write |
-| `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`) up to an article id, as the reader's mark-all does. | no | write |
+| `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`, `c:<category id>`, `c:none`) up to an article id, as the reader's mark-all does. | no | write |
 | `drr_save` | Save or unsave an article, as the reader's save button does. | no | write |
 | `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
 | `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status and the count of articles the category sorter gave up on. | no | read |
@@ -67,6 +96,18 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | `drr_remove_recipe` | Remove a recipe; refuses `default` and one a feed still uses. | no | write |
 | `drr_get_checkpoint` | The named checkpoints (an article id each, where a summary left off) and the newest article id. | no | read |
 | `drr_set_checkpoint` | Set or move a named checkpoint to an article id, or -1 for nothing covered yet: a summary sets it last, to the `last_id` it read first. The reader does not show it. | no | write |
+| `drr_list_categories` | The category tree, each branch with its article counts, then the No category bucket and the sorter's status. | no | read |
+| `drr_set_category` | Add a branch, or change one: its name, its description (the instruction the sorter follows), its sources, `closed`, a fixed `tier`. A change makes the sorter judge again the articles filed under the old tree. | no | write |
+| `drr_remove_category` | Delete a branch with its sub-branches; the articles stay. | no | write |
+| `drr_set_tree_sources` | Set the tags and feeds the whole tree claims. Only an article of a claimed source is sorted. | no | write |
+| `drr_set_relevance_profile` | Set or clear the relevance profile, your own words on what is worth reading, which the sorter scores each article against (`skip`, `maybe`, `read`, `must`). | no | write |
+| `drr_list_transforms` | The stored AI transforms (name and YAML specification). | no | read |
+| `drr_set_transform` | Add or replace an AI transform. No model is called until a pipe names it with `#ai name=<name>`. | no | write |
+| `drr_remove_transform` | Remove an AI transform; refuses one a pipe still names. | no | write |
+| `drr_list_traces` | The items the flight recorder kept from `drr serve`'s fetches, by feed, time and why each is kept. | no | read |
+| `drr_get_trace` | One recorded item: its coverage report, notes and recorded inputs, or its content after the first N pipe steps with a diff against the step before. | no | read |
+| `drr_replay` | Run recorded fetches again through a candidate recipe, pipe or ingest, every outside answer taken from the recording: no request, no command, nothing stored. | only with `ai: live` | read |
+| `drr_keep_traces` | Ask the recorder to keep a feed's next items for 30 days. Refused over `/mcp`. | no | `traces.db` |
 
 MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **HTTPS:** `drr serve`
 answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr
@@ -102,6 +143,8 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 | [`backend/`](backend/) | Go, SQLite (pure-Go driver), kong | The binary: pipeline, store, APIs, CLI, MCP |
 | [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader, its management dialogs included; zero runtime dependencies |
 | [`docs/`](docs/) | | The design record and the deployment guide |
+| [`scripts/`](scripts/) | bash | The deploy and update scripts of the deployment guide, and the gates' own scripts |
+| [`tools/`](tools/) | Python | `sumeval`, the harness that compares summary prompts and models |
 
 ## Development
 
@@ -116,17 +159,28 @@ make dev-fe DRR_DATA=/tmp/drr   # the reader's dev server over a local data dir
 See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`backend/README.md`](backend/README.md) and
 [`frontend/README.md`](frontend/README.md).
 
+A `D<n>` in the docs and in code comments (D114, say) names an entry of the maintainer's decision
+log, and an `RDR-<n>` or `SEC<n>` a finding of an earlier review. Those records are not part of
+the repository: the sentence that cites one states the rule, and the id only ties the places that
+share it.
+
 ## CI
 
 | Workflow | Trigger | What it runs |
 |---|---|---|
 | `ci.yml` | push to `main`, pull requests | `make verify`, `make test-browser`, and the race run, as parallel jobs (the coverage ratchet runs inside `make test-be`, hence in `make verify`) |
-| `release.yml` | a `v*.*.*` tag | `make verify` and the browser suite, then the release binaries |
+| `release.yml` | a `v*.*.*` tag | `make verify` and the browser suite, then the release binaries and their third-party notices |
 | `fuzz.yml` | nightly | `make fuzz-be` with a 5-minute budget per target |
 
-drr's GitHub remote receives no pushes yet, so these run nowhere today; the merge gate is local
-(`CLAUDE.md`).
+The merge gate is `make gate`, run locally before a change lands on `main`: it is the three CI jobs
+plus the performance gate, which needs four quiet pinned cores and so runs on no shared runner.
+
+## Security
+
+`drr serve` has no login: it answers loopback `Host` headers only and expects an authenticating
+reverse proxy in front of it. To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). What drr carries and links under other licences is in
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

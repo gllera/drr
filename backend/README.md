@@ -16,6 +16,12 @@ make build-be          # dist/drr, with the reader embedded (needs Go and Node)
 make release-bins      # dist/drr-<os>-<arch> for linux and darwin, amd64 and arm64
 ```
 
+It needs Go 1.21 or later (which fetches the toolchain `go.mod` names, unless
+`GOTOOLCHAIN=local`), Node 22 or later with npm, GNU make and bash. The Makefile is written for
+Linux and GNU coreutils; the binaries it cross-compiles run on macOS too. The first build downloads
+the Go modules and the frontend's packages, and with those the Chrome its browser tests drive: set
+`PUPPETEER_SKIP_DOWNLOAD=1` to leave the browser out.
+
 An untagged `cd backend && go build .` also works, without Node, but serves a one-page stub
 instead of the reader.
 
@@ -26,6 +32,7 @@ instead of the reader.
 ```
 drr.db, drr.db-wal, drr.db-shm   SQLite in WAL mode: feeds, recipes, watch rules, articles with their bodies, read state
 assets/<2hex>/<16hex><ext>        self-hosted media, content-addressed
+traces.db, traces.db-wal, -shm    the flight recorder's own store, written by drr serve; disposable
 ```
 
 Only `drr serve` at startup and `drr store migrate` create a data dir, with a fresh `drr.db`, when
@@ -50,12 +57,15 @@ drr <command> [flags]
 |---|---|
 | `serve` | The runtime: the reader, its read and admin APIs, `/assets/*`; `--interval` also runs the fetch loop; `--mcp-token-file` also serves the MCP tools at `/mcp` behind that bearer token |
 | `fetch` | Run one fetch cycle (`--interval` loops it) |
-| `art` | List stored articles (feed, tag, title query, time window, cursor) |
+| `art` | List stored articles (feed, tag, category, title query, time window, cursor) |
 | `feed add` / `upd` / `rm` / `ls` / `show` / `edit` / `apply` | Manage feeds (one feed = one URL; `rm` refuses a feed with articles unless `--force`) |
 | `feed import` / `export` | OPML in and out |
 | `recipe set` / `ls` / `show` / `rm` | Named `{ingest, pipe, secrets}` processing recipes |
 | `watch set` / `ls` / `show` / `rm` | Keyword watch rules (a per-article match; the reader shows each as a lane) |
-| `store export` / `import` | The whole configuration as JSON (feeds, recipes, watch rules, the dedup default) |
+| `category ls` / `add` / `set` / `rm` / `sources` / `profile` / `sort` | The topic tree `drr serve` sorts articles into with the Claude API, the tags and feeds it claims, and the relevance profile the tiers are scored against ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 2) |
+| `transform ls` / `show` / `set` / `rm` | AI transforms: the stored specs an `#ai` pipe step, a feed's summaries and the daily digest run ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) "AI transforms") |
+| `trace ls` / `show` / `replay` / `keep` / `export` / `stats` | The flight recorder: what `drr serve`'s fetches took in, replayed through a candidate pipe with no request ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 11) |
+| `store export` / `import` | The whole configuration as JSON (feeds, recipes, watch rules, AI transforms, the category tree with its sources and the relevance profile, the dedup default) |
 | `store dedup` | Print or set the store-wide dedup horizon |
 | `store migrate` | Create or migrate `drr.db` to this binary's schema |
 | `store check` | Check `drr.db`'s integrity, the title index, every counter and asset reference; `--repair` rewrites what a recount can fix |
@@ -63,7 +73,7 @@ drr <command> [flags]
 | `store vacuum` | Rebuild `drr.db` without its free pages and print its size before and after |
 | `asset heal` | Overwrite one `assets/` object in place |
 | `preview` | Run a URL through the pipeline and show the result in a browser |
-| `mcp` | The 19 MCP tools (read, mark and save articles; feed health; feeds, watch rules and recipes; checkpoints) over stdio |
+| `mcp` | The MCP tools over stdio: read, mark and save articles; feed health; feeds, watch rules, recipes, categories and transforms; checkpoints; the flight recorder ([the root README](../README.md#mcp) lists them) |
 | `config` | Print the resolved configuration (secrets masked) |
 | `version` | Print the version and the `drr.db` schema version it reads and writes (`Version:`, `Schema:`; `scripts/drr-deploy` reads both) |
 
@@ -80,6 +90,9 @@ Aliases: `f` (feed), `a` (art), `p` (preview), `c` (config). Exit codes:
 | 80 | a usage error (an unknown command or flag) |
 
 ### Examples
+
+`example.com` is a placeholder here and below: `feed add` and `preview` fetch the URL, so use a
+real feed's.
 
 ```bash
 # Add a feed (it uses the 'default' recipe)
@@ -101,8 +114,8 @@ drr feed upd 1 --check-minutes 360
 # Repoint a feed at a new URL (resets its fetch state, keeps its dedup memory)
 drr feed upd 1 -u https://example.com/new-feed.xml
 
-# List feeds under a tag, as JSON
-drr feed ls -g tech -f json
+# List the feeds with a tag, as JSON (the tag as given: tech alone lists nothing here)
+drr feed ls -g tech/news -f json
 
 # Fetch every feed once, or loop every 30 minutes
 drr fetch
@@ -148,6 +161,18 @@ on `preview` and `feed add`/`upd`/`import`.
 | `--cmd-timeout` | 0 (unlimited) | Bound on one external ingest or mod command (Go duration); it never bounds asset commands. |
 | `--allow-private-fetch` | false | Disable the SSRF guard (fetch feeds and media from private or loopback addresses). |
 
+Four more groups configure the optional AI features, each beside its feature in
+[`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md): `--categorize-*` (the category sorter and the
+relevance tiers, section 2; on `serve`, `category sort` and `config`), `--ai-*` (the `#ai` step,
+"AI transforms"), `--summary-*` ("Article summaries") and `--digest-*` (section 10), those three on
+`fetch`, `serve`, `mcp`, `preview` and `config`. Without a key file (`--categorize-key-file`,
+`--ai-key-file`) none of them calls anything.
+
+A feed's own settings are flags of `feed add` and `feed upd`: `-e/--expire-days` (delete its
+articles after N days; 0 keeps them), `--dedup-days` (its dedup horizon; 0 is the store's default,
+-1 turns the pool off), `--dedup-title` (also dedup by title, for a post served again under a new
+GUID), `--check-minutes` and `--summarize`.
+
 `fetch` and `serve` also take `-g/--tag` and `-i/--feed` (fetch only those feeds) and
 `--exclude-tag` / `--exclude-feed`; `mcp` takes the two exclusions. An exclusion binds every fetch
 the process runs — the loop, the reader's Fetch now and Fetch all, MCP's `drr_fetch` — and naming an excluded
@@ -155,8 +180,10 @@ feed explicitly is an error (in an `--interval` loop, a warning each cycle).
 
 ## Configuration
 
-Every flag can also come from an environment variable (`DRR_` plus the long flag name, e.g.
-`DRR_WORKERS`, `DRR_CMD_TIMEOUT`) or from a YAML file: `$DRR_CONFIG_INLINE` (the YAML itself), else
+Every flag whose `--help` line shows a `$DRR_…` name can also come from that environment variable
+(`DRR_` plus the long flag name for a global or scoped flag, e.g. `DRR_WORKERS`,
+`DRR_CMD_TIMEOUT`; the command's name too for a command's own, e.g. `DRR_SERVE_ADDR`) or from a
+YAML file: `$DRR_CONFIG_INLINE` (the YAML itself), else
 the file at `$DRR_CONFIG`, else `$XDG_CONFIG_HOME/drr/drr.yaml`. Precedence: CLI > env > YAML >
 default. Global and scoped flags are top-level keys; a command's own flags nest under its path:
 
@@ -174,8 +201,9 @@ preview:
   addr: localhost:8080     # preview --addr     (DRR_PREVIEW_ADDR)
 ```
 
-`drr config` prints the resolved values; a value's env var is shown in brackets only when it is not
-the conventional `DRR_<FIELD>`.
+`drr config` prints the resolved global and scoped values and the secrets, masked (a command's own
+flags, such as `serve --addr`, are not listed); a value's env var is shown in brackets only when it
+is not the conventional `DRR_<FIELD>`.
 
 ### Secrets
 
@@ -213,11 +241,11 @@ An *ingest strategy* is the I/O + parse step that turns a subscription URL into 
 
 The effective strategy is resolved per feed. Each feed names one recipe (`-r/--recipe` at add/upd/import time; empty or absent ⇒ `default`) and may carry its own feed-level override (`-i/--ingest` on `feed add`/`upd`; `-i ""` clears it). First non-empty wins: the feed's own `ingest`, then its recipe's, then the `default` recipe's; if all are empty, the built-in `#feed` is used. Recipes are managed with `drr recipe`.
 
-Built-in strategy names start with `#` (only `#feed` ships built-in). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
+Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 10). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
 
 ```bash
 # Create a recipe that uses an external ingest command
-drr recipe set mytelegram -i "myfetch --token=$TOK"
+drr recipe set mytelegram -i "myfetch --token=\$TOK"   # \$: stored as written, expanded when the command runs
 
 # Route one feed through it
 drr feed add -t "My source" -u "https://example.com/x" -r mytelegram
@@ -226,10 +254,10 @@ drr feed add -t "My source" -u "https://example.com/x" -r mytelegram
 drr recipe set default -i "myfetch"
 
 # Or override just one feed, without touching any recipe
-drr feed upd 1 -i "myfetch --token=$TOK"
+drr feed upd 1 -i "myfetch --token=\$TOK"
 
 # Preview with an ad-hoc ingest override (does not require a saved recipe)
-drr preview "https://example.com/x" -i "myfetch --token=$TOK"
+drr preview "https://example.com/x" -i "myfetch --token=\$TOK"
 ```
 
 ### External command protocol
@@ -240,7 +268,7 @@ The command receives a JSON **request** on `stdin` and must print a JSON **respo
 
 | Field | Type | Description |
 |---|---|---|
-| `url` | string | The subscription URL (the feed feed URL). |
+| `url` | string | The subscription URL (the feed's URL). |
 | `etag` | string | The `etag` your command returned last run (empty on first call). |
 | `last_modified` | string | The `last_modified` your command returned last run. |
 | `max_size` | int | Advisory cap (bytes) on what the command should buffer/return. |
@@ -383,14 +411,19 @@ A pipe is compiled before any item runs through it (D125): an unknown built-in o
 - `#embed` — rewrites known-provider `<iframe>` embeds (YouTube incl. shorts/nocookie, Vimeo, Dailymotion, Spotify, TikTok, Twitch incl. clips, SoundCloud, Streamable, Bandcamp) into a linked thumbnail (when derivable — YouTube and Dailymotion only) plus a labelled text link, so the post's video survives sanitization as a link instead of vanishing; TikTok and Bandcamp link the normalized player page, the only target derivable from an embed URL that names no author/artist; unknown iframes are left for `#sanitize` to strip; place before `#sanitize`
 - `#enclosure` — prepends media that rides outside the article body (RSS `<enclosure>`, Atom `<link rel="enclosure">`, `media:content`/`media:thumbnail` incl. `media:group`, `itunes:image`) as leading `<img>`/`<video controls>`/`<audio controls>` blocks; skips media already visible in the body; no-ops for external-ingest items; place before `#sanitize` (and before `#dedupmedia` if used)
 - `#untrack` — strips tracking freight: beacon images (known endpoints or ≤2px declared), `utm_*`/`fbclid`-class query parameters from links and media URLs (other params preserved verbatim), and the trailing WordPress footer ("The post … appeared first on …", or the Spanish "La entrada … aparece primero en …" / "se publicó primero en …" / "La noticia … fue publicada originalmente en … por …") as the article's last block, also inside the elements that wrap it, with an `<hr>` it leaves last; place before `#sanitize` and after `#unlazy`
+- `#strip` — removes boilerplate: `select="<CSS selector group>"` cuts what it matches, `block="/regex/"` a block whose whole text matches, and a guard keeps the article whole when a rule would remove too much of it (`max=<percent>`, default 25); a pipe holds at most one ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 11)
+- `#ai name=<transform>` — rewrites the article through the Claude API into the card a stored transform declares; any failure leaves the article as it came, and a process with no `--ai-key-file` skips the feeds that use it ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) "AI transforms")
 - `#selfhost` — downloads remote `<img>`/`<video>`/`<audio>` media → `#`-marker → existing upload step converts (`DRR_ASSET_PROCESS`) and self-hosts to `assets/`; network-bound + fail-open per asset; place after `#default` so only sanitizer-approved media is downloaded (e.g. `["#default", "#selfhost"]`)
 
 **Custom mods** — any shell command that reads/writes JSON via stdin/stdout (see [External mod protocol](#external-mod-protocol)):
 
 ```bash
-drr recipe set lower -p "#default" -p "jq '.content |= ascii_downcase'"
+drr recipe set lower -p "jq '.content |= ascii_downcase'" -p "#default"
 drr feed add -t "Feed" -u https://example.com/rss -r lower
 ```
+
+The custom step comes before `#default` so that `#sanitize` still passes over what it writes; after
+it, the write is accepted with the WARN above.
 
 ### External mod protocol
 
@@ -453,7 +486,7 @@ Printing nothing (or only whitespace) leaves the item exactly as received.
 A minimal reference mod — lowercase every title — using `jq`:
 
 ```bash
-drr recipe set lower -p "#default" -p "jq -c '.title |= ascii_downcase'"
+drr recipe set lower -p "jq -c '.title |= ascii_downcase'" -p "#default"
 drr feed add -t "Feed" -u https://example.com/rss -r lower
 ```
 
@@ -545,7 +578,8 @@ spec §4 and §2.6.
   `-n/--dry-run` reports the old and new size and the type `/assets/` serves it as. Readers that
   already cached the old bytes keep them until their cache drops the entry.
 - `drr store export` / `drr store import` are the configuration backup: feeds (matched by URL on
-  import), recipes, watch rules and the dedup default — no articles, fetch state or read state
+  import), recipes, watch rules, AI transforms, the category tree with its sources and the
+  relevance profile, and the dedup default — no articles, fetch state or read state
   (`drr store backup` copies those). An srr export imports too; its syndication slots are ignored
   with a warning.
 - `drr feed rm` refuses a feed that still has articles unless `--force`, because its articles,

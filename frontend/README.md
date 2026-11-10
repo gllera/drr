@@ -1,8 +1,8 @@
 # drr frontend
 
 The reader of drr, its feed-management dialogs included: a single-page app with zero runtime dependencies (TypeScript,
-Parcel, plain CSS). Both are built into `dist/drrf/` and embedded in the `drr` binary, which serves
-them, the read API and the self-hosted media from one origin. The reader reads only through the API
+Parcel, plain CSS). It is built into `dist/drrf/` and embedded in the `drr` binary, which serves
+it, the read API and the self-hosted media from one origin. The reader reads only through the API
 (`GET /api/state`, `/api/list`, `/api/article/{id}`; marks and saves through `POST /api/read`,
 `/api/read/lane` and `/api/saved`).
 
@@ -12,14 +12,17 @@ them, the read API and the self-hosted media from one origin. The reader reads o
 npm ci
 ```
 
-`make` runs it whenever `package-lock.json` is newer than `node_modules`.
+`make` runs it whenever `package-lock.json` is newer than `node_modules`. It needs Node 22 or later
+(`.nvmrc`), and it downloads the Chrome that Puppeteer drives in `make test-browser` and
+`make design-shots` (several hundred MB, into `~/.cache/puppeteer`). To build the reader without
+it, set `PUPPETEER_SKIP_DOWNLOAD=1` for that first `make`.
 
 ## Development
 
 From the repository root:
 
 ```bash
-make dev-fe DRR_DATA=/tmp/drr-dev   # Parcel on :1234, plus a drr serve over that data dir on 127.0.0.1:8089
+make dev-fe DRR_DATA=/tmp/drr-dev   # Parcel on 127.0.0.1:1234, plus a drr serve over that data dir on 127.0.0.1:8089
 make dev-fe                         # Parcel only, proxying to a drr serve you run yourself (DRR_SERVE_ADDR)
 make test-fe                        # unit tests (vitest + jsdom)
 make typecheck-fe                   # tsc over the shipped app
@@ -33,6 +36,11 @@ make test-browser                   # the browser suite against a real drr serve
 binary against the same data dir (`dist/drr -o /tmp/drr-dev feed add …`, `… fetch`): SQLite lets the
 CLI write beside the running server. `.proxyrc.js` forwards `/api/` and `/assets/` to it with the
 loopback `Host` drr requires.
+
+The dev server listens on loopback only. Its proxy is what makes drr accept the request, so
+whoever can reach the dev server reaches the store's read and admin API with no login. To open it
+from another machine, pass `DEV_HOST=<address>` (`make dev-fe DEV_HOST=0.0.0.0 …`), and only on a
+network you trust.
 
 The design harness shows every curated UI state on one page:
 
@@ -57,7 +65,18 @@ The reader resolves everything against its own origin, so the built bundle needs
 - **Read state on the server**: per-article read flags and ★ Saved, shared by every device; marks
   made offline queue in the outbox and replay on reconnect.
 - **Lanes**: all, a feed, a tag, a watch rule, ★ Saved, and title search (a word of 3+ letters,
-  ranked on the server).
+  newest first). The lane sheet lists them, and a sideways drag of the lane's capsule steps to the
+  next one.
+- **Categories**: with category mode on (a per-device switch in the lane sheet), the sheet lists
+  the topic tree instead of tags and feeds, plus "No category".
+- **Relevance threshold**: once a relevance profile is set, a per-device threshold (the lane
+  sheet's button, or `t`) keeps the lanes, their counts and mark all read to the articles scored
+  at or above `maybe`, `read` or `must`. ★ Saved ignores it.
+- **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle on
+  the kicker line (or `r`) shows the full text. A digest edition's stories open in place, and one
+  action marks the articles it covered read.
+- **Management dialogs**: the feed editor (with a preview and the feed's health), Recipes,
+  Categories and Maintenance. There is no separate admin page.
 - **Light offline** (a service worker): the app shell, the responses already viewed, and the
   ★ Saved articles with their media.
 - **Reader**: list and reader surfaces, a split view at ≥1000 px, a swipe pager, an image
@@ -70,8 +89,10 @@ The reader resolves everything against its own origin, so the built bundle needs
 #<article id>!token1+token2
 ```
 
-The position is an article id; the tokens name the lane: a feed id, a tag, `w:<rule>` for a watch
-rule, `~saved` for ★ Saved, `q:<query>` for a search. Each token is `encodeURIComponent`-wrapped.
+The position is an article id; without one (`#!tokens`) the hash names a list. The tokens name the
+lane: a feed id, a tag, `w:<rule>` for a watch rule, `c:<id>` for a category (`c:none` for "No
+category"), `~saved` for ★ Saved, `q:<query>` for a search. ★ Saved and a search each take at most
+one more token, the feed or tag they are scoped to. Each token is `encodeURIComponent`-wrapped.
 
 ## Stack
 

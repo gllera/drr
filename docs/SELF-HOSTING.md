@@ -39,6 +39,9 @@ beside srr included).
 
 ## 2. Install
 
+Build the binary first, on any box with the toolchain ([`backend/README.md`](../backend/README.md)):
+`make release-bins` writes `dist/drr-linux-amd64` and `dist/drr-linux-arm64`. Then, on the server:
+
 ```bash
 sudo useradd --system --home-dir /srv/drr --shell /usr/sbin/nologin drr
 sudo install -d -o root -g root -m 0755 /opt/drr/bin /etc/drr
@@ -48,7 +51,8 @@ sudo install -o root -g drr -m 0640 drr.yaml /etc/drr/drr.yaml
 ```
 
 `/etc/drr/drr.yaml` holds the configuration and the `secrets:` scopes (see
-[`backend/README.md`](../backend/README.md)); keep it readable by the `drr` group only. drr has no
+[`backend/README.md`](../backend/README.md)); keep it readable by the `drr` group only. An empty
+file is a valid one: every setting has a default, and the sections below add the keys they need. drr has no
 built-in fallback to `/etc/drr`: the unit names the file with `DRR_CONFIG`.
 
 A unit to start from (`/etc/systemd/system/drr.service`):
@@ -829,8 +833,10 @@ above, give it an instance of its own with `drr -o COPY store backup --assets DI
 
 ## 9. Toolchain and updates
 
-drr's pipeline shells out to `webify` (media conversion), `uv` and the Python ingest scripts of the
-public `srr-toolbox` repository. `scripts/drr-update` installs and refreshes all three under
+This section is optional: drr alone reads feeds, and its default recipe (`#sanitize`, `#minify`)
+runs no other program. It is for a setup whose recipes shell out to `webify` (media conversion,
+as `--asset-process`), `uv` and the Python ingest scripts of the public `srr-toolbox` repository
+(sources that are not feeds). `scripts/drr-update` installs and refreshes all three under
 `/opt/drr`, which is why the unit in section 2 puts `/opt/drr/bin` first on `PATH`.
 
 ```bash
@@ -1251,7 +1257,8 @@ preview or `--ai live`.
   its link. For a site that refuses drr's client, an external step that can read the page (one
   that goes through a proxy, say) puts the whole page in the content, and this step extracts the
   article from it with the same `selector=` or heuristic, resolving its references against the
-  item's link: `["srr-gtproxy", "#readability source=content selector=article.post", "#default"]`.
+  item's link: `["fetch-through-proxy", "#readability source=content selector=article.post", "#default"]`
+  (the first step being your own command).
   Nothing is fetched, so `timeout=`, `maxbody=` and `ua=` are refused beside it. A fallback keeps
   the content as the step before left it, with its excerpt note: after a step that returned the
   whole page, a selector that matches nothing stores the whole page, sanitized. `#strip` after it

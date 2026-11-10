@@ -1,0 +1,32 @@
+# Security
+
+## Reporting a vulnerability
+
+Report it privately, through GitHub's private vulnerability reporting: on this repository's
+**Security** tab, choose **Report a vulnerability**. Please do not open a public issue for it.
+
+Say what you did, what happened and what you expected, the version (`drr version`) and, if you can,
+the smallest configuration that shows it. drr has one maintainer, so allow a few days for an answer.
+
+## Supported versions
+
+The latest `main`. Fixes land there and nowhere else.
+
+## What counts
+
+- **`drr serve` has no login.** It answers only requests with a loopback `Host` header and is meant
+  to run behind a reverse proxy that authenticates every request
+  ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)); `/mcp` alone checks a bearer token of its own. An
+  instance reachable without that proxy is a misconfiguration. A way past the `Host` check or the
+  token is a vulnerability.
+- **Feed content is untrusted.** The default pipe sanitizes it when it is stored, and the reader
+  sanitizes it again and runs under a strict Content-Security-Policy; `/assets/*` is served
+  sandboxed, from a fixed table of types. A way to run script in the reader's origin, to read or
+  change a reader's state from another origin, or to make drr request a private address from feed
+  content is a vulnerability.
+- **Shell commands are the operator's.** A recipe may name one, and only the CLI and the stdio MCP
+  server may add it: over HTTP (`/api/*`, `/mcp`) a write may only reuse a command the store already
+  holds. A way around that is a vulnerability.
+
+The design record's security baseline is section 2.6 of
+[`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md).
