@@ -180,6 +180,40 @@ func TestConfigPrintsNoBackendSections(t *testing.T) {
 	}
 }
 
+// `drr config` prints every flag group the command takes, the summary and
+// digest settings (D156, D159) included, and answers each by name: it took
+// --summary-* and --digest-* and printed neither.
+func TestConfigPrintsTheSummaryAndDigestFlags(t *testing.T) {
+	saved := globals
+	globals = &Globals{Store: "/srv/drr"}
+	t.Cleanup(func() { globals = saved })
+	cmd := &ConfigCmd{
+		Summary: summaryFlags{SummaryModel: "claude-test-summary", SummaryBatch: true},
+		Digest:  digestFlags{DigestModel: "claude-test-digest"},
+	}
+	out := captureStdout(t, func() {
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	for _, want := range []string{"\nsummary-model: claude-test-summary\n", "\nsummary-batch: true\n", "\ndigest-model: claude-test-digest\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("drr config lacks %q:\n%s", want, out)
+		}
+	}
+	for key, want := range map[string]string{"summary-model": "claude-test-summary\n", "digest-model": "claude-test-digest\n"} {
+		cmd.Key = key
+		got := captureStdout(t, func() {
+			if err := cmd.Run(); err != nil {
+				t.Errorf("config %s: %v", key, err)
+			}
+		})
+		if got != want {
+			t.Errorf("config %s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 // D14 and D8: `drr config` prints every knob a command can still set, and
 // none of srr's retired ones — the pack size, the delta-tail and batch caps,
 // the GC window, and the global --force.

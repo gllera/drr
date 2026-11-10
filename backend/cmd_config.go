@@ -64,11 +64,15 @@ func (o *ConfigCmd) Run() error {
 	// So are the AI flags (ai.go, D140): the key file's path, never
 	// the key.
 	av := reflect.ValueOf(o.AI)
+	// And the summary and digest engines' settings (D156, D159), which hold no
+	// key of their own: theirs is ai-key-file's.
+	scoped := []reflect.Value{cv, av, reflect.ValueOf(o.Summary), reflect.ValueOf(o.Digest)}
 
 	if o.Key == "" {
 		printFields(gv, "", globalEnvName)
-		printFields(cv, "", globalEnvName)
-		printFields(av, "", globalEnvName)
+		for _, v := range scoped {
+			printFields(v, "", globalEnvName)
+		}
 		if len(secrets) > 0 {
 			fmt.Println("secrets:")
 			printSecretEntries("  ")
@@ -98,7 +102,7 @@ func (o *ConfigCmd) Run() error {
 		}
 	}
 
-	if printFieldNamed(gv, o.Key) || printFieldNamed(cv, o.Key) || printFieldNamed(av, o.Key) {
+	if printFieldNamed(gv, o.Key) || slices.ContainsFunc(scoped, func(v reflect.Value) bool { return printFieldNamed(v, o.Key) }) {
 		return nil
 	}
 
