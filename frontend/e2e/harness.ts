@@ -9,7 +9,9 @@ import type { AddressInfo } from "node:net"
 import { accessSync, constants, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { promisify } from "node:util"
+import { gunzipSync, gzipSync } from "node:zlib"
 
 const execFileAsync = promisify(execFile)
 
@@ -90,13 +92,7 @@ export function setDigestWindow(dir: string, id: number, ids: number[]): Promise
 // its feed's cb (Σ isize) move with it, so `drr store check` stays clean.
 // Safe beside a running serve (SQLite's lock), as long as the article was
 // never served: its answer is cached as immutable.
-//
-// node:sqlite (Node 22.13+, still flagged experimental: it prints a warning
-// when loaded) is imported here, on the first call, rather than at the top of
-// this module, which every browser suite loads.
 async function patchMember(dir: string, id: number, fields: Record<string, unknown>): Promise<void> {
-   const { DatabaseSync } = await import("node:sqlite")
-   const { gunzipSync, gzipSync } = await import("node:zlib")
    const db = new DatabaseSync(join(dir, "drr.db"))
    let open = false
    try {

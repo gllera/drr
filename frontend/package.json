@@ -2,7 +2,7 @@
    "name": "frontend",
    "version": "1.0.0",
    "engines": {
-      "node": ">=22"
+      "node": ">=26"
    },
    "source": "src/index.html",
    "targets": {
@@ -41,5 +41,12 @@
    },
    "overrides": {
       "minimatch": "^11.0.1"
+   },
+   "allowScripts": {
+      "puppeteer": true,
+      "@parcel/watcher": false,
+      "@swc/core": false,
+      "lmdb": false,
+      "msgpackr-extract": false
    }
 }

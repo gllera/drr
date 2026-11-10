@@ -51,7 +51,7 @@ store imported from srr's, until srr was retired.
 
 ## Quick start
 
-You need Go 1.21 or later, Node 22 or later with npm, GNU make and bash, on Linux (the Makefile
+You need Go 1.21 or later, Node 26 or later with npm, GNU make and bash, on Linux (the Makefile
 assumes GNU coreutils). The first build downloads the Go toolchain `backend/go.mod` names, the Go
 modules and the frontend's packages.
 

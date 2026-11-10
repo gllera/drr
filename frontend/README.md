@@ -12,10 +12,16 @@ it, the read API and the self-hosted media from one origin. The reader reads onl
 npm ci
 ```
 
-`make` runs it whenever `package-lock.json` is newer than `node_modules`. It needs Node 22 or later
+`make` runs it whenever `package-lock.json` is newer than `node_modules`. It needs Node 26 or later
 (`.nvmrc`), and it downloads the Chrome that Puppeteer drives in `make test-browser` and
 `make design-shots` (several hundred MB, into `~/.cache/puppeteer`). To build the reader without
 it, set `PUPPETEER_SKIP_DOWNLOAD=1` for that first `make`.
+
+npm 11.20 and later run a dependency's install script only when `allowScripts` in `package.json`
+approves it. Puppeteer's, the Chrome download, is approved. The four native modules' scripts
+(`@parcel/watcher`, `@swc/core`, `lmdb`, `msgpackr-extract`) are denied: each is a fallback that
+builds or fetches a binary its prebuilt platform package already installs. A new dependency with an
+install script shows in `npm install-scripts ls` until it is approved or denied.
 
 ## Development
 

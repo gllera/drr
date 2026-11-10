@@ -17,7 +17,7 @@ make release-bins      # dist/drr-<os>-<arch> for linux and darwin, amd64 and ar
 ```
 
 It needs Go 1.21 or later (which fetches the toolchain `go.mod` names, unless
-`GOTOOLCHAIN=local`), Node 22 or later with npm, GNU make and bash. The Makefile is written for
+`GOTOOLCHAIN=local`), Node 26 or later with npm, GNU make and bash. The Makefile is written for
 Linux and GNU coreutils; the binaries it cross-compiles run on macOS too. The first build downloads
 the Go modules and the frontend's packages, and with those the Chrome its browser tests drive: set
 `PUPPETEER_SKIP_DOWNLOAD=1` to leave the browser out.

@@ -6,7 +6,7 @@ the CLI) and `frontend/` (TypeScript: the reader, its management dialogs include
 ## What you need
 
 - Linux, GNU make and bash; Go 1.21 or later (it fetches the toolchain `backend/go.mod` names) and
-  Node 22 or later with npm. [`backend/README.md`](backend/README.md) has the build.
+  Node 26 or later with npm. [`backend/README.md`](backend/README.md) has the build.
 - For `make verify`: [golangci-lint](https://golangci-lint.run/) at the version in
   `.golangci-version`, and [`uv`](https://docs.astral.sh/uv/), which one of the script tests runs.
 - For `make test-browser`: the Chrome that `npm ci` downloads for Puppeteer.
