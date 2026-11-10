@@ -190,8 +190,8 @@ func runFeedFetch(ch *Feed, fetch func()) {
 }
 
 // perHostConns caps how many feeds of one hostname are fetched at the same
-// time. Feed sets cluster hard on a few hosts (16 nitter feeds here, every
-// YouTube feed on one host), so an unbounded fan-out opens `--workers`
+// time. Feed sets cluster hard on a few hosts (every feed of one Nitter
+// instance, every YouTube feed), so an unbounded fan-out opens `--workers`
 // simultaneous connections to a single origin at a fixed 5-minute phase —
 // exactly the burst shape a datacenter-IP WAF scores as a bot. 2 keeps a
 // single-host cluster politely serialized; against a 5-minute interval the

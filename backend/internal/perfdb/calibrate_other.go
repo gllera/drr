@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-var errNoAffinity = errors.New("perf calibration pins threads to CPUs, which needs Linux (the gate runs on gateway)")
+var errNoAffinity = errors.New("perf calibration pins threads to CPUs, which needs Linux")
 
 // Calibrate needs Linux.
 func Calibrate([]int) ([]time.Duration, error) { return nil, errNoAffinity }

@@ -288,20 +288,21 @@ PERF_PROCS ?= 4
 # existing store instead (step 4's first import), gating nothing; the shapes
 # that store lacks (a tag, a rule, a live article) are reported as skipped.
 #
-# dmz, operator-run only and once before deploying (design §7.5, D61 f): the
-# dmz table decides spec §4.3's search remedy. dmz serves production and has
-# no Go toolchain, so an agent never runs this:
+# On the production host, operator-run only and once before deploying (design
+# §7.5, D61 f): its table decides spec §4.3's search remedy. A host that serves
+# production and has no Go toolchain gets the test binary, cross-compiled
+# (PROD is its ssh name, linux/arm64 here):
 #   cd backend && GOOS=linux GOARCH=arm64 go test -c -o ../dist/drr-perf-arm64.test .
-#   ssh dmz 'mkdir -p /var/tmp/drr-perf' && scp ../dist/drr-perf-arm64.test dmz:/var/tmp/drr-perf/
-#   ssh dmz 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
+#   ssh $PROD 'mkdir -p /var/tmp/drr-perf' && scp ../dist/drr-perf-arm64.test $PROD:/var/tmp/drr-perf/
+#   ssh $PROD 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
 #     ./drr-perf-arm64.test -test.run "^TestPerfBuild$" -test.timeout 180m'
-#   ssh dmz 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
+#   ssh $PROD 'cd /var/tmp/drr-perf && flock .lock env DRR_PERF=1 DRR_PERF_CACHE=/var/tmp/drr-perf \
 #     DRR_PERF_CPUS=0-3 DRR_PERF_REPORT=perf-last.json GOMAXPROCS=4 taskset -c 0-3 \
 #     ./drr-perf-arm64.test -test.run "^TestPerf$" -test.timeout 60m'
-#   scp dmz:/var/tmp/drr-perf/perf-last.json ../dist/perf-dmz.json && ssh dmz 'rm -rf /var/tmp/drr-perf'
-# (Run it at a quiet hour: dmz's four cores also serve production.)
+#   scp $PROD:/var/tmp/drr-perf/perf-last.json ../dist/perf-prod.json && ssh $PROD 'rm -rf /var/tmp/drr-perf'
+# (Run it at a quiet hour: those cores also serve production.)
 perf: | dist
-	@command -v taskset >/dev/null && command -v flock >/dev/null || { echo "make perf needs taskset and flock (Linux; the gate runs on gateway)"; exit 2; }
+	@command -v taskset >/dev/null && command -v flock >/dev/null || { echo "make perf needs taskset and flock (Linux)"; exit 2; }
 	mkdir -p $(PERF_CACHE)
 	cd backend && go test -c -o ../dist/drr-perf.test .
 	cd backend && flock $(PERF_CACHE)/.lock sh -c '\

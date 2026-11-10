@@ -301,7 +301,7 @@ never by an `#ai` step.
 whitespace inside, or can be read or written by others, and the command fails at startup. It
 may be the same file as the categories key. Unlike the sorter, which only `drr serve` runs, every
 process that runs a pipe needs it (`drr serve`, `drr fetch`, stdio `drr mcp`, `drr preview`), and
-on dmz the CLI runs as `drr` too, so make the file readable by the `drr` group and name it in
+in this guide's setup the CLI runs as `drr` too, so make the file readable by the `drr` group and name it in
 `drr.yaml`, where `drr serve` and every `sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml …` command
 read it:
 

@@ -45,9 +45,9 @@ func ParseCPUList(s string) ([]int, error) {
 }
 
 // CheckSpread is D61(c): an error ("environment unfit: …", naming the CPUs)
-// when the slowest calibration exceeds MaxSpread × the fastest. Gateway's
-// vCPUs 14–29 run 2.4× slower than 0–13 (design §11.3), and a pinned set
-// that strays onto them would measure the host, not drr.
+// when the slowest calibration exceeds MaxSpread × the fastest. On the
+// development VM, vCPUs 14–29 ran 2.4× slower than 0–13 (design §11.3), and a
+// pinned set that strays onto such cores would measure the host, not drr.
 func CheckSpread(cpus []int, times []time.Duration) error {
 	if len(cpus) != len(times) || len(cpus) == 0 {
 		return fmt.Errorf("calibration: %d cpus, %d times", len(cpus), len(times))

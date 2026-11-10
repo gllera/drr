@@ -9,7 +9,7 @@ import (
 )
 
 // Feed-failure alerting. Each feed already carries a FailStreak vital, but
-// nothing watched it — the 16 nitter feeds died silently for days. This is the
+// nothing watched it — a whole host's feeds could die silently for days. This is the
 // missing last mile: an operator-supplied shell command (config `notify:`) run
 // when a feed CROSSES the failure threshold and again when it recovers.
 //

@@ -987,8 +987,8 @@ func perfCategoryWrites(st *engine.Store, dir, dist string, sh perfdb.Shapes, en
 
 // loadAvg is /proc/loadavg's 1, 5 and 15-minute load averages ("unknown"
 // elsewhere): the report records them before and after the run (design
-// §7.5), since a busy box — dmz's cores also serve production — moves every
-// row.
+// §7.5), since a busy box — one whose cores also serve production — moves
+// every row.
 func loadAvg() string {
 	b, err := os.ReadFile("/proc/loadavg")
 	if f := strings.Fields(string(b)); err == nil && len(f) >= 3 {
