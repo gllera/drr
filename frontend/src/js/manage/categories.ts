@@ -542,8 +542,7 @@ function suggestNote(open: boolean, found: Offer[]): string {
 // One source the store offers: a named tag or a feed, with what the
 // suggestion says of it and, when another holder has it, that holder.
 type Offer = { key: string; label: string; folded: string; meta: string; by: string | undefined } & (
-   | { kind: "tag"; tag: string }
-   | { kind: "feed"; feed: number }
+   { kind: "tag"; tag: string } | { kind: "feed"; feed: number }
 )
 
 interface SourcesPicker {

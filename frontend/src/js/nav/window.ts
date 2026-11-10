@@ -253,7 +253,7 @@ function belowDesc(ids: readonly number[], id: number): number {
 // the lane's end and at an edge a page would have to cross.
 function lookahead(v: LaneView, id: number, dir: Dir, n: number): number[] {
    const out: number[] = []
-   for (let x = id; out.length < n; ) {
+   for (let x = id; out.length < n;) {
       const y = dir === "back" ? v.back(x) : v.forward(x)
       if (y === null || y < 0) break
       out.push(y)

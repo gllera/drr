@@ -838,11 +838,11 @@ function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
       header.appendChild(collapseToggle(groupDiv, token))
       groupDiv.appendChild(header)
       out.headers.push([header, below, count(token)])
-      for (let j = i + 1; j < end; ) j = build(j, groupDiv)
+      for (let j = i + 1; j < end;) j = build(j, groupDiv)
       into.appendChild(groupDiv)
       return end
    }
-   for (let i = 0; i < nodes.length; ) i = build(i, frag)
+   for (let i = 0; i < nodes.length;) i = build(i, frag)
    return out
 }
 

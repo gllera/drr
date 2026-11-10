@@ -133,7 +133,7 @@ export function matchSpans(title: string, query: string): Array<[number, number]
    const hits: Array<[number, number]> = []
    // fold() joins words with ONE space, so a title word starts at 0 and one past
    // every space.
-   for (let at = 0; at < tr.folded.length; ) {
+   for (let at = 0; at < tr.folded.length;) {
       const space = tr.folded.indexOf(" ", at)
       const end = space === -1 ? tr.folded.length : space
       const word = tr.folded.slice(at, end)

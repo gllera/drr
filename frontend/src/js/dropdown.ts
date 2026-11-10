@@ -469,8 +469,7 @@ export function showReadingDialog(): void {
 // lane / this device / the server / help) without captions, which cost a line
 // each on a phone.
 export type MenuItem =
-   | { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never }
-   | { separator: true }
+   { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never } | { separator: true }
 
 // Wire an anchor's SECONDARY gesture, cross-platform. The wiring encodes three
 // platform facts that must not be re-discovered per anchor: desktop right-click,
