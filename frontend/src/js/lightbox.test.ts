@@ -53,14 +53,19 @@ function wheel(deltaY: number, x = 200, y = 200, init: WheelEventInit = {}): Whe
    return e
 }
 
-// The view as numbers: the floats a wheel produces don't print as clean
-// transform strings.
+// The view as numbers, so the assertions hold whatever the CSSOM serializer
+// does with the string the lightbox writes: jsdom 31, like browsers, drops a
+// zero y (translate(50px) for translate(50px, 0px)) and keeps six significant
+// digits, so a view read back holds a scale to K_DIGITS decimals and a pan to
+// PX_DIGITS (toBeCloseTo's digits).
+const K_DIGITS = 5
+const PX_DIGITS = 2
 function view(): { x: number; y: number; k: number } {
    const t = $img().style.transform
    if (t === "") return { x: 0, y: 0, k: 1 }
-   const m = /^translate\((-?[\d.e-]+)px, (-?[\d.e-]+)px\) scale\(([\d.e-]+)\)$/.exec(t)
+   const m = /^translate\((-?[\d.e-]+)px(?:, (-?[\d.e-]+)px)?\) scale\(([\d.e-]+)\)$/.exec(t)
    if (!m) throw new Error(`unexpected transform ${t}`)
-   return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) }
+   return { x: Number(m[1]), y: Number(m[2] ?? 0), k: Number(m[3]) }
 }
 
 describe("image lightbox", () => {
@@ -282,7 +287,7 @@ describe("image lightbox", () => {
          // Tap at 25%/75% of a 400px box, 3x: the pressed point stays put, which
          // in the shared translate+scale model (center origin — pan and pinch
          // ride the same coordinates) is t = (center − point) · (k − 1).
-         expect($img().style.transform).toBe("translate(200px, -200px) scale(3)")
+         expect(view()).toEqual({ x: 200, y: -200, k: 3 })
          expect($overlay()!.classList.contains("srr-lightbox-zoomed")).toBe(true)
          expect($stage().getAttribute("aria-label")).toBe("shrink image")
 
@@ -357,7 +362,7 @@ describe("image lightbox", () => {
             clickAt($stage(), 200, 200)
             vi.advanceTimersByTime(1000)
             expect(zoomed()).toBe(true)
-            expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+            expect(view()).toEqual({ x: 0, y: 0, k: 3 })
          })
 
          it("with no transition to wait for (reduced motion, a tracked pinch) it shrinks at once", () => {
@@ -386,7 +391,7 @@ describe("image lightbox", () => {
          seed(`<img src="http://cdn.test/pic.png">`).click()
          stubSizes(1200, 400)
          clickAt($stage(), 0, 0, 0) // detail 0 = Enter/Space on the stage button
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 3 })
       })
 
       it("caps the enlargement", () => {
@@ -396,7 +401,7 @@ describe("image lightbox", () => {
          // Corner tap at the 4x cap: the tapped corner stays under the pointer,
          // (150 − 0) · (4 − 1) = 450, well inside the pan bound (the picture's
          // edge at the window's center: 300 · 4 / 2 = 600).
-         expect($img().style.transform).toBe("translate(450px, 450px) scale(4)")
+         expect(view()).toEqual({ x: 450, y: 450, k: 4 })
       })
 
       it("the second click of a double-click never dismisses", () => {
@@ -466,10 +471,10 @@ describe("image lightbox", () => {
          // Ours, not the browser's page zoom — native zoom would scale the
          // scrim and the ✕ too, and leave the PAGE zoomed after close.
          expect(move.defaultPrevented).toBe(true)
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(2)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 2 })
          expect($overlay()!.classList.contains("srr-lightbox-zoomed")).toBe(true)
          touch("touchend", [], [pt(100, 200), pt(300, 200)])
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(2)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 2 })
       })
 
       it("the image point under the pinch follows the midpoint — zoom and pan in one gesture", () => {
@@ -478,7 +483,7 @@ describe("image lightbox", () => {
          // Same 2x spread, but the midpoint drifted 50px right: the picture
          // follows the fingers instead of zooming about a fixed center.
          touch("touchmove", [pt(150, 200), pt(350, 200)])
-         expect($img().style.transform).toBe("translate(50px, 0px) scale(2)")
+         expect(view()).toEqual({ x: 50, y: 0, k: 2 })
          touch("touchend", [], [pt(150, 200), pt(350, 200)])
       })
 
@@ -486,14 +491,14 @@ describe("image lightbox", () => {
          openAt()
          touch("touchstart", [pt(190, 200), pt(210, 200)]) // dist 20
          touch("touchmove", [pt(0, 200), pt(400, 200)]) // dist 400 → 20x asked
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(4)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 4 })
          touch("touchend", [], [pt(0, 200), pt(400, 200)])
          // Drag far: the picture may leave the window's edge, but its own edge
          // stops at the window's center, 400 · 4 / 2 = 800, so it always
          // covers the middle of the screen.
          touch("touchstart", [pt(200, 200)])
          touch("touchmove", [pt(-1000, 200)])
-         expect($img().style.transform).toBe("translate(-800px, 0px) scale(4)")
+         expect(view()).toEqual({ x: -800, y: 0, k: 4 })
          touch("touchend", [], [pt(-800, 200)])
       })
 
@@ -504,7 +509,7 @@ describe("image lightbox", () => {
          const move = touch("touchmove", [pt(150, 180)])
          // The article behind the scrim must not scroll under the pan.
          expect(move.defaultPrevented).toBe(true)
-         expect($img().style.transform).toBe("translate(-50px, -20px) scale(2)")
+         expect(view()).toEqual({ x: -50, y: -20, k: 2 })
          touch("touchend", [], [pt(150, 180)])
       })
 
@@ -512,7 +517,7 @@ describe("image lightbox", () => {
          openAt()
          touch("touchstart", [pt(150, 200), pt(250, 200)])
          touch("touchmove", [pt(149.5, 200), pt(250.5, 200)]) // 1.01x — under ZOOM_EPS
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(1.01)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 1.01 })
          touch("touchend", [], [pt(149.5, 200), pt(250.5, 200)])
          expect($img().style.transform).toBe("")
          expect($overlay()!.classList.contains("srr-lightbox-zoomed")).toBe(false)
@@ -522,16 +527,16 @@ describe("image lightbox", () => {
          openAt()
          touch("touchstart", [pt(100, 200), pt(300, 200)]) // dist 200
          touch("touchmove", [pt(195, 200), pt(205, 200)]) // dist 10 → 0.05x asked
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(0.1)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 0.1 })
          touch("touchend", [], [pt(195, 200), pt(205, 200)])
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(0.1)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 0.1 })
       })
 
       it("a pinch released a hair below fitted snaps back", () => {
          openAt()
          touch("touchstart", [pt(100, 200), pt(300, 200)])
          touch("touchmove", [pt(100.5, 200), pt(299.5, 200)]) // 0.995x
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(0.995)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 0.995 })
          touch("touchend", [], [pt(100.5, 200), pt(299.5, 200)])
          expect($img().style.transform).toBe("")
       })
@@ -542,7 +547,7 @@ describe("image lightbox", () => {
          touch("touchmove", [pt(100, 200), pt(300, 200)]) // 2x
          touch("touchend", [pt(300, 200)], [pt(100, 200)]) // left finger lifted
          touch("touchmove", [pt(250, 180)])
-         expect($img().style.transform).toBe("translate(-50px, -20px) scale(2)")
+         expect(view()).toEqual({ x: -50, y: -20, k: 2 })
          touch("touchend", [], [pt(250, 180)])
       })
 
@@ -554,7 +559,7 @@ describe("image lightbox", () => {
          touch("touchend", [], [pt(150, 180)])
          clickAt($stage(), 150, 180) // the click the lift synthesizes
          expect(lightbox.isOpen()).toBe(true)
-         expect($img().style.transform).toBe("translate(-50px, -20px) scale(2)") // not un-zoomed
+         expect(view()).toEqual({ x: -50, y: -20, k: 2 }) // not un-zoomed
          clickAt($stage(), 200, 200) // a clean tap afterwards still toggles
          expect($img().style.transform).toBe("")
       })
@@ -572,7 +577,7 @@ describe("image lightbox", () => {
          touch("touchstart", [pt(200, 200)])
          touch("touchend", [], [pt(200, 200)])
          clickAt($stage(), 200, 200) // …a clean tap still zooms
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 3 })
       })
 
       it("the pan bound is the picture's own, whatever the window", () => {
@@ -585,10 +590,10 @@ describe("image lightbox", () => {
          stubWindow(800, 400)
          touch("touchstart", [pt(200, 200)])
          touch("touchmove", [pt(50, -50)])
-         expect($img().style.transform).toBe("translate(-150px, -250px) scale(2)")
+         expect(view()).toEqual({ x: -150, y: -250, k: 2 })
          // Its edge stops at the window's center on both axes: 800 / 2 = 400.
          touch("touchmove", [pt(-900, -900)])
-         expect($img().style.transform).toBe("translate(-400px, -400px) scale(2)")
+         expect(view()).toEqual({ x: -400, y: -400, k: 2 })
          touch("touchend", [], [pt(-900, -900)])
       })
 
@@ -634,7 +639,7 @@ describe("image lightbox", () => {
          touch("touchstart", [pt(100, 200), pt(300, 200), pt(200, 300)])
          touch("touchend", [pt(100, 200), pt(300, 200)], [pt(200, 300)])
          touch("touchmove", [pt(0, 200), pt(400, 200)]) // the two spread twice as far: 4x
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(4)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 4 })
          touch("touchend", [], [pt(0, 200), pt(400, 200)])
       })
 
@@ -644,9 +649,9 @@ describe("image lightbox", () => {
          openAt()
          touch("touchstart", [pt(-150, 200), pt(-50, 200)]) // midpoint (−100, 200): left of the 0→400 picture
          touch("touchmove", [pt(-200, 200), pt(0, 200)]) // 2x, the midpoint still
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(2)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 2 })
          touch("touchmove", [pt(-170, 210), pt(30, 210)]) // both fingers moved (30, 10)
-         expect($img().style.transform).toBe("translate(30px, 10px) scale(2)")
+         expect(view()).toEqual({ x: 30, y: 10, k: 2 })
          touch("touchend", [], [pt(-170, 210), pt(30, 210)])
       })
 
@@ -686,23 +691,23 @@ describe("image lightbox", () => {
          const e = wheel(-100, 100, 300)
          // Not the reader's scroll behind the scrim, nor the page's zoom.
          expect(e.defaultPrevented).toBe(true)
-         expect(view().k).toBeCloseTo(2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.2, K_DIGITS)
          expect($overlay()!.classList.contains("srr-lightbox-zoomed")).toBe(true)
          // The picture point under the pointer stays under it, notch after notch,
          // wherever the pointer moves between them.
-         expect(under(100, 300).x).toBeCloseTo(before.x, 10)
-         expect(under(100, 300).y).toBeCloseTo(before.y, 10)
+         expect(under(100, 300).x).toBeCloseTo(before.x, PX_DIGITS)
+         expect(under(100, 300).y).toBeCloseTo(before.y, PX_DIGITS)
          const next = under(300, 150)
          wheel(-100, 300, 150)
-         expect(view().k).toBeCloseTo(2 ** 0.4, 10)
-         expect(under(300, 150).x).toBeCloseTo(next.x, 10)
-         expect(under(300, 150).y).toBeCloseTo(next.y, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.4, K_DIGITS)
+         expect(under(300, 150).x).toBeCloseTo(next.x, PX_DIGITS)
+         expect(under(300, 150).y).toBeCloseTo(next.y, PX_DIGITS)
       })
 
       it("notches back out return to fitted exactly", () => {
          openAt()
          for (let i = 0; i < 3; i++) wheel(-100, 120, 80)
-         expect(view().k).toBeCloseTo(2 ** 0.6, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.6, K_DIGITS)
          for (let i = 0; i < 3; i++) wheel(100, 120, 80)
          // Float drift leaves a hair above 1, which reads as fitted.
          expect($img().style.transform).toBe("")
@@ -710,7 +715,7 @@ describe("image lightbox", () => {
          expect(lightbox.isOpen()).toBe(true)
          // Fitted is a detent, not a floor: the next notch out shrinks it.
          expect(wheel(100, 120, 80).defaultPrevented).toBe(true)
-         expect(view().k).toBeCloseTo(2 ** -0.2, 10)
+         expect(view().k).toBeCloseTo(2 ** -0.2, K_DIGITS)
          expect($overlay()!.classList.contains("srr-lightbox-zoomed")).toBe(true)
          // A click restores fitted, which enlarges it.
          expect($stage().getAttribute("aria-label")).toBe("enlarge image")
@@ -719,17 +724,17 @@ describe("image lightbox", () => {
       it("zooms out down to 10% of fitted", () => {
          openAt()
          for (let i = 0; i < 40; i++) wheel(100)
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(0.1)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 0.1 })
       })
 
       it("a step back toward fitted that reaches it lands on it, from below as from above", () => {
          openAt()
          wheel(5) // 2^−0.01: a trackpad's step out
-         expect(view().k).toBeCloseTo(2 ** -0.01, 10)
+         expect(view().k).toBeCloseTo(2 ** -0.01, K_DIGITS)
          wheel(-10) // back in past fitted: lands on it
          expect($img().style.transform).toBe("")
          wheel(-5) // and from above
-         expect(view().k).toBeCloseTo(2 ** 0.01, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.01, K_DIGITS)
          wheel(10)
          expect($img().style.transform).toBe("")
       })
@@ -775,14 +780,14 @@ describe("image lightbox", () => {
          // away from it as it scaled.
          openAt()
          wheel(-100, -100, 200) // left of the fitted 0→400 picture
-         expect(view().k).toBeCloseTo(2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.2, K_DIGITS)
          expect([view().x, view().y]).toEqual([0, 0])
          // Shrunk to half about its center (100→300), then a notch in from
          // beside it: in place again.
          for (let i = 0; i < 6; i++) wheel(100)
-         expect(view().k).toBeCloseTo(0.5, 10)
+         expect(view().k).toBeCloseTo(0.5, K_DIGITS)
          wheel(-100, 350, 200)
-         expect(view().k).toBeCloseTo(0.5 * 2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(0.5 * 2 ** 0.2, K_DIGITS)
          expect([view().x, view().y]).toEqual([0, 0])
       })
 
@@ -791,19 +796,19 @@ describe("image lightbox", () => {
          wheel(-1) // 2^0.002 — under ZOOM_EPS, but on the way in
          expect(view().k).toBeGreaterThan(1)
          for (let i = 0; i < 20; i++) wheel(-1)
-         expect(view().k).toBeCloseTo(2 ** 0.042, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.042, K_DIGITS)
       })
 
       it("nor are its small first steps out", () => {
          openAt()
          for (let i = 0; i < 21; i++) wheel(1)
-         expect(view().k).toBeCloseTo(2 ** -0.042, 10)
+         expect(view().k).toBeCloseTo(2 ** -0.042, K_DIGITS)
       })
 
       it("a line is 25px (Firefox's notch) and a page the viewport's height", () => {
          openAt()
          wheel(-4, 200, 200, { deltaMode: WheelEvent.DOM_DELTA_LINE })
-         expect(view().k).toBeCloseTo(2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.2, K_DIGITS)
          const inH = Object.getOwnPropertyDescriptor(window, "innerHeight")!
          Object.defineProperty(window, "innerHeight", { configurable: true, value: 100 })
          try {
@@ -811,17 +816,17 @@ describe("image lightbox", () => {
          } finally {
             Object.defineProperty(window, "innerHeight", inH)
          }
-         expect(view().k).toBeCloseTo(2 ** 0.4, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.4, K_DIGITS)
       })
 
       it("ctrl+wheel — a trackpad pinch — gets 10x, capped at √2 per event", () => {
          openAt()
          const e = wheel(-10, 200, 200, { ctrlKey: true })
          expect(e.defaultPrevented).toBe(true) // never the page's own zoom
-         expect(view().k).toBeCloseTo(2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.2, K_DIGITS)
          // Ctrl over a MOUSE notch would be 2^2: one event never goes past 2^0.5.
          wheel(-100, 200, 200, { ctrlKey: true })
-         expect(view().k).toBeCloseTo(2 ** 0.7, 10)
+         expect(view().k).toBeCloseTo(2 ** 0.7, K_DIGITS)
       })
 
       it("a press after a wheel zoom restores fitted", () => {
@@ -879,7 +884,7 @@ describe("image lightbox", () => {
       function openZoomed(): void {
          openAt()
          press(200, 200)
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 3 })
       }
 
       it("a drag pans a zoomed picture 1:1, and its release is not a click", () => {
@@ -887,13 +892,13 @@ describe("image lightbox", () => {
          // Ours: no native image drag, no selection sweeping the page.
          expect(ptr("pointerdown", 200, 200).defaultPrevented).toBe(true)
          ptr("pointermove", 150, 180)
-         expect($img().style.transform).toBe("translate(-50px, -20px) scale(3)")
+         expect(view()).toEqual({ x: -50, y: -20, k: 3 })
          ptr("pointermove", 120, 260)
-         expect($img().style.transform).toBe("translate(-80px, 60px) scale(3)")
+         expect(view()).toEqual({ x: -80, y: 60, k: 3 })
          ptr("pointerup", 120, 260)
          clickAt($stage(), 120, 260) // the click the release fires
          expect(lightbox.isOpen()).toBe(true)
-         expect($img().style.transform).toBe("translate(-80px, 60px) scale(3)")
+         expect(view()).toEqual({ x: -80, y: 60, k: 3 })
          press(120, 260) // a clean click afterwards still restores
          expect($img().style.transform).toBe("")
       })
@@ -902,9 +907,9 @@ describe("image lightbox", () => {
          openZoomed()
          ptr("pointerdown", 200, 200)
          ptr("pointermove", 650, -150)
-         expect($img().style.transform).toBe("translate(450px, -350px) scale(3)") // past the old edge bound, 400
+         expect(view()).toEqual({ x: 450, y: -350, k: 3 }) // past the old edge bound, 400
          ptr("pointermove", 1100, -900)
-         expect($img().style.transform).toBe("translate(600px, -600px) scale(3)") // 400 · 3 / 2
+         expect(view()).toEqual({ x: 600, y: -600, k: 3 }) // 400 · 3 / 2
          ptr("pointerup", 1100, -900)
       })
 
@@ -928,7 +933,7 @@ describe("image lightbox", () => {
          expect(lightbox.isOpen()).toBe(true)
          expect($img().style.transform).toBe("")
          press(200, 200) // a clean click still zooms
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 3 })
       })
 
       it("a drag from the scrim pans too, and its release does not dismiss", () => {
@@ -936,7 +941,7 @@ describe("image lightbox", () => {
          const scrim = $overlay()!
          ptr("pointerdown", 5, 5, {}, scrim)
          ptr("pointermove", 45, 25, {}, scrim)
-         expect($img().style.transform).toBe("translate(40px, 20px) scale(3)")
+         expect(view()).toEqual({ x: 40, y: 20, k: 3 })
          ptr("pointerup", 45, 25, {}, scrim)
          clickAt(scrim, 45, 25)
          expect(lightbox.isOpen()).toBe(true)
@@ -946,7 +951,7 @@ describe("image lightbox", () => {
          openZoomed()
          expect(ptr("pointerdown", 10, 10, {}, $close()).defaultPrevented).toBe(false)
          ptr("pointermove", 40, 10, {}, $close())
-         expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 0, y: 0, k: 3 })
          ptr("pointerup", 40, 10, {}, $close())
          $close().click()
          expect(lightbox.isOpen()).toBe(false)
@@ -959,7 +964,7 @@ describe("image lightbox", () => {
             ptr("pointerdown", 200, 200, init)
             ptr("pointermove", 100, 100, init)
             ptr("pointerup", 100, 100, init)
-            expect($img().style.transform).toBe("translate(0px, 0px) scale(3)")
+            expect(view()).toEqual({ x: 0, y: 0, k: 3 })
          }
       })
 
@@ -979,7 +984,7 @@ describe("image lightbox", () => {
          ptr("pointerdown", 200, 200)
          ptr("pointermove", 150, 180)
          ptr("pointermove", 100, 100, { buttons: 0 }) // released off the window, uncaptured
-         expect($img().style.transform).toBe("translate(-50px, -20px) scale(3)")
+         expect(view()).toEqual({ x: -50, y: -20, k: 3 })
          expect($overlay()!.classList.contains("srr-lightbox-dragging")).toBe(false)
       })
 
@@ -1001,9 +1006,9 @@ describe("image lightbox", () => {
          ptr("pointerdown", 200, 200)
          ptr("pointermove", 800, 200)
          ptr("pointerup", 800, 200)
-         expect($img().style.transform).toBe("translate(600px, 0px) scale(3)") // its left edge at the center, 200
+         expect(view()).toEqual({ x: 600, y: 0, k: 3 }) // its left edge at the center, 200
          wheel(-100, 100, 200) // left of it: scrim
-         expect(view().k).toBeCloseTo(3 * 2 ** 0.2, 10)
+         expect(view().k).toBeCloseTo(3 * 2 ** 0.2, K_DIGITS)
          expect([view().x, view().y]).toEqual([600, 0])
       })
 
@@ -1015,25 +1020,25 @@ describe("image lightbox", () => {
          ptr("pointerdown", 200, 200)
          ptr("pointermove", 900, 200)
          ptr("pointerup", 900, 200)
-         expect($img().style.transform).toBe("translate(600px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 600, y: 0, k: 3 })
          stubSizes(600, 200) // the fitted box halves: up to 300
          window.dispatchEvent(new Event("resize"))
-         expect($img().style.transform).toBe("translate(300px, 0px) scale(3)")
+         expect(view()).toEqual({ x: 300, y: 0, k: 3 })
       })
 
       it("a wheel mid-drag re-seeds the drag from the new view", () => {
          openZoomed()
          ptr("pointerdown", 250, 220)
          ptr("pointermove", 300, 250)
-         expect($img().style.transform).toBe("translate(50px, 30px) scale(3)")
+         expect(view()).toEqual({ x: 50, y: 30, k: 3 })
          wheel(100, 300, 250) // a notch out, about the pointer
          const v = view()
-         expect(v.k).toBeCloseTo(3 * 2 ** -0.2, 10)
+         expect(v.k).toBeCloseTo(3 * 2 ** -0.2, K_DIGITS)
          // Moved on 10px from where the wheel left it: 10px more pan, never a
          // jump back to the pan the press started from plus the whole travel.
          ptr("pointermove", 310, 250)
-         expect(view().x).toBeCloseTo(v.x + 10, 10)
-         expect(view().y).toBeCloseTo(v.y, 10)
+         expect(view().x).toBeCloseTo(v.x + 10, PX_DIGITS)
+         expect(view().y).toBeCloseTo(v.y, PX_DIGITS)
          ptr("pointerup", 310, 250)
       })
    })

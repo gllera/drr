@@ -109,7 +109,7 @@ describe("page mode visuals", () => {
       spec.move(-80)
       expect(article().style.transform).toBe("translateX(-80px)")
       expect(page()!.classList.contains("srr-pager-show")).toBe(true)
-      expect(page()!.style.transform).toBe("translateX(calc(100% + -80px))")
+      expect(page()!.style.transform).toBe("translateX(calc(100% - 80px))") // written calc(100% + -80px); the CSSOM simplifies it
    })
 
    it("clamps travel against the engaged direction to zero", () => {
@@ -281,7 +281,7 @@ describe("prev direction (the mirrored branches)", () => {
       expect(commit).not.toHaveBeenCalled()
       // Mid-flight: the outgoing article leaves toward the right, page to centre.
       expect(article().style.transform).toBe("translateX(100%)")
-      expect(page()!.style.transform).toBe("translateX(0)")
+      expect(page()!.style.transform).toBe("translateX(0px)") // written translateX(0); the CSSOM adds the unit
       await settle()
       expect(commit).toHaveBeenCalledWith("prev")
       // The slide landed but the step is still rendering underneath — the cover
