@@ -24,7 +24,7 @@ runs:
   using: composite
   steps:
     - if: inputs.go == 'true'
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
         go-version-file: backend/go.mod
         cache-dependency-path: backend/go.sum
@@ -49,7 +49,7 @@ runs:
       run: echo "version=$(tr -d '[:space:]' < .golangci-version)" >> "$GITHUB_OUTPUT"
     - if: inputs.go == 'true' && inputs.lint == 'true'
       id: golangci-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.local/bin/golangci-lint
         key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.golangci-version.outputs.version }}
@@ -66,7 +66,7 @@ runs:
       shell: bash
       run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
     - if: inputs.node == 'true'
-      uses: actions/setup-node@v6
+      uses: actions/setup-node@v7
       with:
         node-version-file: .nvmrc
         cache: 'npm'
@@ -75,7 +75,7 @@ runs:
     # the cache first lets it skip the download on a hit.
     - if: inputs.puppeteer == 'true'
       name: Cache Puppeteer Chrome
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/puppeteer
         key: puppeteer-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}

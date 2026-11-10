@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # Go only — the fuzz targets have no frontend prerequisite and never lint.
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -44,7 +44,7 @@ jobs:
       # so the file itself is the regression test once a human adds it.
       - name: Upload crashers
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashers
           path: backend/**/testdata/fuzz/**

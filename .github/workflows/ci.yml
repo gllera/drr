@@ -35,11 +35,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - uses: ./.github/actions/setup-toolchain
     # scripts/drr-update.test.sh (check-docs' sibling gate in verify) needs uv.
     # A third-party action is pinned to a commit, not a tag its owner can move.
-    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
     - run: make verify
 
   # The browser layer (RDR-26): the reader embedded in the drr binary, one
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     # Needs Go (test-browser builds the drr binary) but never lints.
     - uses: ./.github/actions/setup-toolchain
       with:
@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     # Go only — test-race-be has no frontend prerequisite and never lints.
     - uses: ./.github/actions/setup-toolchain
       with:
