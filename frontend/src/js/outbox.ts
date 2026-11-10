@@ -9,17 +9,27 @@ import * as model from "./model"
 import * as signals from "./signals"
 import * as state from "./state"
 import { lsJson, lsSet } from "./storage"
+import { TIER_MUST } from "./tier"
 import { IDLE_FLUSH_MS } from "./timing"
 
 export interface ReadEntry {
    read: boolean
    feed: number // −1 = unknown (excluded from the badge arithmetic)
    wasRead: boolean
+   // The article's relevance tier when it was marked, 0..3, so the badges
+   // under a threshold count the entry at once when its tier shows
+   // (D189). Absent when unscored or unknown, so an untiered
+   // entry keeps the shape it had.
+   tier?: number
 }
 
 export interface LaneOp {
    lane: string // an ordered API token
    upto: number
+   // The relevance threshold the mark was made under, 1..3: rows under it
+   // are not marked (D189). Absent at 0, so an untiered op keeps
+   // the shape it had.
+   tier?: number
 }
 
 // An id-set op (D167): mark exactly these ids read, a digest
@@ -35,10 +45,12 @@ export interface IdsOp {
 export type QueuedOp = LaneOp | IdsOp
 
 // The drr-outbox value: spec §5.4's, its `lane` array also holding id-set
-// ops as {ids} (D167), which a build without them skips on load.
+// ops as {ids} (D167), which a build without them skips on load, and a read
+// entry's tier as a fourth element when it has one (D189), which a
+// build without tiers ignores.
 export interface OutboxShape {
    i: string
-   read: Record<string, [boolean, number, boolean]>
+   read: Record<string, [boolean, number, boolean] | [boolean, number, boolean, number]>
    saved: Array<[number, boolean]>
    lane: QueuedOp[]
 }
@@ -108,13 +120,29 @@ const settledCbs = new Set<(sent: Sent, resp: IMarkWire | ISavedWire, cleared: r
 const droppedCbs = new Set<(sent: Sent, status: number, removed: readonly number[]) => void>()
 
 const empty = (): boolean => q.read.size === 0 && q.saved.length === 0 && q.lane.length === 0
-const same = (a: ReadEntry, b: ReadEntry): boolean => a.read === b.read && a.feed === b.feed && a.wasRead === b.wasRead
+const same = (a: ReadEntry, b: ReadEntry): boolean =>
+   a.read === b.read && a.feed === b.feed && a.wasRead === b.wasRead && a.tier === b.tier
 const isIds = (op: QueuedOp): op is IdsOp => "ids" in op
 // Two queued ops are one when they name the same lane and bound, or the same ids.
 function sameOp(a: QueuedOp, b: QueuedOp): boolean {
    if (isIds(a) || isIds(b))
       return isIds(a) && isIds(b) && a.ids.length === b.ids.length && a.ids.every((id, k) => id === b.ids[k])
-   return a.lane === b.lane && a.upto === b.upto
+   return a.lane === b.lane && a.upto === b.upto && (a.tier ?? 0) === (b.tier ?? 0)
+}
+
+// A tier as a read entry keeps it: 0..3, else none (unscored or unknown).
+const isTier = (t: unknown): t is number => Number.isInteger(t) && (t as number) >= 0 && (t as number) <= TIER_MUST
+
+// A read entry: its tier only when it has one.
+function readEntry(read: boolean, feed: number, wasRead: boolean, tier: unknown): ReadEntry {
+   return isTier(tier) ? { read, feed, wasRead, tier } : { read, feed, wasRead }
+}
+
+// A lane op as the queue keeps it: the tier only when it is a threshold.
+function laneOp(lane: string, upto: number, tier: unknown): LaneOp {
+   return Number.isInteger(tier) && (tier as number) >= 1 && (tier as number) <= TIER_MUST
+      ? { lane, upto, tier: tier as number }
+      : { lane, upto }
 }
 // An id-set op's ids as the queue keeps them: unique, ascending.
 const idSet = (ids: Iterable<number>): number[] => [...new Set(ids)].sort((a, b) => a - b)
@@ -128,7 +156,8 @@ function persist(): void {
    if (empty()) ok = lsSet(OUTBOX_KEY, null)
    else {
       const read: OutboxShape["read"] = {}
-      for (const [id, e] of q.read) read[id] = [e.read, e.feed, e.wasRead]
+      for (const [id, e] of q.read)
+         read[id] = e.tier === undefined ? [e.read, e.feed, e.wasRead] : [e.read, e.feed, e.wasRead, e.tier]
       const v: OutboxShape = { i: q.i, read, saved: q.saved.map(([id, s]) => [id, s]), lane: q.lane.map((l) => l.op) }
       ok = lsSet(OUTBOX_KEY, JSON.stringify(v))
    }
@@ -156,7 +185,7 @@ function parse(v: unknown): Queue | null {
       const id = Number(k)
       if (!Number.isInteger(id) || id < 0 || !Array.isArray(e)) continue
       if (typeof e[0] !== "boolean" || !Number.isInteger(e[1]) || typeof e[2] !== "boolean") continue
-      out.read.set(id, { read: e[0], feed: e[1], wasRead: e[2] })
+      out.read.set(id, readEntry(e[0], e[1], e[2], e[3]))
    }
    for (const x of o.saved as unknown[])
       if (Array.isArray(x) && Number.isInteger(x[0]) && typeof x[1] === "boolean") out.saved.push([x[0], x[1]])
@@ -164,7 +193,7 @@ function parse(v: unknown): Queue | null {
       const op = x as Partial<LaneOp & IdsOp> | null
       if (op === null || typeof op !== "object") continue
       if (typeof op.lane === "string" && Number.isInteger(op.upto))
-         out.lane.push(new Lane({ lane: op.lane, upto: op.upto as number }))
+         out.lane.push(new Lane(laneOp(op.lane, op.upto as number, op.tier)))
       else if (
          Array.isArray(op.ids) &&
          op.ids.length > 0 &&
@@ -224,16 +253,18 @@ function recorded(): void {
 }
 
 // Re-recording an id replaces read and feed but keeps the ORIGINAL wasRead: a
-// read then an unread before a flush contributes 0 to the badge, not +1.
+// read then an unread before a flush contributes 0 to the badge, not +1. The
+// tier is the latest known: a re-record without one keeps the old.
 export function recordRead(
-   entries: ReadonlyArray<{ id: number; feed: number; wasRead: boolean }>,
+   entries: ReadonlyArray<{ id: number; feed: number; wasRead: boolean; tier?: number | null }>,
    read: boolean,
 ): void {
    reload()
    for (const e of entries) {
       const old = q.read.get(e.id)
       q.read.delete(e.id)
-      q.read.set(e.id, { read, feed: e.feed, wasRead: old === undefined ? e.wasRead : old.wasRead })
+      const tier = isTier(e.tier) ? e.tier : old?.tier
+      q.read.set(e.id, readEntry(read, e.feed, old === undefined ? e.wasRead : old.wasRead, tier))
    }
    recorded()
 }
@@ -243,7 +274,7 @@ export function recordRead(
 // so a covered "mark unread" left queued would run after the op that
 // supersedes it.
 export function recordLane(op: LaneOp, covers: (id: number, feed: number) => boolean): LaneRecord {
-   return recordOp({ lane: op.lane, upto: op.upto }, (id, feed) => id <= op.upto && covers(id, feed))
+   return recordOp(laneOp(op.lane, op.upto, op.tier), (id, feed) => id <= op.upto && covers(id, feed))
 }
 
 // An id-set op (D167) covers the queued entries of its ids, as a lane
@@ -389,7 +420,7 @@ function sentOf(b: Batch): Sent {
 function sendOp(op: QueuedOp, o: { i: string; keepalive: boolean }) {
    return isIds(op)
       ? apiPost<IMarkWire>("/api/read", { ids: op.ids, read: true }, o)
-      : apiPost<IMarkWire>("/api/read/lane", { lane: op.lane, upto: op.upto }, o)
+      : apiPost<IMarkWire>("/api/read/lane", laneOp(op.lane, op.upto, op.tier), o)
 }
 
 function send(b: Batch, i: string, keepalive: boolean): Promise<IMarkWire | ISavedWire> {
@@ -437,7 +468,7 @@ function ack(b: Batch, resp: IMarkWire | ISavedWire): void {
       if (b.kind === "saved") state.applySavedOp(b.id, b.saved, resp.rgen)
       else {
          const m = resp as IMarkWire
-         state.applyCounts("mark", m.rgen, m.unread, m.watch, m.cat)
+         state.applyCounts("mark", m.rgen, m.unread, m.watch, m.cat, m)
       }
       persist()
       emit(settledCbs, sentOf(b), resp, cleared)

@@ -14,14 +14,20 @@ let beside: AbortController | null = null
 // Opens a search view at its newest match, or at a #pos's id (D88),
 // superseding the one still loading, and a reopen still out. An aborted
 // request rejects with the transport's own error (api.isAbort), which nav
-// follows to the lane that replaced it.
-export function openSearchLane(deps: WindowDeps, spec: LaneSpec, anchor: Anchor = "newest"): Promise<LaneView> {
+// follows to the lane that replaced it. `tier` is the view's relevance
+// threshold (D189).
+export function openSearchLane(
+   deps: WindowDeps,
+   spec: LaneSpec,
+   anchor: Anchor = "newest",
+   tier = 0,
+): Promise<LaneView> {
    current?.abort()
    beside?.abort()
    beside = null
    const mine = new AbortController()
    current = mine
-   return openSearch(deps, spec, mine.signal, anchor)
+   return openSearch(deps, spec, mine.signal, anchor, tier)
 }
 
 // A search opened again beside the one shown (nav's reopen of a search scoped
@@ -36,12 +42,12 @@ export interface Reopened {
    drop(): void
 }
 
-export function reopenSearchLane(deps: WindowDeps, spec: LaneSpec, anchor: Anchor): Reopened {
+export function reopenSearchLane(deps: WindowDeps, spec: LaneSpec, anchor: Anchor, tier = 0): Reopened {
    beside?.abort()
    const mine = new AbortController()
    beside = mine
    return {
-      view: openSearch(deps, spec, mine.signal, anchor),
+      view: openSearch(deps, spec, mine.signal, anchor, tier),
       adopt: () => {
          if (beside === mine) beside = null
          if (current !== mine) current?.abort()

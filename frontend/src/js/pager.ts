@@ -173,8 +173,10 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    const titleRow = mk("div", "srr-title-row")
    const kicker = mk("div", "srr-kicker")
    const source = mk("span", "srr-source")
+   const tier = mk("span", "srr-kicker-tier srr-tier")
+   tier.hidden = true
    const date = mk("time", "srr-date")
-   kicker.append(source, date)
+   kicker.append(source, tier, date)
    const title = mk("h1", "srr-title")
    title.dir = "auto" // as index.html's reader <h1>: an RTL headline must break the same way on both pages
    titleRow.append(kicker, title)
@@ -182,7 +184,7 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    root.append(titleRow, content)
    box.append(root)
    document.body.appendChild(box)
-   page = { box, refs: { root, source, date, title, content } }
+   page = { box, refs: { root, source, tier, date, title, content } }
    return page
 }
 
@@ -266,6 +268,8 @@ async function fillPage(s: PagerSide): Promise<void> {
    const my = ++fillTok
    const { box, refs } = ensurePage()
    refs.source.textContent = ""
+   refs.tier?.replaceChildren()
+   if (refs.tier) refs.tier.hidden = true
    refs.date.textContent = ""
    refs.title.textContent = ""
    refs.content.replaceChildren()
@@ -304,7 +308,7 @@ async function fillPage(s: PagerSide): Promise<void> {
       const article = await articleP
       if (!live()) return
       // One store, one base: drr serves /assets/ at its root (RDR-18).
-      paintMasthead(refs, article, data.db.feeds[article.f], PACK_BASE)
+      paintMasthead(refs, article, data.db.feeds[article.f], PACK_BASE, card?.tier ?? null)
       stampContentHost(refs.content, article)
       // inert: the preview never holds live audio/video (article-view §2).
       refs.content.replaceChildren(buildContent(article, PACK_BASE, { inert: true }))

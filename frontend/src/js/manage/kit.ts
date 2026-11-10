@@ -246,7 +246,7 @@ export async function saveDialog(
 // A failed re-read (a blip after the write) is not a failed write — reporting
 // it as one would invite a second Save that duplicates an add or trips over
 // the URL claim — so the notice says what landed and what did not.
-async function settle(okMsg: string): Promise<void> {
+export async function settle(okMsg: string): Promise<void> {
    try {
       await mutated()
       notice.show(okMsg)

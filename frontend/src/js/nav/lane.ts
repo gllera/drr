@@ -72,6 +72,7 @@ export function emptyView(spec: LaneSpec): LaneView {
    return {
       spec,
       unread: false,
+      tier: 0,
       key: "",
       dividers: spec.kind !== "saved",
       note: "" as SearchNote,

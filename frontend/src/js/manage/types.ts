@@ -75,6 +75,9 @@ export interface CategoryView {
    feeds: number[]
    // Closed (D141): only articles of its own sources may land here.
    closed: boolean
+   // The fixed relevance tier every article of the branch gets (D189):
+   // "skip" | "maybe" | "read" | "must", or null for none.
+   tier: string | null
 }
 
 // The sorter's health and usage (overviewView sorting). Timestamps are unix
@@ -105,6 +108,9 @@ export interface OverviewView {
    sorting: SortingView
    // The tags and feeds the whole tree claims (D138), always present.
    tree_sources: { tags: string[]; feeds: number[] }
+   // The relevance profile and the last 7 days' articles by tier, buckets
+   // [unscored, skip, maybe, read, must] (D189).
+   relevance: { profile: string; breakdown: number[] }
    // The store's change counter and the highest article id ever allocated
    // (-1 on an empty store), D26.
    gen: number

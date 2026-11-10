@@ -25,7 +25,18 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed, type FeedItem } from "../fixtures"
 import { feedServer, makeDataDir, type FeedServer } from "../harness"
 import { $rowTitles, clickRow, launchBrowser, waitList, waitReader } from "./helpers"
-import { api, clickMenuItem, fetchInTurn, openLaneSheet, openPage, sleep, waitSheetClosed, waitSnackbar } from "./kit"
+import {
+   api,
+   clickMenuItem,
+   fetchInTurn,
+   openLaneSheet,
+   openPage,
+   sleep,
+   waitSheetClosed,
+   waitSnackbar,
+   waitState,
+   type StateLike,
+} from "./kit"
 
 const titled = (prefix: string, titles: string[]): FeedItem[] =>
    nItems(titles.length, prefix, 0).map((it, i) => ({ ...it, title: titles[i] }))
@@ -92,20 +103,10 @@ async function fakeMessages(): Promise<Fake> {
    return fake
 }
 
-// Poll until `ok` holds on the server's state; throws with the last state.
-async function waitState(
-   d: DrrServe,
-   what: string,
-   ok: (s: Awaited<ReturnType<ReturnType<typeof api>["state"]>>) => boolean,
-): Promise<void> {
-   const end = Date.now() + 20_000
-   for (;;) {
-      const s = await api(d).state()
-      if (ok(s)) return
-      if (Date.now() > end) throw new Error(`state never ${what}: ${JSON.stringify(s.categories ?? null)}`)
-      await sleep(100)
-   }
-}
+// The state with the branch counts this suite reads, and the part of it a
+// waitState that times out reports.
+type Categorized = StateLike & { categories: Record<string, { unread: number }> }
+const branches = (s: Categorized) => s.categories
 
 // The unread badge on the lane sheet's row for `token`, "" when it has none.
 const $badge = (p: Page, token: string) =>
@@ -140,7 +141,12 @@ describe("browser: categories end to end", () => {
       await fetchInTurn(d, 2)
       // The CLI's writes do not wake serve's sorter: a restart runs its startup round.
       await d.restart()
-      await waitState(d, "filled", (s) => s.categories["0"]?.unread === 3 && s.categories["1"]?.unread === 1)
+      await waitState<Categorized>(
+         d,
+         "filled",
+         (s) => s.categories["0"]?.unread === 3 && s.categories["1"]?.unread === 1,
+         branches,
+      )
       browser = await launchBrowser()
    })
 
@@ -177,10 +183,11 @@ describe("browser: categories end to end", () => {
          const feed0 = before.feeds["0"].unread
          await clickRow(p, "chip alpha")
          await waitReader(p)
-         await waitState(
+         await waitState<Categorized>(
             d,
             "dropped",
             (s) => s.categories["0"].unread === 2 && s.feeds["0"].unread === feed0 - 1 && s.feeds["1"].unread === 2,
+            branches,
          )
 
          // Back on the list, the sheet's branch badge reads the drop too.
@@ -196,7 +203,12 @@ describe("browser: categories end to end", () => {
          await p.waitForSelector(".srr-ctxmenu")
          expect(await clickMenuItem(p, "Mark all as read")).toBe(true)
          await waitSnackbar(p, "Marked as read")
-         await waitState(d, "cleared", (s) => s.categories["0"].unread === 0 && s.categories["1"].unread === 1)
+         await waitState<Categorized>(
+            d,
+            "cleared",
+            (s) => s.categories["0"].unread === 0 && s.categories["1"].unread === 1,
+            branches,
+         )
          await openLaneSheet(p)
          expect(await $badge(p, "c:0")).toBe("")
          expect(await $badge(p, "c:1")).toBe("×1")
@@ -253,7 +265,7 @@ describe("browser: categories end to end", () => {
             fake.url,
          )
          expect(out).toMatch(/sorted \d+ articles/)
-         await waitState(d, "late filed", (s) => s.categories["0"].unread === baseline + 1)
+         await waitState<Categorized>(d, "late filed", (s) => s.categories["0"].unread === baseline + 1, branches)
 
          await p.evaluate(() => window.dispatchEvent(new Event("online")))
          await p.waitForFunction(
@@ -433,7 +445,7 @@ describe("browser: a branch's sources in the Categories dialog", () => {
 
          await clickCatRow(p, "Whole tree", "add-btn")
          await waitOpen(p, "category-editor")
-         expect(await p.$("dialog.srr-mdlg.category-editor select")).toBeNull()
+         expect(await p.$("dialog.srr-mdlg.category-editor select:not(#c_tier)")).toBeNull()
          await p.type("dialog.srr-mdlg.category-editor input[name=name]", "ofertas")
          await p.type("dialog.srr-mdlg.category-editor textarea[name=description]", "Offers and bargains")
          await clickIn(p, "category-editor", "Save")
@@ -681,6 +693,54 @@ describe("browser: the tree's branches in the Categories dialog", () => {
                cause: e,
             })
          }
+      } finally {
+         await close()
+      }
+   })
+})
+
+describe("browser: the relevance profile in the Categories dialog", () => {
+   let dir: string
+   let d: DrrServe
+   let browser: Browser
+   let feeds: FeedServer
+
+   beforeAll(async () => {
+      dir = makeDataDir()
+      feeds = await feedServer({ "/gizmo.xml": rssFeed("Gizmo Weekly", gizmo) })
+      d = await startDrr({ dir })
+      await d.drr("feed", "add", "-t", "Gizmo Weekly", "-u", `${feeds.url}/gizmo.xml`)
+      await fetchInTurn(d, 1)
+      browser = await launchBrowser()
+   })
+
+   afterAll(async () => {
+      await browser?.close()
+      await d?.stop()
+      await feeds?.close()
+      if (dir) rmSync(dir, { recursive: true, force: true })
+   })
+
+   // D189: saving a profile from the dialog's box turns rprof on in
+   // the server's state, and the reader, asked to refresh, shows the lane
+   // sheet's threshold button.
+   it("saves a profile from the dialog: rprof turns true and the lane sheet gets its threshold button", async () => {
+      expect(((await api(d).state()) as { rprof?: boolean }).rprof).toBe(false)
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
+      try {
+         await openCategories(p)
+         await p.type("dialog.srr-mdlg.categories #c_profile", "I follow example things")
+         await clickIn(p, "categories", "Save")
+         await waitState<StateLike & { rprof?: boolean }>(d, "profiled", (s) => s.rprof === true)
+         await p.waitForFunction(
+            () =>
+               !document.querySelector("dialog.srr-mdlg.categories .status-line")!.textContent!.endsWith("no profile"),
+            { timeout: 20_000 },
+         )
+         await clickIn(p, "categories", "Close")
+         await waitGone(p, "categories")
+         await openLaneSheet(p)
+         await p.waitForSelector(".srr-picker-tier:not([hidden])", { timeout: 20_000 })
       } finally {
          await close()
       }

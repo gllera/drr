@@ -22,6 +22,10 @@ export const unreadOnly = signal(false)
 // The device's category mode (nav.ts, D136): the lane sheet and the
 // rotation list the category tree instead of tags and feeds.
 export const categoryMode = signal(false)
+// The device's relevance threshold as stored, 0..3 (nav.ts, D189):
+// the lowest tier the lanes show. It is in effect only while the state has a
+// profile (readstate.threshold); 0 shows every article.
+export const minTier = signal(0)
 
 // ── ★ Saved ───────────────────────────────────────────────────────────────────
 // The saved list in save order: the state's, with this device's queued ops

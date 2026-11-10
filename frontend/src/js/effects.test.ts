@@ -71,6 +71,8 @@ describe("titleAndBadge", () => {
       expect(s.unreadTotal).toHaveBeenCalledTimes(3)
       model.instance.set("inst-2")
       expect(s.unreadTotal).toHaveBeenCalledTimes(4)
+      model.minTier.set(2) // the badge counts what the threshold shows (D189)
+      expect(s.unreadTotal).toHaveBeenCalledTimes(5)
       expect(s.applyUnreadTotal).toHaveBeenLastCalledWith(3)
    })
 
@@ -316,9 +318,14 @@ describe("laneLabel", () => {
       model.instance.set("inst-2")
       model.snapshot.update((n) => n + 1) // a feed renamed by a refresh
       expect(s.paintLaneLabel).toHaveBeenCalledTimes(4)
+      // The threshold's dots (D189): the stored threshold, and the
+      // state, whose rprof makes it effective.
+      model.minTier.set(2)
+      model.stateRev.update((n) => n + 1)
+      expect(s.paintLaneLabel).toHaveBeenCalledTimes(6)
       model.cursor.set({ chron: 9, feedId: 2 })
       read()
-      expect(s.paintLaneLabel).toHaveBeenCalledTimes(4)
+      expect(s.paintLaneLabel).toHaveBeenCalledTimes(6)
    })
 })
 
@@ -331,10 +338,11 @@ describe("readCount", () => {
       model.stateRev.update((n) => n + 1)
       read()
       model.instance.set("inst-2")
-      expect(s.paintReadCount).toHaveBeenCalledTimes(5)
+      model.minTier.set(2) // the count is what the threshold shows (D189)
+      expect(s.paintReadCount).toHaveBeenCalledTimes(6)
       model.cursor.set({ chron: 9, feedId: 2 }) // a row step counts nothing
       model.snapshot.update((n) => n + 1) // an adoption counts through stateRev, not the snapshot
-      expect(s.paintReadCount).toHaveBeenCalledTimes(5)
+      expect(s.paintReadCount).toHaveBeenCalledTimes(6)
    })
 })
 
@@ -635,10 +643,11 @@ describe("pickerRows", () => {
       model.stateRev.update((n) => n + 1)
       model.instance.set("inst-2")
       model.categoryMode.set(true) // the face's row set changes with the mode
-      expect(s.renderPicker).toHaveBeenCalledTimes(5)
+      model.minTier.set(2) // the counts and the threshold button follow it (D189)
+      expect(s.renderPicker).toHaveBeenCalledTimes(6)
       model.cursor.set({ chron: 3, feedId: 1 })
       model.windowRev.update((n) => n + 1)
-      expect(s.renderPicker).toHaveBeenCalledTimes(5)
+      expect(s.renderPicker).toHaveBeenCalledTimes(6)
    })
 })
 

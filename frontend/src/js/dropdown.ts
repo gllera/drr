@@ -226,6 +226,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
       rows: [
          [["/"], "Search titles"],
          [["?"], "This list"],
+         [["T"], "Step the relevance threshold, with a profile set"],
          [["Esc"], "Close an overlay, or switch list ⇄ reader"],
       ],
    },

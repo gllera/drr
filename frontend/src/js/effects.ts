@@ -108,12 +108,14 @@ export function registerEffects(s: EffectSurfaces): void {
    // ── titleAndBadge (RDR12) ───────────────────────────────────────────────────
    // The tally is synchronous over the resident state and the overlay, so it is
    // a plain effect on what can change it: the counts (stateRev), the overlay
-   // (readRev) and the instance. An unchanged total writes nothing.
+   // (readRev), the instance and the relevance threshold, which counts only the
+   // tiers it shows (D189). An unchanged total writes nothing.
    let total: number | undefined
    effect(() => {
       model.stateRev()
       model.readRev()
       model.instance()
+      model.minTier()
       paint(() => {
          const n = s.unreadTotal()
          if (n === total) return
@@ -224,24 +226,30 @@ export function registerEffects(s: EffectSurfaces): void {
    })
 
    // ── laneLabel (S20, D97) ────────────────────────────────────────────────────
-   // The lane capsule names the lane (a feed renamed by a refresh included);
-   // reader.paintLaneLabel memoizes on it, so a no-change run is cheap.
+   // The lane capsule names the lane (a feed renamed by a refresh included)
+   // and its relevance threshold above All: the stored one and the state's
+   // profile, which stateRev carries (D189). reader.paintLaneLabel
+   // memoizes on them, so a no-change run is cheap.
    effect(() => {
       model.laneTokens()
       model.instance()
       model.snapshot()
+      model.minTier()
+      model.stateRev()
       paint(s.paintLaneLabel)
    })
 
    // ── readCount (D97) ─────────────────────────────────────────────────────────
    // The Read pill counts the shown lane's unread: the lane, the counts
-   // (stateRev), the overlay (readRev) and the instance — the titleAndBadge
-   // inputs plus the lane. Never the cursor: a row step counts nothing.
+   // (stateRev), the overlay (readRev), the instance and the threshold — the
+   // titleAndBadge inputs plus the lane. Never the cursor: a row step counts
+   // nothing.
    effect(() => {
       model.laneTokens()
       model.stateRev()
       model.readRev()
       model.instance()
+      model.minTier()
       paint(s.paintReadCount)
    })
 
@@ -379,6 +387,7 @@ export function registerEffects(s: EffectSurfaces): void {
          model.snapshot(),
          model.unreadOnly(),
          model.categoryMode(),
+         model.minTier(),
          model.instance(),
       ],
       () => {

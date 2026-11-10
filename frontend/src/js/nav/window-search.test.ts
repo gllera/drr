@@ -80,7 +80,7 @@ describe("search over the ordered window (D88)", () => {
       expect([v.landing(), v.seed(-1), v.dividers, v.note, v.unread]).toEqual([158, 158, true, "", false])
       expect(column(v)).toEqual(APPLES.slice(0, 100))
       expect([v.edge(158, "up"), v.edge(APPLES[99], "down"), v.arrivals(APPLES[50])]).toEqual(["end", "more", 0])
-      expect(v.key).toBe([model.instance(), "search", "0", "0", "apple", ""].join("\0"))
+      expect(v.key).toBe([model.instance(), "search", "0", "0", "0", "apple", ""].join("\0")) // tier 0 (D189)
       expect([v.inLane(158, 0), v.inLane(159, 1), v.inLane(APPLES[120], 0)]).toEqual([true, false, false]) // membership
    })
 

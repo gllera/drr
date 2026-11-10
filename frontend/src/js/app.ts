@@ -141,12 +141,22 @@ function holdRendering<T>(fn: () => T): T {
 }
 let retryFn: (() => void) | null = null
 
-// The picker's ★ toggle (D83, D84) moves the lane with the overlay staying
-// open — the one lane change that is not a pick. showList and showReader
-// close the picker on every other path (a reader landing renders through
-// showReader too); this flag, set only around that toggle's navigation, keeps
-// it on both surfaces.
+// The picker's ★ toggle (D83, D84) moves the lane, and its Show read and
+// relevance threshold (D189) buttons re-enter it, with the overlay staying
+// open — the lane changes that are not picks. showList and showReader close
+// the picker on every other path (a reader landing renders through showReader
+// too); this flag, set only around those navigations (keepingSheet), keeps it
+// on both surfaces.
 let pickerStays = false
+
+async function keepingSheet(fn: () => Promise<void>): Promise<void> {
+   pickerStays = true
+   try {
+      await fn()
+   } finally {
+      pickerStays = false
+   }
+}
 
 function showReader() {
    model.focus.set("reader")
@@ -350,14 +360,14 @@ async function guardBg(fn: () => Promise<void>): Promise<boolean> {
 // the lane is re-entered through its own entry decision (nav.reenterLane: the
 // active lane as it is, a multi-token URL-only filter included). A command,
 // never an effect (S17).
-function rerunPlaceholder() {
+function rerunPlaceholder(): Promise<void> {
    // "The reader needs re-deriving" is a LAYOUT question under split: the pane
    // is on screen with its arrows and pending pill live even while the LIST has
    // focus, so a Show-read flip made from there left both stale — a next-count
    // that no longer matched the lane, arrows armed against a lane that had moved.
-   if (!layout().readerSteppable) return
-   if (reader.hasArticle()) return
-   void guard(() => nav.reenterLane())
+   if (!layout().readerSteppable) return Promise.resolve()
+   if (reader.hasArticle()) return Promise.resolve()
+   return guard(() => nav.reenterLane())
 }
 
 // Toggle the current article's saved state from the reader. A local state flip
@@ -740,10 +750,20 @@ function savedToggleTokens(): string[] {
 // The unread (catch-up) toggle — the picker header's "Show read" button. The
 // flip is a write (model.unreadOnly, nav's); the list, the reader's chrome, the
 // badge and the open picker follow it. A reader PLACEHOLDER is the one thing an
-// effect cannot re-derive — it takes a lane switch.
+// effect cannot re-derive — it takes a lane switch, whose landing renders
+// through showReader: made from the open sheet, it keeps the sheet up, as ★
+// does (keepingSheet).
 function toggleUnseenOnly() {
    nav.setUnreadOnly(!nav.isUnreadOnly())
-   rerunPlaceholder()
+   void keepingSheet(rerunPlaceholder)
+}
+
+// The lane sheet's relevance threshold (D189): one step, reconciled
+// as a Show-read flip is: nav re-enters the lane, the effects follow the atom,
+// and a reader placeholder is re-derived, the sheet staying open.
+function cycleTier() {
+   nav.cycleMinTier()
+   void keepingSheet(rerunPlaceholder)
 }
 
 // A modal over the reader (the picker, the image lightbox, the player view, any
@@ -1070,18 +1090,16 @@ async function init() {
       // under the overlay (the picker re-renders its own rows). The overlay stays
       // open so you keep browsing feeds in the new mode.
       onToggleShowRead: toggleUnseenOnly,
+      // The strip's relevance threshold: one step, the overlay staying open.
+      onCycleTier: cycleTier,
       // The header's ★ (D83, D84): move the lane to savedToggleTokens's target,
       // the overlay staying open — the same routing as a pick, minus the close.
-      onToggleSaved: async () => {
-         const tokens = savedToggleTokens()
-         pickerStays = true
-         try {
+      onToggleSaved: () =>
+         keepingSheet(async () => {
+            const tokens = savedToggleTokens()
             if (layout().focus === "reader") await guard(() => nav.switchTokens(tokens))
             else await selectTokens(tokens)
-         } finally {
-            pickerStays = false
-         }
-      },
+         }),
    })
 
    // The list opens an article in the reader through the same guard mutex as
@@ -1220,6 +1238,15 @@ async function init() {
       if (e.key === "?") {
          e.preventDefault()
          showShortcutsDialog()
+         return
+      }
+      // `t` steps the relevance threshold (D189) as the lane sheet's
+      // button does, on either surface. With no profile there is no threshold
+      // to step (the button is hidden then too), so the key does nothing.
+      if (e.key === "t") {
+         if (!data.db.rprof) return
+         e.preventDefault()
+         cycleTier()
          return
       }
       // `L` puts the desktop list pane away (and brings it back). Surface-

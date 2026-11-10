@@ -419,6 +419,41 @@ describe("list", () => {
       expect(row.querySelector(".srr-row-title")!.textContent).toBe("(untitled)")
    })
 
+   // The relevance dots sit after the source name, before the age (D189).
+   describe("the row's tier dots", () => {
+      const dots = (row: HTMLElement) => row.querySelector(".srr-row-head > .srr-row-tier") as HTMLElement
+      it("paints one filled dot per tier between the source and the age", () => {
+         const row = list.rowEl(1, { id: 1, f: 1, w: 100, t: "a", read: false, tier: 3 }, false)
+         const head = row.querySelector(".srr-row-head")!
+         expect([...head.children].map((c) => [...c.classList].find((k) => k.startsWith("srr-row-")))).toEqual([
+            "srr-row-source",
+            "srr-row-tier",
+            "srr-row-age",
+         ])
+         expect(dots(row).hidden).toBe(false)
+         expect(dots(row).querySelectorAll("i.on").length).toBe(3)
+      })
+      it("hides the dots of an unscored card, and tier 0 shows three hollow ones", () => {
+         const row = list.rowEl(1, { id: 1, f: 1, w: 100, t: "a", read: false, tier: null }, false)
+         expect(dots(row).hidden).toBe(true)
+         list.fillRow(row, { id: 1, f: 1, w: 100, t: "a", read: false, tier: 0 }, false)
+         expect(dots(row).hidden).toBe(false)
+         expect(dots(row).querySelectorAll("i").length).toBe(3)
+         expect(dots(row).querySelectorAll("i.on").length).toBe(0)
+      })
+      it("repaints a recycled row, and hides what a scored card left behind", () => {
+         const row = list.rowEl(1, { id: 1, f: 1, w: 100, t: "a", read: false, tier: 2 }, false)
+         list.fillRow(row, { id: 2, f: 1, w: 100, t: "b", read: false, tier: 1 }, false)
+         expect(dots(row).querySelectorAll("i.on").length).toBe(1)
+         list.fillRow(row, { id: 3, f: 1, w: 100, t: "c", read: false, tier: null }, false)
+         expect(dots(row).hidden).toBe(true)
+         expect(dots(row).querySelectorAll("i.on").length).toBe(0)
+         // The source and the age stay on their own nodes.
+         expect(row.querySelector(".srr-row-source")!.textContent).not.toBe("")
+         expect(row.querySelector(".srr-row-age")!.textContent).not.toBe("")
+      })
+   })
+
    it("relabelDividers builds nothing while every row is still a skeleton", () => {
       const rows = document.createElement("div")
       rows.className = "srr-list-rows"

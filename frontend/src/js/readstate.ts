@@ -8,6 +8,7 @@ import * as model from "./model"
 import * as outbox from "./outbox"
 import { batch, onChange, untracked } from "./signals"
 import * as state from "./state"
+import { atOrAbove, effectiveThreshold } from "./tier"
 
 // An overlay entry: a Flag plus what the pills and the badges need — the
 // outbox clock it was recorded at and the article's feed (−1 = unknown).
@@ -34,7 +35,7 @@ const overlay = new Map<number, Entry>()
 // one set per ack, not one entry per id (a backlog mark changes ~200k ids).
 const laneAcks: Array<{ ids: ReadonlySet<number>; rgen: number }> = []
 const handles = new Map<outbox.LaneRecord, LaneHandle>()
-let deltaMemo: { rev: number; byFeed: Map<number, number> } | null = null
+let deltaMemo: { rev: number; byFeed: Map<number, number[]> } | null = null
 let seeded = "" // the instance the overlay belongs to; "" until the first install
 
 const bump = (): void => model.readRev.update((n) => n + 1)
@@ -105,14 +106,24 @@ function follow(): void {
    if (lost) state.wantRefresh()
 }
 
+// A card as a mark names it: its feed (−1 unknown), its effective flag and
+// its relevance tier (null or absent: unscored or unknown), which the queued
+// entry keeps for the badges under a threshold (D189).
+export interface MarkCard {
+   id: number
+   f: number
+   read: boolean
+   tier?: number | null
+}
+
 // Marks applied locally at once and sent through the outbox (spec §5.2). Only
 // cards whose effective flag differs are recorded; returns how many flipped.
-export function mark(cards: ReadonlyArray<{ id: number; f: number; read: boolean }>, read: boolean): number {
+export function mark(cards: ReadonlyArray<MarkCard>, read: boolean): number {
    const flips = cards.filter((c) => c.read !== read)
    if (flips.length === 0) return 0
    step(() => {
       outbox.recordRead(
-         flips.map((c) => ({ id: c.id, feed: c.f, wasRead: c.read })),
+         flips.map((c) => ({ id: c.id, feed: c.f, wasRead: c.read, tier: c.tier })),
          read,
       )
       const at = outbox.clock()
@@ -127,7 +138,7 @@ class LaneHandle implements MarkIdsHandle {
    private readonly inst = state.instance() // the instance the op's ids belong to
    private readonly before: Map<number, Entry | undefined> // what the overlay held before the op
    private readonly ours: Map<number, Entry> // the entries the op wrote
-   private readonly feedOf: Map<number, number>
+   private readonly known: Map<number, MarkCard> // the cards the op was made over, by id
    private resp: IMarkWire | null | undefined // undefined until the op settles
    private undone = false
 
@@ -136,13 +147,13 @@ class LaneHandle implements MarkIdsHandle {
       flipped: number,
       before: Map<number, Entry | undefined>,
       ours: Map<number, Entry>,
-      feedOf: Map<number, number>,
+      known: Map<number, MarkCard>,
    ) {
       this.rec = rec
       this.flipped = flipped
       this.before = before
       this.ours = ours
-      this.feedOf = feedOf
+      this.known = known
    }
 
    settled(): Promise<boolean> {
@@ -216,7 +227,11 @@ class LaneHandle implements MarkIdsHandle {
       if (ids.size === 0) return
       const entries = [...ids]
          .sort((a, b) => a - b)
-         .map((id) => ({ id, feed: covered.get(id)?.feed ?? this.feedOf.get(id) ?? -1, wasRead: true }))
+         .map((id) => {
+            const e = covered.get(id)
+            const c = this.known.get(id)
+            return { id, feed: e?.feed ?? c?.f ?? -1, wasRead: true, tier: e?.tier ?? c?.tier }
+         })
       step(() => {
          outbox.recordRead(entries, false)
          const at = outbox.clock()
@@ -228,14 +243,17 @@ class LaneHandle implements MarkIdsHandle {
 // Mark all read (spec §5.2): the resident cards ≤ upto flip at once and stay
 // on screen as read (D32); every queued entry the op covers turns read too.
 // `covers` is the lane's membership test; the outbox applies id ≤ upto.
+// `tier` is the threshold the lane shows (D189): the server marks
+// nothing under it, so `resident` and `covers` name only what it shows.
 export function markLane(
    lane: string,
    upto: number,
-   resident: ReadonlyArray<{ id: number; f: number; read: boolean }>,
+   resident: ReadonlyArray<MarkCard>,
    covers: (id: number, feed: number) => boolean,
+   tier = 0,
 ): MarkLaneHandle {
    const flipped = resident.filter((c) => c.id <= upto && !c.read)
-   return track(() => outbox.recordLane({ lane, upto }, covers), flipped, resident)
+   return track(() => outbox.recordLane({ lane, upto, tier }, covers), flipped, resident)
 }
 
 // Mark a digest edition's window read (D167): one id-set op, queued
@@ -243,10 +261,7 @@ export function markLane(
 // it flipped. `known` is every card the reader holds with its
 // effective flag; those of the ids that are unread flip at once, and the rest
 // move with the answer's `changed`.
-export function markIds(
-   ids: readonly number[],
-   known: ReadonlyArray<{ id: number; f: number; read: boolean }>,
-): MarkIdsHandle {
+export function markIds(ids: readonly number[], known: ReadonlyArray<MarkCard>): MarkIdsHandle {
    const named = new Set(ids)
    const flipped = known.filter((c) => named.has(c.id) && !c.read)
    return track(() => outbox.recordIds(ids), flipped, known)
@@ -257,7 +272,7 @@ export function markIds(
 function track(
    record: () => outbox.LaneRecord,
    flipped: ReadonlyArray<{ id: number; f: number }>,
-   resident: ReadonlyArray<{ id: number; f: number }>,
+   resident: ReadonlyArray<MarkCard>,
 ): LaneHandle {
    return step(() => {
       const rec = record()
@@ -271,7 +286,7 @@ function track(
       }
       for (const c of flipped) touch(c.id, c.f)
       for (const [id, e] of rec.covered) touch(id, e.feed)
-      const h = new LaneHandle(rec, flipped.length, before, ours, new Map(resident.map((c) => [c.id, c.f])))
+      const h = new LaneHandle(rec, flipped.length, before, ours, new Map(resident.map((c) => [c.id, c])))
       handles.set(rec, h) // before the follow: the op's entries are held, not lost
       return h
    })
@@ -286,19 +301,38 @@ export function ownMarksAbove(id: number, since: number, inLane: (id: number, fe
 }
 
 // ── Badges ────────────────────────────────────────────────────────────────────
+// The relevance threshold the badges count at (D189): the device's
+// (model.minTier, nav's) while the state has a profile, else 0. Above 0 a
+// badge is the unread its threshold shows, the sum of the applied buckets at
+// or above it (atOrAbove), ± the queued entries of the tiers it shows (each
+// carries its card's tier; an unscored or unknown one counts at 0 only), so a
+// mark moves the badge at once, online or offline (spec §4.4). At 0 it is the
+// applied count ± the whole queue, as ever. Read untracked, like every nav
+// read.
+export function threshold(): number {
+   return effectiveThreshold(
+      state.db.rprof,
+      untracked(() => model.minTier()),
+   )
+}
+
 // Per feed, the queued read entries' effect plus that of every entry an
 // unsettled lane op covered (so the badge never jumps up when mark-all-read
-// supersedes individual marks). The op itself is not counted (§16 Q3). Keyed
-// on the outbox's revision, which moves on every queue change; its clock moves
-// on records only, and an ack must recompute. Read untracked: a memo key,
-// not a dependency (readRev is the badges' signal).
-function deltas(): Map<number, number> {
+// supersedes individual marks), in the state's buckets [unscored, skip, maybe,
+// read, must] by each entry's tier (D189). The op itself is not
+// counted (§16 Q3). Keyed on the outbox's revision, which moves on every queue
+// change; its clock moves on records only, and an ack must recompute. Read
+// untracked: a memo key, not a dependency (readRev is the badges' signal).
+function deltas(): Map<number, number[]> {
    const rev = untracked(() => outbox.revision())
    if (deltaMemo?.rev === rev) return deltaMemo.byFeed
-   const byFeed = new Map<number, number>()
+   const byFeed = new Map<number, number[]>()
    const add = (e: outbox.ReadEntry): void => {
       const d = e.read && !e.wasRead ? -1 : !e.read && e.wasRead ? 1 : 0
-      if (d !== 0) byFeed.set(e.feed, (byFeed.get(e.feed) ?? 0) + d) // −1 (unknown) is no state feed
+      if (d === 0) return
+      let b = byFeed.get(e.feed) // −1 (unknown) is no state feed
+      if (b === undefined) byFeed.set(e.feed, (b = [0, 0, 0, 0, 0]))
+      b[e.tier === undefined ? 0 : e.tier + 1] += d
    }
    for (const e of outbox.pendingRead().values()) add(e)
    for (const r of outbox.pendingLaneRecords()) for (const e of r.covered.values()) add(e)
@@ -306,23 +340,32 @@ function deltas(): Map<number, number> {
    return byFeed
 }
 
-// The applied count ± the queued read entries for that feed (spec §4.4).
+// The applied count ± the queued read entries for that feed (spec §4.4);
+// above a threshold, the buckets and the entries at or above it.
 export function feedUnread(feed: number): number {
-   return Math.max(0, (state.db.feeds[feed]?.unread ?? 0) + (deltas().get(feed) ?? 0))
+   const f = state.db.feeds[feed]
+   const t = threshold()
+   const d = atOrAbove(deltas().get(feed), t)
+   return Math.max(0, (t > 0 ? atOrAbove(f?.ut, t) : (f?.unread ?? 0)) + d)
+}
+
+// An applied count, or above a threshold its buckets at or above it.
+function applied(c: { unread: number; ut: readonly number[] } | undefined): number {
+   const t = threshold()
+   return t > 0 ? atOrAbove(c?.ut, t) : (c?.unread ?? 0)
 }
 
 // Applied counts only: neither a card nor an outbox entry carries an article's
 // hits (spec §4.4).
 export function watchUnread(rule: string): number {
-   return state.db.watch[rule]?.unread ?? 0
+   return applied(state.db.watch[rule])
 }
 
 // A branch's badge, −1 for "No category" (D136): applied counts
 // only, like a watch rule's, for the same reason; each mark response's `cat`
 // moves them (state.applyCounts).
 export function categoryUnread(id: number): number {
-   if (id === -1) return state.db.uncategorized.unread
-   return state.db.categories[id]?.unread ?? 0
+   return applied(id === -1 ? state.db.uncategorized : state.db.categories[id])
 }
 
 export function tagUnread(tag: string): number {

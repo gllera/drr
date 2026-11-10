@@ -149,6 +149,14 @@ video {
    white-space: nowrap;
 }
 
+/* The open article's tier dots, inline after the source on the kicker line
+   (D189). The kicker's row is a baseline-aligned flex, so they add
+   no height and the headline does not move. */
+.srr-kicker-tier {
+   flex-shrink: 0;
+   margin-inline-start: 0.5rem;
+}
+
 /* Titleless feeds: the heading is hidden; the source · date kicker stays, the
    actions on its line. */
 .srr-reader-titleless .srr-title {
@@ -2038,12 +2046,17 @@ body:not(.srr-split) .srr-pane-toggle {
    and, parked beside it, the neighbour. Padded clear of the hints. */
 .srr-lane-track {
    position: relative;
-   display: block;
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   gap: 0.5em;
    width: 100%;
    padding-inline: 8px;
 }
 .srr-lane-label {
    display: block;
+   flex: 0 1 auto;
+   min-width: 0;
    overflow: hidden;
    text-overflow: ellipsis;
    white-space: nowrap;
@@ -2088,6 +2101,11 @@ body:not(.srr-split) .srr-pane-toggle {
 .srr-lane-peek-count {
    flex: none;
    color: var(--muted);
+}
+/* The relevance threshold's dots after the lane's name, above All
+   (reader.paintLaneLabel, D189): never squeezed, the name ellipsizes. */
+.srr-lane-track > .srr-tier {
+   flex: none;
 }
 /* A touch swipes the lane: no ‹ › buttons, and the name says it can with
    faint ‹ › hints at its ends (gone while a swipe moves the label). */
@@ -2826,13 +2844,14 @@ body.srr-view-list.srr-searching .srr-searchbar {
 /* The strip's pills — the Filter face's ★ (the saved lane as a
    toggle, D83) and unread-only view toggle ("Show read", an eye since
    D153; was the settings menu's checkbox), and the Manage face's
-   "Add feed…" pill. picker.ts shows
+   "Add feed…" pill, and the relevance threshold (D189). picker.ts shows
    each face's set through the hidden property (the base [hidden] rule). A compact
    wire-voice pill: muted outline when off, accent-tinted when pressed — the
    same vocabulary as a selected picker row. */
 .srr-picker-saved,
 .srr-picker-add,
-.srr-picker-showread {
+.srr-picker-showread,
+.srr-picker-tier {
    flex-shrink: 0;
    padding: 0.35rem 0.7rem;
    min-height: 2.2rem;
@@ -2906,11 +2925,34 @@ body.srr-view-list.srr-searching .srr-searchbar {
    stroke-linecap: round;
    stroke-linejoin: round;
 }
-/* ★ and Show read are icon-only (their labels live in aria-label/title), so
-   their pills round up to circles: equal padding, glyph centered. The author
-   display:flex is held off by the base [hidden] rule when one is hidden. */
+/* A relevance tier's glyph (tier.ts tierDots, D189): three dots in
+   the ink around them, the first N filled, the rest hollow rings dimmed. The
+   lane sheet's threshold, the lane capsule. */
+.srr-tier {
+   display: inline-flex;
+   align-items: center;
+   gap: 3px;
+   & i {
+      display: block;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 1.2px currentColor;
+      opacity: 0.55;
+   }
+   & i.on {
+      background: currentColor;
+      box-shadow: none;
+      opacity: 1;
+   }
+}
+/* ★, Show read and the threshold are icon-only (their labels live in
+   aria-label/title), so their pills round up to circles: equal padding, glyph
+   centered. The author display:flex is held off by the base [hidden] rule when
+   one is hidden. */
 .srr-picker-saved,
-.srr-picker-showread {
+.srr-picker-showread,
+.srr-picker-tier {
    display: flex;
    align-items: center;
    justify-content: center;
@@ -2951,11 +2993,13 @@ body.srr-view-list.srr-searching .srr-searchbar {
    .srr-picker-saved,
    .srr-picker-add,
    .srr-picker-mode,
-   .srr-picker-showread {
+   .srr-picker-showread,
+   .srr-picker-tier {
       min-height: 2.75rem;
    }
    .srr-picker-saved,
-   .srr-picker-showread {
+   .srr-picker-showread,
+   .srr-picker-tier {
       min-width: 2.75rem;
    }
    .srr-picker-filter a,
@@ -3246,6 +3290,15 @@ body.srr-split .srr-picker-sheet {
 }
 .srr-row:not(.srr-row-unread) .srr-row-source {
    color: color-mix(in srgb, var(--src, var(--muted)) 60%, var(--muted));
+}
+/* The tier's dots after the source name (D189): they take the row's
+   muted ink, and a read row dims them with the rest of it. */
+.srr-row-tier {
+   flex-shrink: 0;
+   color: var(--muted);
+}
+.srr-row:not(.srr-row-unread) .srr-row-tier {
+   opacity: 0.6;
 }
 .srr-row-age {
    flex-shrink: 0;

@@ -14,6 +14,7 @@ const OWNERS: Record<string, string> = {
    laneTokens: "nav.ts",
    unreadOnly: "nav.ts",
    categoryMode: "nav.ts",
+   minTier: "nav.ts", // D189
    saved: "saved.ts",
    savedToggle: "saved.ts",
    snapshot: "refresh.ts",
@@ -62,6 +63,7 @@ describe("model", () => {
       expect(model.laneTokens()).toEqual([])
       expect(model.unreadOnly()).toBe(false)
       expect(model.categoryMode()).toBe(false)
+      expect(model.minTier()).toBe(0)
       expect(model.saved()).toEqual([])
       expect(model.refreshError()).toBe("")
       expect(model.focus()).toBe("list")

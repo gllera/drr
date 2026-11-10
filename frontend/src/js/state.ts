@@ -106,7 +106,8 @@ export function countsRgen(): number {
 }
 
 // ── Requests ──────────────────────────────────────────────────────────────────
-// The canonical pair order (D57, D88): lane, q, scope (a search only), unread, at|before|after, limit.
+// The canonical pair order (D57, D88): lane, q, scope (a search only), unread,
+// tier (above 0 only, D189), at|before|after, limit.
 function pageQuery(r: PageReq): Query {
    const q: Array<readonly [string, string | number]> = [["lane", r.lane]]
    if (r.search !== undefined) {
@@ -114,6 +115,7 @@ function pageQuery(r: PageReq): Query {
       if (r.search.scope !== null) q.push(["scope", r.search.scope])
    }
    q.push(["unread", r.unread ? 1 : 0])
+   if (r.tier !== undefined && r.tier > 0) q.push(["tier", r.tier])
    const c = r.cursor
    if ("at" in c) q.push(["at", c.at])
    else if ("before" in c) q.push(["before", c.before])
@@ -237,14 +239,34 @@ function applies(source: "state" | "mark", rgen: number): boolean {
 // branch id, whose counts the state carries as `uncategorized`.
 const NO_CATEGORY = -1
 
+// The per-tier unread buckets [unscored, skip, maybe, read, must] of a feed,
+// rule or branch (D189).
+export type Buckets = IStateFeedWire["ut"]
+
+// A mark response's buckets beside its counts (D189): `ut` by feed,
+// `wut` by rule, `cut` by branch (−1 "No category").
+export interface MarkBuckets {
+   ut?: Readonly<Record<number, Buckets>>
+   wut?: Readonly<Record<string, Buckets>>
+   cut?: Readonly<Record<number, Buckets>>
+}
+
+// The branch a mark response's `cat`/`cut` key names, or undefined.
+function branchOf(id: string): { unread: number; ut: Buckets } | undefined {
+   return Number(id) === NO_CATEGORY ? cur.uncategorized : cur.categories[Number(id)]
+}
+
 // `cat` is a mark response's (D136): branch id → unread, −1 for
 // "No category"; a response without it (an older server) moves no branch.
+// `b` carries its buckets (D189), each replacing those of the key
+// it names under the same rule.
 export function applyCounts(
    source: "state" | "mark",
    rgen: number,
    unread: Readonly<Record<number, number>>,
    watch: Readonly<Record<string, number>>,
    cat: Readonly<Record<number, number>> = {},
+   b: MarkBuckets = {},
 ): boolean {
    if (!applies(source, rgen)) return false
    for (const [id, n] of Object.entries(unread)) {
@@ -256,8 +278,20 @@ export function applyCounts(
       if (w !== undefined) w.unread = n
    }
    for (const [id, n] of Object.entries(cat)) {
-      const c = Number(id) === NO_CATEGORY ? cur.uncategorized : cur.categories[Number(id)]
+      const c = branchOf(id)
       if (c !== undefined) c.unread = n
+   }
+   for (const [id, ut] of Object.entries(b.ut ?? {})) {
+      const f = cur.feeds[Number(id)]
+      if (f !== undefined) f.ut = [...ut]
+   }
+   for (const [rule, ut] of Object.entries(b.wut ?? {})) {
+      const w = cur.watch[rule]
+      if (w !== undefined) w.ut = [...ut]
+   }
+   for (const [id, ut] of Object.entries(b.cut ?? {})) {
+      const c = branchOf(id)
+      if (c !== undefined) c.ut = [...ut]
    }
    high = rgen
    model.stateRev.update((n) => n + 1)
@@ -294,14 +328,18 @@ export function savedFeedOf(id: number): number {
 
 // ── Adoption (§4.2) ───────────────────────────────────────────────────────────
 // The category fields (D136) of a server older than this reader's
-// API minor read as an empty tree with nothing sorted and no sorter.
+// API minor read as an empty tree with nothing sorted and no sorter, and a
+// server without rprof or tgen as one with no relevance profile and no tier
+// written (D189).
 function withCategories(s: IStateWire): IStateWire {
    return {
       ...s,
       categories: s.categories ?? {},
-      uncategorized: s.uncategorized ?? { total: 0, unread: 0 },
+      uncategorized: s.uncategorized ?? { total: 0, unread: 0, ut: [0, 0, 0, 0, 0] },
       csort: s.csort ?? false,
       cgen: s.cgen ?? 0,
+      tgen: s.tgen ?? 0,
+      rprof: s.rprof ?? false,
    }
 }
 
@@ -320,13 +358,22 @@ function replace(next: Mutable): void {
 
 const HEALTH = ["wm", "ferr", "last_ok", "fail_streak", "last_new", "cb", "ab"] as const
 
-// Gives every feed, rule or branch in `dst` the unread count `src` holds for
-// it; one `src` does not hold keeps its own.
-function takeUnread(dst: Record<PropertyKey, { unread: number }>, src: Record<PropertyKey, { unread: number }>): void {
+// An unread count and the buckets it sums (D189).
+type Unread = { unread: number; ut: Buckets }
+
+// Gives every feed, rule or branch in `dst` the unread count and buckets `src`
+// holds for it; one `src` does not hold keeps its own.
+function takeUnread(dst: Record<PropertyKey, Unread>, src: Record<PropertyKey, Unread>): void {
    for (const [k, d] of Object.entries(dst)) {
       const from = src[k]
-      if (from !== undefined) d.unread = from.unread
+      if (from !== undefined) takeCounts(d, from)
    }
+}
+
+// A server older than the buckets sends none: the count moves alone.
+function takeCounts(d: Unread, from: Unread): void {
+   d.unread = from.unread
+   if (from.ut !== undefined) d.ut = [...from.ut]
 }
 
 // Gives `dst` the read state `src` holds: every unread count and the saved
@@ -335,7 +382,7 @@ function takeReadState(dst: Mutable, src: IStateWire): void {
    takeUnread(dst.feeds, src.feeds)
    takeUnread(dst.watch, src.watch)
    takeUnread(dst.categories, src.categories)
-   dst.uncategorized.unread = src.uncategorized.unread
+   takeCounts(dst.uncategorized, src.uncategorized)
    dst.saved = [...src.saved]
    dst.sf = [...(src.sf ?? [])]
 }
@@ -379,6 +426,8 @@ function adopt(wire: IStateWire, tag: string | null): RefreshResult {
    prev.fetched_at = s.fetched_at
    prev.csort = s.csort
    prev.cgen = s.cgen
+   prev.tgen = s.tgen
+   prev.rprof = s.rprof
    for (const [id, f] of Object.entries(prev.feeds)) {
       const inc = s.feeds[Number(id)]
       if (inc === undefined) continue

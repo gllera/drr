@@ -144,6 +144,10 @@ const nav = vi.hoisted(() => {
       isUnreadOnly: vi.fn(() => M?.unreadOnly() ?? false),
       isCategoryMode: vi.fn(() => false),
       setUnreadOnly: vi.fn((on: boolean) => seedUnreadOnly(on)),
+      // The effective relevance threshold and its cycle (D189).
+      minTier: vi.fn(() => 0),
+      cycleMinTier: vi.fn(),
+      cardTier: vi.fn<(id: number) => number | null>(() => null),
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
       // answers readstate's handle, or null when nothing is offered.
       canMarkLaneRead: vi.fn(() => false),
@@ -3134,6 +3138,32 @@ describe("the lane label paints the lane", () => {
       expect(name().getAttribute("aria-label")).toBe("Lane: All. Tap for every feed and tag")
    })
 
+   // The capsule repeats the relevance threshold's dots after the lane's name
+   // when it is above All, and says it in the name's accessible name (D189).
+   it("shows the threshold's dots after the name above All, and none at All", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("Sport")
+      nav.minTier.mockReturnValue(2)
+      try {
+         await boot()
+         hashTo("#3!Sport")
+         await flush()
+         const dots = lane().querySelector(".srr-lane-track > .srr-tier")!
+         expect(label().textContent).toBe("Sport")
+         expect(dots.previousElementSibling).toBe(label())
+         expect([dots.querySelectorAll("i.on").length, dots.getAttribute("aria-label")]).toEqual([2, "Worth reading"])
+         expect(name().getAttribute("aria-label")).toBe(
+            "Lane: Sport, Relevance: Worth reading and above. Tap for every feed and tag",
+         )
+         nav.minTier.mockReturnValue(0)
+         M?.stateRev.update((n) => n + 1) // the laneLabel effect follows the state (rprof) and the threshold
+         await flush()
+         expect(lane().querySelector(".srr-tier")).toBeNull()
+         expect(name().getAttribute("aria-label")).toBe("Lane: Sport. Tap for every feed and tag")
+      } finally {
+         nav.minTier.mockReturnValue(0)
+      }
+   })
+
    it("names ★ Saved, untinted and flagged as filtered", async () => {
       nav.getCurrentFilterKey.mockReturnValue("~saved")
       await boot()
@@ -3811,6 +3841,66 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       expect(nav.chromeOf).toHaveBeenCalledTimes(1) // reader chrome re-derives
    })
 
+   // The lane sheet's relevance threshold takes Show read's path (D189):
+   // nav moves the threshold, and a reader placeholder is re-entered.
+   it("onCycleTier cycles nav's threshold; over a reader placeholder it re-enters the lane, as Show read does", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
+      hashTo("#2")
+      await flush()
+      seedCursor(-1)
+      nav.reenterLane.mockClear()
+      picker.close.mockClear()
+      pickerHooks()!.onCycleTier()
+      await flush()
+      expect(nav.cycleMinTier).toHaveBeenCalledTimes(1)
+      expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+      // The re-entry's landing renders through showReader, which would close
+      // the sheet: the step is made from the open sheet, and it stays open, as
+      // it does for ★ (pickerStays).
+      expect(picker.close).not.toHaveBeenCalled()
+   })
+
+   // `t` steps the same threshold from the keyboard, on any surface, and only
+   // with a relevance profile (D189).
+   describe("the T key", () => {
+      const press = (target: EventTarget = document) =>
+         target.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true, cancelable: true }))
+      afterEach(() => {
+         ;(data.db as { rprof?: boolean }).rprof = false
+      })
+      it("cycles the threshold once with a profile", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.cycleMinTier.mockClear()
+         press()
+         await flush()
+         expect(nav.cycleMinTier).toHaveBeenCalledTimes(1)
+      })
+      it("does nothing without a profile", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = false
+         nav.cycleMinTier.mockClear()
+         press()
+         await flush()
+         expect(nav.cycleMinTier).not.toHaveBeenCalled()
+      })
+      it("is ignored while typing in an input", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.cycleMinTier.mockClear()
+         const input = document.createElement("input")
+         document.body.append(input)
+         try {
+            press(input)
+            await flush()
+            expect(nav.cycleMinTier).not.toHaveBeenCalled()
+         } finally {
+            input.remove()
+         }
+      })
+   })
+
    it("onToggleShowRead over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
@@ -3821,12 +3911,15 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       nav.setUnreadOnly.mockClear()
       nav.reenterLane.mockClear()
       nav.chromeOf.mockClear()
+      picker.close.mockClear()
       pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       // chromeOf is null for pos < 0, so the surface must re-enter the lane
       expect(nav.reenterLane).toHaveBeenCalledTimes(1)
       expect(nav.chromeOf).not.toHaveBeenCalled()
+      // …and the landing's showReader leaves the open sheet up (pickerStays).
+      expect(picker.close).not.toHaveBeenCalled()
    })
 
    it("onToggleShowRead over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {

@@ -78,11 +78,14 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
 - **Relevance tiers** (D189; schema 14): the same sorter call also scores each article
   `skip` 0, `maybe` 1, `read` 2 or `must` 3 against an operator-written **profile** (a settings
-  row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`
-  or `drr_set_relevance_profile`); an unscored article has a NULL tier, which
+  row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`,
+  `drr_set_relevance_profile` or the Categories dialog); an unscored article has a NULL tier, which
   is not a tier. A branch may carry a fixed tier (`--tier`, inherited down the tree) that replaces the
   model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
-  7 days. The state's `tgen` moves with every tier write.
+  7 days. The reader's per-device threshold (`drr-min-tier`, a lane-sheet button and the `t` key,
+  hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
+  articles at or above it, and hides the unscored; the saved lane ignores it. The state's `tgen`
+  moves with every tier write, and the reader reopens a lane open under a threshold when it does.
   The digest's window lines carry the tier and its edition is stored `must`. Setup: `docs/SELF-HOSTING.md` §2.
 - **AI transforms** (D140; schema 9): a pipe step `#ai name=<transform>` rewrites an article
   at fetch time through the Claude API (`--ai-key-file`): a stored transform (`drr transform`, MCP;

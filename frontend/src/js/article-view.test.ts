@@ -22,12 +22,13 @@ function makeRefs(): ArticleRefs {
    root.className = "srr-reader"
    root.innerHTML =
       '<div class="srr-title-row"><div class="srr-kicker">' +
-      '<span class="srr-source"></span><time class="srr-date"></time>' +
+      '<span class="srr-source"></span><span class="srr-kicker-tier" hidden></span><time class="srr-date"></time>' +
       '</div><h1 class="srr-title"></h1></div><a class="srr-open-original" hidden></a><div class="srr-content"></div>'
    return {
       root,
       open: root.querySelector(".srr-open-original") as HTMLAnchorElement,
       source: root.querySelector(".srr-source") as HTMLElement,
+      tier: root.querySelector(".srr-kicker-tier") as HTMLElement,
       date: root.querySelector(".srr-date") as HTMLElement,
       title: root.querySelector(".srr-title") as HTMLElement,
       content: root.querySelector(".srr-content") as HTMLElement,
@@ -40,6 +41,20 @@ describe("paintMasthead", () => {
    const base = new URL("https://store.example/s/")
    beforeEach(() => {
       refs = makeRefs()
+   })
+
+   // The kicker's dots come from the card the reader opened (D189).
+   it("paints the tier's dots on the kicker, and nothing when unscored", () => {
+      const article = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
+      paintMasthead(refs, article, undefined, base, 1)
+      expect(refs.tier!.hidden).toBe(false)
+      expect(refs.tier!.querySelectorAll("i").length).toBe(3)
+      expect(refs.tier!.querySelectorAll("i.on").length).toBe(1)
+      paintMasthead(refs, article, undefined, base, null)
+      expect(refs.tier!.hidden).toBe(true)
+      paintMasthead(refs, article, undefined, base, 0)
+      expect(refs.tier!.hidden).toBe(false)
+      expect(refs.tier!.querySelectorAll("i.on").length).toBe(0)
    })
 
    it("fills source, title and the source tint, and leaves the tag out", () => {

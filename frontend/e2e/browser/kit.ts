@@ -187,6 +187,26 @@ export async function waitFlag(d: DrrServe, id: number, read: boolean, timeout =
    }
 }
 
+// Poll the server's state until `ok` holds on it (a mark travels through the
+// outbox's idle flush first, a sort through serve's sorter). `S` is the state
+// with the fields the suite reads beyond StateLike's. Throws with `dump` of
+// the last state, its feeds unless the suite names a part.
+export async function waitState<S extends StateLike = StateLike>(
+   d: DrrServe,
+   what: string,
+   ok: (s: S) => boolean,
+   dump: (s: S) => unknown = (s) => s.feeds,
+   timeout = 20_000,
+): Promise<void> {
+   const end = Date.now() + timeout
+   for (;;) {
+      const s = (await api(d).state()) as S
+      if (ok(s)) return
+      if (Date.now() > end) throw new Error(`state never ${what}: ${JSON.stringify(dump(s) ?? null)}`)
+      await sleep(100)
+   }
+}
+
 // ── The proxy log ───────────────────────────────────────────────────────────
 
 // The log position now: what a case counts from.

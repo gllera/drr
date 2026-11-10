@@ -93,7 +93,25 @@ describe("absorbing a page (§6.2)", () => {
       expect(v.card(2)).toEqual({ id: 2, f: 0, w: fake.articles[2].w, t: "", read: false, tier: null, rgen: fake.rgen })
       expect([v.isMember(0), v.isMember(4), v.card(4)]).toEqual([true, false, undefined])
       expect([v.unread, v.dividers, v.note, v.compare(5, 3) > 0]).toEqual([false, true, "", true])
-      expect(v.key).toBe(["", "all", "0", "0", "", ""].join("\0"))
+      expect(v.key).toBe(["", "all", "0", "0", "0", "", ""].join("\0")) // instance, token, unread, tier, epoch, q, scope
+   })
+
+   // D189: the view's threshold rides every page it asks for and its
+   // key, and its lane test is the card's tier: a feed cannot say it.
+   it("a threshold rides every page and the key, and the lane test reads the card's tier", async () => {
+      const fake = store(10)
+      for (const a of fake.articles) a.tier = a.id === 9 ? null : a.id % 4
+      const { deps, requests } = wire(fake, 2)
+      const v = await openOrdered(deps, ALL, false, "first_unread", undefined, 2)
+      expect([v.tier, v.key, v.landing()]).toEqual([2, ["", "all", "0", "2", "0", "", ""].join("\0"), 2])
+      expect(await walk(v, 2)).toEqual([2, 3, 6, 7])
+      expect(requests.every((r) => r.tier === 2)).toBe(true)
+      expect(requests.length).toBeGreaterThan(1)
+      // 5 (tier 1), 9 (unscored) and 4 (skip) are never paged in: no card,
+      // so not in the lane, whatever their feed.
+      expect([3, 6, 5, 9, 4].map((id) => v.inLane(id, 0))).toEqual([true, true, false, false, false])
+      const flat = await openOrdered(deps, ALL, false, "newest")
+      expect([flat.tier, flat.inLane(5, 0), requests.at(-1)?.tier]).toEqual([0, true, undefined])
    })
 
    it("never replaces a resident card: an unread view stays frozen (Review Focus #1)", async () => {

@@ -38,6 +38,7 @@ export const el = {
    lanePrev: q<HTMLButtonElement>(".srr-lane-prev"),
    laneNext: q<HTMLButtonElement>(".srr-lane-next"),
    source: q(".srr-source"),
+   kickerTier: q(".srr-kicker-tier"),
    date: q(".srr-date"),
    searchbar: q(".srr-searchbar"),
    searchInput: q<HTMLInputElement>(".srr-search-input"),

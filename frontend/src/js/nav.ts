@@ -12,7 +12,7 @@ import { isAbort } from "./api"
 import type { Anchor, LaneSpec, WindowDeps } from "./core-types"
 import * as data from "./data"
 import type { IArticleWire } from "./format.gen"
-import { CATEGORY_MODE_KEY, UNREAD_ONLY_KEY } from "./keys"
+import { CATEGORY_MODE_KEY, MIN_TIER_KEY, UNREAD_ONLY_KEY } from "./keys"
 import * as model from "./model"
 import {
    CATEGORY_PREFIX,
@@ -62,6 +62,7 @@ import {
 import { batch, onChange, untracked } from "./signals"
 import * as state from "./state"
 import { lsGet, lsSet } from "./storage"
+import { effectiveThreshold, shownAt, TIER_MUST } from "./tier"
 import { DRAIN_WAIT_MS, LANDING_BUDGET_MS } from "./timing"
 
 export { CATEGORY_PREFIX, isCategoryKey, isWatchKey, SEARCH_PREFIX, WATCH_PREFIX } from "./nav/lane"
@@ -108,29 +109,62 @@ export function setCategoryMode(on: boolean) {
    model.categoryMode.set(on)
 }
 
+// The relevance threshold (D189): a device-local preference like
+// unread-only (model.minTier, written only here), 0..3 where 0 shows every
+// article. It takes effect only while the state says a profile is set
+// (readstate.threshold), and the stored value survives a profile cleared and
+// set again. An ordered view and a search are opened with the effective one and
+// keep it for their lifetime, as they keep the unread filter; ★ Saved ignores it.
+model.minTier.set(storedTier(lsGet(MIN_TIER_KEY)))
+
+function storedTier(v: string | null): number {
+   return v !== null && /^[0-3]$/.test(v) ? Number(v) : 0
+}
+
+// The effective threshold: the stored one with a profile set, else 0.
+export function minTier(): number {
+   return readstate.threshold()
+}
+// A non-integer is no threshold and changes nothing; an integer is clamped
+// to 0..3 (D189).
+export function setMinTier(t: number) {
+   if (!Number.isInteger(t)) return
+   const n = Math.min(Math.max(t, 0), TIER_MUST)
+   lsSet(MIN_TIER_KEY, String(n))
+   model.minTier.set(n)
+}
+// The lane sheet's button: All → Maybe → Worth reading → Must read → All.
+export function cycleMinTier() {
+   setMinTier((untracked(() => model.minTier()) + 1) % (TIER_MUST + 1))
+}
+
 // ── The active lane and its view ─────────────────────────────────────────────
 // One record per explicit entry (§7.2): the lane, the filter it was entered
 // with, the laneEpoch it bumped, and its view once a command opened it. A
 // record is replaced, never reused, so `a !== active` is "superseded"; a
-// category lane's reopen (onStoreRefreshed) is no entry, and swaps the view
+// category lane's or a thresholded lane's reopen (onStoreRefreshed) is no entry, and swaps the view
 // inside its record. `placing` is the id chromeOf asked the view to place (an
 // at=<id> page, so it asks once per id), null for none. `cgen` is the
 // category-membership generation the view was opened under, `reopening` the
 // reopen out, null for none, and `replaced` every view a reopen replaced in
-// this record (D136).
+// this record (D136). `tier` is the effective relevance threshold it was
+// entered with, and `tgen` the tier generation the view was opened under
+// (D189).
 interface Active {
    readonly lane: Lane
    readonly unread: boolean
+   readonly tier: number
    epoch: number
    view: LaneView | null
    opening: Promise<LaneView> | null
    placing: number | null
    cgen: number
+   tgen: number
    reopening: Reopening | null
    readonly replaced: WeakSet<LaneView>
 }
 
-// A category lane's reopen out (reopen): the adopted state it is out for, and
+// A lane's reopen out (reopen): the adopted state it is out for, and
 // its settling — once it replaced the view, failed, or gave way to a newer
 // one; a failed open settles it too, without a rejection.
 interface Reopening {
@@ -158,11 +192,13 @@ function record(lane: Lane, epoch: number): Active {
    return {
       lane,
       unread: isUnreadOnly(),
+      tier: minTier(),
       epoch,
       view: null,
       opening: null,
       placing: null,
       cgen: 0,
+      tgen: 0,
       reopening: null,
       replaced: new WeakSet(),
    }
@@ -231,23 +267,26 @@ function budget(): number {
 // A lane's view, opened: an ordered lane at first_unread after the outbox
 // drained (§5.3), or at the anchor a #pos asks for; ★ Saved with its saved
 // list; search with its query, at its newest match or the #pos's anchor (D88).
+// Both ordered kinds carry the record's threshold; ★ Saved none (D189).
 async function openLane(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
    const spec = a.lane.spec
    const anchor = o.anchor ?? "first_unread"
    if (spec.kind === "saved") return openSaved(deps, spec, { deadline: o.deadline })
-   if (spec.kind === "search") return openSearchLane(deps, spec, o.anchor ?? "newest")
+   if (spec.kind === "search") return openSearchLane(deps, spec, o.anchor ?? "newest", a.tier)
    if (anchor === "first_unread") await outbox.drained(Math.min(DRAIN_WAIT_MS, o.deadline - Date.now()))
-   return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline })
+   return openOrdered(deps, spec, a.unread, anchor, { deadline: o.deadline }, a.tier)
 }
 
 // Open `a`'s view, or share the open already under way. It records the
-// category-membership generation the open starts under (D136).
+// category-membership generation (D136) and the tier generation
+// (D189) the open starts under.
 // Holding the active lane's view moves model.viewOpened: nav.view() answers
 // from it from then on (D126).
 function openView(a: Active, o: { deadline: number; anchor?: Anchor }): Promise<LaneView> {
    if (a.view !== null) return Promise.resolve(a.view)
    if (a.opening === null) {
       a.cgen = data.categoryGen()
+      a.tgen = data.tierGen()
       const p = openLane(a, o)
       a.opening = p
       p.then(
@@ -466,9 +505,11 @@ function isTombstone(article: IArticleWire): boolean {
 // article on screen sticks until a landing shows it again. An id the view
 // holds no card for (a ★ Saved row past SAVED_CAP, a save adopted with a
 // state) is recorded as unread, as markRead records it (feed −1: no badge
-// moves until the next state): effectiveRead is false there.
+// moves until the next state): effectiveRead is false there. The card's tier
+// rides the mark, for the badges under a threshold (D189).
 function markShown(v: LaneView, id: number): void {
-   readstate.mark([{ id, f: v.card(id)?.f ?? -1, read: v.effectiveRead(id) }], true)
+   const card = v.card(id)
+   readstate.mark([{ id, f: card?.f ?? -1, tier: card?.tier, read: v.effectiveRead(id) }], true)
 }
 
 // The article for a landing: its body, or its tombstone when it answered 410
@@ -598,7 +639,7 @@ async function laneEnd(v: LaneView, end: "first" | "last", deadline?: number): P
    }
    const oldest = (end === "first") !== (v.spec.kind === "search")
    const signal = v.spec.kind === "search" ? searchSignal() : undefined
-   const page = await state.listPage(pageReq(v.spec, v.unread, { at: oldest ? "oldest" : "newest" }), {
+   const page = await state.listPage(pageReq(v.spec, v.unread, { at: oldest ? "oldest" : "newest" }, v.tier), {
       deadline,
       signal,
    })
@@ -893,6 +934,12 @@ export function isMember(id: number): boolean {
    return view().isMember(id)
 }
 
+// The relevance tier of the article the reader opened, null when unscored or
+// when no card is known (D189): the kicker's dots read it.
+export function cardTier(id: number): number | null {
+   return knownCard(id)?.tier ?? null
+}
+
 // The feed of a card the active view holds, −1 when it holds none: what a
 // cursor seat needs beside the id (nav.select takes the pair).
 export function cardFeed(id: number): number {
@@ -911,7 +958,7 @@ export function markRead(id: number, read: boolean): void {
    // flag (feed −1: no badge moves until the next state).
    const card = knownCard(id)
    const now = card === undefined ? !read : readstate.effectiveRead(card, card.rgen)
-   readstate.mark([{ id, f: card?.f ?? -1, read: now }], read)
+   readstate.mark([{ id, f: card?.f ?? -1, tier: card?.tier, read: now }], read)
 }
 
 // The `u` key, the menu item and the kicker's Keep unread: the article on
@@ -935,12 +982,17 @@ export function canMarkLaneRead(): boolean {
 // The resident cards up to it flip at once and stay on screen as read (D32);
 // the handle's undo restores the rendering the lane had before (D66-rdr-13).
 // readstate keeps both the flip and the covered queued marks to ids ≤ upto;
-// the lane test is the view's (by feed; by membership for w: and c:).
+// the lane test is the view's (by feed; by membership for w: and c:). Under a
+// threshold the op carries it, so the server marks only the tiers shown, and
+// only the cards shown flip (D189).
 export function markLaneRead(): readstate.MarkLaneHandle | null {
    if (!canMarkLaneRead()) return null
    const v = view()
-   const resident = v.resident().map((c) => ({ id: c.id, f: c.f, read: v.effectiveRead(c.id) }))
-   return readstate.markLane(v.spec.token, v.newestShown(), resident, (id, feed) => v.inLane(id, feed))
+   const resident = v
+      .resident()
+      .filter((c) => shownAt(c.tier, v.tier))
+      .map((c) => ({ id: c.id, f: c.f, tier: c.tier, read: v.effectiveRead(c.id) }))
+   return readstate.markLane(v.spec.token, v.newestShown(), resident, (id, feed) => v.inLane(id, feed), v.tier)
 }
 
 // A digest edition's window read in one op (D167): every id it covered,
@@ -948,10 +1000,11 @@ export function markLaneRead(): readstate.MarkLaneHandle | null {
 // view's, else the card cache's) flip at once from their effective flags and
 // carry their feeds; the rest move with the answer's `changed`.
 export function markIdsRead(ids: readonly number[]): readstate.MarkIdsHandle {
-   const known: Array<{ id: number; f: number; read: boolean }> = []
+   const known: readstate.MarkCard[] = []
    for (const id of ids) {
       const card = knownCard(id)
-      if (card !== undefined) known.push({ id, f: card.f, read: readstate.effectiveRead(card, card.rgen) })
+      if (card !== undefined)
+         known.push({ id, f: card.f, tier: card.tier, read: readstate.effectiveRead(card, card.rgen) })
    }
    return readstate.markIds(ids, known)
 }
@@ -964,13 +1017,17 @@ export function markIdsRead(ids: readonly number[]): readstate.MarkIdsHandle {
 // gen only grows under one instance: a restore from a `store backup` copy is a
 // new instance (D99), so the views never see a lower one (D130). A category
 // lane, or a search scoped to one, whose view was opened under another cgen
-// is reopened instead (reopen).
+// is reopened instead (reopen), and so is a view shown under a relevance
+// threshold that was opened under another tgen (D189).
 export function onStoreRefreshed(): void {
    abortPrefetch()
    const a = active
    const v = a.view
    if (v === null) return
-   if (inCategory(v.spec) && v.note === "" && a.cgen !== data.categoryGen()) reopen(a, v)
+   const moved =
+      (inCategory(v.spec) && v.note === "" && a.cgen !== data.categoryGen()) ||
+      (v.tier > 0 && v.note === "" && a.tgen !== data.tierGen())
+   if (moved) reopen(a, v)
    else void v.pageNewer().catch(() => {})
 }
 
@@ -992,7 +1049,10 @@ export function setListTop(fn: () => number): void {
 // Every other lane gains members only above its newest one, so a newer page is
 // all a refresh needs; a category lane also gains and loses them below its top
 // (a backlog sorted newest first over several writes, a retried article, a
-// re-sort), which the server signals by moving cgen (D136). So the
+// re-sort), which the server signals by moving cgen (D136), and so does any
+// lane shown under a relevance threshold when a sort writes a tier (a backlog
+// scored over several calls, a profile or fixed-tier edit's re-score, a
+// retried miss), which it signals by moving tgen (D189). So the
 // lane is opened again where the reader stands: on the list surface at its
 // top visible row (never the selected row, which a scrolled list has left),
 // else at the article on screen (the cursor), else at the lane's own entry
@@ -1007,7 +1067,7 @@ export function setListTop(fn: () => number): void {
 // lane. A search is opened beside the one shown (lane-search.ts
 // reopenSearchLane), which keeps its pages until the swap. A reopen that fails,
 // or a search that answers with a note (a timeout's empty view), keeps the old
-// view and its recorded cgen, so the next adopted state tries again; one of a
+// view and its recorded cgen and tgen, so the next adopted state tries again; one of a
 // newer state supersedes one still out. While one is out, the list's growth
 // waits for it (reopenPending) instead of paging the old view newer: a reopen
 // that fails pages it then, as an adopted state pages any other lane.
@@ -1015,6 +1075,7 @@ function reopen(a: Active, v: LaneView): void {
    const of = data.db
    if (a.reopening?.of === of) return
    const cgen = data.categoryGen()
+   const tgen = data.tierGen()
    const shown = v.newestShown()
    const top = listTop()
    const cursor = cursorChron()
@@ -1022,7 +1083,7 @@ function reopen(a: Active, v: LaneView): void {
    const spec = a.lane.spec
    const opened =
       spec.kind === "search"
-         ? reopenSearchLane(deps, spec, anchor ?? "newest")
+         ? reopenSearchLane(deps, spec, anchor ?? "newest", a.tier)
          : { view: openLane(a, { deadline: budget(), anchor }), adopt: () => {}, drop: () => {} }
    const failed = (): void => {
       opened.drop()
@@ -1042,6 +1103,7 @@ function reopen(a: Active, v: LaneView): void {
          a.opening = Promise.resolve(next)
          a.placing = null
          a.cgen = cgen
+         a.tgen = tgen
          a.reopening = null
          a.epoch = untracked(() => model.laneEpoch()) + 1
          batch(() => {
@@ -1062,7 +1124,7 @@ export function reopenPending(v: LaneView): Promise<void> | null {
    return active.view === v && r !== null ? r.done : null
 }
 
-// Whether the active view replaced `v` in a category lane's reopen, once or
+// Whether the active view replaced `v` in a reopen (D136, D189), once or
 // more (two may land before the list rebuilds): the list's rebuild over it
 // keeps the rows on screen where they are (list.ts render).
 export function reopenedFrom(v: LaneView): boolean {
@@ -1075,24 +1137,22 @@ export function reopenedFrom(v: LaneView): boolean {
 // request simply goes unused. A query the window would not send (below the
 // 3-letter rule, or over D57's byte cap) asks for nothing; one it would is a
 // page of lane=search, at=newest or at the pos hashView opens it at (D88).
+// The state is not installed either, so the threshold is the stored one: when
+// the state turns out to have no profile, the first route opens the lane
+// without it and this request goes unused (D189).
 export function bootLanding(hash: string): data.BootLanding {
    const spec = laneOf(parseHashTokens(hash), () => true)
    const posStr = hashPos(hash)
    const pos = isPosInt(posStr) ? Number(posStr) : -1
+   const tier = untracked(() => model.minTier())
    const out: data.BootLanding = {}
    if (pos >= 0) out.article = pos
    if (spec.kind === "saved") out.list = { saved: true }
    else if (spec.kind === "search") {
       const q = spec.q ?? ""
-      if (unsentNote(q) === null)
-         out.list = {
-            lane: "search",
-            search: { q, scope: spec.scope ?? null },
-            unread: false,
-            cursor: { at: pos >= 0 ? pos : "newest" },
-         }
+      if (unsentNote(q) === null) out.list = pageReq(spec, false, { at: pos >= 0 ? pos : "newest" }, tier)
    } else {
-      out.list = { lane: spec.token, unread: isUnreadOnly(), cursor: { at: pos >= 0 ? pos : "first_unread" } }
+      out.list = pageReq(spec, isUnreadOnly(), { at: pos >= 0 ? pos : "first_unread" }, tier)
       if (pos < 0) out.listAfter = outbox.drained(DRAIN_WAIT_MS)
    }
    return out
@@ -1300,6 +1360,20 @@ export function searchShort(): boolean {
 onChange(
    () => model.unreadOnly(),
    () => reapplyLane(),
+)
+
+// So is a move of the effective threshold (D189): the stored one
+// changed while a profile is set, or a profile appeared or went (an adopted
+// state, so stateRev). An instance change re-enters the lane on its own, below.
+onChange(
+   () => {
+      model.stateRev()
+      return { inst: model.instance(), t: effectiveThreshold(state.db.rprof, model.minTier()) }
+   },
+   (now, prev) => {
+      if (now.inst === prev.inst) reapplyLane()
+   },
+   (a, b) => a.t === b.t && a.inst === b.inst,
 )
 
 // An instance change (§4.3): ids name other articles now, so nothing under the

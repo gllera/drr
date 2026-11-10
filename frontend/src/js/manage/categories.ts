@@ -38,7 +38,8 @@
 // better message, and shows the server's own error as is for the rest.
 
 import { fold } from "../search"
-import { mapi } from "./api"
+import { TIER_NAMES, tierDots } from "../tier"
+import { errText, mapi } from "./api"
 import {
    closeDialog,
    confirmDelete,
@@ -50,10 +51,21 @@ import {
    openDialog,
    relTime,
    saveDialog,
+   settle,
 } from "./kit"
 import { loadOverview, overview, watch } from "./overview"
 import type { CategoryView, OverviewView, SortingView } from "./types"
 
+const PROFILE_MAX = 2000
+const PROFILE_HINT =
+   "What you follow, and your situation, so the model can tell what affects you. Saving re-scores the last 7 days."
+const TIER_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+   ["none", "None"],
+   ["skip", "Skip"],
+   ["maybe", "Maybe"],
+   ["read", "Read"],
+   ["must", "Must"],
+]
 const NAME_MAX_BYTES = 64
 const DESCRIPTION_MAX = 600
 // The suggestion list's length; past it a note counts the rest (D139).
@@ -64,6 +76,7 @@ const BRANCH_EXPLAIN =
    "Articles of these tags and feeds are sorted only inside this branch. Anything no source claims is never sorted."
 const TREE_EXPLAIN =
    "Articles of these tags and feeds are sorted anywhere in the tree. Anything no source claims is never sorted."
+const TIER_HINT = "Fixes the tier of every article filed here, instead of the model's score."
 const CLOSED_LABEL = "Only articles from these sources"
 const CLOSED_HINT = "Claude won't file other articles in this branch, even when they fit its description."
 const NOTHING_SORTED = "no sources: nothing is sorted"
@@ -102,13 +115,33 @@ export function noSourcesAnywhere(snap: OverviewView | null | undefined): boolea
    return !(snap?.categories ?? []).some((c) => c.tags.length > 0 || c.feeds.length > 0)
 }
 
-// The status line at the top, "Sorting: <summary>", and with a sorter its
-// model and usage as one muted line.
-function sortingStatus(s: SortingView, noSources: boolean): HTMLElement {
+// The tail of the status line (D189): "no profile" without one, else
+// the last 7 days by tier, most relevant first, as percentages of the scored
+// articles, then the unscored count. Nothing when nothing is there to say.
+// breakdown is [unscored, skip, maybe, read, must].
+export function relevanceSummary(r: OverviewView["relevance"] | undefined): string {
+   if (!r) return ""
+   if (r.profile === "") return "no profile"
+   const [unscored, ...tiers] = r.breakdown
+   const scored = tiers.reduce((a, b) => a + b, 0)
+   const parts: string[] = []
+   if (scored > 0) {
+      for (let t = tiers.length - 1; t >= 0; t--) {
+         parts.push(`${TIER_NAMES[t]} ${Math.round((tiers[t] * 100) / scored)} %`)
+      }
+   }
+   if (unscored > 0) parts.push(`${unscored} unscored`)
+   return parts.join(" · ")
+}
+
+// The status line at the top, "Sorting: <summary>" with the relevance tail,
+// and with a sorter its model and usage as one muted line.
+function sortingStatus(s: SortingView, noSources: boolean, r?: OverviewView["relevance"]): HTMLElement {
+   const tail = relevanceSummary(r)
    const box = h(
       "div",
       { class: "sorting-status" },
-      h("p", { class: "status-line" }, "Sorting: " + sortingSummary(s, noSources)),
+      h("p", { class: "status-line" }, "Sorting: " + sortingSummary(s, noSources) + (tail ? " · " + tail : "")),
    )
    if (s.enabled) {
       box.append(
@@ -278,7 +311,7 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
          h(
             "tr",
             { class: "branch", "data-row": "branch", "data-id": id, "data-depth": String(depth) },
-            indent(h("td", { class: "name" }, name), depth + 1),
+            indent(h("td", { class: "name" }, name, ...tierMark(c)), depth + 1),
             h("td", { class: "total" }, c.total.toLocaleString()),
             rowActions(id, path, c, c),
          ),
@@ -294,6 +327,54 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
       ),
    )
    return h("table", { class: "cat-tree", "aria-label": "Category tree" }, h("tbody", {}, ...body))
+}
+
+// The dots of a branch's fixed tier, after its name (D189); none for
+// a branch without one. Skip is tier 0: three hollow dots, not no dots.
+function tierMark(c: CategoryView): HTMLElement[] {
+   const t = c.tier === null || c.tier === undefined ? -1 : TIER_NAMES.indexOf(c.tier as (typeof TIER_NAMES)[number])
+   return t === -1 ? [] : [tierDots(t)]
+}
+
+// The profile box (D189): what the operator follows, saved whole.
+// Built once, so a redraw never eats what is being typed; counts code points
+// as the server does and shows the server's refusal as the dialogs do.
+function profileBox(initial: string): HTMLElement {
+   const ta = h("textarea", { id: "c_profile", name: "profile", rows: "4", "aria-describedby": "c_profile_hint" })
+   ta.value = initial
+   const err = h("div", { class: "formerr" })
+   const save = h(
+      "button",
+      {
+         class: "btn",
+         onclick: async () => {
+            err.textContent = ""
+            const profile = ta.value.trim()
+            if (Array.from(profile).length > PROFILE_MAX) {
+               err.textContent = `profile is over ${PROFILE_MAX} characters`
+               return
+            }
+            try {
+               await mapi("PUT", "/api/relevance-profile", { profile })
+            } catch (e) {
+               err.textContent = errText(e)
+               return
+            }
+            ta.value = profile
+            await settle("Updated the relevance profile")
+         },
+      },
+      "Save",
+   )
+   return h(
+      "div",
+      { class: "profile-box" },
+      h("label", { for: "c_profile" }, "Profile"),
+      ta,
+      h("p", { class: "hint", id: "c_profile_hint" }, PROFILE_HINT),
+      err,
+      h("div", { class: "row" }, save),
+   )
 }
 
 async function deleteBranch(c: CategoryView, from?: HTMLDialogElement): Promise<boolean> {
@@ -332,7 +413,9 @@ export async function showCategoriesDialog(): Promise<void> {
             : at === null || at === document.body
               ? opener
               : null)
-      statusBox.replaceChildren(snap?.sorting ? sortingStatus(snap.sorting, noSourcesAnywhere(snap)) : "")
+      statusBox.replaceChildren(
+         snap?.sorting ? sortingStatus(snap.sorting, noSourcesAnywhere(snap), snap.relevance) : "",
+      )
       listBox.replaceChildren(categoryList(snap))
       if (key) listBox.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus()
    }
@@ -340,6 +423,7 @@ export async function showCategoriesDialog(): Promise<void> {
       "categories srr-mdlg-md",
       h("h3", {}, "Categories"),
       statusBox,
+      profileBox(overview()?.relevance?.profile ?? ""),
       listBox,
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
    )
@@ -380,6 +464,14 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
    // lines of text, not a one-line field.
    const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4", "aria-describedby": "c_desc_hint" })
    descIn.value = c?.description ?? ""
+   // The branch's fixed relevance tier (D189); sent only when changed.
+   const tierSel = h(
+      "select",
+      { id: "c_tier", name: "tier" },
+      ...TIER_OPTIONS.map(([v, label]) => h("option", { value: v }, label)),
+   )
+   const tierWas = c?.tier ?? "none"
+   tierSel.value = tierWas
    const err = h("div", { class: "formerr" })
    const where = under !== undefined ? "Under " + under.path : "At the top level"
 
@@ -400,13 +492,14 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
                err.textContent = bad
                return
             }
+            const tier = tierSel.value !== tierWas ? { tier: tierSel.value } : {}
             await saveDialog(
                dlg,
                err,
                () =>
                   c
-                     ? mapi("PUT", "/api/categories/" + c.id, { name, description })
-                     : mapi("POST", "/api/categories", { parent, name, description, tags: [], feeds: [] }),
+                     ? mapi("PUT", "/api/categories/" + c.id, { name, description, ...tier })
+                     : mapi("POST", "/api/categories", { parent, name, description, tags: [], feeds: [], ...tier }),
                (c ? "Updated branch " : "Added branch ") + name,
             )
          },
@@ -423,6 +516,9 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
       h("label", { for: "c_desc" }, "Description"),
       descIn,
       h("p", { class: "hint desc-hint", id: "c_desc_hint" }, DESC_HINT),
+      h("label", { for: "c_tier" }, "Relevance tier"),
+      tierSel,
+      h("p", { class: "hint tier-hint" }, TIER_HINT),
       err,
    )
    dlg.append(dialogRow(dlg, save, c ? () => deleteBranch(c, dlg) : null))

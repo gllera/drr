@@ -46,7 +46,8 @@ const cat = (
    tags: string[] = [],
    feeds: number[] = [],
    closed = false,
-): CategoryView => ({ id, parent, name, description, pos, total, unread: 0, tags, feeds, closed })
+   tier: string | null = null,
+): CategoryView => ({ id, parent, name, description, pos, total, unread: 0, tags, feeds, closed, tier })
 
 // Depth first, as the server orders it: ofertas (ropa), tech.
 const TREE: CategoryView[] = [
@@ -83,6 +84,7 @@ const snap = (
    categories: CategoryView[],
    sorting: Partial<SortingView> = {},
    treeSources: { tags: string[]; feeds: number[] } = { tags: [], feeds: [] },
+   relevance: OverviewView["relevance"] = { profile: "I follow example things", breakdown: [0, 0, 0, 0, 0] },
 ): OverviewView => ({
    feeds: FEEDS,
    tags: TAGS,
@@ -91,6 +93,7 @@ const snap = (
    uncategorized: { total: 87, unread: 3 },
    sorting: { ...SORTING, ...sorting },
    tree_sources: treeSources,
+   relevance,
    gen: 1,
    last_id: -1,
    fetched_at: 0,
@@ -454,7 +457,7 @@ describe("adding and editing (D139)", () => {
       expect(ed).not.toBe(d)
       expect(ed.querySelector("h3")!.textContent).toBe("New branch")
       expect(ed.querySelector(".where")!.textContent).toBe("Under ofertas")
-      expect(ed.querySelector("select")).toBeNull()
+      expect(ed.querySelector("select:not(#c_tier)")).toBeNull()
       expect(ed.querySelector('[name="parent"]')).toBeNull()
       expect([...ed.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Delete")
       set(field(ed, "name"), "  zapatos ")
@@ -536,7 +539,7 @@ describe("adding and editing (D139)", () => {
       expect(ed.querySelector('label[for="c_desc"]')).not.toBeNull()
       expect(ed.querySelector(".desc-hint")!.textContent).toContain("Claude reads")
       expect(button(ed, "Delete")).toBeTruthy()
-      expect(ed.querySelector("select")).toBeNull()
+      expect(ed.querySelector("select:not(#c_tier)")).toBeNull()
       set(field(ed, "name"), "deals")
       set(field(ed, "description"), "bargains")
       button(ed, "Save").click()
@@ -1066,5 +1069,189 @@ describe("sortingSummary (the store card's Sorting line)", () => {
          "overloaded · no sources",
       )
       expect(sortingSummary({ ...SORTING, failures: 1 }, true)).toBe("failing · no sources")
+   })
+})
+
+describe("relevance in the Categories dialog (D189)", () => {
+   const statusOf = (d: HTMLElement): string => d.querySelector(".sorting-status .status-line")!.textContent!
+
+   it("the status line ends in the tier breakdown over the scored articles, with the unscored count", async () => {
+      const relevance = { profile: "I follow example things", breakdown: [7, 18, 39, 31, 12] }
+      stubFetch({ snap: snap(TREE, {}, { tags: ["gadgets"], feeds: [] }, relevance) })
+      await showCategoriesDialog()
+      expect(statusOf(dialogs()[0])).toMatch(/ · must 12 % · read 31 % · maybe 39 % · skip 18 % · 7 unscored$/)
+   })
+
+   it("shows only the unscored count when nothing is scored, and nothing extra when all is zero", async () => {
+      const cur = {
+         snap: snap(TREE, {}, { tags: ["gadgets"], feeds: [] }, { profile: "p", breakdown: [5, 0, 0, 0, 0] }),
+      }
+      stubFetch(cur)
+      await showCategoriesDialog()
+      expect(statusOf(dialogs()[0])).toMatch(/ok · not sorted yet · 5 unscored$/)
+      button(dialogs()[0], "Close").click()
+      invalidate()
+      cur.snap = snap(TREE, {}, { tags: ["gadgets"], feeds: [] }, { profile: "p", breakdown: [0, 0, 0, 0, 0] })
+      await showCategoriesDialog()
+      expect(statusOf(dialogs()[0])).toBe("Sorting: ok · not sorted yet")
+   })
+
+   it("says no profile when the profile is empty", async () => {
+      stubFetch({ snap: snap(TREE, {}, { tags: ["gadgets"], feeds: [] }, { profile: "", breakdown: [3, 0, 0, 0, 0] }) })
+      await showCategoriesDialog()
+      expect(statusOf(dialogs()[0])).toBe("Sorting: ok · not sorted yet · no profile")
+   })
+
+   it("the profile box sits between the status line and the list, with the current profile and the hint", async () => {
+      stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      const box = d.querySelector<HTMLElement>(".profile-box")!
+      expect(
+         d.querySelector(".sorting-status")!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      expect(box.compareDocumentPosition(d.querySelector(".cat-tree")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(d.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things")
+      expect(box.textContent).toContain(
+         "What you follow, and your situation, so the model can tell what affects you. Saving re-scores the last 7 days.",
+      )
+   })
+
+   it("Save PUTs the trimmed profile, re-reads the overview and asks the reader to refresh", async () => {
+      const cur = { snap: snap(TREE) }
+      const calls = stubFetch(cur, () => json(200, { profile: "I live in Example City", changed: true }))
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      const ta = d.querySelector<HTMLTextAreaElement>("#c_profile")!
+      ta.value = "  I live in Example City \n"
+      cur.snap = snap(
+         TREE,
+         {},
+         { tags: [], feeds: [] },
+         { profile: "I live in Example City", breakdown: [0, 0, 0, 0, 0] },
+      )
+      button(d.querySelector(".profile-box")!, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/relevance-profile", method: "PUT", body: { profile: "I live in Example City" } },
+      ])
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      expect(dialogs()).toEqual([d])
+      expect(d.querySelector(":scope > .srr-mdlg-notice")!.textContent).toBe("Updated the relevance profile")
+   })
+
+   it("a Save whose re-read fails says the write landed, in the words every dialog uses", async () => {
+      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      stubFetch(cur, () => json(200, { profile: "p", changed: true }))
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      d.querySelector<HTMLTextAreaElement>("#c_profile")!.value = "p"
+      cur.down = true
+      button(d.querySelector(".profile-box")!, "Save").click()
+      await settle()
+      expect(d.querySelector(":scope > .srr-mdlg-notice")!.textContent).toBe(
+         "Updated the relevance profile — the feed list could not be re-read: overview down",
+      )
+   })
+
+   it("refuses over 2,000 code points without a request, counting an emoji once", async () => {
+      const calls = stubFetch({ snap: snap(TREE) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      const ta = d.querySelector<HTMLTextAreaElement>("#c_profile")!
+      ta.value = "😀".repeat(2000)
+      button(d.querySelector(".profile-box")!, "Save").click()
+      await settle()
+      expect(writes(calls).length).toBe(1)
+      calls.length = 0
+      ta.value = "😀".repeat(2001)
+      button(d.querySelector(".profile-box")!, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([])
+      expect(d.querySelector(".profile-box .formerr")!.textContent).toBe("profile is over 2000 characters")
+   })
+
+   it("shows a server refusal as the dialog shows its other errors", async () => {
+      stubFetch({ snap: snap(TREE) }, () => json(400, { error: "profile is over 2000 characters" }))
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      d.querySelector<HTMLTextAreaElement>("#c_profile")!.value = "x"
+      button(d.querySelector(".profile-box")!, "Save").click()
+      await settle()
+      expect(d.querySelector(".profile-box .formerr")!.textContent).toBe("profile is over 2000 characters")
+   })
+
+   it("the branch editor's Tier select defaults to the branch's tier and sends tier only when changed", async () => {
+      const tree = [cat(1, -1, "ofertas", 0, 512, "deals", [], [], false, "read"), TREE[2]]
+      const calls = stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      nameBtn(row(d, "ofertas")).click()
+      let ed = top()
+      const sel = ed.querySelector<HTMLSelectElement>("select#c_tier")!
+      expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
+         ["none", "None"],
+         ["skip", "Skip"],
+         ["maybe", "Maybe"],
+         ["read", "Read"],
+         ["must", "Must"],
+      ])
+      expect(sel.value).toBe("read")
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)[0].body).toEqual({ name: "ofertas", description: "deals" })
+
+      calls.length = 0
+      nameBtn(row(d, "ofertas")).click()
+      ed = top()
+      const sel2 = ed.querySelector<HTMLSelectElement>("select#c_tier")!
+      sel2.value = "must"
+      sel2.dispatchEvent(new Event("change", { bubbles: true }))
+      button(ed, "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/1", method: "PUT", body: { name: "ofertas", description: "deals", tier: "must" } },
+      ])
+   })
+
+   it("choosing None on a tiered branch sends tier none, which clears it", async () => {
+      const tree = [cat(1, -1, "ofertas", 0, 512, "deals", [], [], false, "skip")]
+      const calls = stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      nameBtn(row(dialogs()[0], "ofertas")).click()
+      const sel = top().querySelector<HTMLSelectElement>("select#c_tier")!
+      sel.value = "none"
+      button(top(), "Save").click()
+      await settle()
+      expect((writes(calls)[0].body as { tier: string }).tier).toBe("none")
+   })
+
+   it("a new branch sends tier only when one is chosen", async () => {
+      const calls = stubFetch({ snap: snap(TREE) }, () => json(200, { id: 5 }))
+      await showCategoriesDialog()
+      addBtn(row(dialogs()[0], "Whole tree")).click()
+      expect(top().querySelector<HTMLSelectElement>("select#c_tier")!.value).toBe("none")
+      set(field(top(), "name"), "cine")
+      top().querySelector<HTMLSelectElement>("select#c_tier")!.value = "maybe"
+      button(top(), "Save").click()
+      await settle()
+      expect((writes(calls)[0].body as { tier: string }).tier).toBe("maybe")
+   })
+
+   it("a branch with a fixed tier shows that many filled dots after its name; others show none", async () => {
+      const tree = [
+         cat(1, -1, "ofertas", 0, 512, "deals", [], [], false, "read"),
+         cat(3, -1, "tech", 1, 310, "", [], [], false, "skip"),
+         cat(4, -1, "misc", 2, 0),
+      ]
+      stubFetch({ snap: snap(tree) })
+      await showCategoriesDialog()
+      const d = dialogs()[0]
+      const dots = (name: string) => row(d, name).querySelectorAll(".srr-tier:not([hidden]) i.on").length
+      expect(dots("ofertas")).toBe(2)
+      expect(row(d, "ofertas").querySelectorAll(".srr-tier i").length).toBe(3)
+      expect(dots("tech")).toBe(0)
+      expect(row(d, "tech").querySelector(".srr-tier:not([hidden])")).not.toBeNull()
+      expect(row(d, "misc").querySelector(".srr-tier")).toBeNull()
    })
 })

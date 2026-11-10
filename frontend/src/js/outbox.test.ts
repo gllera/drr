@@ -74,6 +74,29 @@ describe("recording (spec §5.4)", () => {
       expect(outbox.clock()).toBe(5)
    })
 
+   // D189: a read entry keeps its card's tier, for the badges under
+   // a threshold; stored as a fourth element only when there is one.
+   it("a read entry's tier persists as a fourth element, survives a reload, and a re-record without one keeps it", async () => {
+      await boot()
+      outbox.recordRead([{ ...e(3), tier: 0 }, { ...e(4), tier: null }, e(5)], true)
+      outbox.recordRead([{ ...e(3, 1, true), tier: undefined }], false)
+      expect(stored()).toMatchObject({
+         read: { "3": [false, 1, false, 0], "4": [true, 0, false], "5": [true, 1, false] },
+      })
+      otherTab({
+         i: "inst-1",
+         read: { "6": [true, 0, false, 3], "7": [true, 1, false, 4], "8": [true, 0, false, "2"] },
+         saved: [],
+         lane: [],
+      })
+      outbox.recordRead([], true) // a record re-reads storage
+      expect([...outbox.pendingRead()]).toEqual([
+         [6, { read: true, feed: 0, wasRead: false, tier: 3 }],
+         [7, { read: true, feed: 1, wasRead: false }],
+         [8, { read: true, feed: 0, wasRead: false }],
+      ])
+   })
+
    it("a lane op deletes the read AND unread entries it covers, only ids ≤ upto, and keeps them on its record", async () => {
       await boot()
       outbox.recordRead([e(1), e(2)], true)
@@ -86,6 +109,59 @@ describe("recording (spec §5.4)", () => {
       expect([...outbox.pendingRead().keys()]).toEqual([1, 8])
       expect(outbox.pendingLaneRecords()).toEqual([rec])
       expect(stored()).toMatchObject({ lane: [{ lane: "f:0", upto: 6 }] })
+   })
+
+   // D189: a lane op carries the threshold it was made under, kept
+   // in storage, sent in its body, and part of its identity.
+   it("a lane op's threshold persists, survives a reload, rides its body and tells it from the untiered op", async () => {
+      await boot()
+      const rec = outbox.recordLane({ lane: "f:0", upto: 6, tier: 2 }, () => false)
+      outbox.recordLane({ lane: "f:0", upto: 6 }, () => false)
+      outbox.recordLane({ lane: "f:0", upto: 7, tier: 0 }, () => false)
+      expect(stored()).toMatchObject({
+         lane: [
+            { lane: "f:0", upto: 6, tier: 2 },
+            { lane: "f:0", upto: 6 },
+            { lane: "f:0", upto: 7 },
+         ],
+      })
+      // Another tab's copy of the same queue keeps our records, the tier telling the two f:0 ops apart.
+      otherTab(stored())
+      expect(outbox.pendingLaneRecords()[0]).toBe(rec)
+      expect(outbox.pendingLaneRecords().map((r) => r.op)).toEqual([
+         { lane: "f:0", upto: 6, tier: 2 },
+         { lane: "f:0", upto: 6 },
+         { lane: "f:0", upto: 7 },
+      ])
+      await outbox.flush()
+      expect(sent().map(([, b]) => b)).toEqual([
+         { lane: "f:0", upto: 6, tier: 2 },
+         { lane: "f:0", upto: 6 },
+         { lane: "f:0", upto: 7 },
+      ])
+   })
+
+   it("a stored lane op's tier that is no threshold is dropped on load", async () => {
+      localStorage.setItem(
+         "drr-outbox",
+         JSON.stringify({
+            i: "inst-1",
+            read: {},
+            saved: [],
+            lane: [
+               { lane: "all", upto: 1, tier: 3 },
+               { lane: "all", upto: 2, tier: 7 },
+               { lane: "all", upto: 3, tier: "2" },
+            ],
+         }),
+      )
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+      stop = outbox.init()
+      expect(outbox.pendingLaneRecords().map((r) => r.op)).toEqual([
+         { lane: "all", upto: 1, tier: 3 },
+         { lane: "all", upto: 2 },
+         { lane: "all", upto: 3 },
+      ])
    })
 
    it("the outbox enforces ≤ upto even when covers says yes", async () => {

@@ -13,6 +13,7 @@ export interface PageReq {
    lane: string // an ORDERED API token: all | f:<id> | t:<tag> | w:<rule> | c:<id> | c:none; or "search" (D88)
    search?: { q: string; scope: string | null } // present iff lane === "search"; unread is false then
    unread: boolean
+   tier?: number // the relevance threshold, 1..3; absent or 0 = none (D189). Never on ★ Saved
    cursor: Cursor
    limit?: 1 // only a ★ Saved row's card lookup sets it (RDR-14); pages use the server default (100)
 }

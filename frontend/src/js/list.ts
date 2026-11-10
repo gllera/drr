@@ -23,6 +23,7 @@ import { savedNow } from "./saved"
 // below.
 import { matchSpans } from "./search"
 import { untracked } from "./signals"
+import { tierDots } from "./tier"
 import { windowScroller, type Scroller } from "./scroller"
 import { isSplit } from "./split"
 
@@ -206,8 +207,9 @@ export function setup(
 ): void {
    container = el
    onOpen = open
-   // A category lane's reopen anchors at the list's top visible row while the
-   // list holds the reader's position (D136).
+   // A lane's reopen (a category lane's, D136; a thresholded lane's,
+   // D189) anchors at the list's top visible row while the list
+   // holds the reader's position.
    nav.setListTop(topRow)
    scrollSync = scroll ?? null
    onError = onPageError ?? (() => {})
@@ -659,7 +661,8 @@ export function rowEl(
    const head = el("div", "srr-row-head")
    const source = el("span", "srr-row-source")
    const age = el("time", "srr-row-age")
-   head.append(source, age)
+   // The tier's dots between the two (D189); hidden until a card says.
+   head.append(source, rowTier(null), age)
    const title = el("div", "srr-row-title")
    // A headline takes its direction from its own first strong character, so an
    // Arabic or Hebrew title lines up right beside Latin ones instead of
@@ -721,6 +724,14 @@ function paintTitle(host: Element, text: string): void {
    if (at < text.length) host.append(text.slice(at))
 }
 
+// A row's tier dots (D189): tier.ts's glyph under the row's own class,
+// hidden for an unscored card (null), dimmed on a read row by CSS.
+function rowTier(tier: number | null): HTMLElement {
+   const dots = tierDots(tier)
+   dots.classList.add("srr-row-tier")
+   return dots
+}
+
 // Populate a row's card-derived content in place: a skeleton once its card has
 // been looked up, or rowEl's own content path when the card is present.
 // Idempotent. `read` is the view's effective flag for the card.
@@ -734,13 +745,16 @@ export function fillRow(a: HTMLElement, card: ICardWire, read: boolean): void {
    a.dataset.ts = String(card.w)
    paintRead(a, read)
    // rowEl builds every row as a.append(body, tools) / body.append(head, title) /
-   // head.append(source, age), and fillRow is only ever handed a row rowEl made
+   // head.append(source, tier, age), and fillRow is only ever handed a row rowEl made
    // — so these are O(1) sibling reads rather than three descendant queries per
    // row, ~90 per scroll page-in. Same trade the star lookup in refresh() takes:
    // it couples this function to rowEl's shape, which is why they sit together.
    const body = a.firstElementChild!
    const head = body.firstElementChild!
    head.firstElementChild!.textContent = data.feedTitle(card.f) // .srr-row-source
+   // Rows are recycled: the dots are rebuilt from this card, so an unscored one
+   // hides what the previous card showed.
+   head.firstElementChild!.nextElementSibling!.replaceWith(rowTier(card.tier ?? null)) // .srr-row-tier
    head.lastElementChild!.textContent = timeAgo(card.w) // .srr-row-age
    paintTitle(body.lastElementChild as HTMLElement, card.t || "(untitled)")
    a.classList.remove("srr-row-skeleton")
@@ -1209,7 +1223,7 @@ export function reconcile(mounted: boolean): Promise<void> | null {
 
 export async function render(anchorNow = false, onInteractive?: () => void): Promise<void> {
    const my = (tok = {})
-   // A rebuild over a category lane's reopened view (D136) keeps
+   // A rebuild over a reopened view (D136, D189) keeps
    // what is on screen: the rows there now, measured before they go.
    const place = !anchorNow && lv !== null && nav.reopenedFrom(lv) ? onScreen() : []
    teardownObserver()
@@ -1624,8 +1638,8 @@ export function rerender(): Promise<void> {
 // stays (no flicker). An empty state (fresh store, all-caught-up, no rows)
 // rebuilds instead: there is nothing on screen to disturb.
 //
-// A category lane's reopen (D136) is the exception to "already started": the
-// state that moved cgen started no newer page, but a reopen, whose rebuild
+// A lane's reopen (D136; D189) is the exception to "already started":
+// the state that moved cgen or tgen started no newer page, but a reopen, whose rebuild
 // (listSurface, over the reopened view) discards the rows and the view these
 // came from. So while one is out over the built view (nav.reopenPending, a
 // newer state's included) the growth waits instead of paging that view newer
@@ -1738,7 +1752,7 @@ function keepTarget(id: number, off: number): number | null {
 }
 
 // The rows on screen, top first, each with its offset from the top of the
-// scrolled box: what a category lane's reopen keeps in place (D136).
+// scrolled box: what a lane's reopen keeps in place (D136, D189).
 // None while the list is hidden, or has no layout (jsdom).
 function onScreen(): Array<{ id: number; off: number }> {
    const out: Array<{ id: number; off: number }> = []

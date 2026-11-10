@@ -33,6 +33,7 @@ import { restartAnimation } from "./motion"
 import * as nav from "./nav"
 import * as player from "./player"
 import { onChange } from "./signals"
+import { thresholdLabel, tierDots } from "./tier"
 import { wireTTS } from "./tts"
 
 // The real reader's nodes in article-view's shape. index.html declares these; the
@@ -41,6 +42,7 @@ const readerRefs: ArticleRefs = {
    root: el.article,
    open: el.openOriginal,
    source: el.source,
+   tier: el.kickerTier,
    date: el.date,
    title: el.title,
    content: el.content,
@@ -354,7 +356,7 @@ export function render(o: IShowFeed) {
    // Source tint, source name, title, permalink and dateline in one call —
    // shared with the pager's preview page, so the two surfaces cannot drift (the
    // per-field prose lives in article-view.ts paintMasthead).
-   paintMasthead(readerRefs, o.article, feed, PACK_BASE)
+   paintMasthead(readerRefs, o.article, feed, PACK_BASE, nav.cardTier(nav.currentChron()))
    // The slide's arrival is already animated (flag consumed above); every other
    // entry dims first and fades in over the two rAFs below.
    if (slide) clearContentTransition()
@@ -546,7 +548,7 @@ export function renderResting(o: IShowFeed): void {
 // The lane capsule's memo (the lane and its label), so an unchanged label is
 // not repainted; see paintLaneLabel. The label is part of it: a refresh can
 // rename a feed, and a restore can hand a feed id out again under another title.
-let lastLaneLabel: { key: string; label: string } | null = null
+let lastLaneLabel: { key: string; label: string; tier: number } | null = null
 
 // The lane capsule (D97) names the lane on both surfaces: "All", a tag, a
 // single feed, `★ <scope>`, a watch rule. It is the one place the lane is
@@ -561,10 +563,18 @@ export function paintLaneLabel() {
    // filter to "" and would otherwise claim the query spans everything.
    const key = nav.isSearchFilter() ? nav.searchScope() : nav.getCurrentFilterKey() // "" (all/multi) | tag name | numeric feed id
    const label = nav.filterLabel(key)
-   if (lastLaneLabel?.key === key && lastLaneLabel.label === label) return
-   lastLaneLabel = { key, label }
+   // The relevance threshold the lane is read under (D189): ★ Saved
+   // ignores it, so its capsule shows none.
+   const tier = key === nav.SAVED_TOKEN ? 0 : nav.minTier()
+   if (lastLaneLabel?.key === key && lastLaneLabel.label === label && lastLaneLabel.tier === tier) return
+   lastLaneLabel = { key, label, tier }
 
    el.laneLabel.textContent = label
+   // Above All, the threshold's dots follow the name, inside the track so a
+   // swipe carries them with it.
+   const dots = el.laneLabel.nextElementSibling
+   if (dots?.classList.contains("srr-tier")) dots.remove()
+   if (tier > 0) el.laneLabel.after(tierDots(tier))
    // A single-feed lane tints the label with that feed's source color (the
    // wire-desk identity on the capsule); All/tag/saved/search stay neutral.
    stampSrc(el.lane, nav.feedIdOf(key))
@@ -572,7 +582,7 @@ export function paintLaneLabel() {
    // The name is the picker's opener: its accessible name and tooltip say the
    // lane AND what a tap does (the visible label ellipsizes when long, and an
    // aria-label would otherwise mask it from AT).
-   const name = `Lane: ${label}. Tap for every feed and tag`
+   const name = `Lane: ${label}${tier > 0 ? `, ${thresholdLabel(tier)}` : ""}. Tap for every feed and tag`
    el.laneName.setAttribute("aria-label", name)
    el.laneName.title = name
 }

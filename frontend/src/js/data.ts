@@ -129,6 +129,13 @@ export function categoryGen(): number {
    return state.db.cgen
 }
 
+// The tier generation (D189): it moves when a write changed an
+// article's tier, at any id, which nav's reopen follows for a lane shown
+// under a threshold.
+export function tierGen(): number {
+   return state.db.tgen
+}
+
 type GroupResult = { tagged: Map<string, Feed[]>; sortedTags: string[]; untagged: Feed[] }
 
 // The picker's grouping, memoized on the state object: titles, tags and totals

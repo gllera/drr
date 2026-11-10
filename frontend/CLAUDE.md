@@ -59,7 +59,8 @@ it.
 | `readstate.ts` | The read-flag overlay and the badges: the server's counts plus the queued marks |
 | `saved.ts` | ★ Saved: the server's set plus the outbox's queued saves (D84) |
 | `data.ts` | The facade every surface imports: projections of the resident state |
-| `nav.ts`, `nav/` | Lanes and landings: `nav/window.ts` the lane window, `lane.ts` and `make-lane.ts` hash tokens to a lane, `lane-search.ts` the search lane, `lane-saved.ts` ★ Saved's ghost |
+| `nav.ts`, `nav/` | Lanes and landings: `nav/window.ts` the lane window, `lane.ts` and `make-lane.ts` hash tokens to a lane, `lane-search.ts` the search lane, `lane-saved.ts` ★ Saved's ghost; `nav.minTier`, `setMinTier` and `cycleMinTier` hold the per-device relevance threshold (`drr-min-tier`, D189) |
+| `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `tierDots` (the card's and the kicker's dots) |
 | `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
@@ -81,7 +82,7 @@ kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `lay
 
 The management dialogs are `manage/` (D81): `feed-editor.ts` (the feed card, with
 `feed-health.ts`'s readouts), `group-card.ts` (the store and tag cards), `recipes.ts`,
-`categories.ts` (the topic tree's editor and the sorter's status line, D136), `maintenance.ts`, over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
+`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
 snapshot), `api.ts` (`mapi`, `errText`), `fetch.ts` (the one "Fetch all" runner), `health.ts`,
 `preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg`.
 
@@ -105,6 +106,16 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   membership generation: a poll that sees it move reopens an open category lane, anchored where
   the user is looking. Counts come from the state's `categories` and `uncategorized`, and a mark
   response's `cat` moves them.
+- **Relevance threshold** (D189) is a per-device setting (`drr-min-tier`, `MIN_TIER_KEY`,
+  written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. The lane sheet's `.srr-picker-tier`
+  button right of the Show read eye cycles it, and so does the `t` key (listed in the shortcuts
+  dialog); both are inert while `rprof` is false. It adds `tier=` to the lane's list requests,
+  counts come from the `ut` buckets at or above it (± the queued marks at or above it: each outbox
+  read entry keeps its card's tier), mark lane read sends it as `tier` so only the shown
+  articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores
+  it. `tgen` is the state's tier generation: a poll that sees it move reopens a lane open under a
+  threshold, as `cgen` reopens a category lane, since a sort's tier write changes it below its top.
+  Cards show `tierDots` between source and age, and the article's kicker line shows them too.
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered (`index.html` preloads `/api/state`); the first `route()` consumes those
   requests unchanged, memoized by canonical URL.
@@ -160,6 +171,7 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
 
 - Prettier: 3-space indent, no semicolons, 120 columns. ESLint's config is `eslint.config.mjs`.
 - Ids are never tested for truthiness: id 0 is the first article and the first feed (D5, D42).
+- Tiers are never tested for truthiness either: tier 0 is `skip`, and `null` is unscored (D189).
 - Storage keys inherited from srr keep their `srr-` names (RDR-17); keys new in drr start `drr-`.
   CSS classes keep the `srr-` prefix.
 - The reader's user-visible name is "drr".

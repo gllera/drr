@@ -111,6 +111,9 @@
                      <!-- Source · dateline. The feed's tag is not shown here (D133):
                           the lane capsule names a tag lane. -->
                      <span class="srr-source"></span>
+                     <!-- The article's relevance tier (D189): tier.ts fills
+                          it; hidden when the article is unscored. -->
+                     <span class="srr-kicker-tier srr-tier" hidden></span>
                      <time class="srr-date"></time>
                   </div>
                   <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
@@ -237,6 +240,13 @@
                         <circle cx="12" cy="12" r="3" />
                      </svg>
                   </button>
+                  <!-- The relevance threshold (D189): three dots, the first N
+                       filled for "N and above" (tier.ts tierDots, which picker.ts puts in
+                       on every render()), hollow and unpressed at All. A press steps All →
+                       Maybe → Worth reading → Must read → All with the sheet staying open
+                       (like Show read). Hidden on the Manage and saved faces, and while
+                       the state has no relevance profile. -->
+                  <button class="srr-picker-tier" aria-pressed="false" aria-label="Relevance: all articles" title="Relevance" hidden></button>
                   <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
                        is a saved lane; a press is a modifier on the lane shown (All ⇄ the
                        plain queue, a feed or tag lane ⇄ its saved set, app.ts composes

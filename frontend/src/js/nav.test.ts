@@ -1501,6 +1501,199 @@ describe("category mode (D136)", () => {
    })
 })
 
+// The device's relevance threshold (D189): model.minTier, nav's,
+// persisted as "0".."3"; 0 whatever is stored while the state has no profile.
+// It rides the frozen view as the Show-read filter does: an ordered lane and
+// a search send tier= while it is above 0, ★ Saved never, and a change of the
+// effective threshold is an explicit entry.
+describe("the relevance threshold (D189)", () => {
+   // fixture()'s store, scored: tier id % 4 (0 skip … 3 must), 10 unscored.
+   // At 2 the all lane shows 2, 3, 6, 7 and 11 (2 read): first unread 3.
+   function tiered(profile = "I follow example things"): FakeServer {
+      const f = fixture()
+      f.setProfile(profile)
+      for (const a of f.articles) a.tier = a.id === 10 ? null : a.id % 4
+      return f
+   }
+
+   it("cycles 0 → 1 → 2 → 3 → 0, persists each step, and reads it back at boot", async () => {
+      await load(tiered())
+      await boot()
+      expect([model.minTier(), nav.minTier()]).toEqual([0, 0])
+      const seen: Array<[number, number, string | null]> = []
+      for (let k = 0; k < 4; k++) {
+         nav.cycleMinTier()
+         seen.push([model.minTier(), nav.minTier(), localStorage.getItem("drr-min-tier")])
+      }
+      expect(seen).toEqual([
+         [1, 1, "1"],
+         [2, 2, "2"],
+         [3, 3, "3"],
+         [0, 0, "0"],
+      ])
+      await load(tiered(), { "drr-min-tier": "2" })
+      expect(model.minTier()).toBe(2)
+      await load(tiered(), { "drr-min-tier": "7" }) // no threshold: none
+      expect(model.minTier()).toBe(0)
+   })
+
+   it("setMinTier ignores a non-integer and clamps an integer to 0..3", async () => {
+      await load(tiered(), { "drr-min-tier": "2" })
+      await boot()
+      for (const t of [Number.NaN, 2.5, Infinity, -Infinity]) nav.setMinTier(t)
+      expect([model.minTier(), localStorage.getItem("drr-min-tier")]).toEqual([2, "2"])
+      nav.setMinTier(7)
+      expect([model.minTier(), localStorage.getItem("drr-min-tier")]).toEqual([3, "3"])
+      nav.setMinTier(-1)
+      expect([model.minTier(), localStorage.getItem("drr-min-tier")]).toEqual([0, "0"])
+   })
+
+   it("with no profile the threshold is 0 whatever is stored, and no request carries one", async () => {
+      await load(tiered(""), { "drr-min-tier": "2" })
+      await boot()
+      expect([model.minTier(), nav.minTier()]).toEqual([2, 0])
+      await nav.listAnchor()
+      expect(lists()).toEqual([LIST("lane=all&unread=0&at=first_unread")])
+   })
+
+   it("a change is an explicit entry: the lane opens again with tier=, and the view keeps its threshold", async () => {
+      await load(tiered())
+      await boot()
+      await nav.listAnchor()
+      const epoch = model.laneEpoch()
+      nav.setMinTier(2)
+      expect(model.laneEpoch()).toBe(epoch + 1)
+      await expect(nav.listAnchor()).resolves.toBe(3)
+      expect(lists().at(-1)).toBe(LIST("lane=all&unread=0&tier=2&at=first_unread"))
+      expect(nav.view().tier).toBe(2)
+      expect(nav.view().landing()).toBe(3)
+      nav.setMinTier(2) // the same threshold: no entry
+      expect(model.laneEpoch()).toBe(epoch + 1)
+   })
+
+   it("★ Saved never sends it; a search does", async () => {
+      const f = tiered()
+      f.setSaved(5, true)
+      f.requests.length = 0
+      await load(f, { "drr-min-tier": "2" })
+      await boot()
+      await nav.switchFilter(nav.SAVED_TOKEN)
+      expect(lists()).toEqual([LIST("lane=saved")])
+      expect(nav.view().tier).toBe(0)
+      nav.applyFilter(["q:story"])
+      await nav.listAnchor()
+      expect(lists().at(-1)).toBe(LIST("lane=search&q=story&unread=0&tier=2&at=newest"))
+   })
+
+   it("a profile that appears or goes moves the effective threshold: the lane opens again", async () => {
+      await load(tiered(""), { "drr-min-tier": "2" })
+      await boot()
+      await nav.listAnchor()
+      const epoch = model.laneEpoch()
+      s.setProfile("I follow example things") // moves gen, so the poll adopts the new rprof
+      await refreshVia(data)
+      expect([data.db.rprof, nav.minTier(), model.laneEpoch()]).toEqual([true, 2, epoch + 1])
+      await expect(nav.listAnchor()).resolves.toBe(3)
+      expect(lists().at(-1)).toBe(LIST("lane=all&unread=0&tier=2&at=first_unread"))
+      s.setProfile("") // it goes: the stored 2 stays, the effective threshold is 0
+      await refreshVia(data)
+      expect([data.db.rprof, nav.minTier(), model.minTier(), model.laneEpoch()]).toEqual([false, 0, 2, epoch + 2])
+      await expect(nav.listAnchor()).resolves.toBe(3)
+      expect(lists().at(-1)).toBe(LIST("lane=all&unread=0&at=first_unread"))
+      expect(nav.view().tier).toBe(0)
+   })
+
+   // A lane under a threshold gains and loses members below its top whenever
+   // a sort writes a tier (a backlog scored over several calls, a profile
+   // edit's re-score, a retried miss), which the server signals by moving
+   // tgen; at 0 no tier write changes a lane, so it pages newer as ever.
+   it("a tier written below a thresholded lane's top reopens it (tgen); the reopened view keeps the new tgen", async () => {
+      await load(tiered(), { "drr-min-tier": "2" })
+      await boot()
+      await nav.switchFilter("2") // Mid: 2, 5, 8, 11 at tiers 2, 1, 0, 3
+      const v = nav.view()
+      expect(v.rows(11, "down", 5)).toEqual([2])
+      const [tgen, cgen] = [data.tierGen(), data.categoryGen()]
+      s.sort([{ id: 5, cats: [], tier: 3 }]) // maybe to must, below the lane's top
+      await expect(refreshVia(data)).resolves.toBe("replaced")
+      expect([data.tierGen(), data.categoryGen()]).toEqual([tgen + 1, cgen])
+      s.requests.length = 0
+      nav.onStoreRefreshed()
+      await vi.waitFor(() => expect(nav.view()).not.toBe(v))
+      expect(lists()).toEqual([LIST("lane=f%3A2&unread=0&tier=2&at=first_unread")]) // no newer page
+      expect(nav.view().rows(11, "down", 5)).toEqual([5, 2])
+      expect(model.laneTokens()).toEqual(["2"])
+      const w = nav.view()
+      s.commit([{ f: 2, t: "Story 14", tier: 3 }]) // a fetch: gen alone moves
+      await refreshVia(data)
+      s.requests.length = 0
+      nav.onStoreRefreshed()
+      expect(lists()).toEqual([LIST("lane=f%3A2&unread=0&tier=2&after=11")])
+      await vi.waitFor(() => expect(w.isMember(14)).toBe(true))
+      expect(nav.view()).toBe(w)
+   })
+
+   it("with no threshold a tier write pages newer and opens no new view", async () => {
+      await load(tiered())
+      await boot()
+      await nav.switchFilter("2")
+      const v = nav.view()
+      s.sort([{ id: 5, cats: [], tier: 3 }])
+      await refreshVia(data)
+      s.requests.length = 0
+      nav.onStoreRefreshed()
+      expect(lists()).toEqual([LIST("lane=f%3A2&unread=0&after=11")])
+      expect(nav.view()).toBe(v)
+   })
+
+   it("the boot landing asks with the stored threshold, which the first route consumes", async () => {
+      localStorage.setItem("drr-instance", "inst-1")
+      await load(tiered(), { "drr-min-tier": "2", "drr-instance": "inst-1" })
+      stop = outbox.init()
+      await data.init(nav.bootLanding("!1"))
+      nav.applyFilter(["1"])
+      await expect(nav.listAnchor()).resolves.toBe(7)
+      data.bootDone()
+      expect(urls()).toEqual(["GET /api/state", LIST("lane=f%3A1&unread=0&tier=2&at=first_unread")])
+   })
+
+   // Feed 0 holds 3 (must), 6 (read) and 9 (maybe) unread: its badge at 2 is 2.
+   it("a mark and a lane mark's undo carry the cards' tiers: the badges move at once, offline too", async () => {
+      await load(tiered(), { "drr-min-tier": "2" })
+      const rs = await import("./readstate")
+      await boot()
+      await nav.listAnchor()
+      nav.noteShown(11)
+      const h = nav.markLaneRead()!
+      await outbox.flush()
+      expect([rs.feedUnread(0), rs.feedUnread(1), rs.feedUnread(2)]).toEqual([0, 0, 0])
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+      h.undo() // 3, 6, 7 and 11 queued unread, with their tiers
+      expect([rs.feedUnread(0), rs.feedUnread(1), rs.feedUnread(2)]).toEqual([2, 1, 1])
+      nav.markRead(3, true) // must, read again
+      expect(rs.feedUnread(0)).toBe(1) // 6
+      model.minTier.set(0)
+      expect(rs.feedUnread(0)).toBe(2) // 6, and 9, which the threshold hid
+   })
+
+   it("mark all read sends the view's threshold, flips only the cards it shows, and covers no hidden article's mark", async () => {
+      await load(tiered(), { "drr-min-tier": "2" })
+      await boot()
+      await nav.listAnchor()
+      nav.markRead(9, true) // tier 1: hidden at 2, queued before the lane mark
+      nav.noteShown(11)
+      const h = nav.markLaneRead()!
+      expect(h.flipped).toBe(4) // 3, 6, 7, 11
+      expect(outbox.pendingRead().has(9)).toBe(true) // not the lane op's: it is sent on its own
+      await outbox.flush()
+      const lane = s.requests.find((r) => r.url.startsWith("/api/read/lane"))
+      expect(lane?.body).toEqual({ lane: "all", upto: 11, tier: 2 })
+      const read = (id: number) => s.articles.find((a) => a.id === id)!.read
+      expect([3, 6, 7, 11, 9].map(read)).toEqual([true, true, true, true, true])
+      expect([5, 8, 10].map(read)).toEqual([false, false, false]) // hidden: still unread
+   })
+})
+
 describe("keys, labels and cycling", () => {
    it("lists the picker's lanes: all, ★ Saved once anything is saved, tags, untagged feeds", async () => {
       await boot()

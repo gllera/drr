@@ -18,7 +18,8 @@ import type { IWatchStateWire } from "./format.gen"
 // read-state accessors (step-5 design §7.8), which already fold the outbox's
 // queued marks into the applied counts. Nothing fills in later.
 const data = vi.hoisted(() => ({
-   db: { feeds: {} as Record<number, Feed> },
+   // rprof: whether the state has a relevance profile (D189).
+   db: { feeds: {} as Record<number, Feed>, rprof: false },
    groupFeedsByTag: vi.fn(() => ({
       tagged: new Map<string, Feed[]>(),
       sortedTags: [] as string[],
@@ -63,6 +64,8 @@ const nav = vi.hoisted(() => ({
    isCategoryMode: vi.fn(() => false),
    setCategoryMode: vi.fn<(on: boolean) => void>(),
    laneCount: vi.fn<(key: string) => number | null>(() => 0),
+   // The effective relevance threshold, 0..3 (D189).
+   minTier: vi.fn(() => 0),
 }))
 vi.mock("./nav", () => nav)
 
@@ -119,6 +122,7 @@ const SKELETON =
    `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
    `<button class="srr-picker-add" hidden>Add feed…</button>` +
    `<button class="srr-picker-showread" aria-pressed="false"></button>` +
+   `<button class="srr-picker-tier" aria-pressed="false" aria-label="Relevance: all articles" title="Relevance" hidden></button>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
    `<div class="srr-picker-mode"><button class="srr-picker-mode-tags" aria-pressed="true"></button>` +
    `<button class="srr-picker-mode-cats" aria-pressed="false"></button></div>` +
@@ -182,6 +186,7 @@ const hooks = {
    onClose: vi.fn(),
    onToggleShowRead: vi.fn(),
    onToggleSaved: vi.fn(),
+   onCycleTier: vi.fn(),
 }
 
 async function mount(): Promise<Picker> {
@@ -196,6 +201,8 @@ beforeEach(() => {
    vi.clearAllMocks()
    localStorage.clear()
    data.db.feeds = {} // plain shared state, not a mock — reset by hand
+   data.db.rprof = false
+   nav.minTier.mockReturnValue(0)
    nav.getCurrentFilterKey.mockReturnValue("")
    nav.savedCount.mockReturnValue(0)
    nav.savedScope.mockReturnValue("")
@@ -480,13 +487,15 @@ describe("the sheet (D97)", () => {
       // A coarse pointer's open focuses the scroller: a named group, never a bare div.
       const scrollEl = sheetEl.querySelector(".srr-picker-scroll")!
       expect([scrollEl.getAttribute("role"), scrollEl.getAttribute("aria-label")]).toEqual(["group", "Feeds and tags"])
-      // The strip in visual order: the title, then Add feed… / Show read, ★ and the
-      // list switch (D152) at the far end (D154), the search.
+      // The strip in visual order: the title, then Add feed… / Show read, the
+      // relevance threshold right of it (D189), ★ and the list switch
+      // (D152) at the far end (D154), the search.
       const strip = [...sheetEl.querySelector(".srr-picker-head")!.children].map((c) => c.className)
       expect(strip).toEqual([
          "srr-picker-title",
          "srr-picker-add",
          "srr-picker-showread",
+         "srr-picker-tier",
          "srr-picker-saved",
          "srr-picker-mode",
          "srr-picker-search",
@@ -506,6 +515,13 @@ describe("the sheet (D97)", () => {
             i.getAttribute("class"),
          ),
       ).toEqual(["srr-picker-icon", "srr-picker-icon", "srr-picker-icon"])
+      // The threshold is named too, and hidden until a render knows the state has a profile.
+      const tier = sheetEl.querySelector<HTMLButtonElement>(".srr-picker-tier")!
+      expect([tier.getAttribute("aria-label"), tier.getAttribute("aria-pressed"), tier.hidden]).toEqual([
+         "Relevance: all articles",
+         "false",
+         true,
+      ])
    })
 
    describe("focus on open", () => {
@@ -705,7 +721,13 @@ describe("the sheet (D97)", () => {
          picker.open()
          expect($(".srr-picker-saved").hidden).toBe(false)
          expect(getComputedStyle($(".srr-picker-title")).marginRight).toBe("auto")
-         const ends = [".srr-picker-add", ".srr-picker-showread", ".srr-picker-saved", ".srr-picker-mode"]
+         const ends = [
+            ".srr-picker-add",
+            ".srr-picker-showread",
+            ".srr-picker-tier",
+            ".srr-picker-saved",
+            ".srr-picker-mode",
+         ]
          expect(ends.filter((s) => getComputedStyle($(s)).marginLeft === "auto")).toEqual([])
          // With no switch shown, it takes no room: the hidden property wins over its display.
          data.categories.mockReturnValue([])
@@ -814,6 +836,12 @@ describe("filter list", () => {
       )
       expect(group.classList.contains("srr-tag-collapsed")).toBe(false)
       expect(hooks.onSelect).not.toHaveBeenCalled() // toggling is not a selection
+      // A repaint of the open sheet keeps the fold; a fresh open folds by the rule.
+      picker.render()
+      expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-tag-collapsed")).toBe(false)
+      picker.close()
+      picker.open()
+      expect($(".srr-picker-filter .srr-tag-group").classList.contains("srr-tag-collapsed")).toBe(true)
    })
 
    it("badges feeds with unread and hides fully-read rows in unread-only mode", async () => {
@@ -1248,6 +1276,73 @@ describe("show-read toggle (picker header)", () => {
       expect(data.groupFeedsByTag).toHaveBeenCalledWith(false) // re-rendered in unread-only mode
       expect($(".srr-picker-showread").getAttribute("aria-pressed")).toBe("false")
       hooks.onToggleShowRead.mockReset()
+   })
+})
+
+// The relevance threshold (D189): one pill right of Show read, its
+// glyph the threshold's dots (three hollow at All), pressed above All, a tap
+// cycling All → Maybe → Read → Must through app.ts (onCycleTier, as Show read's
+// onToggleShowRead) with the sheet staying open. Hidden on the Manage and saved
+// faces, and whenever the state has no profile.
+describe("the relevance threshold button (D189)", () => {
+   const btn = () => $<HTMLButtonElement>(".srr-picker-tier")
+   const glyph = () => [
+      btn().querySelectorAll(".srr-tier > i").length,
+      btn().querySelectorAll(".srr-tier > i.on").length,
+   ]
+   const state = () => [btn().hidden, btn().getAttribute("aria-pressed"), btn().getAttribute("aria-label")]
+
+   it("is hidden while the state has no profile, whatever the threshold", async () => {
+      nav.minTier.mockReturnValue(2)
+      const picker = await mount()
+      picker.open()
+      expect(btn().hidden).toBe(true)
+   })
+
+   it("at All shows three hollow dots, not pressed, named for every article", async () => {
+      data.db.rprof = true
+      const picker = await mount()
+      picker.open()
+      expect(state()).toEqual([false, "false", "Relevance: all articles"])
+      expect(glyph()).toEqual([3, 0])
+      expect(btn().title).toBe("Relevance")
+   })
+
+   it("above All is pressed, shows the threshold's dots and names its level and above", async () => {
+      data.db.rprof = true
+      nav.minTier.mockReturnValue(2)
+      const picker = await mount()
+      picker.open()
+      expect(state()).toEqual([false, "true", "Relevance: Worth reading and above"])
+      expect(glyph()).toEqual([3, 2])
+      nav.minTier.mockReturnValue(3)
+      picker.render()
+      expect(state()).toEqual([false, "true", "Relevance: Must read and above"])
+      expect(glyph()).toEqual([3, 3])
+      expect(btn().querySelectorAll(".srr-tier")).toHaveLength(1) // a render replaces the glyph
+   })
+
+   it("hides on the saved face and on the Manage face", async () => {
+      data.db.rprof = true
+      const picker = await mount()
+      picker.openManage()
+      expect(btn().hidden).toBe(true)
+      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
+      nav.savedCount.mockReturnValue(1)
+      picker.open()
+      expect(btn().hidden).toBe(true)
+      nav.getCurrentFilterKey.mockReturnValue("")
+      picker.render()
+      expect(btn().hidden).toBe(false)
+   })
+
+   it("a tap fires onCycleTier, and the sheet stays open", async () => {
+      data.db.rprof = true
+      const picker = await mount()
+      picker.open()
+      btn().click()
+      expect(hooks.onCycleTier).toHaveBeenCalledTimes(1)
+      expect(picker.isOpen()).toBe(true)
    })
 })
 
@@ -2151,6 +2246,31 @@ describe("the category face", () => {
          nav.getCurrentFilterKey.mockReturnValue("c:11")
          picker.render()
          expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, true])
+      })
+
+      // A repaint of the open sheet (the pickerRows effect: a threshold step, a
+      // Show-read flip, a count change) rebuilds the rows; the folds made on it
+      // survive the rebuild, as the saved face's open groups do. A lane moved
+      // under the open sheet (★) and a fresh open start from the rule again.
+      it("a repaint keeps the folds made on the open sheet; a moved lane and a fresh open start from the rule", async () => {
+         const picker = await mount()
+         picker.open()
+         $(`[data-value="c:10"] .srr-tag-toggle`).dispatchEvent(click())
+         expect(collapsed("c:10")).toBe(false)
+         picker.render() // the same lane: a repaint
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, true])
+         // The branch holding the active lane opens by the rule, and a fold made
+         // over it holds through the repaints too.
+         nav.getCurrentFilterKey.mockReturnValue("c:12")
+         picker.render()
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, false])
+         $(`[data-value="c:11"] .srr-tag-toggle`).dispatchEvent(click())
+         picker.render()
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, true])
+         // A fresh open: the rule's folds, the active lane's ancestors open.
+         picker.close()
+         picker.open()
+         expect([collapsed("c:10"), collapsed("c:11")]).toEqual([false, false])
       })
 
       it("Show read off hides a fully read node with its subtree, unless it is or holds the active lane", async () => {

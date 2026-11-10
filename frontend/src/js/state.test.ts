@@ -351,26 +351,29 @@ describe("category counts", () => {
 
    it("a replacement below countsRgen keeps the resident category counts of every branch both hold", async () => {
       await boot()
-      state.applyCounts("mark", 99, {}, {}, { 0: 0, [-1]: 0 })
+      const none: [number, number, number, number, number] = [0, 0, 0, 0, 0]
+      state.applyCounts("mark", 99, {}, {}, { 0: 0, [-1]: 0 }, { cut: { 0: none, [-1]: none } })
       s.category(2, "music")
       s.sort([{ id: 6, cats: [2] }])
       await expect(refreshVia(state)).resolves.toBe("replaced")
-      expect(state.db.categories[0]).toMatchObject({ total: 2, unread: 0 })
-      expect(state.db.categories[1]).toMatchObject({ total: 1, unread: 1 })
+      expect(state.db.categories[0]).toMatchObject({ total: 2, unread: 0, ut: none })
+      expect(state.db.categories[1]).toMatchObject({ total: 1, unread: 1, ut: [1, 0, 0, 0, 0] })
       expect(state.db.categories[2]).toMatchObject({ name: "music", total: 1, unread: 0 }) // 6 is read
-      expect(state.db.uncategorized).toMatchObject({ total: 1, unread: 0 }) // ut is the state's; the reader keeps no per-tier counts yet
+      // The buckets ride with the unread count they sum to (D189).
+      expect(state.db.uncategorized).toEqual({ total: 1, unread: 0, ut: none })
    })
 
    it("a server older than this reader's API minor reads as an empty tree", async () => {
       const old: Record<string, unknown> = { ...s.state() }
-      for (const k of ["categories", "uncategorized", "csort", "cgen"]) delete old[k]
+      for (const k of ["categories", "uncategorized", "csort", "cgen", "rprof"]) delete old[k]
       s.failNext(/state/, { status: 200, body: JSON.stringify(old) })
       await boot()
-      expect([state.db.categories, state.db.uncategorized, state.db.csort, state.db.cgen]).toEqual([
+      expect([state.db.categories, state.db.uncategorized, state.db.csort, state.db.cgen, state.db.rprof]).toEqual([
          {},
-         { total: 0, unread: 0 },
+         { total: 0, unread: 0, ut: [0, 0, 0, 0, 0] },
          false,
          0,
+         false, // no profile: relevance is off (D189)
       ])
       expect(state.applyCounts("mark", state.countsRgen() + 1, {}, {})).toBe(true) // a response with no cat
    })
@@ -400,6 +403,111 @@ describe("counts and saved", () => {
       expect(state.db.saved).toEqual([3, 4])
       state.applySavedOp(3, false, 51)
       expect(state.db.saved).toEqual([4])
+   })
+})
+
+// The relevance tiers (D189): the threshold rides every list
+// request after unread, and the per-tier unread buckets (`ut`, [unscored,
+// skip, maybe, read, must]) follow every rule the unread counts follow.
+describe("relevance tiers", () => {
+   type UT = [number, number, number, number, number]
+   // Tier id % 4: 0 skip, 1 maybe, 2 read, 3 must, then again. Feed 0's
+   // unread are 0, 2 and 4 (tiers 0, 2, 0); feed 1's 3, 5 and 7 (3, 1, 3);
+   // "apple"'s, 2 (tier 2).
+   function tiered(): void {
+      for (const a of s.articles) a.tier = a.id % 4
+   }
+
+   it("spells tier= after unread when the threshold is above 0, and nothing at 0", async () => {
+      await boot()
+      await state.listPage({ lane: "all", unread: true, tier: 2, cursor: { at: "newest" } })
+      await state.listPage({ lane: "all", unread: false, tier: 0, cursor: { at: "newest" } })
+      await state.listPage({
+         lane: "search",
+         search: { q: "story", scope: "t:news" },
+         unread: false,
+         tier: 3,
+         cursor: { before: 7 },
+      })
+      expect(urls()).toEqual([
+         "/api/list?lane=all&unread=1&tier=2&at=newest&i=inst-1",
+         "/api/list?lane=all&unread=0&at=newest&i=inst-1",
+         "/api/list?lane=search&q=story&scope=t%3Anews&unread=0&tier=3&before=7&i=inst-1",
+      ])
+   })
+
+   it("installs rprof and the buckets; a mark's ut, wut and cut replace those of the keys they name", async () => {
+      s.setProfile("I follow example things")
+      tiered()
+      s.category(0, "offers").sort([{ id: 2, cats: [0] }])
+      await boot()
+      expect(state.db.rprof).toBe(true)
+      expect([state.db.feeds[0].ut, state.db.feeds[1].ut, state.db.watch.apple.ut]).toEqual([
+         [0, 2, 0, 1, 0],
+         [0, 0, 1, 0, 2],
+         [0, 0, 0, 1, 0],
+      ])
+      expect([state.db.categories[0].ut, state.db.uncategorized.ut]).toEqual([
+         [0, 0, 0, 1, 0],
+         [0, 0, 0, 0, 0],
+      ])
+      const zero: UT = [0, 0, 0, 0, 0]
+      const ok = state.applyCounts(
+         "mark",
+         state.countsRgen() + 1,
+         { 0: 2 },
+         { apple: 0 },
+         { 0: 0 },
+         {
+            ut: { 0: [0, 2, 0, 0, 0], 9: [1, 0, 0, 0, 0] },
+            wut: { apple: zero },
+            cut: { 0: zero, [-1]: [0, 1, 0, 0, 0] },
+         },
+      )
+      expect(ok).toBe(true)
+      expect([state.db.feeds[0].ut, state.db.feeds[1].ut, state.db.feeds[9]]).toEqual([
+         [0, 2, 0, 0, 0],
+         [0, 0, 1, 0, 2], // not named: kept
+         undefined, // a feed the state lists not: nothing
+      ])
+      expect([state.db.watch.apple.ut, state.db.categories[0].ut, state.db.uncategorized.ut]).toEqual([
+         zero,
+         zero,
+         [0, 1, 0, 0, 0], // −1 is No category
+      ])
+      // A mark that does not apply (not above countsRgen) moves no bucket either.
+      expect(state.applyCounts("mark", state.countsRgen(), {}, {}, {}, { ut: { 1: zero } })).toBe(false)
+      expect(state.db.feeds[1].ut).toEqual([0, 0, 1, 0, 2])
+   })
+
+   it("a profile set or cleared moves gen, so a replacement takes rprof; an in-place adoption takes the buckets", async () => {
+      await boot()
+      expect(state.db.rprof).toBe(false)
+      s.setProfile("I follow example things")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
+      expect(state.db.rprof).toBe(true)
+      const old = state.db
+      tiered()
+      s.markRead([2], true)
+      await expect(refreshVia(state)).resolves.toBe("inplace")
+      expect(state.db).toBe(old)
+      expect(state.db.rprof).toBe(true)
+      expect(state.db.feeds[0]).toMatchObject({ unread: 2, ut: [0, 2, 0, 0, 0] })
+      expect(state.db.watch.apple).toMatchObject({ unread: 0, ut: [0, 0, 0, 0, 0] })
+      s.setProfile("")
+      await expect(refreshVia(state)).resolves.toBe("replaced")
+      expect(state.db.rprof).toBe(false)
+   })
+
+   it("a replacement below countsRgen keeps each feed's and rule's resident buckets with its unread", async () => {
+      await boot()
+      const kept: UT = [0, 0, 0, 0, 0]
+      state.applyCounts("mark", 99, { 0: 0 }, { apple: 0 }, {}, { ut: { 0: kept }, wut: { apple: kept } })
+      s.commit([{ f: 1 }])
+      await expect(refreshVia(state)).resolves.toBe("replaced")
+      expect(state.db.feeds[0]).toMatchObject({ unread: 0, ut: kept })
+      expect(state.db.watch.apple).toMatchObject({ unread: 0, ut: kept })
+      expect(state.db.feeds[1]).toMatchObject({ unread: 3, ut: [3, 0, 0, 0, 0] }) // 8 is new, but 99 > its rgen
    })
 })
 

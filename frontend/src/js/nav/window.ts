@@ -17,6 +17,7 @@ import { SAVED_CAP, type ICardWire } from "../format.gen"
 import * as model from "../model"
 import { shortQuery } from "../search"
 import { onChange } from "../signals"
+import { shownAt } from "../tier"
 
 // A page is requested when fewer resident cards than this remain between the
 // cursor and its range's edge in the direction of travel (spec §5.2: "about 5").
@@ -65,7 +66,10 @@ export type SearchNote = "" | "short" | "long" | "timeout"
 export interface LaneView {
    readonly spec: LaneSpec
    readonly unread: boolean // the filter this view was opened with, frozen for its lifetime
-   readonly key: string // instance, token, unread, epoch, q, scope — joined by NUL
+   // The relevance threshold it was opened with, frozen too (D189):
+   // 1..3 lists only the tiers at or above it, 0 every article; ★ Saved's is 0.
+   readonly tier: number
+   readonly key: string // instance, token, unread, tier, epoch, q, scope — joined by NUL
    readonly dividers: boolean // day dividers: ordered lanes, w: included (RDR-22), and search (D87); not ★ Saved
    readonly note: SearchNote
 
@@ -104,7 +108,9 @@ export interface LaneView {
    // The lane test the pills' subtraction and mark-all-read's `covers` share:
    // by feed for all, f: and t:; by window membership for w:, c: and search (a
    // feed cannot say whether an article is a watch hit, in a branch or a
-   // match); membership for ★ Saved.
+   // match); membership for ★ Saved. Under a threshold, membership with a
+   // shown tier in every lane: a feed cannot say an article's tier either
+   // (D189).
    inLane(id: number, feed: number): boolean
 
    // "The newest card shown" (spec §5.2), mark-all-read's upto (D66-rdr-32): the
@@ -214,15 +220,19 @@ function unionDesc(lists: number[][]): number[] {
    return [...new Set(ls.flat())].sort((x, y) => y - x)
 }
 
-function viewKey(spec: LaneSpec, unread: boolean): string {
-   return [model.instance(), spec.token, unread ? 1 : 0, model.laneEpoch(), spec.q ?? "", spec.scope ?? ""].join("\0")
+function viewKey(spec: LaneSpec, unread: boolean, tier: number): string {
+   return [model.instance(), spec.token, unread ? 1 : 0, tier, model.laneEpoch(), spec.q ?? "", spec.scope ?? ""].join(
+      "\0",
+   )
 }
 
 // An ordered view's page request (spec §4.2): its lane token, and for a search
-// lane=search with the query and its scope (D88). The one spelling the window's
-// pages and nav's lane-end request share.
-export function pageReq(spec: LaneSpec, unread: boolean, cursor: Cursor): PageReq {
+// lane=search with the query and its scope (D88), with the view's threshold
+// above 0 (D189). The one spelling the window's pages and nav's
+// lane-end request share.
+export function pageReq(spec: LaneSpec, unread: boolean, cursor: Cursor, tier = 0): PageReq {
    const r: PageReq = { lane: spec.token, unread, cursor }
+   if (tier > 0) r.tier = tier
    if (spec.kind === "search") r.search = { q: spec.q ?? "", scope: spec.scope ?? null }
    return r
 }
@@ -270,6 +280,7 @@ type Way = "older" | "newer"
 class OrderedWindow implements LaneView {
    readonly spec: LaneSpec
    readonly unread: boolean
+   readonly tier: number
    readonly key: string
    readonly dividers = true
    readonly note: SearchNote
@@ -288,13 +299,14 @@ class OrderedWindow implements LaneView {
    private shown = -1
    private signal: AbortSignal | undefined // a search's (lane-search.ts): every page carries it
 
-   constructor(deps: WindowDeps, spec: LaneSpec, unread: boolean, note: SearchNote = "") {
+   constructor(deps: WindowDeps, spec: LaneSpec, unread: boolean, note: SearchNote = "", tier = 0) {
       this.deps = deps
       this.spec = spec
       this.unread = unread
+      this.tier = tier
       this.note = note
       this.down = spec.kind === "search"
-      this.key = viewKey(spec, unread)
+      this.key = viewKey(spec, unread, tier)
    }
 
    card(id: number): WindowCard | undefined {
@@ -395,6 +407,11 @@ class OrderedWindow implements LaneView {
    }
 
    readonly inLane = (id: number, feed: number): boolean => {
+      if (this.tier > 0) {
+         // A card can say whether its tier shows; a feed cannot (D189).
+         const c = this.cards.get(id)
+         return c !== undefined && shownAt(c.tier, this.tier)
+      }
       if (this.down) return this.isMember(id) // a feed cannot say whether an article matches (D88)
       const t = this.spec.token
       if (t === "all") return true
@@ -480,7 +497,7 @@ class OrderedWindow implements LaneView {
       this.signal = o?.signal
       const cursor: Cursor = { at: anchor }
       const since = this.deps.clock()
-      const page = await this.deps.listPage(pageReq(this.spec, this.unread, cursor), o)
+      const page = await this.deps.listPage(pageReq(this.spec, this.unread, cursor, this.tier), o)
       this.unlessAborted()
       this.absorb(page, cursor, since)
       this.entry = page.cards[0]?.id ?? ("at" in page && page.at !== null ? page.at.id : -1)
@@ -542,7 +559,7 @@ class OrderedWindow implements LaneView {
          const since = this.deps.clock()
          const q = this.deps
             .listPage(
-               pageReq(this.spec, this.unread, cursor),
+               pageReq(this.spec, this.unread, cursor, this.tier),
                this.signal === undefined ? o : { ...o, signal: this.signal },
             )
             .then((page) => {
@@ -568,8 +585,9 @@ class OrderedWindow implements LaneView {
    // after= cursor, and the top of every range no newer than its gen — never to
    // +∞: pages can arrive out of answer order, and an id allocated after this
    // page was answered is not covered by it. A category lane also gains and
-   // loses members below what a page covered; nav reopens its view when the
-   // server's cgen says so (D136).
+   // loses members below what a page covered, and so does a lane under a
+   // relevance threshold; nav reopens its view when the server's cgen (D136)
+   // or tgen (D189) says so.
    private coverage(page: Page, cursor: Cursor): Cov {
       const ids = page.cards.map((c) => c.id)
       const min = ids.length > 0 ? Math.min(...ids) : Infinity
@@ -669,17 +687,19 @@ class OrderedWindow implements LaneView {
 // Opens an ordered view (all, f:, t:, w:, or a search: D88) at `anchor`:
 // first_unread for a lane entry, newest for a search's (which never filters by
 // unread), an id for a #pos (§6.4). The anchor page is its first range; a
-// search's signal goes with it to every later page.
+// search's signal goes with it to every later page, and the relevance
+// threshold `tier` with every page too (D189).
 export async function openOrdered(
    deps: WindowDeps,
    spec: LaneSpec,
    unread: boolean,
    anchor: Anchor,
    o?: { deadline?: number; signal?: AbortSignal },
+   tier = 0,
 ): Promise<LaneView> {
    if (spec.kind !== "ordered" && spec.kind !== "search")
       throw new TypeError(`openOrdered: ${spec.kind} is not an ordered lane`)
-   const w = new OrderedWindow(deps, spec, unread)
+   const w = new OrderedWindow(deps, spec, unread, "", tier)
    await w.enter(anchor, o)
    return w
 }
@@ -693,6 +713,7 @@ export async function openOrdered(
 // the end.
 abstract class SetWindow implements LaneView {
    readonly unread = false
+   readonly tier = 0 // ★ Saved ignores the threshold (D189)
    readonly dividers = false // save order is cross-time
    readonly note: SearchNote = ""
    readonly spec: LaneSpec
@@ -705,7 +726,7 @@ abstract class SetWindow implements LaneView {
    constructor(deps: WindowDeps, spec: LaneSpec) {
       this.deps = deps
       this.spec = spec
-      this.key = viewKey(spec, false)
+      this.key = viewKey(spec, false, 0)
    }
 
    protected abstract order(): readonly number[]
@@ -956,20 +977,22 @@ export async function openSaved(deps: WindowDeps, spec: LaneSpec, o?: { deadline
 // becomes an empty view with the "timeout" note, never a rejection, so it never
 // reaches the error popup; a later page's is a page error like any lane's. An
 // abort rejects with the transport's own error (or the signal's reason, for an
-// answer that outran it), which nav swallows as a superseded landing.
+// answer that outran it), which nav swallows as a superseded landing. `tier`
+// is the relevance threshold its pages carry (D189).
 export async function openSearch(
    deps: WindowDeps,
    spec: LaneSpec,
    signal: AbortSignal,
    anchor: Anchor = "newest",
+   tier = 0,
 ): Promise<LaneView> {
    if (spec.kind !== "search") throw new TypeError(`openSearch: ${spec.kind} is not a search`)
    const unsent = unsentNote(spec.q ?? "")
-   if (unsent !== null) return new OrderedWindow(deps, spec, false, unsent)
+   if (unsent !== null) return new OrderedWindow(deps, spec, false, unsent, tier)
    try {
-      return await openOrdered(deps, spec, false, anchor, { signal })
+      return await openOrdered(deps, spec, false, anchor, { signal }, tier)
    } catch (e) {
-      if (!signal.aborted && isSearchTimeout(e)) return new OrderedWindow(deps, spec, false, "timeout")
+      if (!signal.aborted && isSearchTimeout(e)) return new OrderedWindow(deps, spec, false, "timeout", tier)
       throw e
    }
 }

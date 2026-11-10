@@ -246,6 +246,98 @@ describe("badges (spec §4.4, §5.1)", () => {
    })
 })
 
+// The badges under the device's relevance threshold (D189): above
+// 0 every badge counts the unread articles the threshold shows, the sum of
+// the state's `ut` buckets at or above it ([unscored, skip, maybe, read,
+// must]); 0, or no profile, is the plain unread.
+describe("badges under a relevance threshold (D189)", () => {
+   // Feed 0 (tag "news"): ids 0..5, unread, unscored twice then one of each
+   // tier skip..must, all hitting "hot" and sorted into branch 0: its buckets
+   // are [2, 1, 1, 1, 1]. Feed 1 (tag "news"): 6 (must) and 7 (unscored).
+   function tiered(): FakeServer {
+      const f = new FakeServer().feed(0, { tag: "news" }).feed(1, { tag: "news" }).rule("hot").category(0, "offers")
+      f.setProfile("I follow example things")
+      f.commit([null, null, 0, 1, 2, 3].map((tier): NewArticle => ({ f: 0, tier, hits: ["hot"] })))
+      f.commit([{ f: 1, tier: 3 }, { f: 1 }])
+      f.sort([0, 1, 2, 3, 4, 5].map((id) => ({ id, cats: [0] })))
+      return f
+   }
+   const TIERS = [null, null, 0, 1, 2, 3, 3, null]
+   const unread = (id: number) => ({ id, f: id < 6 ? 0 : 1, tier: TIERS[id], read: false })
+   const laneBody = () => s.requests.find((r) => r.url.startsWith("/api/read/lane"))?.body
+
+   beforeEach(() => {
+      s = tiered()
+      vi.stubGlobal("fetch", s.fetch)
+   })
+
+   it("feed, rule and branch badges sum the buckets at or above it; tags and All follow; 0 is the plain unread", async () => {
+      await boot()
+      expect(state.db.feeds[0].ut).toEqual([2, 1, 1, 1, 1])
+      model.minTier.set(2)
+      expect([rs.threshold(), rs.feedUnread(0), rs.watchUnread("hot"), rs.categoryUnread(0)]).toEqual([2, 2, 2, 2])
+      expect([rs.feedUnread(1), rs.tagUnread("news"), rs.allUnread()]).toEqual([1, 3, 3])
+      model.minTier.set(3)
+      expect([rs.feedUnread(0), rs.allUnread()]).toEqual([1, 2])
+      model.minTier.set(0)
+      expect([rs.threshold(), rs.feedUnread(0), rs.watchUnread("hot"), rs.categoryUnread(0)]).toEqual([0, 6, 6, 6])
+      expect(rs.allUnread()).toBe(8)
+   })
+
+   it("without a profile the threshold is 0 whatever is stored", async () => {
+      s.setProfile("")
+      await boot()
+      model.minTier.set(3)
+      expect([rs.threshold(), rs.feedUnread(0), rs.allUnread()]).toEqual([0, 6, 8])
+   })
+
+   it("a mark's answer replaces the buckets it names: the badges move with the ack", async () => {
+      await boot()
+      model.minTier.set(2)
+      rs.mark([unread(5)], true) // must
+      expect(rs.feedUnread(0)).toBe(1) // the queued mark counts at once…
+      await outbox.flush()
+      expect(state.db.feeds[0].ut).toEqual([2, 1, 1, 1, 0])
+      expect([rs.feedUnread(0), rs.watchUnread("hot"), rs.categoryUnread(0)]).toEqual([1, 1, 1])
+   })
+
+   it("a queued mark moves the badges at once, online or offline, only when its tier shows", async () => {
+      await boot()
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+      model.minTier.set(2)
+      rs.mark([unread(5), unread(2)], true) // must, skip
+      expect([rs.feedUnread(0), rs.tagUnread("news"), rs.allUnread()]).toEqual([1, 2, 2])
+      expect([rs.watchUnread("hot"), rs.categoryUnread(0)]).toEqual([2, 2]) // applied counts only, as ever
+      model.minTier.set(0)
+      expect(rs.feedUnread(0)).toBe(4)
+      model.minTier.set(2)
+      rs.mark([{ ...unread(5), read: true }], false) // must, back to unread before any flush
+      expect(rs.feedUnread(0)).toBe(2)
+      expect(s.requests).toHaveLength(0)
+   })
+
+   it("a lane mark sends the threshold, and what it hides stays unread", async () => {
+      await boot()
+      model.minTier.set(2)
+      const h = rs.markLane("f:0", 5, [unread(4), unread(5)], (id) => id >= 4, 2)
+      expect(h.flipped).toBe(2)
+      await outbox.flush()
+      expect(laneBody()).toEqual({ lane: "f:0", upto: 5, tier: 2 })
+      expect(state.db.feeds[0].ut).toEqual([2, 1, 1, 0, 0])
+      expect([rs.feedUnread(0), rs.categoryUnread(0)]).toEqual([0, 0])
+      model.minTier.set(0)
+      expect([rs.feedUnread(0), rs.watchUnread("hot")]).toEqual([4, 4]) // 0..3 were hidden
+   })
+
+   it("a lane mark at 0 sends no tier, as before", async () => {
+      await boot()
+      rs.markLane("f:0", 5, [], () => true)
+      await outbox.flush()
+      expect(laneBody()).toEqual({ lane: "f:0", upto: 5 })
+      expect(rs.feedUnread(0)).toBe(0)
+   })
+})
+
 describe("mark all read and its undo (§5.3, D32)", () => {
    it("flips the resident cards ≤ upto at once and keeps them on screen as read", async () => {
       await boot()

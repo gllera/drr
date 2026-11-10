@@ -15,6 +15,7 @@ import * as data from "./data"
 import { readerDateline, stampSrc } from "./fmt"
 import { type IArticleWire } from "./format.gen"
 import { linkHref, sanitizeFragment } from "./sanitize"
+import { tierDots } from "./tier"
 
 // An article surface's media elements IN ORDER — the positional identity FEB2's
 // harvest/restore (reader.ts), the mini-player's adopt/rehome and the queue
@@ -41,6 +42,9 @@ export interface ArticleRefs {
    // The ↗ permalink among the reader's actions; the pager's preview has none.
    open?: HTMLAnchorElement
    source: HTMLElement
+   // The kicker's relevance dots beside the source (D189); the pager's
+   // preview has them too, and a surface without the node paints none.
+   tier?: HTMLElement
    date: HTMLElement
    title: HTMLElement
    content: HTMLElement
@@ -53,6 +57,7 @@ export function paintMasthead(
    article: IArticleWire,
    feed: { readonly nt?: boolean } | undefined,
    base: URL,
+   tier: number | null = null,
 ): void {
    // Titleless feeds (Telegram-style: the title is just the content's first line)
    // hide the <h1> so the body isn't shown twice.
@@ -66,6 +71,18 @@ export function paintMasthead(
    // The kicker is the source and the dateline; the feed's tag is not shown
    // (D133: the lane capsule names a tag lane).
    refs.source.textContent = data.feedTitle(article.f)
+   // The tier is the card's, not the article member's (D189): the
+   // caller passes the card the reader opened; unscored paints nothing.
+   if (refs.tier) {
+      const dots = tierDots(tier)
+      refs.tier.replaceChildren(...dots.childNodes)
+      refs.tier.hidden = dots.hidden
+      for (const a of ["role", "aria-label"]) {
+         const v = dots.getAttribute(a)
+         if (v === null) refs.tier.removeAttribute(a)
+         else refs.tier.setAttribute(a, v)
+      }
+   }
    // t/l are omitempty on the wire — an untitled article must not render "undefined"
    refs.title.textContent = article.t ?? ""
 

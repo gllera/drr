@@ -81,6 +81,7 @@ import * as refresh from "./refresh"
 // folding rule in the reader rather than a hand-synced second copy — the same
 // argument urlish.ts makes for its URL regexes.
 import { fold } from "./search"
+import { thresholdLabel, tierDots } from "./tier"
 
 // A feed as the resident /api/state lists it (data.ts, step-5 design §4.5).
 type Feed = data.Feed
@@ -102,6 +103,10 @@ export type PickerHooks = {
    // composes the target. Like onToggleShowRead, the sheet stays open; the
    // picker re-renders through the pickerRows effect when the lane moves.
    onToggleSaved: () => void
+   // The strip's relevance threshold (D189): step it All → Maybe →
+   // Worth reading → Must read → All. app.ts owns the nav step and the surface
+   // underneath, as for Show read; the sheet stays open.
+   onCycleTier: () => void
 }
 
 // The section: the full-viewport scrim, and the element isOpen() reads.
@@ -135,6 +140,10 @@ let savedBtn: HTMLButtonElement
 // = read articles shown = unread-only OFF), synced on every render(). Filter
 // face only: the Manage face lists every feed whatever the mode.
 let showReadBtn: HTMLElement
+// The strip's relevance threshold (D189): the threshold's dots,
+// pressed above All. Filter face only, and only while the state has a profile:
+// without one nothing is scored, so there is nothing to choose.
+let tierBtn: HTMLButtonElement
 // The strip's list switch (D152) — the device's category mode as
 // two halves of one pill, each pressed while its face is the list's. Filter
 // and saved faces only, and absent while there is no tree with the mode off.
@@ -210,6 +219,11 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    // open — you keep browsing feeds after flipping.
    showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
    showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
+   // The relevance threshold steps the same way: the lane and the rows follow
+   // through their effects (model.minTier moved), and the sheet stays open.
+   tierBtn = el.querySelector(".srr-picker-tier") as HTMLButtonElement
+   tierBtn.addEventListener("click", () => hooks.onCycleTier())
+   tierBtn.setAttribute("aria-keyshortcuts", "t")
    // The list switch (D152): a press on the other half flips the
    // device's mode through nav, and the pickerRows effect re-renders the rows
    // (model.categoryMode moved). The lane on screen stays, so app.ts has
@@ -399,7 +413,12 @@ export function openManage(): void {
 }
 
 function show(m: RowMode, d: Detent): void {
-   if (root.hidden) restoreFocus = document.activeElement as HTMLElement | null
+   if (root.hidden) {
+      restoreFocus = document.activeElement as HTMLElement | null
+      // A fresh open folds by the rule: the folds made on the last one are over.
+      folds = new Map()
+      foldsLane = null
+   }
    // The face and the detent go in BEFORE anything reads layout below: set on a
    // laid-out sheet, a detent change would play the height transition on the
    // way in. (The panel is still hidden here, so the mode does not paint
@@ -477,6 +496,12 @@ export function render(): void {
    // "Show read" is the Filter face's alone, and the saved set ignores it: the
    // Manage face and the saved face hide it (the hidden PROPERTY — see setRowMode).
    showReadBtn.hidden = manage || savedFace
+   // The threshold too, and with no profile there is none (D189).
+   const t = nav.minTier()
+   tierBtn.replaceChildren(tierDots(t))
+   tierBtn.setAttribute("aria-pressed", String(t > 0))
+   tierBtn.setAttribute("aria-label", thresholdLabel(t))
+   tierBtn.hidden = manage || savedFace || !data.db.rprof
    // The list's group name and the search's placeholder follow the face, and
    // on the Filter face the category mode.
    const cats = nav.isCategoryMode()
@@ -705,15 +730,33 @@ function activeTag(): string {
    return key
 }
 
-// A tag group's collapse chevron — one builder for the Watch lane and the
-// regular tag groups, so the collapse behavior cannot drift between them. It
-// stops its own click so the header's delegated filter-pick never fires.
-function collapseToggle(groupDiv: HTMLElement): HTMLElement {
+// The folds made on the open sheet, by group key — a tag, a branch's lane
+// token, WATCH_KEY for the Watch group. The rows are rebuilt on every repaint
+// of the open sheet (the pickerRows effect: a threshold step, a Show-read
+// flip, a count change), and a rebuild folding by the rule alone closed what
+// had just been opened (D189's threshold button was the case). A fold holds
+// for one lane on one open: a fresh open starts from the rule (show), and so
+// does a lane moved under the open sheet (the ★ toggle), whose rule opens the
+// branch holding the new lane.
+let folds = new Map<string, boolean>()
+let foldsLane: string | null = null
+const WATCH_KEY = "\0watch" // no tag, token or rule name holds a NUL
+
+// A group's fold for this build: the one made on the open sheet, else the rule's.
+function folded(key: string, byRule: boolean): boolean {
+   return folds.get(key) ?? byRule
+}
+
+// A tag group's collapse chevron — one builder for the Watch lane, the
+// regular tag groups and the branches, so the collapse behavior cannot drift
+// between them. It stops its own click so the header's delegated filter-pick
+// never fires, and records the fold under the group's key.
+function collapseToggle(groupDiv: HTMLElement, key: string): HTMLElement {
    const toggle = el("span", "srr-tag-toggle")
    toggle.addEventListener("click", (e) => {
       e.preventDefault()
       e.stopPropagation()
-      groupDiv.classList.toggle("srr-tag-collapsed")
+      folds.set(key, groupDiv.classList.toggle("srr-tag-collapsed"))
    })
    return toggle
 }
@@ -788,10 +831,11 @@ function categoryGroups(frag: DocumentFragment, current: string): CategoryRows {
          return end
       }
       const below = nodes.slice(i + 1, end).map((n) => nav.CATEGORY_PREFIX + n.id)
-      const groupDiv = el("div", `srr-tag-group srr-cat-group${below.includes(current) ? "" : " srr-tag-collapsed"}`)
+      const collapsed = folded(token, !below.includes(current))
+      const groupDiv = el("div", `srr-tag-group srr-cat-group${collapsed ? " srr-tag-collapsed" : ""}`)
       const header = link(token, node.name, `srr-tag-header${node.depth > 0 ? " srr-cat-sub" : ""}${active}`)
       if (node.depth > 0) indent(header)
-      header.appendChild(collapseToggle(groupDiv))
+      header.appendChild(collapseToggle(groupDiv, token))
       groupDiv.appendChild(header)
       out.headers.push([header, below, count(token)])
       for (let j = i + 1; j < end; ) j = build(j, groupDiv)
@@ -823,6 +867,13 @@ function renderFilterList(): void {
         ? savedGroups(groups)
         : groups
    const current = savedFace ? nav.savedScope() : nav.getCurrentFilterKey()
+   // The folds made on the open sheet hold for one lane (above): a face change
+   // is a lane change too (All and the plain saved queue both read "").
+   const foldsKey = savedFace ? `${nav.SAVED_TOKEN} ${current}` : current
+   if (foldsKey !== foldsLane) {
+      folds = new Map()
+      foldsLane = foldsKey
+   }
    const currentTag = activeTag()
    const cls = (base: string, v: string) => (v === current ? `${base} srr-active`.trim() : base)
    const frag = document.createDocumentFragment()
@@ -850,10 +901,10 @@ function renderFilterList(): void {
    }
 
    // `unread` is the header's badge: the tag's own count (nav.tagUnread).
-   const addGroup = (header: HTMLElement, members: Feed[], groupCls: string, unread: number): void => {
+   const addGroup = (tag: string, header: HTMLElement, members: Feed[], groupCls: string, unread: number): void => {
       const groupDiv = el("div", groupCls)
       headerRows.push([header, members.map((ch) => String(ch.id)), unread])
-      header.appendChild(collapseToggle(groupDiv))
+      header.appendChild(collapseToggle(groupDiv, tag))
       groupDiv.appendChild(header)
       for (const ch of members) groupDiv.appendChild(feedRow(ch, "srr-tag-item"))
       frag.appendChild(groupDiv)
@@ -866,7 +917,7 @@ function renderFilterList(): void {
       const group = tagged.get(tag)!
       // The saved face shows every group open: its rows are few, and what they
       // say (where the saves are) is the point of the face.
-      const expanded = savedFace || (tag === currentTag && tag !== current)
+      const expanded = !folded(tag, !(savedFace || (tag === currentTag && tag !== current)))
       const header = link(tag, tag, cls("srr-tag-header", tag))
       const worst = group.reduce<Grade>((g, ch) => {
          const fg = feedGrade(ch)
@@ -879,7 +930,7 @@ function renderFilterList(): void {
       // The header's badge: the tag's unread, or on the saved face the sum of
       // its (kept) members' saved counts.
       const count = savedFace ? group.reduce((sum, ch) => sum + nav.savedCountOf(ch.id), 0) : nav.tagUnread(tag)
-      addGroup(header, group, expanded ? "srr-tag-group" : "srr-tag-group srr-tag-collapsed", count)
+      addGroup(tag, header, group, expanded ? "srr-tag-group" : "srr-tag-group srr-tag-collapsed", count)
    }
 
    // The keyword-watchlist lanes: one row per rule the state lists, in a group
@@ -889,14 +940,14 @@ function renderFilterList(): void {
    const watchRows: [HTMLAnchorElement, string][] = []
    const rules = savedFace ? [] : Object.keys(data.watchRules()).sort()
    if (rules.length > 0) {
-      const groupDiv = el("div", "srr-tag-group srr-watch-group")
+      const groupDiv = el("div", `srr-tag-group srr-watch-group${folded(WATCH_KEY, false) ? " srr-tag-collapsed" : ""}`)
       // A plain div, not a link: the group is a VIEW over the rules, not a lane
       // itself (no filter token nav could resolve), so a tap on it has nothing
       // to select.
       const header = el("div", "srr-tag-header srr-watch-header")
       header.appendChild(rowTitle("Watch"))
       stampMatch(header, "Watch")
-      header.appendChild(collapseToggle(groupDiv))
+      header.appendChild(collapseToggle(groupDiv, WATCH_KEY))
       groupDiv.appendChild(header)
       for (const rule of rules) {
          const token = nav.WATCH_PREFIX + rule
