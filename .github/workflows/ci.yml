@@ -38,7 +38,8 @@ jobs:
     - uses: actions/checkout@v6
     - uses: ./.github/actions/setup-toolchain
     # scripts/drr-update.test.sh (check-docs' sibling gate in verify) needs uv.
-    - uses: astral-sh/setup-uv@v6
+    # A third-party action is pinned to a commit, not a tag its owner can move.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
     - run: make verify
 
   # The browser layer (RDR-26): the reader embedded in the drr binary, one

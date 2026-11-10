@@ -6,8 +6,9 @@ on:
     tags:
       - "v*.*.*"
 
+# Read-only by default: only the `release` job, which publishes, may write.
 permissions:
-  contents: write
+  contents: read
 
 # Serialize releases so overlapping tag pushes don't race to publish.
 concurrency:
@@ -27,7 +28,8 @@ jobs:
     - uses: actions/checkout@v6
     - uses: ./.github/actions/setup-toolchain
     # scripts/drr-update.test.sh (verify-be's drr-update-test) needs uv.
-    - uses: astral-sh/setup-uv@v6
+    # A third-party action is pinned to a commit, not a tag its owner can move.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
     - run: make verify
 
   # The browser e2e layer is NOT part of `make verify` (see the Makefile), and
@@ -51,6 +53,8 @@ jobs:
     needs: [verify, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     env:
       VERSION: ${{ github.ref_name }}
     steps:
@@ -61,7 +65,8 @@ jobs:
       with:
         lint: "false"
     - run: make release-bins
-    - uses: softprops/action-gh-release@v3
+    # The one step that holds the write token: pinned to a commit.
+    - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
       with:
         files: |
           dist/drr-*

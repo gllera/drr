@@ -33,7 +33,11 @@ jobs:
         with:
           node: "false"
           lint: "false"
-      - run: make fuzz-be FUZZTIME=${{ inputs.fuzztime || '5m' }}
+      # The input reaches the shell as a variable, never as text pasted into
+      # the script.
+      - run: make fuzz-be FUZZTIME="$FUZZTIME"
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '5m' }}
       # A crasher is written to backend/**/testdata/fuzz/<Target>/<hash>. Keep it:
       # it is the reproducer, and dropping it would mean re-finding the input by
       # luck. `go test` replays anything committed under testdata as a unit test,
