@@ -1516,7 +1516,7 @@ describe("the relevance threshold (D189)", () => {
       return f
    }
 
-   it("cycles 0 → 1 → 2 → 3 → 0, persists each step, and reads it back at boot", async () => {
+   it("cycles 0 → 3 → 2 → 1 → 0 (D194), persists each step, and reads it back at boot", async () => {
       await load(tiered())
       await boot()
       expect([model.minTier(), nav.minTier()]).toEqual([0, 0])
@@ -1526,9 +1526,9 @@ describe("the relevance threshold (D189)", () => {
          seen.push([model.minTier(), nav.minTier(), localStorage.getItem("drr-min-tier")])
       }
       expect(seen).toEqual([
-         [1, 1, "1"],
-         [2, 2, "2"],
          [3, 3, "3"],
+         [2, 2, "2"],
+         [1, 1, "1"],
          [0, 0, "0"],
       ])
       await load(tiered(), { "drr-min-tier": "2" })

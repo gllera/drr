@@ -4,7 +4,7 @@
 // for M, "skip" for S, "maybe" for the rest). With a relevance profile set by
 // the CLI, the startup sorting round scores the feed, and the state says so
 // (rprof, the feed's unread buckets). In the reader the lane sheet's threshold
-// button steps All → Maybe → Worth reading: pressed, the list beneath it shows
+// button steps All → Must read → Worth reading: pressed, the list beneath it shows
 // only the must rows and the All count is theirs, and the capsule repeats the
 // dots. Mark all as read then marks what the threshold shows and nothing it
 // hides, and the threshold survives a reload. Then a profile edit and the
@@ -206,10 +206,10 @@ describe("browser: the relevance threshold", () => {
          const mars = (await api(d).cards()).find((c) => c.t === "Mars landing")!
          await waitFlag(d, mars.id, false)
 
-         // T steps the threshold on the surface the focus is on, and four presses
-         // come back around to All.
+         // T steps the threshold on the surface the focus is on, strictest first
+         // (D194), and four presses come back around to All.
          await p.keyboard.press("t")
-         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "1", { timeout: 20_000 })
+         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "3", { timeout: 20_000 })
          for (let i = 0; i < 3; i++) await p.keyboard.press("t")
          await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "0", { timeout: 20_000 })
       } finally {
@@ -227,10 +227,10 @@ describe("browser: the relevance threshold", () => {
          await openLaneSheet(p)
          expect(await $tierBtn(p)).toEqual([false, "false", "Relevance: all articles", 0])
 
-         // All → Maybe → Worth reading: the sheet stays open, and the lane
+         // All → Must read → Worth reading: the sheet stays open, and the lane
          // beneath it is entered again with tier=2.
          await p.click(".srr-picker-tier")
-         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "1", { timeout: 20_000 })
+         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "3", { timeout: 20_000 })
          await p.click(".srr-picker-tier")
          await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "2", { timeout: 20_000 })
          expect(await $tierBtn(p)).toEqual([false, "true", "Relevance: Worth reading and above", 2])

@@ -103,8 +103,8 @@ export type PickerHooks = {
    // composes the target. Like onToggleShowRead, the sheet stays open; the
    // picker re-renders through the pickerRows effect when the lane moves.
    onToggleSaved: () => void
-   // The strip's relevance threshold (D189): step it All → Maybe →
-   // Worth reading → Must read → All. app.ts owns the nav step and the surface
+   // The strip's relevance threshold (D189): step it All → Must read →
+   // Worth reading → Maybe → All (D194). app.ts owns the nav step and the surface
    // underneath, as for Show read; the sheet stays open.
    onCycleTier: () => void
 }
