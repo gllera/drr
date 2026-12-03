@@ -819,7 +819,7 @@ func TestReplayPipeErrorItem(t *testing.T) {
 }
 
 // With no page exchange, coverage is scored against the item's reference
-// page, which the writer adds to a recording (spec §9.4).
+// page, which the writer adds to a recording (the flight-recorder design §9.4).
 func TestReplayCoverageFromReferencePage(t *testing.T) {
 	teaser := []replayPost{{"Lamp teaser", "/page/lamp", "<p>The Lamp LED is down to 10,83€ at the shop this week, a bright and simple lamp for any desk at home.</p>"}}
 	f := recordReplay(t, []string{"#default"}, teaser, false)

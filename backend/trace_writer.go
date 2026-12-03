@@ -20,12 +20,12 @@ import (
 	"drr/trace"
 )
 
-// The flight recorder's writer (D176, spec part F §9): the process's
-// traceSink. It decides which items of a committed fetch to keep and for how
-// long, scores each against its page, fetches reference pages for some
-// samples, writes to traces.db and prunes, all off the fetch's path. It never
-// touches drr.db. Its goroutine alone uses the file, so it alone may start a
-// damaged one over (recorder I1).
+// The flight recorder's writer (D176, the flight-recorder design §9): the
+// process's traceSink. It decides which items of a committed fetch to keep
+// and for how long, scores each against its page, fetches reference pages for
+// some samples, writes to traces.db and prunes, all off the fetch's path. It
+// never touches drr.db. Its goroutine alone uses the file, so it alone may
+// start a damaged one over (recorder I1).
 
 const (
 	traceQueueCap = 64
@@ -444,9 +444,10 @@ func (w *traceWriter) record(ctx context.Context, cp *fetchCapture, rec trace.Re
 		return nil
 	}
 	for i, it := range rec.Items {
-		// A reference is for a stored article (recorder M4, spec §9.2): a
-		// sample a step dropped or the session did not store is none, and
-		// its page would cost the site a request for nothing.
+		// A reference is for a stored article (recorder M4, the
+		// flight-recorder design §9.2): a sample a step dropped or the
+		// session did not store is none, and its page would cost the site a
+		// request for nothing.
 		if it.Why == "sample" && it.Article != nil && it.Dropped == "" && contents[i] != "" && isHTTPLink(it.Link) {
 			w.enqueueRef(refJob{gen: w.gen, fetchID: fetchID, guid: it.GUID, link: it.Link, content: contents[i]})
 		}

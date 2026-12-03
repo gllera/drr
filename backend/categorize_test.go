@@ -934,8 +934,8 @@ func TestCategorizeSystemWithProfile(t *testing.T) {
 		}
 	}
 
-	profile := "  I follow Go,\n  smart homes\tand cycling.\n\nI live in Spain and rent.  "
-	section := relevanceSection + "I follow Go, smart homes and cycling. I live in Spain and rent."
+	profile := "  I follow Go,\n  smart homes\tand cycling.  "
+	section := relevanceSection + "I follow Go, smart homes and cycling."
 	if got := categorizeRelevance(profile); got != section {
 		t.Fatalf("relevance section =\n%q\nwant\n%q", got, section)
 	}

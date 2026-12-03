@@ -21,10 +21,11 @@ import (
 	"drr/trace"
 )
 
-// The flight recorder's tools (D176, spec §9.5): list the recordings
-// `drr serve` keeps in traces.db, inspect one item step by step, replay a
-// candidate over recordings with no request, and ask for the next items of a
-// feed to be kept. The CLI (`drr trace`, cmd_trace.go) shares the cores below.
+// The flight recorder's tools (D176, the flight-recorder design §9.5): list
+// the recordings `drr serve` keeps in traces.db, inspect one item step by
+// step, replay a candidate over recordings with no request, and ask for the
+// next items of a feed to be kept. The CLI (`drr trace`, cmd_trace.go) shares
+// the cores below.
 //
 // Candidate resolution, which the tool text states: a candidate is applied to
 // the feed's current config exactly as drr_update_feed with the same fields
@@ -69,7 +70,8 @@ const (
 )
 
 // openTracesRead opens traces.db read-only; a missing file is (nil, nil), not
-// an error: the read tools answer "no recordings" (spec §9.5).
+// an error: the read tools answer "no recordings" (the flight-recorder design
+// §9.5).
 func openTracesRead(ctx context.Context, dir string) (*trace.Store, error) {
 	st, err := trace.Open(ctx, dir, false)
 	if errors.Is(err, trace.ErrNoTraces) {

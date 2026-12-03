@@ -21,13 +21,13 @@ import (
 	"drr/trace"
 )
 
-// The capture of a fetch (D176, spec part F §9.1). `drr serve` copies
-// what a fetch took in from outside (HTTP exchanges, AI answers, shell steps'
-// stdout, #selfhost's outcomes, an ingest command's stdout) and the items it
-// made into an in-memory trace.Recording. After the feed's session commits,
-// the recording goes to the process's sink, which writes it off the fetch's
-// path. A copy of bytes drr already holds: nothing here reads a file, a
-// header, an environment or a stderr, and a process with no sink (the CLI,
+// The capture of a fetch (D176, the flight-recorder design §9.1). `drr serve`
+// copies what a fetch took in from outside (HTTP exchanges, AI answers, shell
+// steps' stdout, #selfhost's outcomes, an ingest command's stdout) and the
+// items it made into an in-memory trace.Recording. After the feed's session
+// commits, the recording goes to the process's sink, which writes it off the
+// fetch's path. A copy of bytes drr already holds: nothing here reads a file,
+// a header, an environment or a stderr, and a process with no sink (the CLI,
 // MCP, a preview) captures nothing at all.
 
 // traceSink takes a committed fetch's capture, the articles the session
@@ -50,8 +50,8 @@ type storedItem struct {
 
 // capturedItem is what the capture keeps of an item beyond its ItemRec, in
 // memory only: the post-pipe content, which the recording's writer needs for
-// the coverage report against the page exchange (spec §9.4) and which the
-// recording never stores.
+// the coverage report against the page exchange (the flight-recorder design
+// §9.4) and which the recording never stores.
 type capturedItem struct {
 	idx     int    // into fetchCapture.rec.Items
 	content string // after the pipe, before the asset upload; "" for an item that failed

@@ -12,7 +12,7 @@ import (
 // twice; the best copy survives.
 //
 // WordPress "featured image in feed" plugins prepend a copy of an image the
-// body already contains (finofilipino.org), and equivalent duplicates arise
+// body already contains (a WordPress blog), and equivalent duplicates arise
 // from CDN proxies and size variants. This step groups <img>/<video>/<audio>
 // elements by the file they actually show and removes all but the richest
 // copy of each group.

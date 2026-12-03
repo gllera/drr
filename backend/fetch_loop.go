@@ -164,7 +164,7 @@ func onDemandCycle(ctx context.Context, only []int, waiting func(), onFeed func(
 	defer end()
 	client := newFetchClient(globals.Workers)
 	defer client.CloseIdleConnections()
-	fc := &FetchCmd{only: only} // an on-demand cycle never records (spec §9.3)
+	fc := &FetchCmd{only: only} // an on-demand cycle never records (the flight-recorder design §9.3)
 	err = runCycleSafe("fetch cycle", func() (err error) {
 		skipped, err = fc.runFetch(cycleCtx, client, onFeed)
 		return err

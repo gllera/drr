@@ -22,11 +22,11 @@ import (
 	"drr/trace"
 )
 
-// Replay (D176, spec part F §9.1): a recorded fetch's outside inputs
-// run again through the recorded pipe, or through a candidate recipe, pipe or
-// ingest, so an agent sees what a change would do to real articles before
-// anyone applies it. It is the preview's code path (mod.Compile, the ingest,
-// processItemBy) with every outside answer taken from the recording:
+// Replay (D176, the flight-recorder design §9.1): a recorded fetch's outside
+// inputs run again through the recorded pipe, or through a candidate recipe,
+// pipe or ingest, so an agent sees what a change would do to real articles
+// before anyone applies it. It is the preview's code path (mod.Compile, the
+// ingest, processItemBy) with every outside answer taken from the recording:
 //
 //   - HTTP (#feed's response, #readability's pages) through
 //     trace.ReplayingTransportWith, on the context's client and the ingest's;
@@ -175,11 +175,11 @@ func replayFeeds(ctx context.Context, db *DB) (map[int]replayFeed, error) {
 // a bug. Reference says the item's page was its reference page, which the
 // writer fetched after the recording, so Same is nil. Coverage is the content
 // against the item's recorded page (its #readability exchange, else its
-// reference page; spec §9.4). Err is "not recorded: ‹what›" (the first input
-// the recording lacked), the pipe's error, or why the item is not replayed.
-// Stripped is what #strip removed from it (mod.RawItem.Stripped: the most-worded
-// removals, rendered without inline SVG, scripts, styles or attributes but href
-// and alt).
+// reference page; the flight-recorder design §9.4). Err is "not recorded:
+// ‹what›" (the first input the recording lacked), the pipe's error, or why
+// the item is not replayed. Stripped is what #strip removed from it
+// (mod.RawItem.Stripped: the most-worded removals, rendered without inline
+// SVG, scripts, styles or attributes but href and alt).
 type replayResult struct {
 	FetchID    int64            `json:"fetch_id"`
 	GUID       uint32           `json:"guid"`
@@ -607,8 +607,8 @@ func (h replayHolder) Hold(*mod.RawItem) bool { return bool(h) }
 
 // replayCoverage is content's coverage against the item's recorded page: the
 // 2xx exchange the fetch read for link (pageFor), else the item's reference
-// page; nil without one, and when the score panicked (scoreCoverage; spec
-// §9.4).
+// page; nil without one, and when the score panicked (scoreCoverage; the
+// flight-recorder design §9.4).
 func replayCoverage(rec *trace.Recording, guid uint32, link, content string) *doctor.Coverage {
 	page, ctype, ok := pageFor(rec.Inputs, link)
 	for k := 0; !ok && k < len(rec.Inputs); k++ {

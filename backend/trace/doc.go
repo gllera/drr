@@ -1,6 +1,6 @@
 // Package trace is traces.db, the flight recorder's own store (D176,
-// spec §9.3): what a fetch took in from outside, kept so the fetch can be
-// replayed.
+// the flight-recorder design §9.3): what a fetch took in from outside, kept
+// so the fetch can be replayed.
 //
 // The file is disposable, but drr serve's writer holds it open: start over by
 // stopping serve, deleting it with its -wal and -shm, and starting serve

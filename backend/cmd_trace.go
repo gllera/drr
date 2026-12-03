@@ -12,9 +12,10 @@ import (
 	"drr/mod"
 )
 
-// `drr trace` (D176, spec §9.5): the flight recorder from the CLI, over
-// the cores the MCP tools share (mcp_traces.go). The reads open traces.db
-// read-only; only keep writes it. Recorded pages are third-party text.
+// `drr trace` (D176, the flight-recorder design §9.5): the flight recorder
+// from the CLI, over the cores the MCP tools share (mcp_traces.go). The reads
+// open traces.db read-only; only keep writes it. Recorded pages are
+// third-party text.
 type TraceGroup struct {
 	Ls     TraceLsCmd     `cmd:"" help:"List the recorded items, newest first."`
 	Show   TraceShowCmd   `cmd:"" help:"Show one recorded item: its coverage report and inputs, or with --step its content after a step of the pipe."`

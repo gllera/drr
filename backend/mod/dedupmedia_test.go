@@ -8,7 +8,7 @@ import (
 
 func countSub(s, sub string) int { return strings.Count(s, sub) }
 
-// The motivating case (finofilipino.org): a WordPress plugin prepends a bare
+// The motivating case (a WordPress blog): a WordPress plugin prepends a bare
 // featured image the body repeats with alt text and dimensions. The rich body
 // copy survives; the bare lead and its emptied wrapper go.
 func TestDedupMediaLeadDuplicateKeepsRichCopy(t *testing.T) {
