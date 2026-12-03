@@ -1,4 +1,0 @@
-/* No webfonts. SRR's tokens use system font stacks only (--font-sans /
-   --font-mono / --font-serif in tokens.css), so there is no CDN font
-   dependency to load here. Kept as an empty no-op because the design-sync
-   build copies it to ds-bundle/fonts/fonts.css and styles.css @imports it. */

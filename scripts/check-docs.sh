@@ -20,8 +20,7 @@
 #      tail of some file's path, and a ./ or ../ name resolves against the
 #      doc's own directory. Not names: an absolute path (`/admin.html`,
 #      `/srv/drr/x.json`: a URL or a host path), a suffix pattern (`_test.go`,
-#      `.e2e.test.ts`), and the bare names in the OTHER_PROJECT docs, which
-#      describe another project's files.
+#      `.e2e.test.ts`).
 #
 # Until D118 it also refused the names of the documents step 6 deleted,
 # srr's spelling of drr's commands and config, and srr's static-engine terms
@@ -47,10 +46,6 @@ fi
 
 PATHROOT='^(backend|frontend|scripts|docs|\.claude|\.github)/'
 SRCEXT='\.(ts|mjs|js|go|json|css|html|sh)$'
-# Docs that describe another project's files by bare name: .design-sync is the
-# recipe for the Claude Design project's bundle (ds-bundle/, built and uploaded
-# elsewhere). The gate still checks their repo paths and links.
-OTHER_PROJECT=(.design-sync/)
 
 exclude=(':(exclude)docs/DRR-DESIGN.md')
 
@@ -103,10 +98,6 @@ while IFS= read -r md; do
    file="$root/$md"
    # Backticked repo paths and module names, then relative markdown links.
    dir=$(dirname "$md")
-   names=1
-   for p in "${OTHER_PROJECT[@]}"; do
-      [[ $md == "$p"* ]] && names=0
-   done
    while IFS= read -r hit; do
       n=${hit%%:*}
       tok=${hit#*:}
@@ -117,7 +108,7 @@ while IFS= read -r md; do
       tok=${tok%/}
       if [[ $tok =~ $PATHROOT ]]; then
          exists "$tok" || report "$md:$n" path "$tok"
-      elif [[ $names == 1 && $tok =~ $SRCEXT && ! $tok =~ ^[a-z]+: && $tok != /* ]]; then
+      elif [[ $tok =~ $SRCEXT && ! $tok =~ ^[a-z]+: && $tok != /* ]]; then
          if [[ $tok == ./* || $tok == ../* ]]; then
             exists "$(realpath -m --relative-to="$root" "$root/$dir/$tok")" || report "$md:$n" path "$tok"
          elif [[ $tok == [._]* ]]; then

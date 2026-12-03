@@ -126,19 +126,17 @@ check "globs and placeholders are not checked" 0 "check-docs: ok"
 # against the guide's directory, strictly.
 repo 'frontend/src/js/nav/lane.ts=export {}' 'frontend/e2e/browser/kit.ts=export {}' 'backend/a.go=package a' \
    'frontend/CLAUDE.md=`lane.ts`, `nav/lane.ts`, `src/js/nav/lane.ts:4`, `e2e/browser/kit.ts`, `./src/js/nav/lane.ts`, `a.go`, `../backend/a.go`.
-Not module names: `*.e2e.test.ts`, `sw.<hash>.js`, `.ts` files, `_test.go`, `/admin.html`, `/srv/drr/x.json`, `https://example.com/x.js`.' \
-   '.design-sync/NOTES.md=The bundle is `tokens/tokens.css` and `components.css`, built from `frontend/src/js/nav/lane.ts`.'
+Not module names: `*.e2e.test.ts`, `sw.<hash>.js`, `.ts` files, `_test.go`, `/admin.html`, `/srv/drr/x.json`, `https://example.com/x.js`.'
 run
 check "module names that are a file's tail resolve" 0 "check-docs: ok"
 
 repo 'frontend/src/js/nav/lane.ts=export {}' \
    'frontend/CLAUDE.md=`mounts-gone.ts` and `src/js/nope.ts`.
-`e2e/browser/nope.e2e.test.ts` and `./src/js/lane.ts`.' \
-   '.design-sync/NOTES.md=Built from `frontend/src/gone.css`.'
+`e2e/browser/nope.e2e.test.ts` and `./src/js/lane.ts`.'
 run
 check "a module name no file's path ends in fails" 1 "frontend/CLAUDE.md:1: path: mounts-gone.ts"
 for want in "frontend/CLAUDE.md:1: path: src/js/nope.ts" "frontend/CLAUDE.md:2: path: e2e/browser/nope.e2e.test.ts" \
-   "frontend/CLAUDE.md:2: path: ./src/js/lane.ts" ".design-sync/NOTES.md:1: path: frontend/src/gone.css"; do
+   "frontend/CLAUDE.md:2: path: ./src/js/lane.ts"; do
    if ! grep -qF "$want" <<< "$out"; then
       echo "FAIL: the dead module name is not reported as $want"
       echo "$out" | sed 's/^/    /'
