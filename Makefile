@@ -250,6 +250,8 @@ format-check-be:
 GOLANGCI_VERSION = $(shell tr -d '[:space:]' < .golangci-version)
 
 lint-be:
+	@command -v golangci-lint >/dev/null || { \
+	  echo "golangci-lint is not installed; install release $(GOLANGCI_VERSION) (.golangci-version) from https://golangci-lint.run/welcome/install/" >&2; exit 1; }
 	@golangci-lint --version | grep -q "version $(GOLANGCI_VERSION:v%=%) " || \
 	  echo "warning: golangci-lint is not $(GOLANGCI_VERSION) (.golangci-version); CI lints with that release"
 	cd backend && golangci-lint run ./...
