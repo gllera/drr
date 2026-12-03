@@ -25,11 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     - uses: ./.github/actions/setup-toolchain
     # scripts/drr-update.test.sh (verify-be's drr-update-test) needs uv.
     # A third-party action is pinned to a commit, not a tag its owner can move.
-    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
     - run: make verify
 
   # The browser e2e layer is NOT part of `make verify` (see the Makefile), and
@@ -40,7 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     # Needs Go (test-browser builds the drr binary) but never lints.
     - uses: ./.github/actions/setup-toolchain
       with:
@@ -58,7 +62,9 @@ jobs:
     env:
       VERSION: ${{ github.ref_name }}
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
     # `verify` (a `needs:` above) already ran the backend gate on this commit,
     # so the job runs the ungated cross-compile and needs no golangci-lint.
     - uses: ./.github/actions/setup-toolchain
@@ -66,7 +72,7 @@ jobs:
         lint: "false"
     - run: make release-bins
     # The one step that holds the write token: pinned to a commit.
-    - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+    - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
       with:
         files: |
           dist/drr-*
