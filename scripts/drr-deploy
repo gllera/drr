@@ -8,8 +8,8 @@
 # <target> is an ssh destination (a Host alias or user@host) whose user may
 # sudo. In order:
 #
-#   1. Provenance. Refused unless `git describe --tags --always --dirty` (the
-#      version release-bins stamps) has no -dirty, and dist/drr-linux-<arch>
+#   1. Provenance. Refused unless `git describe --tags --match 'v[0-9]*' --always
+#      --dirty` (the version release-bins stamps) has no -dirty, and dist/drr-linux-<arch>
 #      for the target's arch exists.
 #   2. Sha compare. This checkout's drr-update is staged in a private directory
 #      on the target first (its `health` is the poll). The artifact's sha256
@@ -102,7 +102,7 @@ poll() {  # poll <version>: drr-update's health check, run on the target (one co
 }
 
 # 1. Provenance, on this box: nothing reaches the target before it.
-want=$(git -C "$repo" describe --tags --always --dirty) || die "cannot describe $repo"
+want=$(git -C "$repo" describe --tags --match 'v[0-9]*' --always --dirty) || die "cannot describe $repo"
 case "$want" in
    *-dirty) die "$repo has uncommitted changes to tracked files ($want): commit them, rebuild with make release-bins and deploy that" ;;
 esac

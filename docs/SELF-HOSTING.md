@@ -571,9 +571,10 @@ scripts/drr-deploy drr.example.com
 
 It refuses unless the checkout has no uncommitted change to a tracked file and the
 `dist/drr-linux-<arch>` for the host's architecture, copied to a private directory there, prints in
-`drr version` exactly the `git describe --tags --always --dirty` that `release-bins` stamps: a
-build from before the last commit is never installed (D123). When the installed binary already
-has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
+`drr version` exactly the `git describe --tags --match 'v[0-9]*' --always --dirty` that
+`release-bins` stamps (from a checkout with no `v*` release tag behind it, that is the bare commit
+sha): a build from before the last commit is never installed (D123). When the installed binary
+already has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
 lines decide:
 
 - **The same schema**: it runs the checkout's `drr-update drr --from FILE` on the host (below).

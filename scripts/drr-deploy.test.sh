@@ -411,6 +411,27 @@ check "deploy lower schema: says no way down" grep -q "schema 6" "$err"
 check "deploy lower schema: target untouched" untouched
 check "deploy lower schema: staging removed" clean_stage
 
+# D198: with no release tag (v[0-9]*) the description is the bare short sha, a
+# milestone tag never names the build, and deploy compares the same pattern.
+repo=$work/repo-untagged
+mkdir -p "$repo/scripts"
+cp "$here/drr-deploy" "$here/drr-update" "$repo/scripts/"
+git -C "$repo" init -q -b main
+git -C "$repo" add -A
+git -C "$repo" commit -q -m init
+git -C "$repo" tag milestone-1
+artifact=$repo/dist/drr-linux-$arch
+sha_id=$(git -C "$repo" rev-parse --short HEAD)
+host_at v0 5
+mkdrr "$artifact" "$sha_id" 5
+deploy "$target"
+check "deploy untagged checkout: exit 0" test "$rc" -eq 0
+check "deploy untagged checkout: the unit runs the bare sha" running "$sha_id"
+host_at v0 5
+mkdrr "$artifact" "milestone-1" 5
+deploy "$target"
+check "deploy untagged checkout: a milestone-named build is refused" test "$rc" -eq 1
+
 if [ "$fails" -ne 0 ]; then
    echo "$fails assertion(s) failed" >&2
    exit 1

@@ -4,9 +4,12 @@ SHELL := /bin/bash -e
 
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-# release-bins stamps main.version. CI passes VERSION= (the tag); locally it
-# defaults to a git description so an ad-hoc build is still traceable to a commit.
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo development)
+# build-be and release-bins stamp main.version. CI passes VERSION= (the tag);
+# locally it defaults to a git description of the release tags (v[0-9]*) only,
+# so an untagged build reports its bare short sha (plus -dirty) and a stray
+# milestone tag never names a build (D198). scripts/drr-deploy
+# compares against the same description: keep the two patterns identical.
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo development)
 
 # gate is the local merge gate (D120): the integrator runs it before every
 # merge to main. ONE make runs its four lanes in parallel, verify-fe,
@@ -362,7 +365,7 @@ dist:
 # build-be links the real binary: the reader is embedded (-tags webui), and the
 # tagged test asserts the embed is the built bundle, not the stub.
 build-be: embed-fe | dist
-	cd backend && go build -tags webui -o ../dist/drr .
+	cd backend && go build -tags webui -ldflags "-X main.version=$(VERSION)" -o ../dist/drr .
 	cd backend && go test -tags webui -count=1 -run '^TestEmbeddedShell$$' ./webui
 
 # release is the local, gated entry point. verify-be already cross-compiles
