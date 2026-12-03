@@ -126,8 +126,14 @@ func init() {
 					if cerr := ctx.Err(); cerr != nil {
 						return "", false, cerr
 					}
+					return "", false, nil // fail-open: leaves the URL
 				}
-				return marker, ok, nil // fail-open: ok=false leaves the URL
+				// The file is the one #selfhost downloaded: its marker is
+				// the upload step's to honour (D201). A replay's
+				// marker comes from the recording, so the "#" is trimmed as
+				// RewriteAttrs trims it, not assumed.
+				i.Markers.add(strings.TrimPrefix(marker, "#"))
+				return marker, true, nil
 			})
 			if cerr := ctx.Err(); cerr != nil {
 				return false, cerr

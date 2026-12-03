@@ -56,6 +56,10 @@ optional, one feature per section.
   a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
   (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
   CLI and stdio `drr mcp`, local processes with the operator's trust, may add one.
+- **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that
+  drr uploads and then removes. An external ingest's `#`-values, and the new ones an external pipe
+  step adds, are that command's claims on such files, and drr adopts them. A command that copies
+  HTML it did not write, or composes a `#` value from feed text, must strip or rewrite such values.
 - **The SSRF guard covers drr's own requests, not a command's.** When drr fetches a feed, a page
   for `#readability` or media for `#selfhost`, it refuses to connect to a private, loopback or
   link-local address (`--allow-private-fetch`, or `DRR_ALLOW_PRIVATE_FETCH`, turns that off for
@@ -1589,7 +1593,9 @@ drr does not need:
   few pipe steps, run with `uv`. Its `srr-` prefix is historical: it was the toolbox of srr, drr's
   predecessor, whose external command protocol drr kept.
 
-Those scripts make their own requests, outside drr's SSRF guard (section 1).
+Those scripts make their own requests, outside drr's SSRF guard (section 1). Scripts that copy
+third-party HTML (a fetched page, an API's HTML body) pass its `#`-values through, and drr adopts
+them until the script strips them (section 1).
 `scripts/drr-update` installs and refreshes all three (`webify`, `uv` and the toolbox) under
 `/opt/drr`, which is why the unit in section 2 puts `/opt/drr/bin` first on `PATH`.
 

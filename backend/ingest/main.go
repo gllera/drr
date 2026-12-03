@@ -50,9 +50,11 @@ type Request struct {
 	// re-downloading. To self-host a file, the fetcher references it in item
 	// content as "#<relative-path>" (e.g. "#/photo.jpg"); the caller's
 	// end-of-pipeline upload step (main.Feed.fetch) uploads each referenced
-	// file to the store and rewrites the reference to the final key. Empty (and
-	// the working directory left unchanged) when self-hosting is disabled (no
-	// store wired, e.g. preview).
+	// file to the store and rewrites the reference to the final key. Only an
+	// external fetcher's markers are honoured (D201, see Fetch): a
+	// built-in that downloads here adopts its items' markers itself
+	// (mod.RawItem.AdoptMarkers). Empty (and the working directory left
+	// unchanged) when self-hosting is disabled (no store wired, e.g. preview).
 	AssetDir string `json:"asset_dir,omitempty"`
 }
 
@@ -261,6 +263,10 @@ func Select(names ...string) string {
 // a nil *mod.RawItem) is dropped here, once, so no consumer of Result.Items
 // meets one: an all-null response is an empty one.
 //
+// With an AssetDir, the shell path's items adopt every "#"-marker they carry
+// (mod.RawItem.AdoptMarkers, D201), so the upload step honours
+// them; a built-in's items adopt none.
+//
 // Concurrent-safe: the registry is written only at init, the built-ins are
 // stateless, and the shell path spawns a subprocess per call.
 func Fetch(ctx context.Context, args string, client *http.Client, buf []byte, req Request) (Result, error) {
@@ -312,6 +318,15 @@ func fetch(ctx context.Context, args string, client *http.Client, buf []byte, re
 	var resp Result
 	if err := jsonx.Unmarshal(raw, &resp); err != nil {
 		return Result{}, fmt.Errorf("decode fetcher response: %w", err)
+	}
+	// A command handed the asset dir owns the "#"-markers its items carry:
+	// it may have downloaded the files they name (D201).
+	if req.AssetDir != "" {
+		for _, it := range resp.Items {
+			if it != nil {
+				it.AdoptMarkers()
+			}
+		}
 	}
 	return resp, nil
 }

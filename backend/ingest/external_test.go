@@ -306,6 +306,32 @@ func TestExternalFetcherNoAssetDir(t *testing.T) {
 	}
 }
 
+// D201: a command handed the asset dir owns the "#"-markers its
+// items carry; without one (preview) nothing will upload, so none is adopted.
+func TestExternalFetcherAdoptsMarkers(t *testing.T) {
+	requireSh(t)
+	cmd := emit(t, `{"items":[{"guid":1,"title":"t","content":"<p><img src=\"#/tg/1.jpg\"><a href=\"#fn1\">1</a></p>"},null]}`)
+
+	res, err := Fetch(context.Background(), cmd, nil, nil, Request{URL: assetTestURL, AssetDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if len(res.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(res.Items))
+	}
+	if m := res.Items[0].Markers; len(m) != 2 || !m.Has("/tg/1.jpg") || !m.Has("fn1") {
+		t.Errorf("Markers = %v, want /tg/1.jpg and fn1", m)
+	}
+
+	res, err = Fetch(context.Background(), cmd, nil, nil, Request{URL: assetTestURL})
+	if err != nil {
+		t.Fatalf("fetch without an asset dir: %v", err)
+	}
+	if m := res.Items[0].Markers; m != nil {
+		t.Errorf("Markers without an asset dir = %v, want none", m)
+	}
+}
+
 type ingestTape struct {
 	stdout  []byte
 	has     bool

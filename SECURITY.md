@@ -32,6 +32,11 @@ The latest `main`. Fixes land there and nowhere else.
 - **Shell commands are the operator's.** A recipe may name one, and only the CLI and the stdio MCP
   server may add it: over HTTP (`/api/*`, `/mcp`) a write may only reuse a command the store already
   holds. A way around that is a vulnerability.
+- **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that drr
+  uploads and then removes, and drr adopts one only from an external ingest, an external pipe step
+  (for markers absent from the item it read) or `#selfhost`; a marker in feed content is left alone.
+  A command that copies HTML it did not write, or builds a `#`-value from feed text, must strip or
+  rewrite such values, since drr trusts what a command emits.
 
 The design record's security baseline is section 2.6 of
 [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md).

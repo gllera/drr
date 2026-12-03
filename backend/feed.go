@@ -273,6 +273,10 @@ type Item struct {
 	// tier is the item's stored relevance tier (mod.RawItem.Tier,
 	// D189), nil: unscored; prepareFeed carries it onto prep.
 	tier *int
+	// markers are the "#"-upload markers its producers wrote
+	// (mod.RawItem.Markers, D201): the only ones uploadAssets
+	// honours.
+	markers mod.Markers
 	// digestWindow is a #digest edition's window ids (D167), set by
 	// its feed's write session from the feed's digestDone (markEdition),
 	// stored as the member's "dw"; nil on every other item.
@@ -488,8 +492,9 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 	// Every fetcher gets the run's shared cache dir as its working directory
 	// (Request.AssetDir, always non-empty here — created in FetchCmd.fetch) and
 	// may self-host files it leaves there: the post-pipeline upload step below
-	// scans each item for "#"-markers naming a real file in the dir and uploads
-	// them. Built-in or external, the fetcher owns the layout inside.
+	// scans each item for the "#"-markers its producers wrote
+	// (mod.RawItem.Markers, D201) naming a real file in the dir and
+	// uploads them. Built-in or external, the fetcher owns the layout inside.
 	//
 	// A #digest feed is drr's own ingest (D159): fetchDigest makes
 	// its edition, and the item it returns takes the path every item does.
@@ -880,6 +885,7 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 			guid:      i.GUID,
 			dedupKey:  i.DedupKey,
 			tier:      i.Tier,
+			markers:   i.Markers,
 		})
 	}
 
@@ -993,10 +999,11 @@ func (c *Feed) fetchURL(ctx context.Context, run *fetchRun, buf []byte, pipe *mo
 
 // uploadAssets is the end-of-pipeline self-hosting step: it rewrites each item's
 // "#"-upload markers to their final assets/ store keys (the per-item work lives
-// in rewriteItemAssets). Marker-bearing items are processed concurrently;
-// marker-less items are skipped without spawning a goroutine (the common case:
-// #feed feeds emit no markers). The run-global asset worker pool lives on the
-// shared assetFetcher and is held by the singleflight LEADER job only (see
+// in rewriteItemAssets). Marker-bearing items are processed concurrently; an
+// item no producer gave a marker (the common case: a #feed feed's,
+// D201), or whose content holds none, is skipped without spawning
+// a goroutine. The run-global asset worker pool lives on the shared
+// assetFetcher and is held by the singleflight LEADER job only (see
 // UploadCacheRef), so this fan-out is unbounded per feed but the actual
 // peek/transcode/upload concurrency across ALL feeds stays capped at cap(a.sem).
 // The per-feed errgroup returns the first hard upload error and cancels its
@@ -1027,7 +1034,7 @@ func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) e
 	}
 	g, gctx := errgroup.WithContext(ctx)
 	for _, i := range items {
-		if !mod.HasAssetMarkers(i.Content) {
+		if len(i.markers) == 0 || !mod.HasAssetMarkers(i.Content) {
 			continue
 		}
 		g.Go(func() error {
@@ -1046,14 +1053,22 @@ func (run *fetchRun) uploadAssets(ctx context.Context, c *Feed, items []*Item) e
 
 // rewriteItemAssets rewrites one item's "#"-upload markers to assets/ keys via
 // UploadCacheRef, passing each key it rewrote, with the cache file it came
-// from (D90), to own. errNotAsset references
-// (bare #fragments, paths escaping the cache dir) are declined and left
-// untouched; any other upload failure is returned (failing the feed).
+// from (D90), to own. A marker no producer wrote (i.markers,
+// D201) and errNotAsset references (bare #fragments, paths
+// escaping the cache dir) are declined and left untouched; any other upload
+// failure is returned (failing the feed).
 func (run *fetchRun) rewriteItemAssets(ctx context.Context, i *Item, own func(key, src string)) (err error) {
 	// On a hard upload error RewriteAttrs's returned content is unused: the error
 	// fails the feed (uploadAssets → fetchURL returns no items), so the item — and
 	// this i.Content write — is discarded and never observed.
 	i.Content, err = mod.RewriteAttrs(i.Content, func(local string) (string, bool, error) {
+		// A marker-shaped value the feed's content brought (a built-in
+		// ingest's item, a fetched page, what an external step passed
+		// through) names no cache file: uploading it would copy another
+		// feed's pending media, and the cycle end would remove it.
+		if !i.markers.Has(local) {
+			return "", false, nil
+		}
 		key, err := run.assets.UploadCacheRef(ctx, run.cacheDir, local)
 		switch {
 		case err == nil:

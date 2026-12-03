@@ -3,10 +3,18 @@ package mod
 import (
 	"context"
 	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/net/html"
+
+	"drr/internal/jsonx"
 )
 
 // upMarker mirrors the real upload-marker policy (the upload step inlined in
@@ -200,5 +208,385 @@ func TestHasAssetMarkers(t *testing.T) {
 				t.Errorf("HasAssetMarkers(%q) = %v, want %v", c.in, got, c.want)
 			}
 		})
+	}
+}
+
+// D201: an external ingest's item owns every "#"-marker of its
+// asset attributes, footnote anchors included (the upload step declines what
+// names no file); a "#"-value outside them is no marker.
+func TestAdoptMarkers(t *testing.T) {
+	i := &RawItem{Content: `<p><img src="#/a.jpg"><video src="#/v.mp4" poster="#/p.jpg"></video>` +
+		`<audio src="#/s.mp3"></audio><a href="#fn1">1</a><a href="https://example.com/#/no">x</a>` +
+		`<img data-src="#/lazy.jpg"></p>`}
+	i.AdoptMarkers()
+	want := Markers{"/a.jpg": {}, "/v.mp4": {}, "/p.jpg": {}, "/s.mp3": {}, "fn1": {}}
+	if !maps.Equal(i.Markers, want) {
+		t.Errorf("Markers = %v, want %v", i.Markers, want)
+	}
+
+	plain := &RawItem{Content: `<p>cost #1, <a href="https://example.com/a">a</a></p>`}
+	plain.AdoptMarkers()
+	if plain.Markers != nil {
+		t.Errorf("Markers of marker-less content = %v, want none", plain.Markers)
+	}
+}
+
+// writingStep is an external step that replaces the item's content with out
+// and leaves its own file, tts/a.mp3, in SRR_ASSET_DIR when it has one, as a
+// narration step does.
+func writingStep(t *testing.T, out string) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "out.html")
+	if err := os.WriteFile(f, []byte(out), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return `[ -z "$SRR_ASSET_DIR" ] || { mkdir -p "$SRR_ASSET_DIR/tts" && printf A > "$SRR_ASSET_DIR/tts/a.mp3"; }; ` +
+		`jq -c --rawfile c ` + f + ` '.content = $c'`
+}
+
+// D201: an external step owns the markers its output carries and
+// its input did not; one it passed through, moved from another attribute, or
+// built from the input's text (raw or with its references decoded) stays the
+// feed's. A marker an earlier producer wrote stays the item's.
+func TestExternalStepAdoptsOnlyItsOwnMarkers(t *testing.T) {
+	const own = `<audio src="#/tts/a.mp3"></audio>`
+	cases := []struct {
+		name, in, out string
+	}{
+		{"passed through", `<p><a href="#/x">x</a><img src="#/sub/y.jpg"></p>`,
+			`<p><a href="#/x">x</a><img src="#/sub/y.jpg"></p>` + own},
+		{"moved from another attribute", `<img data-src="#/w.jpg">`, `<img src="#/w.jpg">` + own},
+		{"built from text", `<p>![photo](#/t.jpg)</p>`, `<p><img src="#/t.jpg"></p>` + own},
+		{"decoded from a reference", `<img src="&#35;/z.jpg">`, `<img src="#/z.jpg">` + own},
+		{"decoded from text", `<p>&#35;/u.jpg</p>`, `<p><img src="#/u.jpg"></p>` + own},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			i := &RawItem{GUID: 1, Content: c.in}
+			if err := Process(WithCacheDir(context.Background(), t.TempDir()), writingStep(t, c.out), i); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if want := (Markers{"/tts/a.mp3": {}}); !maps.Equal(i.Markers, want) {
+				t.Errorf("Markers = %v, want %v", i.Markers, want)
+			}
+		})
+	}
+
+	// The step reads the whole item, not only its content: a marker built
+	// from the link, the title or the raw entry is the feed's too.
+	fields := []struct {
+		name string
+		item RawItem
+		step string
+	}{
+		{"built from the link", RawItem{Link: "#/victim.jpg"},
+			`jq -c '.content += "<p><a href=\"" + .link + "\">source</a></p>"'`},
+		{"built from the title, decoded", RawItem{Title: "&#35;/t.jpg"},
+			`jq -c '.content += "<p><img src=\"" + .title + "\"></p>"'`},
+		{"built from raw", RawItem{Raw: RawFeedItem{"enclosure": {{Attr: map[string]string{"url": "#/victim.mp3"}}}}},
+			`jq -c '.content += "<audio src=\"" + .raw.enclosure[0]["$"].url + "\"></audio>"'`},
+	}
+	for _, c := range fields {
+		t.Run(c.name, func(t *testing.T) {
+			i := c.item
+			i.GUID, i.Content = 1, "<p>x</p>"
+			step := strings.TrimSuffix(c.step, `'`) + ` | .content += "` + strings.ReplaceAll(own, `"`, `\"`) + `"'`
+			if err := Process(WithCacheDir(context.Background(), t.TempDir()), step, &i); err != nil {
+				t.Fatalf("Process: %v", err)
+			}
+			if !strings.Contains(i.Content, own) {
+				t.Fatalf("the step did not run as meant: %s", i.Content)
+			}
+			if want := (Markers{"/tts/a.mp3": {}}); !maps.Equal(i.Markers, want) {
+				t.Errorf("Markers = %v, want %v", i.Markers, want)
+			}
+		})
+	}
+
+	t.Run("an earlier producer's marker", func(t *testing.T) {
+		i := &RawItem{GUID: 1, Content: `<img src="#/tg/1.jpg">`}
+		i.AdoptMarkers()
+		if err := Process(WithCacheDir(context.Background(), t.TempDir()), writingStep(t, `<img src="#/tg/1.jpg">`+own), i); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if want := (Markers{"/tg/1.jpg": {}, "/tts/a.mp3": {}}); !maps.Equal(i.Markers, want) {
+			t.Errorf("Markers = %v, want %v", i.Markers, want)
+		}
+	})
+
+	// Markers are not on the wire: a step can neither read nor forge them.
+	t.Run("forged on the wire", func(t *testing.T) {
+		i := &RawItem{GUID: 1, Content: `<img src="#/x">`}
+		forge := `jq -c '.content += "<audio src=\"#/tts/a.mp3\"></audio>" | .markers = {"/x": {}} | .Markers = {"/x": {}}'`
+		if err := Process(WithCacheDir(context.Background(), t.TempDir()), forge, i); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if want := (Markers{"/tts/a.mp3": {}}); !maps.Equal(i.Markers, want) {
+			t.Errorf("Markers = %v, want %v", i.Markers, want)
+		}
+		b, err := jsonx.Marshal(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(b)), `"markers"`) {
+			t.Errorf("markers on the wire: %s", b)
+		}
+	})
+
+	// The limit the Markers comment names: a marker the step composes from
+	// "#" and feed text (an anchor to a heading's id) is in no string of its
+	// input, so it is the step's own.
+	t.Run("composed from an id", func(t *testing.T) {
+		i := &RawItem{GUID: 1, Content: `<h2 id="tg/chan/1.jpg">x</h2>`}
+		toc := `jq -c '.content += "<a href=\"#" + (.content | capture("id=\"(?<id>[^\"]*)\"").id) + "\">x</a>"'`
+		if err := Process(WithCacheDir(context.Background(), t.TempDir()), toc, i); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if !strings.Contains(i.Content, `<a href="#tg/chan/1.jpg">`) {
+			t.Fatalf("the step did not run as meant: %s", i.Content)
+		}
+		if want := (Markers{"tg/chan/1.jpg": {}}); !maps.Equal(i.Markers, want) {
+			t.Errorf("Markers = %v, want %v", i.Markers, want)
+		}
+	})
+
+	// Preview hands no asset dir: nothing will upload, so nothing is adopted.
+	t.Run("no asset dir", func(t *testing.T) {
+		i := &RawItem{GUID: 1, Content: "<p>x</p>"}
+		if err := Process(context.Background(), writingStep(t, own), i); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if i.Markers != nil {
+			t.Errorf("Markers = %v, want none", i.Markers)
+		}
+	})
+
+	// An input no parse may read (D110) cannot show what the step was
+	// given, so none of its markers are adopted.
+	t.Run("amplifying input", func(t *testing.T) {
+		in := hostileBodies()["one b with 2,000 attributes, 64 KiB"]
+		if in == "" {
+			t.Fatal("the amplifying fixture is gone")
+		}
+		i := &RawItem{GUID: 1, Content: in}
+		if err := Process(WithCacheDir(context.Background(), t.TempDir()), writingStep(t, own), i); err != nil {
+			t.Fatalf("Process: %v", err)
+		}
+		if i.Markers != nil {
+			t.Errorf("Markers = %v, want none", i.Markers)
+		}
+	})
+}
+
+// unwrapped is a step's item that carries many markers its input held: n
+// distinct <img> markers that the input carried as the text of a
+// <noscript>, as a step that unwraps one returns them. 65,536 of them are
+// 1.1 MiB.
+func unwrapped(n int) (in string, stdin []byte, out string) {
+	var b strings.Builder
+	for k := range n {
+		fmt.Fprintf(&b, `<img src="#/%04x">`, k)
+	}
+	out = b.String()
+	in = "<noscript>" + out + "</noscript>"
+	buf, err := encodeStdin(&RawItem{GUID: 1, Content: in})
+	if err != nil {
+		panic(err)
+	}
+	return in, buf.Bytes(), out
+}
+
+// D201: telling a step's markers from its input's is linear in
+// the two, so a step that unwraps a <noscript> of 65,536 images costs about
+// what its parses cost; comparing each marker with each text took 11 s for
+// this item. The ceiling is coarse so that a loaded machine does not trip
+// it; markerScan's own bound is TestMarkerScanIsLinear's.
+func TestAdoptStepMarkersManyMarkers(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a timing ceiling under -race measures the detector")
+	}
+	in, stdin, out := unwrapped(1 << 16)
+	i := &RawItem{GUID: 1, Content: out}
+	start := time.Now()
+	adoptStepMarkers(i, in, stdin)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("adoptStepMarkers took %v over 65,536 markers, want well under 2s", d)
+	}
+	if i.Markers != nil {
+		t.Errorf("adopted %d markers the input carried", len(i.Markers))
+	}
+}
+
+func BenchmarkAdoptStepMarkers(b *testing.B) {
+	in, stdin, out := unwrapped(1 << 16)
+	for b.Loop() {
+		adoptStepMarkers(&RawItem{GUID: 1, Content: out}, in, stdin)
+	}
+}
+
+// D201: markerScan's work, its build included, is linear in its
+// texts and markers whatever their shapes: markers nested in one another
+// ("#", "##", ...), a text of nothing but "#", and a long marker never
+// found, which keeps every scan going to its text's end and would make a
+// walk from each "#" cost the text times the marker.
+func TestMarkerScanIsLinear(t *testing.T) {
+	var nested []string
+	for k := 1; k <= 512; k++ {
+		nested = append(nested, strings.Repeat("#", k))
+	}
+	in, _, _ := unwrapped(1 << 16)
+	var images []string
+	for k := range 1 << 16 {
+		images = append(images, fmt.Sprintf("#/%04x", k))
+	}
+	cases := []struct {
+		name    string
+		markers []string
+		texts   []string
+		missing []string
+	}{
+		{"nested in a text of hashes", nested, []string{strings.Repeat("#", 1<<20)}, nil},
+		{"a long marker never found", append(slices.Clone(nested), strings.Repeat("#", 4096)+"x"),
+			[]string{strings.Repeat("#", 1<<20), strings.Repeat("#", 4096) + "y"}, []string{strings.Repeat("#", 4096) + "x"}},
+		{"the unwrapped images", images, []string{in}, nil},
+		{"one marker in plain text", []string{"#/tts/a.mp3"},
+			[]string{strings.Repeat("plain words, no hash ", 1<<15)}, []string{"#/tts/a.mp3"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newMarkerScan(c.markers)
+			size := 0
+			for _, m := range c.markers {
+				size += len(m)
+			}
+			for _, text := range c.texts {
+				s.scan(text)
+				size += len(text)
+			}
+			var missing []string
+			for m, v := range c.markers {
+				if !s.found(m) {
+					missing = append(missing, v)
+				}
+			}
+			if !slices.Equal(missing, c.missing) {
+				t.Errorf("missing %d markers %.60q, want %.60q", len(missing), missing, c.missing)
+			}
+			if s.steps > 4*size {
+				t.Errorf("%d steps over %d bytes of markers and texts, want at most 4 a byte", s.steps, size)
+			}
+		})
+	}
+}
+
+// D201: telling a step's markers from its input's allocates at
+// most linearAlloc bytes a byte it is handed (the output, the input content
+// and stdin), the discipline of a guarded parse (D110), over what the call
+// spends on an item of a few bytes (two parses and a decode, about 70 KB),
+// whatever the markers' lengths: a marker longer than maxMarkerLen names no
+// cache file and is never adopted, so it costs no automaton, and one at the
+// cap costs markerScan 14 bytes a byte. The step's own markers are the
+// costliest shape, its input holding none of their bytes.
+func TestAdoptStepMarkersAllocation(t *testing.T) {
+	small, err := encodeStdin(&RawItem{GUID: 1, Content: `<p>x</p>`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := allocated(func() { adoptStepMarkers(&RawItem{GUID: 1, Content: `<img src="#x">`}, `<p>x</p>`, small.Bytes()) })
+	at := strings.Repeat("a", maxMarkerLen)
+	over := strings.Repeat("a", 1<<20)
+	var own256 strings.Builder
+	for k := range 256 {
+		fmt.Fprintf(&own256, `<img src="#%04x%s">`, k, at[4:])
+	}
+	in65k, _, out65k := unwrapped(1 << 16)
+	cases := []struct {
+		name, in, out string
+		adopted       int
+	}{
+		{"one marker at the cap, its input's text", `<noscript><img src="#` + at + `"></noscript>`, `<img src="#` + at + `">`, 0},
+		{"one marker at the cap, the step's own", `<p>x</p>`, `<img src="#` + at + `">`, 1},
+		{"one marker of 1 MiB, its input's text", `<noscript><img src="#` + over + `"></noscript>`, `<img src="#` + over + `">`, 0},
+		{"one marker of 1 MiB, the step's own", `<p>x</p>`, `<img src="#` + over + `">`, 0},
+		{"256 markers at the cap, the step's own", `<p>x</p>`, own256.String(), 256},
+		{"the unwrapped images", in65k, out65k, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			buf, err := encodeStdin(&RawItem{GUID: 1, Content: c.in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdin := buf.Bytes()
+			i := &RawItem{GUID: 1, Content: c.out}
+			got := allocated(func() { adoptStepMarkers(i, c.in, stdin) })
+			if len(i.Markers) != c.adopted {
+				t.Errorf("adopted %d markers, want %d", len(i.Markers), c.adopted)
+			}
+			size := len(c.out) + len(c.in) + len(stdin)
+			if bound := base + linearAlloc*uint64(size); !raceEnabled && got > bound {
+				t.Errorf("allocated %d bytes from %d (%d over %d, %.1f a byte), want at most %d",
+					got, size, got-min(got, base), base, float64(got-min(got, base))/float64(size), bound)
+			}
+		})
+	}
+}
+
+// D201: markerScan finds exactly the markers strings.Contains
+// finds, over seeded random markers and texts: an alphabet of "#", "/", a
+// multibyte rune and the bytes 0x00 and 0xff, markers of 1 to 6 bytes
+// (a bare "#" among them) that nest, overlap and end one another, and the
+// fixed case of a marker found only through a dict link off the trie path
+// ("#b" inside "#a#bd", on the way to "#a#bc").
+func TestMarkerScanMatchesContains(t *testing.T) {
+	type tc struct{ markers, texts []string }
+	cases := []tc{{[]string{"#a#bc", "#b"}, []string{"#a#bd"}}}
+	r := rand.New(rand.NewPCG(11, 0)) //nolint:gosec // G404: a fixed seed, a reproducible sweep
+	alphabet := []string{"#", "#", "/", "a", "b", "\u00e9", "\x00", "\xff"}
+	piece := func(n int) string {
+		var b strings.Builder
+		for b.Len() < n {
+			b.WriteString(alphabet[r.IntN(len(alphabet))])
+		}
+		return b.String()[:n]
+	}
+	for range 4000 {
+		var c tc
+		seen := map[string]bool{}
+		for range 1 + r.IntN(8) {
+			m := "#" + piece(r.IntN(6))
+			if !seen[m] {
+				seen[m] = true
+				c.markers = append(c.markers, m)
+			}
+		}
+		for range 1 + r.IntN(3) {
+			text := piece(r.IntN(24))
+			if r.IntN(2) == 0 {
+				k := r.IntN(len(text) + 1)
+				text = text[:k] + c.markers[r.IntN(len(c.markers))] + text[k:]
+			}
+			c.texts = append(c.texts, text)
+		}
+		cases = append(cases, c)
+	}
+	for _, c := range cases {
+		s := newMarkerScan(c.markers)
+		for _, text := range c.texts {
+			s.scan(text)
+		}
+		left := 0
+		for m, v := range c.markers {
+			want := slices.ContainsFunc(c.texts, func(text string) bool { return strings.Contains(text, v) })
+			if !want {
+				left++
+			}
+			if s.found(m) != want {
+				t.Fatalf("markers %q, texts %q: found(%q) = %v, want %v", c.markers, c.texts, v, s.found(m), want)
+			}
+		}
+		if s.left != left {
+			t.Fatalf("markers %q, texts %q: left = %d, want %d", c.markers, c.texts, s.left, left)
+		}
 	}
 }

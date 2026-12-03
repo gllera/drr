@@ -362,6 +362,12 @@ type RawItem struct {
 	// Set only by a built-in under a Holder; hidden from the wire like Notes,
 	// so no external step sets or sees it.
 	Held bool `json:"-"`
+	// Markers are the "#"-upload markers of Content that a producer handed
+	// the asset dir wrote, the only ones the upload step honours
+	// (D201, see Markers). Hidden from the wire like Notes, so no
+	// external step can forge or drop them: runExternal adds the ones a step
+	// wrote itself.
+	Markers Markers `json:"-"`
 }
 
 // RawField is one element of a parsed feed entry: text content, attributes,
@@ -599,6 +605,9 @@ func runExternal(ctx context.Context, args string, i *RawItem) error {
 	if err != nil {
 		return err
 	}
+	// The bytes the step reads, kept for adoptStepMarkers: draining the
+	// buffer moves its offset, not its bytes.
+	given := stdin.Bytes()
 	var out []byte
 	if tape := TapeFrom(ctx); tape != nil {
 		// A replay never runs a command: the recorded stdout for this token
@@ -640,11 +649,16 @@ func runExternal(ctx context.Context, args string, i *RawItem) error {
 	// Preserve the typed Raw payload across the JSON round-trip — Unmarshal
 	// would otherwise decode it into map[string]any, breaking type-asserts
 	// in built-ins that run after a shell module.
-	saved := i.Raw
+	in, saved := i.Content, i.Raw
 	if err := jsonx.Unmarshal(out, i); err != nil {
 		return err
 	}
 	i.Raw = saved
+	// A step handed SRR_ASSET_DIR owns the markers it wrote, never the ones
+	// it was given (D201).
+	if cacheDirFromContext(ctx) != "" {
+		adoptStepMarkers(i, in, given)
+	}
 	return nil
 }
 

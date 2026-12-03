@@ -1434,7 +1434,7 @@ func assetItems(t *testing.T, n int) (string, []*Item) {
 	for k := range n {
 		name := fmt.Sprintf("a%d.jpg", k)
 		writeCacheFile(t, cacheDir, name, fmt.Sprintf("BYTES-%d", k))
-		items[k] = &Item{Content: fmt.Sprintf(`<p><img src="#/%s"></p>`, name)}
+		items[k] = producedItem(fmt.Sprintf(`<p><img src="#/%s"></p>`, name))
 	}
 	return cacheDir, items
 }
@@ -1523,13 +1523,18 @@ func TestUploadAssetsFailsFeedOnUploadError(t *testing.T) {
 var assetStubItems []*mod.RawItem
 
 func init() {
-	ingest.Register("asset-stub", func(_ context.Context, _ *http.Client, _ []byte, _ ingest.Request) (ingest.Result, error) {
+	ingest.Register("asset-stub", func(_ context.Context, _ *http.Client, _ []byte, req ingest.Request) (ingest.Result, error) {
 		// A real ingest strategy hands each fetch its own items, and the pipeline
 		// rewrites an item's content in place: a shared pointer let one feed's
 		// upload step strip another feed's markers (and raced under -race).
 		items := make([]*mod.RawItem, len(assetStubItems))
 		for i, it := range assetStubItems {
 			c := *it
+			// The stub stands in for an external command, whose items own
+			// their markers when it is handed the asset dir (D201).
+			if req.AssetDir != "" {
+				c.AdoptMarkers()
+			}
 			items[i] = &c
 		}
 		return ingest.Result{Items: items}, nil
@@ -1613,7 +1618,7 @@ func TestUploadAssetsProcessesSharedAssetOnce(t *testing.T) {
 	writeCacheFile(t, cacheDir, "shared.jpg", jpegBytes)
 	items := make([]*Item, n)
 	for k := range items {
-		items[k] = &Item{Content: `<p><img src="#/shared.jpg"></p>`}
+		items[k] = producedItem(`<p><img src="#/shared.jpg"></p>`)
 	}
 
 	ch := &Feed{}
@@ -1649,7 +1654,7 @@ func TestRewriteItemAssetsDeclinesCorrupt(t *testing.T) {
 	af.peek = strings.Fields(fakePeek(t, `{"mimetype":"application/octet-stream","extension":"","supported":false}`))
 	run := &fetchRun{assets: af, cacheDir: cacheDir}
 
-	item := &Item{Content: `<p><video src="#/clip.mp4"></video></p>`}
+	item := producedItem(`<p><video src="#/clip.mp4"></video></p>`)
 	var owned []string
 	if err := run.rewriteItemAssets(context.Background(), item, func(k, _ string) { owned = append(owned, k) }); err != nil {
 		t.Fatalf("rewriteItemAssets: %v (corrupt must decline, not fail the feed)", err)
@@ -1677,8 +1682,8 @@ func TestUploadAssetsRecordsOwnKeysOnce(t *testing.T) {
 		contentHashKey(".jpg", sha256.Sum256([]byte("BBBBBBBB"))),
 	}))
 	items := []*Item{
-		{Content: `<p><img src="#/a.jpg"></p>`},
-		{Content: `<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`}, // a.jpg repeated
+		producedItem(`<p><img src="#/a.jpg"></p>`),
+		producedItem(`<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`), // a.jpg repeated
 	}
 	ch := &Feed{}
 	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
@@ -1693,7 +1698,7 @@ func TestUploadAssetsRecordsOwnKeysOnce(t *testing.T) {
 	// check, and are still this feed's own.
 	ch2 := &Feed{}
 	run2 := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
-	items2 := []*Item{{Content: `<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`}}
+	items2 := []*Item{producedItem(`<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`)}
 	if err := run2.uploadAssets(context.Background(), ch2, items2); err != nil {
 		t.Fatalf("uploadAssets 2: %v", err)
 	}
@@ -1718,7 +1723,7 @@ func TestUploadAssetsSharedAcrossFeedsIsOwnedByEach(t *testing.T) {
 	for k := range chs {
 		chs[k] = &Feed{}
 		wg.Go(func() {
-			items := []*Item{{Content: `<p><img src="#/shared.jpg"></p>`}}
+			items := []*Item{producedItem(`<p><img src="#/shared.jpg"></p>`)}
 			errs[k] = run.uploadAssets(context.Background(), chs[k], items)
 		})
 	}
@@ -1765,8 +1770,8 @@ func TestUploadAssetsRecordsOwnSourcesOnce(t *testing.T) {
 	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")
 	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB")
 	items := []*Item{
-		{Content: `<p><img src="#/a.jpg"></p>`},
-		{Content: `<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`}, // a.jpg repeated
+		producedItem(`<p><img src="#/a.jpg"></p>`),
+		producedItem(`<p><img src="#/b.jpg"><img src="#/a.jpg"></p>`), // a.jpg repeated
 	}
 	ch := &Feed{}
 	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
@@ -1791,7 +1796,7 @@ func TestUploadAssetsDeclinedMarkersAreNotOwnSources(t *testing.T) {
 	be := tempStore(t)
 	cacheDir := t.TempDir()
 	writeCacheFile(t, cacheDir, "a.jpg", "AAAA")
-	items := []*Item{{Content: `<p><a href="#top">top</a><img src="#/a.jpg"></p>`}}
+	items := []*Item{producedItem(`<p><a href="#top">top</a><img src="#/a.jpg"></p>`)}
 	ch := &Feed{}
 	run := &fetchRun{assets: testAssetFetcher(be, 1<<20, "", 4), cacheDir: cacheDir}
 	if err := run.uploadAssets(context.Background(), ch, items); err != nil {
@@ -1813,7 +1818,7 @@ func TestUploadAssetsFailureRecordsNoOwnKeys(t *testing.T) {
 	writeCacheFile(t, cacheDir, "b.jpg", "BBBBBBBB") // second Put, fails
 	// One item, two markers: RewriteAttrs uploads sequentially in document
 	// order, so the success/failure split is deterministic.
-	items := []*Item{{Content: `<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`}}
+	items := []*Item{producedItem(`<p><img src="#/a.jpg"><img src="#/b.jpg"></p>`)}
 	ch := &Feed{}
 	run := &fetchRun{assets: testAssetFetcherPut(be.Store, be.put, 1<<20, "", 1), cacheDir: cacheDir}
 	if err := run.uploadAssets(context.Background(), ch, items); err == nil {

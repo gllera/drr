@@ -62,6 +62,16 @@ func TestSelfhostDownloadsImgVideoAudioPoster(t *testing.T) {
 	if got := cacheFileCount(t, dir); got != 4 {
 		t.Errorf("expected 4 cached files, got %d", got)
 	}
+	// Each marker names a file #selfhost downloaded, so it is the item's to upload
+	// (D201).
+	if len(item.Markers) != 4 {
+		t.Errorf("Markers = %v, want the 4 markers written", item.Markers)
+	}
+	for m := range item.Markers {
+		if !strings.Contains(item.Content, `="#`+m+`"`) {
+			t.Errorf("marker %q not in the content %s", m, item.Content)
+		}
+	}
 }
 
 func TestSelfhostDedupsByURL(t *testing.T) {
@@ -102,6 +112,9 @@ func TestSelfhostFailsOpen(t *testing.T) {
 		}
 		if item.Content != content {
 			t.Errorf("%s: content changed, got %q want %q", name, item.Content, content)
+		}
+		if item.Markers != nil {
+			t.Errorf("%s: Markers = %v, want none (D201)", name, item.Markers)
 		}
 	}
 	if got := cacheFileCount(t, dir); got != 0 {
