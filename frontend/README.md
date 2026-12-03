@@ -13,7 +13,7 @@ npm ci
 ```
 
 `make` runs it whenever `package-lock.json` is newer than `node_modules`. It needs Node 26 or later
-(`.nvmrc`), and it downloads the Chrome that Puppeteer drives in `make test-browser` and
+(the repository root's `.nvmrc`), and it downloads the Chrome that Puppeteer drives in `make test-browser` and
 `make design-shots` (several hundred MB, into `~/.cache/puppeteer`). To build the reader without
 it, set `PUPPETEER_SKIP_DOWNLOAD=1` for that first `make`.
 
@@ -86,7 +86,8 @@ The reader resolves everything against its own origin, so the built bundle needs
 - **Light offline** (a service worker): the app shell, the responses already viewed, and the
   ★ Saved articles with their media.
 - **Reader**: list and reader surfaces, a split view at ≥1000 px, a swipe pager, an image
-  lightbox, an audio/video player, dark mode, an optional image proxy.
+  lightbox, an audio/video player, dark mode, an optional image proxy (a URL prefix set in the settings menu, such as
+  `https://img.example.com/?url=`, to which the reader appends each external image's encoded URL).
 - **No runtime dependencies**: the built bundle carries no npm code.
 
 ## URL hash
@@ -102,5 +103,5 @@ one more token, the feed or tag they are scoped to. Each token is `encodeURIComp
 
 ## Stack
 
-TypeScript (strict), Parcel 2, plain CSS (native nesting, `srr-` class prefix, kept from srr),
+TypeScript (strict), Parcel 2, plain CSS (native nesting, `srr-` class prefix and the device's `srr-*` storage keys, kept from srr),
 Vitest + jsdom, Puppeteer for the browser suite, ESLint + Prettier.

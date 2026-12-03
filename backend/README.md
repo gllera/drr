@@ -7,6 +7,11 @@ from that same dir. One process, `drr serve`, is the whole runtime; the other co
 same database directly. The design is [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md); deploying it
 behind a reverse proxy is [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md).
 
+A `D<n>` in these docs cites the maintainer's private decision log; the sentence beside it states
+the rule, so no lookup is needed. drr is a fork of srr, and the names it exports to external
+commands keep srr's `SRR_` spelling (`SRR_ASSET_DIR`, `SRR_NOTIFY_*`, a secret's own name) so srr's
+toolbox steps and hooks run unchanged; configuration inputs are `DRR_*`.
+
 ## Build
 
 drr has no published release yet. Build it from the repository root:
@@ -41,8 +46,8 @@ so a mistyped `-o` cannot conjure an empty store. A `drr.db` from an older drr i
 `drr serve` at startup or by `drr store migrate`; every other command refuses it until then. The
 oldest schema this drr opens is version 5: a `drr.db` below it (a backup from before schema 5) is
 refused by every command; a drr built from the tag `drr-schema-chain-final` migrates it with
-`drr store migrate`, and this drr opens the result. Schema 6 adds `feeds.cm`, a feed's
-`check_minutes` (D135); schema 11 adds `feeds.sm`, the Summarize setting (D156); schema 12 adds `summary_queue` and `ai_batches`, the summary queue and the batch ledger (D158); schema 13 adds `dedup_keys`, the deal keys that store a copy of another feed's deal read (D184).
+`drr store migrate`, and this drr opens the result. `drr version` prints the schema this binary
+reads and writes; `drr serve` and `drr store migrate` move any store from schema 5 up to it.
 SQLite's write lock is the only writer exclusion: `drr serve`, a CLI command and `drr mcp` can
 share one data dir, and a write that cannot get the lock in time fails with "store busy" (exit 3,
 HTTP 409).
@@ -72,7 +77,7 @@ drr <command> [flags]
 | `store backup DIR` | Write a consistent copy of `drr.db` into `DIR` while drr runs; `--assets` also links the assets it references |
 | `store vacuum` | Rebuild `drr.db` without its free pages and print its size before and after |
 | `asset heal` | Overwrite one `assets/` object in place |
-| `preview` | Run a URL through the pipeline and show the result in a browser |
+| `preview` | Run a URL through the pipeline and show the result in a browser (on a headless server, forward the port: `ssh -L 8080:localhost:8080 host`) |
 | `mcp` | The MCP tools over stdio: read, mark and save articles; feed health; feeds, watch rules, recipes, categories and transforms; checkpoints; the flight recorder ([the root README](../README.md#mcp) lists them) |
 | `config` | Print the resolved configuration (secrets masked) |
 | `version` | Print the version and the `drr.db` schema version it reads and writes (`Version:`, `Schema:`; `scripts/drr-deploy` reads both) |
@@ -84,7 +89,7 @@ Aliases: `f` (feed), `a` (art), `p` (preview), `c` (config). Exit codes:
 | 0 | ok |
 | 1 | any other error |
 | 3 | the store is busy: another writer holds `drr.db`'s lock past the wait |
-| 4 | `drr store check` found an inconsistency |
+| 4 | `drr store check` found an inconsistency, or the command refused an invalid input (a transform spec, a category edit, a preview `--day`) |
 | 5 | the store could not be read or written (missing, or permission denied) |
 | 70 | `drr.db` changed under the running process (another schema version, or the file was replaced): it exits at its next write |
 | 80 | a usage error (an unknown command or flag) |
@@ -155,11 +160,11 @@ on `preview` and `feed add`/`upd`/`import`.
 | `--cache-dir` | `$XDG_CACHE_HOME/drr` | The download cache for self-hosted media (`asset_dir` of the ingest protocol). |
 | `--cache-max-age` | 72h | Cache files unused for longer are swept once a day in the `--interval` loop (at the first cycle end of each UTC day), at every run otherwise; 0 disables the sweep. |
 | `--fetch-backoff-max` | 1h | Loop only: the cap on a dormant feed's adaptive poll interval; 0 polls every feed every cycle. A feed's own `--check-minutes` gap still applies when it is 0, in any `--interval` loop (D135). |
-| `--fetch-retry-max` | 1h | Loop only: the cap on a failing feed's retry interval (the loop interval doubles per consecutive failure up to it), separate from `--fetch-backoff-max`. `24h` suits long-dead feeds; the default keeps today's behaviour. |
+| `--fetch-retry-max` | 1h | Loop only: the cap on a failing feed's retry interval (the loop interval doubles per consecutive failure up to it), separate from `--fetch-backoff-max`. `24h` suits long-dead feeds; it needs backoff on (`--fetch-backoff-max` above 0). |
 | `--notify` | (none) | Command run when a feed crosses `--notify-after` consecutive failures, and when it recovers. It gets `SRR_NOTIFY_EVENT` (`fail`/`recover`), `SRR_NOTIFY_FEED`, `_FEED_ID`, `_URL`, `_ERROR` and `_STREAK`, plus every secret scope. |
 | `--notify-after` | 5 | Consecutive failures before `--notify` fires. |
 | `--cmd-timeout` | 0 (unlimited) | Bound on one external ingest or mod command (Go duration); it never bounds asset commands. |
-| `--allow-private-fetch` | false | Disable the SSRF guard (fetch feeds and media from private or loopback addresses). |
+| `--allow-private-fetch` | false | Disable the SSRF guard (fetch feeds and media from private or loopback addresses). The guard covers drr's own requests only: external ingest commands, external mods and `--asset-process`/`--asset-peek` commands fetch on their own, so a command that fetches URLs must refuse private addresses itself. |
 
 Four more groups configure the optional AI features, each beside its feature in
 [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md): `--categorize-*` (the category sorter and the
@@ -261,6 +266,8 @@ drr preview "https://example.com/x" -i "myfetch --token=\$TOK"
 ```
 
 ### External command protocol
+
+The SSRF guard is a hook inside drr's own HTTP client, so it does not reach a command: an external ingest command fetches on its own, and one that fetches the feed's URL (or any URL taken from feed content) must refuse private, loopback and link-local addresses itself.
 
 The command receives a JSON **request** on `stdin` and must print a JSON **response** on `stdout`. `stderr` is passed through to the terminal — use it for logging; when the command fails, its last non-empty stderr line (about 300 bytes at most) is appended to the fetch error as `; stderr: <line>` (D106). The process environment is inherited, so `DRR_*` and any credentials already in the environment are available to the command; the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override **grants** are merged in too (overriding any ambient value of the same name).
 
@@ -426,6 +433,8 @@ The custom step comes before `#default` so that `#sanitize` still passes over wh
 it, the write is accepted with the WARN above.
 
 ### External mod protocol
+
+The SSRF guard does not cover an external mod either: a mod that fetches URLs must refuse private addresses itself.
 
 A pipeline step whose first word is not a built-in `#`-token is run as an external mod (a new one is added from the CLI, as an [ingest command](#selecting-a-strategy) is): `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
 
