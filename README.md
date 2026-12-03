@@ -2,10 +2,29 @@
 
 [![CI](https://github.com/gllera/drr/actions/workflows/ci.yml/badge.svg)](https://github.com/gllera/drr/actions/workflows/ci.yml)
 
-A self-hosted RSS reader with a server-read API. One binary fetches RSS/Atom/RDF feeds through a
-configurable processing pipeline, stores them in a local data dir, and serves the reader from the
-same process: read state lives on the server and is shared by every device, title search runs
-on the server, and every read goes through one API behind your reverse proxy's login.
+A self-hosted, single-user RSS reader. One Go binary fetches RSS, Atom and RDF feeds through a
+per-feed processing pipeline into one SQLite file, and serves a web reader (installable, with a
+light offline mode) from the same process. Read state lives on the server, so every device shares
+one reading position; title search runs on the server, and every read goes through one API behind
+your reverse proxy's login.
+
+## Is drr for you?
+
+- One person, many devices: there are no accounts.
+- It has no login of its own and expects an authenticating reverse proxy in front of it
+  ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) is a worked Caddy + Authelia setup).
+- It serves its own reader only: there is no Fever or Google Reader API for third-party apps.
+- It runs on Linux and macOS (amd64 and arm64) and is built from source; there is no Windows build
+  and no published release yet.
+- The AI features are optional and need an Anthropic API key. Without a key file none of them runs
+  and nothing is sent to any API.
+- One maintainer. A store opened by a newer drr cannot be opened by an older one (the older drr
+  refuses it), so back up before upgrading.
+
+A `D<n>` in the docs and in code comments (D114, say) names an entry of the maintainer's decision
+log, and an `RDR-<n>` or `SEC<n>` a finding of an earlier review. Those records are not part of
+the repository: the sentence that cites one states the rule, and the id only ties the places that
+share it.
 
 ## How it works
 
@@ -23,8 +42,8 @@ on the server, and every read goes through one API behind your reverse proxy's l
    page of cards, one article, and the marks (read, unread, ★ Saved). The reader is a small
    single-page app embedded in the binary; it keeps a light offline copy of what you have viewed.
 
-drr is a fork of srr, which served the same reader from static files; it ran beside srr, on a
-store imported from srr's, until srr was retired.
+drr began as a fork of [srr](https://github.com/gllera/srr) (archived), which served its store as
+static files; drr moved every read behind one server API.
 
 ## What it does
 
@@ -49,19 +68,28 @@ store imported from srr's, until srr was retired.
 
 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) covers the setup of each.
 
+Optional companions, neither needed by drr: [srr-toolbox](https://github.com/gllera/srr-toolbox)
+adds ingest scripts for sources that are not feeds (YouTube, X, Telegram, sitemaps; its `srr-`
+prefix is historical), and [webify](https://github.com/gllera/webify) converts media for
+`--asset-process`.
+
 ## Quick start
 
 You need Go 1.21 or later, Node 26 or later with npm, GNU make and bash, on Linux (the Makefile
-assumes GNU coreutils). The first build downloads the Go toolchain `backend/go.mod` names, the Go
-modules and the frontend's packages.
+assumes GNU coreutils). Any Go 1.21 or later downloads the toolchain `backend/go.mod` names
+automatically; to build with your installed Go instead (`GOTOOLCHAIN=local`), it must be 1.27 or
+later. The first build also downloads the Go modules and the frontend's packages.
 
 ```bash
-make build-be                                   # dist/drr, with the reader embedded
+PUPPETEER_SKIP_DOWNLOAD=1 make build-be         # dist/drr, with the reader embedded (the browser is only for the test suite)
 dist/drr -o /tmp/drr store migrate              # creates the store: only this and `serve` do
 dist/drr -o /tmp/drr feed add -t "My feed" -u https://example.com/feed.xml   # any real feed URL
 dist/drr -o /tmp/drr fetch
 dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/
 ```
+
+On a server, forward the port first (`ssh -L 8089:127.0.0.1:8089 <server>`), then open
+http://localhost:8089/.
 
 `drr serve` accepts only loopback `Host` headers and has no login of its own. To use it from
 anywhere but the machine itself, put it behind a reverse proxy that authenticates:
@@ -158,11 +186,6 @@ make dev-fe DRR_DATA=/tmp/drr   # the reader's dev server over a local data dir
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`backend/README.md`](backend/README.md) and
 [`frontend/README.md`](frontend/README.md).
-
-A `D<n>` in the docs and in code comments (D114, say) names an entry of the maintainer's decision
-log, and an `RDR-<n>` or `SEC<n>` a finding of an earlier review. Those records are not part of
-the repository: the sentence that cites one states the rule, and the id only ties the places that
-share it.
 
 ## CI
 
