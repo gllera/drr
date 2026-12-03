@@ -290,16 +290,16 @@ PERF_PROCS ?= 4
 # "environment unfit"), then spec §8's mixes as client round trips through
 # the real handlers on a clone of each store. The four spec budgets gate per
 # shape and so do the four write ceilings (D61 a, b); the search rows WARN,
-# informational by the operator's decision (D77 (4)) until the store passes
+# informational by the maintainer's decision (D77 (4)) until the store passes
 # ~500k articles; the interrupt rows are correctness. The table prints first, then every breach FAILs the target and
-# goes to the operator (D61 e): no implementer loosens a budget or a shape.
+# goes to the maintainer (D61 e): no implementer loosens a budget or a shape.
 # The report is also written to dist/perf-last.json. The flock serializes the
 # build and the measurement, so two worktrees' gates queue instead of sharing
 # four CPUs. `make perf DRR_PERF_STORE=<data dir>` measures a clone of an
 # existing store instead (step 4's first import), gating nothing; the shapes
 # that store lacks (a tag, a rule, a live article) are reported as skipped.
 #
-# On the production host, operator-run only and once before deploying (design
+# On the production host, maintainer-run only and once before deploying (design
 # §7.5, D61 f): its table decides spec §4.3's search remedy. A host that serves
 # production and has no Go toolchain gets the test binary, cross-compiled
 # (PROD is its ssh name, linux/arm64 here):

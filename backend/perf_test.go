@@ -40,7 +40,7 @@ import (
 //
 // Verdicts. The four spec budgets gate per shape (D61 a) and the four write
 // ceilings gate (D61 b): a breach FAILs `make perf`. The search rows WARN
-// instead: informational by the operator's decision (D77 (4)) until the
+// instead: informational by the maintainer's decision (D77 (4)) until the
 // production store passes about 500,000 articles.
 // The interrupt rows are correctness and FAIL. Everything else is info,
 // including D67's search right after a cancelled one. Under DRR_PERF_STORE
@@ -48,7 +48,7 @@ import (
 // and a shape the store cannot supply (no tag, fewer than two watch rules
 // with hits, no live article, a largest feed under the expiry budget) is
 // skipped or sized down and reported, never requested. Any breach stops the
-// work and goes to the operator (D61 e).
+// work and goes to the maintainer (D61 e).
 
 // The limits (spec §8 and D61 b).
 const (
@@ -406,7 +406,7 @@ func TestPerf(t *testing.T) {
 	}
 	for _, r := range rep.Rows {
 		if r.failed {
-			t.Errorf("%s %s %s: p95 %.2fms, limit %vms: %s — a breach goes to the operator (D61 e)", r.Group, r.Dist, r.Shape, r.P95MS, r.LimitMS, r.Verdict)
+			t.Errorf("%s %s %s: p95 %.2fms, limit %vms: %s — a breach goes to the maintainer (D61 e)", r.Group, r.Dist, r.Shape, r.P95MS, r.LimitMS, r.Verdict)
 		}
 	}
 }

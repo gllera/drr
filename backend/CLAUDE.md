@@ -7,8 +7,10 @@ article's body a gzip member in its `bodies` row, plus the `assets/` tree), the 
 the embedded reader, the CLI and the MCP tools. The Go module is `drr`, rooted at `backend/`. The
 design record is [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md), frozen in October 2026: §2 (shape,
 SQLite and writer exclusion, the security baseline), §3 (storage engine), §4 (the API), §8 (the
-gates). Later decisions are in the local decision log (the root `CLAUDE.md` says where); where the
-two disagree, the log is the later word.
+gates). Later decisions are in the maintainer's private decision log, which is not in the repository
+(the root `CLAUDE.md` says where the maintainer's checkout keeps it). Where the design and the code
+disagree, the code, its tests and the CLAUDE.md files are the current truth; where the log and the
+design disagree, the log is the later word.
 
 This file keeps the commands, the file map, the invariants and the conventions. The deep-dives are
 the package docs — `doc.go` (main), `engine/doc.go`, `mod/doc.go`, `ingest/main.go` — and each
@@ -542,8 +544,9 @@ masked.
   flock-guarded; the cache key moves with the schema and generator versions), calibrates each
   pinned CPU (a spread over 15 % refuses to measure), then gates spec §8's p95 budgets and D61's
   write ceilings through the real handlers on 4 pinned cores. The search rows WARN, never FAIL:
-  informational by the operator's decision (D77 (4)) until the production store passes about
-  500,000 articles. A breach goes to the operator; no implementer loosens a budget.
+  informational by the maintainer's decision (D77 (4)) until the maintainer's production store
+  passes about 500,000 articles. A breach goes to the maintainer (an outside contributor reports it
+  in the pull request); no implementer loosens a budget.
 - **AI transforms.** `aitx/*_test.go` (spec, schema, compaction, apply, render, the engine and its cap
   against an `httptest.Server` standing in for the Claude API: tests never reach the real one),
   `mod/ai_test.go`, `cmd_transform_test.go`, `fetch_ai_test.go` (a fetch with and without a key),
@@ -569,5 +572,6 @@ masked.
   `errNotFeed`, `errNotAsset`, `errCorruptAsset`, `errValidation`, `errRollback`); do not add one
   without need.
 - Comments say why, cite the spec section or decision that binds the code, and never describe
-  srr's static engine as drr's. A decision made in a change is cited `DNEW-<ID>` until the
-  integrator numbers it at landing (root `CLAUDE.md`).
+  srr's static engine as drr's. In the maintainer's sessions, a decision made in a change is cited
+  `DNEW-<ID>` until the integrator numbers it at landing; an outside contribution cites no id and
+  describes the decision in its pull request (root `CLAUDE.md`).

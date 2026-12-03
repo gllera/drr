@@ -20,9 +20,12 @@ Update the project's documentation to reflect the current state of the codebase.
 - **The READMEs** (`README.md`, `backend/README.md`, `frontend/README.md`, `frontend/e2e/README.md`)
   and **`docs/SELF-HOSTING.md`** — the user- and operator-facing docs.
 - **`docs/DRR-DESIGN.md`** is the design record, frozen as the October 2026 record (D131): it
-  is never amended. A departure goes to the decision log, which lives only in the main checkout
+  is never amended. A departure goes to the maintainer's private decision log, which is not in the
+  repository and lives only in the maintainer's main checkout
   (`docs/superpowers/plans/00-decisions.md` there; the root `CLAUDE.md` says how a worktree reads
-  it), and only the integrator writes it, numbering each decision at landing.
+  it), and only the integrator (the maintainer, or the maintainer's session, that lands a change on
+  `main`) writes it, numbering each decision at landing. Where the design and the code disagree,
+  the code, its tests and the CLAUDE.md files are the current truth.
 
 ## Process
 
@@ -46,6 +49,7 @@ Update the project's documentation to reflect the current state of the codebase.
 - Do not copy a table the code owns (the model atoms' owners are `model.test.ts`'s `OWNERS`, the
   wire types are `backend/api_dto.go`): point at it.
 - Do not add speculative content — only document what you can verify in code.
-- A decision made in the change is cited `DNEW-<ID>` until the integrator numbers it at landing;
-  never pick a `D<n>` yourself.
+- In the maintainer's sessions, a decision made in the change is cited `DNEW-<ID>` until the
+  integrator numbers it at landing; an outside contribution cites no id and describes the decision
+  in its pull request. Never pick a `D<n>` yourself.
 - No production hostnames or domains in any tracked file: `example.com` placeholders only.

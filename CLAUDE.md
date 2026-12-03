@@ -1,5 +1,24 @@
 # CLAUDE.md
 
+## Working in this repository
+
+The maintainer is the person who owns the repository. Who you work for decides the workflow:
+
+- **An outside contributor** works in a fork, on a branch made from `main`; runs `make verify` and
+  `make test-browser` (or `make gate PERF=0`, which runs both and the race suite); pushes the branch
+  to the fork and opens a pull request against `main`. A decision the change makes is described in
+  the pull request: never cite a `DNEW-…` id or pick a `D<n>`. The decision log is private; a `D<n>`
+  in the tree cites it, and the sentence around it states the rule. The maintainer runs the full
+  gate, lands the change and numbers its decisions.
+- **The maintainer's own sessions** commit on local `main`, never push, and cite a new decision as
+  `DNEW-<ID>` until the integrator numbers it (Conventions). The integrator is the maintainer, or
+  the maintainer's session, that lands a change on `main`.
+
+If the user has not said you work on a fork, you are in the maintainer's checkout: never push,
+never open a pull request.
+
+Every other rule here binds both. In drr's docs, "the operator" is whoever runs a drr instance.
+
 ## Project
 
 **drr** — a self-hosted RSS reader with a server-read API. One Go binary fetches feeds through a
@@ -18,12 +37,14 @@ engine and its documents are in the history at that tag, and `drr import srr`, w
 first store from srr's, at the tag `drr-import-srr-final` (retired, D118). The design record is
 [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md), frozen as the October 2026 record and not amended
 (D131). The implementation decisions that refine it (D1 onward, with the per-step
-ratifications) are in the decision log: local, git-ignored working material that exists only in the
-main checkout, as `docs/superpowers/plans/00-decisions.md` there, which a worktree reads at
+ratifications) are in the maintainer's private decision log, which is not in the repository: the
+maintainer's main checkout keeps it, git-ignored, as `docs/superpowers/plans/00-decisions.md`, which
+a worktree reads at
 `$(git rev-parse --path-format=absolute --git-common-dir)/../docs/superpowers/plans/00-decisions.md`.
 The step plans and specs sit beside it under `docs/superpowers/`. A `D<n>` in tracked text names an
-entry of that log (there is no tracked copy); where the log and the design disagree, the log is the
-later word.
+entry of that log (there is no tracked copy). Where the frozen design and the code disagree, the
+code, its tests and the CLAUDE.md files are the current truth; where the log and the design
+disagree, the log is the later word.
 
 ## Commands
 
@@ -51,11 +72,12 @@ All from the repository root:
 and `test-race-be` in parallel, then `make perf` alone, and only when the landing's commits
 (`git diff --name-only $(git merge-base HEAD main)..HEAD`) touch `backend/`, `scripts/`, the
 `Makefile` or a root `go.*` file (D121); `PERF=1` forces perf, `PERF=0` skips it. It is
-local: the integrator runs it before every merge to `main`. CI on GitHub (`ci.yml`: verify, the
-browser suite and the race run; never perf) sees only what the operator pushes, since sessions
-never push (see Conventions), so it confirms a landing and never replaces the gate. A `make perf`
-breach goes to the operator, never worked around (D61). `make perf`'s search rows warn instead of
-failing: informational by the operator's decision (D77 (4)) until the store passes ~500k articles.
+local: the integrator runs it before every merge to `main`, a pull request's included. CI on GitHub
+(`ci.yml`: verify, the browser suite and the race run; never perf) sees only pull requests and
+what the maintainer pushes, since the maintainer's sessions never push (see Conventions), so it
+confirms a change and never replaces the gate. A `make perf` breach goes to the maintainer, never
+worked around (D61). `make perf`'s search rows warn instead of failing: informational by the
+maintainer's decision (D77 (4)) until the store passes ~500k articles.
 
 ## The system in one page
 
@@ -144,16 +166,18 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   scopes (D24).
 - No production hostnames or domains in tracked content, commit messages or fixtures:
   `example.com` placeholders only (D40).
-- Commits: conventional subjects (`feat(backend): …`, `fix: …`, `test(frontend): …`), on local
-  `main` only. Never push: drr's `origin` on GitHub is the operator's to push to, and sessions
-  never do (it lags local `main`).
+- Commits: conventional subjects (`feat(backend): …`, `fix: …`, `test(frontend): …`). The
+  maintainer's sessions commit on local `main` only and never push: drr's `origin` on GitHub is the
+  maintainer's to push to. An outside contributor commits on a branch of a fork and pushes it there
+  for the pull request.
 - Ids are never tested for truthiness, in Go or TypeScript (D5, D42).
-- **Decisions are numbered at landing** (D131). A change that makes a decision cites it as
-  `DNEW-<ID>` (its task's or proposal's id) in code, tests, commits and docs, and writes the
-  proposed entry in its report. The integrator assigns the next `D<n>` when the change lands on
-  `main`, appends the entry to the log and rewrites the `DNEW-<ID>` citations in tracked text;
-  nobody else numbers a decision or edits the log, since two parallel sessions would take the same
-  number (D92 was first written as a second D88).
+- **Decisions are numbered at landing** (D131). In the maintainer's sessions, a change that makes a
+  decision cites it as `DNEW-<ID>` (its task's or proposal's id) in code, tests, commits and docs,
+  and writes the proposed entry in its report. The integrator assigns the next `D<n>` when the
+  change lands on `main`, appends the entry to the log and rewrites the `DNEW-<ID>` citations in
+  tracked text; nobody else numbers a decision or edits the log, since two parallel sessions would
+  take the same number (D92 was first written as a second D88). An outside contribution cites no
+  id: its pull request describes the decision, and the integrator numbers it at landing.
 - The CLAUDE.md files keep the commands, the file map, the invariants and the conventions; a
   module's deep-dive is its header comment or its package's `doc.go`, and a test that pins a
   decision cites it there, never in a list in a guide (D131).

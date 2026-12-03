@@ -3,7 +3,9 @@
 ## Reporting a vulnerability
 
 Report it privately, through GitHub's private vulnerability reporting: on this repository's
-**Security** tab, choose **Report a vulnerability**. Please do not open a public issue for it.
+**Security** tab, choose **Report a vulnerability**. Please do not open a public issue for it. If
+the Security tab has no **Report a vulnerability** button, open an issue that asks for a private
+contact, with no details of the problem.
 
 Say what you did, what happened and what you expected, the version (`drr version`) and, if you can,
 the smallest configuration that shows it. drr has one maintainer, so allow a few days for an answer.
@@ -23,7 +25,10 @@ The latest `main`. Fixes land there and nowhere else.
   sanitizes it again and runs under a strict Content-Security-Policy; `/assets/*` is served
   sandboxed, from a fixed table of types. A way to run script in the reader's origin, to read or
   change a reader's state from another origin, or to make drr request a private address from feed
-  content is a vulnerability.
+  content is a vulnerability. drr's guard against private and loopback addresses (off with
+  `--allow-private-fetch`) covers only the requests drr makes itself: an external ingest command or
+  external pipe step fetches on its own, outside the guard, so a command that fetches URLs must
+  refuse private addresses itself.
 - **Shell commands are the operator's.** A recipe may name one, and only the CLI and the stdio MCP
   server may add it: over HTTP (`/api/*`, `/mcp`) a write may only reuse a command the store already
   holds. A way around that is a vulnerability.

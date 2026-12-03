@@ -17,8 +17,10 @@ rely on a memorized inventory of test files — the suite grows constantly. Disc
 3. Read the module's header comment (for a Go package, its `doc.go`), its line in the file map
    and the invariants of `frontend/CLAUDE.md` or `backend/CLAUDE.md`, and the matching
    `frontend/docs/ARCHITECTURE.md` or `backend/docs/ARCHITECTURE.md` section when it has one.
-4. A test that pins a decision cites it (`D<n>`, or `DNEW-<ID>` before landing) in its comment or
-   its file's header, never in a list in a guide: `git grep -nw D<n>` is how its pins are found.
+4. A test that pins a decision cites it (`D<n>`, or in the maintainer's sessions `DNEW-<ID>`
+   before landing) in its comment or its file's header, never in a list in a guide:
+   `git grep -nw D<n>` is how its pins are found. In an outside contribution a new decision has no
+   id yet: describe it in the pull request, and the maintainer numbers it at landing.
 
 ## Frontend conventions
 
