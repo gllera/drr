@@ -71,8 +71,18 @@ jobs:
       with:
         lint: "false"
     - run: make release-bins
+    # Written last, after every binary and the notices file exist, and named
+    # drr-* so the upload glob below picks it up. The temp file keeps the sums
+    # file out of its own list.
+    - name: Write checksums
+      run: |
+        cd dist
+        sha256sum drr-* > ../drr-SHA256SUMS.tmp
+        mv ../drr-SHA256SUMS.tmp drr-SHA256SUMS
     # The one step that holds the write token: pinned to a commit.
     - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
       with:
         files: |
           dist/drr-*
+        prerelease: ${{ contains(github.ref_name, '-') }}
+        generate_release_notes: true
