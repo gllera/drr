@@ -1,0 +1,42 @@
+name: Bug report
+description: Something drr does is wrong or broken.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: drr version
+      description: The output of `drr version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: linux/arm64
+    validations:
+      required: true
+  - type: input
+    id: proxy
+    attributes:
+      label: Reverse proxy
+      description: What sits in front of drr and authenticates requests, if anything.
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration
+      description: The relevant part of `drr config`. Mask every secret and token.
+      render: yaml
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happens instead, with log lines or steps to reproduce.
+    validations:
+      required: true
