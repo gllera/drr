@@ -528,7 +528,7 @@ const hashTo = (h: string) => {
 }
 
 // The model instance app.ts is using. vi.resetModules() gives every boot a fresh
-// one (docs/superpowers/plans/2026-09-15-frontend-architecture-trio-index.md §2),
+// one (the frontend architecture plan, not in the repository, §2),
 // so boot() captures it, and the nav mock reads and writes THROUGH it — a case
 // that seeds the cursor or unread-only is seen by app.ts's effects exactly as a
 // real nav write would be. Seeds made before boot() are replayed into the fresh
@@ -820,7 +820,7 @@ describe("boot on the read API", () => {
    })
 })
 
-// Operator decision 2026-10-20 (D88): a poll that meets a newer API version
+// D196, amending D88: a poll that meets a newer API version
 // (refresh.ts sets model.readerOutdated) shows the boot's Reload popup.
 describe("reader outdated (poll)", () => {
    const popup = $popup

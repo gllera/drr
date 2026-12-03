@@ -132,14 +132,14 @@ const RTL_BODY =
    "<p>تتغير طريقة القراءة عندما ينتقل النص من الورق إلى الشاشة. يصبح طول السطر وحجم الخط والمسافة بين الأسطر أهم من أي زخرفة.</p>" +
    "<p>هذه المقالة موجودة لاختبار اتجاه النص من اليمين إلى اليسار، وللتأكد من أن القارئ يعلن لغة المقالة الصحيحة بدلاً من وراثة الإنجليزية.</p>"
 
-const DEAL_TITLE = "Cafetera Cecotec Power Espresso por solo 30,99 €"
+const DEAL_TITLE = "Cafetera Acme Power Espresso por solo 30,99 €"
 
 // D140: the card an AI transform writes, published directly (no AI step):
 // two offers split by a rule, then an in-store one (no buy link, a `where`).
 function dealBody(img: string): string {
    const card = (price: string, old: string, off: string, note: string) =>
       `<section data-drr="card"><img data-drr="photo" src="${img}" alt="Cafetera">` +
-      `<p data-drr="product">Cafetera Cecotec Power Espresso 20</p>` +
+      `<p data-drr="product">Cafetera Acme Power Espresso 20</p>` +
       `<p data-drr="prices"><span data-drr="price">${price}</span> <s data-drr="old">${old}</s> <span data-drr="discount">${off}</span></p>` +
       note +
       `<a data-drr="buy" href="https://example.com/oferta" target="_blank" rel="noopener noreferrer">Comprar</a></section>`
@@ -151,7 +151,7 @@ function dealBody(img: string): string {
       `<section data-drr="card"><img data-drr="photo" src="${img}" alt="Pizza">` +
       `<p data-drr="product">Pizza congelada 4 quesos</p>` +
       `<p data-drr="prices"><span data-drr="price">1,00 €</span></p>` +
-      `<p data-drr="where">Mañana llega a Lidl, solo en tienda.</p></section>`
+      `<p data-drr="where">Mañana llega a las tiendas, solo en tienda.</p></section>`
    )
 }
 

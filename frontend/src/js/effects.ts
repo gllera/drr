@@ -1,5 +1,5 @@
 // effects.ts — derived rendering
-// (docs/superpowers/specs/2026-09-15-frontend-state-store-design.md).
+// (the frontend state store design, not in the repository).
 //
 // Every paint that is a PROJECTION of the model is one named effect here,
 // registered once by app.ts's init(). An effect reads model atoms and the

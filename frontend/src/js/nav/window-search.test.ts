@@ -237,7 +237,7 @@ describe("search over the ordered window (D88)", () => {
       expect([v.landing(), v.back(158), v.back(160), v.back(162)]).toEqual([158, 160, 162, -1])
    })
 
-   // Operator decision 2026-10-20, amending D88: a search lists only its
+   // D196, amending D88: a search lists only its
    // matches. The at=<id> page of a non-match places the matches around it and
    // carries its own card (spec §4.2), which the view keeps for the reader's
    // pane — never a row, never counted, never a neighbour.

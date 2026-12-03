@@ -362,7 +362,7 @@ export function laneToken(): string {
 // lanes and a search, both ordered windows (D88; spec §4.2: `at` carries the
 // article's own card, member or not). An ordered lane inserts that card at its
 // id position, so any id it is asked about gets a row there. A search lists
-// only its matches (operator decision 2026-10-20, amending D88): only a match
+// only its matches (D196, amending D88): only a match
 // becomes a row, and an id is asked about only when a navigation names it — a
 // #pos, goTo, the player's jump-back, the q/e ends — never for the cursor's
 // step or chrome (outsideSearch). ★ Saved answers its own non-members (§6.1).
@@ -374,7 +374,7 @@ function byId(spec: LaneSpec): boolean {
 // place, §7.5; a #pos's; the player's), or a match deeper than the resident
 // pages, which the reader does not ask about. It is shown, never stepped
 // from: ← has nothing and → is the newest match, as D87's Next went to the top
-// result (operator decision 2026-10-20, amending D88).
+// result (D196, amending D88).
 function outsideSearch(v: LaneView, id: number): boolean {
    return v.spec.kind === "search" && !v.isMember(id)
 }
@@ -413,7 +413,7 @@ function neighbour(v: LaneView, id: number, dir: Dir): number | null {
 // landing, back the end, as a set view answers its own non-members.
 //
 // A search's non-member is no step target and asks nothing about itself
-// (operator decision 2026-10-20, amending D88): → is the newest match, fetched
+// (D196, amending D88): → is the newest match, fetched
 // as q fetches it (laneEnd "first") when the view does not hold it — a view
 // entered at a #pos's id — and ← the end (neighbour).
 async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): Promise<number> {
@@ -431,7 +431,7 @@ async function stepFrom(v: LaneView, id: number, dir: Dir, deadline?: number): P
 // The next pill's count: the ghost's countdown, else the view's (§6.5). From
 // outside a search, → is its newest resident match, so the pill counts it and
 // every match below it — every resident match, as a set view counts its whole
-// set from a non-member (operator decision 2026-10-20, amending D88).
+// set from a non-member (D196, amending D88).
 function aheadOf(v: LaneView, id: number): number {
    if (outsideSearch(v, id)) {
       const top = v.highestMember()
@@ -443,7 +443,7 @@ function aheadOf(v: LaneView, id: number): number {
 // The bodies a landing on `id` warms, nearest first: the view's lookahead in
 // the direction of travel (§6.7). From outside a search the view holds no
 // neighbour of `id`, so it warms Next's target — the newest match — and on from
-// there, as D87's set view warmed its landing (operator decision 2026-10-20).
+// there, as D87's set view warmed its landing (D196).
 function lookaheadOf(v: LaneView, id: number, dir: Dir, n: number): number[] {
    if (!outsideSearch(v, id)) return v.lookahead(id, dir, n)
    const first = neighbour(v, id, dir)
@@ -671,8 +671,8 @@ export function last(o: Landing = {}): Promise<IShowFeed> {
 // ordered lane — the at-card of an at=<id> page (spec §4.2: a #pos to an
 // article this view does not list still shows at its id position). A search
 // sends the same page (D88) and answers true only when the id became a
-// resident match: a non-match is shown but never listed (operator decision
-// 2026-10-20), its card kept outside the rows (holds).
+// resident match: a non-match is shown but never listed
+// (D196), its card kept outside the rows (holds).
 async function admit(v: LaneView, id: number, deadline?: number): Promise<boolean> {
    if (v.isMember(id)) return true
    if (!byId(v.spec) || !Number.isSafeInteger(id) || id < 0) return false
@@ -681,7 +681,7 @@ async function admit(v: LaneView, id: number, deadline?: number): Promise<boolea
 
 // Whether a landing may show `id` with what `v` holds: a member, or a search's
 // non-match whose own card an at=<id> page carried — shown in the reader, never
-// listed (operator decision 2026-10-20, amending D88). An id no row has is
+// listed (D196, amending D88). An id no row has is
 // neither.
 function holds(v: LaneView, id: number): boolean {
    return v.isMember(id) || (v.spec.kind === "search" && v.card(id) !== undefined)
@@ -721,7 +721,7 @@ interface Opened {
 // the player's fallback to all), so one page both places `id` and says whether
 // it has a row; a view opened there is never jumped to it again (5f-f). A
 // search's non-match is shown from that view, which lists the matches around
-// it and no row for it (operator decision 2026-10-20, amending D88). When no
+// it and no row for it (D196, amending D88). When no
 // row has it (an expired id, one above last_id: §7.6) that page's landing is
 // not the lane's — it is the first unread among the cards around `id`, a
 // search's newest card among them — so the lane is entered again at its own
@@ -739,7 +739,7 @@ async function enterAt(lane: Lane, id: number, deadline: number): Promise<Opened
 
 // The view the player's jump-back lands in: an ordered lane keeps the article
 // (its at-card), and so does a search (D88) — a match as a row, a non-match
-// shown only (operator decision 2026-10-20); ★ Saved, when it lacks it, falls
+// shown only (D196); ★ Saved, when it lacks it, falls
 // back to all, the lane a bare #pos resolves under (§7.6).
 async function playerView(id: number, deadline: number): Promise<Opened> {
    const a = active
@@ -764,7 +764,7 @@ export async function goToArticle(id: number): Promise<IShowFeed> {
 // other lane is an explicit entry, an ordered one or a search (D88) opened at
 // the pos itself. A search's pos that is a match is a row with its neighbours,
 // so a reload keeps the reader's place; a non-match is shown, never listed
-// (operator decision 2026-10-20, amending D88).
+// (D196, amending D88).
 async function hashView(lane: Lane, pos: number, deadline: number): Promise<Opened> {
    const kept = sameLane(lane, active.lane) && active.view !== null
    if (!kept && pos >= 0 && byId(lane.spec)) return enterAt(lane, pos, deadline)
@@ -859,7 +859,7 @@ export async function listAnchor(): Promise<number> {
 //     on the next re-derivation.
 // A search asks nothing about a cursor it does not list (the pane a query left
 // in place, §7.5): its chrome is neighbour's, no ← and → while the search has
-// a match (operator decision 2026-10-20, amending D88).
+// a match (D196, amending D88).
 export function chromeOf(): IChrome | null {
    const id = cursorChron()
    if (id < 0) return null
@@ -929,7 +929,7 @@ export function isShownRead(id: number): boolean {
 }
 
 // Whether the active view holds `id` (an ordered lane's inserted at-card
-// counts; a search's non-match never does, operator decision 2026-10-20): the
+// counts; a search's non-match never does, D196): the
 // split pane asks it of the article it shows when the list's lane changes.
 export function isMember(id: number): boolean {
    return view().isMember(id)

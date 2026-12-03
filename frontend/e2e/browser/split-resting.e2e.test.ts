@@ -105,7 +105,7 @@ describe("split view — panes built outside a list command", () => {
       })
       try {
          // "news title 31" is no match for "title 1". A search lists only its
-         // matches (operator decision 2026-10-20, amending D88): the at=31 page
+         // matches (D196, amending D88): the at=31 page
          // places the matches around it, and the reader shows the article the
          // link names without a row for it.
          await page.waitForFunction(() => document.querySelector(".srr-title")?.textContent === "news title 31", {

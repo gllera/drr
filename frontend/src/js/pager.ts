@@ -1,5 +1,5 @@
 // pager.ts — the DOM half of the reader swipe pager (spec
-// docs/superpowers/specs/2026-07-27-reader-pager-carousel-design.md).
+// the reader pager carousel design, not in the repository).
 //
 // gestures.ts owns the geometry (axis lock, thresholds, the commit decision);
 // this module owns what the drag LOOKS like and what a commit DOES: the reader

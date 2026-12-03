@@ -682,7 +682,7 @@ async function selectTokens(tokens: string[], enter = false) {
 // would jump on every keystroke (§7.5 keeps the exemption). The pane stays
 // where it is, member of the result or not. A non-match is no row of the
 // result: from it ← has nothing and → is the newest match (nav.stepFrom;
-// operator decision 2026-10-20, amending D88).
+// D196, amending D88).
 //
 // The placeholder is a request (the view's first page). When it fails the pane
 // is left as it is: the list asked the same question and reports its own
@@ -998,7 +998,7 @@ async function init() {
       },
    )
    // A later poll that meets a newer API version shows the boot's Reload prompt
-   // (D88, operator decision 2026-10-20); refresh.ts raises it once.
+   // (D88, D196); refresh.ts raises it once.
    onChange(
       () => model.readerOutdated(),
       (msg) => {

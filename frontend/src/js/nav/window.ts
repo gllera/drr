@@ -74,14 +74,14 @@ export interface LaneView {
    readonly note: SearchNote
 
    // The card the view knows for `id`: a member's, or a search's non-match
-   // at-card, which no row holds (operator decision 2026-10-20, amending D88).
+   // at-card, which no row holds (D196, amending D88).
    card(id: number): WindowCard | undefined
    isMember(id: number): boolean // resident in this view's order (an ordered lane's inserted at-card counts)
    effectiveRead(id: number): boolean // deps.effectiveRead over the card and its page's rgen
 
    // The highest id the view holds as a member, −1 when none: a search's newest
-   // resident match, which nav steps to from outside it (operator decision
-   // 2026-10-20, amending D88).
+   // resident match, which nav steps to from outside it
+   // (D196, amending D88).
    highestMember(): number
    // The resident neighbour in reading order; −1 = the lane's end; null = a page
    // is needed first (an open edge, or another range beyond whose distance is
@@ -275,7 +275,7 @@ type Way = "older" | "newer"
 // bottom; back the next newer one, paging after=<highest> past the top (rows
 // there only after a refresh). Its landing is the entry page's newest card and
 // its next pill counts down the list. It lists only its matches: an at=<id>
-// page's non-match is no row (operator decision 2026-10-20, amending D88). An
+// page's non-match is no row (D196, amending D88). An
 // ordered lane reads up its list: forward is the next newer id.
 class OrderedWindow implements LaneView {
    readonly spec: LaneSpec
@@ -288,8 +288,8 @@ class OrderedWindow implements LaneView {
    private readonly down: boolean // a search: reading order runs down the list (D88)
    private readonly cards = new Map<number, WindowCard>() // every member's card received (spec §5.2)
    // A search's non-match at-cards: known for the reader's pane — its feed, its
-   // flag, its tombstone — never a row, a count or a neighbour (operator
-   // decision 2026-10-20, amending D88).
+   // flag, its tombstone — never a row, a count or a neighbour
+   // (D196, amending D88).
    private readonly outside = new Map<number, WindowCard>()
    private ranges: Range[] = [] // by highest id, descending; spans pairwise disjoint
    private readonly rangeOf = new Map<number, Range>()
@@ -625,8 +625,8 @@ class OrderedWindow implements LaneView {
       // The at-card: the anchor article's own card, member or not (spec §4.2).
       // An ordered lane inserts a non-member's at its id position; outside the
       // coverage (possible only with a limit of 1) it proves nothing but itself.
-      // A search lists only its matches (operator decision 2026-10-20, amending
-      // D88): a member anchor is among the page's cards, so an at-card that is
+      // A search lists only its matches
+      // (D196, amending D88): a member anchor is among the page's cards, so an at-card that is
       // not is a non-match, kept outside the rows — never listed, never counted
       // by ahead, never a neighbour — and never replaced, as a card never is.
       const at = "at" in page ? page.at : null

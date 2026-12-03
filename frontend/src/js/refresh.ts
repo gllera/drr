@@ -109,8 +109,8 @@ async function cycle(): Promise<{ ran: boolean; error: string }> {
          if (navigator.onLine !== false) {
             error = e instanceof Error ? e.message : String(e)
             model.refreshError.set(error)
-            // A newer API version: the boot's Reload prompt, once (D88, operator
-            // decision 2026-10-20). app.ts shows it; this module cannot import app.
+            // A newer API version: the boot's Reload prompt, once (D88, D196).
+            // app.ts shows it; this module cannot import app.
             if (e instanceof data.TooNewError && untracked(() => model.readerOutdated()) === "")
                model.readerOutdated.set(error)
          }

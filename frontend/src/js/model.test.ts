@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import * as model from "./model"
 import { effect } from "./signals"
 
-// The ownership table (docs/superpowers/plans/2026-09-15-frontend-architecture-trio-index.md
+// The ownership table (the frontend architecture plan, not in the repository,
 // §3, plus the print override): the ONLY module allowed to write each atom. A write from
 // anywhere else is a review finding, and this test is that review. Owners are paths under
 // src/js, so admin/api.ts is not api.ts and player/state.ts is not state.ts.

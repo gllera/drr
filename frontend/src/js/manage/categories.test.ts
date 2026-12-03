@@ -69,7 +69,7 @@ const feed = (id: number, title: string, tag = ""): FeedListView => ({
    saved: 0,
 })
 const FEEDS: FeedListView[] = [
-   feed(7, "Ofertitas", "ofertas"),
+   feed(7, "Ofertas Daily", "ofertas"),
    feed(8, "Rebajas Diarias", "ofertas"),
    feed(9, "Gizmo Daily", "gadgets"),
    feed(10, "Loose"),
@@ -704,8 +704,8 @@ describe("the Sources popup (D139)", () => {
       const tag = option(pop, "ofertas")
       expect(tag.querySelector(".meta")!.textContent).toBe("tag · 2 feeds")
       // A feed whose title matches comes with its tag.
-      expect(option(pop, "Ofertitas").querySelector(".meta")!.textContent).toBe("feed · ofertas")
-      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["ofertas", "Ofertitas"])
+      expect(option(pop, "Ofertas Daily").querySelector(".meta")!.textContent).toBe("feed · ofertas")
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["ofertas", "Ofertas Daily"])
       expect(active(pop)).toBe("ofertas")
       const enter = key(box, "Enter")
       expect(enter.defaultPrevented).toBe(true)
@@ -714,7 +714,7 @@ describe("the Sources popup (D139)", () => {
       expect(box.value).toBe("")
       expect(document.activeElement).toBe(box)
       set(box, "ofer")
-      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["Ofertitas"])
+      expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual(["Ofertas Daily"])
       set(box, "")
 
       set(box, "giz")
@@ -785,26 +785,26 @@ describe("the Sources popup (D139)", () => {
       expect(options(pop).map((o) => o.querySelector(".label")!.textContent)).toEqual([
          "gadgets",
          "ofertas",
-         "Ofertitas",
+         "Ofertas Daily",
          "Rebajas Diarias",
          "Gizmo Daily",
       ])
       expect(option(pop, "Rebajas Diarias").textContent).toContain("in ofertas/ropa")
       expect(active(pop)).toBe("ofertas")
       key(box, "ArrowDown")
-      expect(active(pop)).toBe("Ofertitas")
+      expect(active(pop)).toBe("Ofertas Daily")
       key(box, "ArrowDown")
       expect(active(pop)).toBe("Gizmo Daily")
       key(box, "ArrowDown")
       expect(active(pop)).toBe("Gizmo Daily")
       key(box, "ArrowUp")
-      expect(active(pop)).toBe("Ofertitas")
+      expect(active(pop)).toBe("Ofertas Daily")
       key(box, "ArrowUp")
       key(box, "ArrowUp")
       expect(active(pop)).toBe("ofertas")
       key(box, "ArrowDown")
       key(box, "Enter")
-      expect(chips(pop)).toEqual(["Ofertitas"])
+      expect(chips(pop)).toEqual(["Ofertas Daily"])
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
@@ -854,7 +854,7 @@ describe("the Sources popup (D139)", () => {
       await showCategoriesDialog()
       sourcesBtn(row(dialogs()[0], "ofertas")).click()
       const pop = top()
-      expect(chips(pop)).toEqual(["gone", "ofertas", "Ofertitas"])
+      expect(chips(pop)).toEqual(["gone", "ofertas", "Ofertas Daily"])
       chipX(pop, "gone").click()
       button(pop, "Save").click()
       await settle()
@@ -871,7 +871,7 @@ describe("the Sources popup (D139)", () => {
       chipX(pop, "gadgets").focus()
       chipX(pop, "gadgets").click()
       expect(document.activeElement).toBe(chipX(pop, "ofertas"))
-      chipX(pop, "Ofertitas").click()
+      chipX(pop, "Ofertas Daily").click()
       expect(document.activeElement).toBe(chipX(pop, "ofertas"))
       chipX(pop, "ofertas").click()
       expect(chips(pop)).toEqual([])

@@ -19,7 +19,7 @@ const PHOTO = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300">
 const card = (photo: string, price: string) =>
    `<section data-drr="card">` +
    `<img data-drr="photo" src="${photo}" alt="Cafetera">` +
-   `<p data-drr="product">Cafetera Cecotec</p>` +
+   `<p data-drr="product">Cafetera Acme</p>` +
    `<p data-drr="prices"><span data-drr="price">${price}</span> <s data-drr="old">49,99 €</s> ` +
    `<span data-drr="discount">-38%</span></p>` +
    `<p data-drr="note">(Los pasos están en el artículo original)</p>` +

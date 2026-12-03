@@ -205,7 +205,7 @@ describe("refreshNow — one conditional GET /api/state", () => {
       expect(data.instance()).toBe("inst-1")
    })
 
-   // Operator decision 2026-10-20 (D88): a poll that meets a newer API version
+   // D196, amending D88: a poll that meets a newer API version
    // raises the boot's Reload prompt, once; app.ts shows it from model.readerOutdated.
    it("a poll that meets a newer API version raises the reload signal once", async () => {
       refresh.init(exclusive)

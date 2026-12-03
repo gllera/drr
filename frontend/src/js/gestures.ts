@@ -650,7 +650,7 @@ function rowCancel(): void {
    if (engaged && row && rowSpec) rowSpec.end(row, 0)
 }
 
-// ── Reader pager (spec docs/superpowers/specs/2026-07-27-reader-swipe-pager-design.md) ──
+// ── Reader pager (the reader swipe pager design, not in the repository) ──
 // A one-finger HORIZONTAL drag on the READER surface pages prev/next with the
 // article tracking the finger. Fourth client of the one state machine, and the
 // same division of labor as the row swipe: this module owns the geometry (axis,

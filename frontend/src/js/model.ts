@@ -1,5 +1,5 @@
 // model.ts — every piece of state a surface derives from, as signals
-// (docs/superpowers/specs/2026-09-15-frontend-state-store-design.md). ATOMS
+// (the frontend state store design, not in the repository). ATOMS
 // ONLY: no logic, and no import of data/nav/state or any surface — those
 // modules WRITE into this one, each writing only the atoms it owns. The
 // ownership table is model.test.ts's OWNERS (step-5 design §8.4), which
@@ -81,5 +81,5 @@ export const sessionExpired = signal(false)
 // ── Status the settings footer reads ──────────────────────────────────────────
 export const refreshError = signal("")
 // The message of a newer API version a poll met ("" = none); app.ts shows the boot's Reload
-// prompt on it (D88, operator decision 2026-10-20).
+// prompt on it (D88, D196).
 export const readerOutdated = signal("")

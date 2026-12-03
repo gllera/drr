@@ -553,8 +553,8 @@ describe("browser: split view (two-pane desktop)", () => {
    // moved to a hit while the reader still showed the article behind it. The
    // article is no match, older than every hit: a search lists only its matches
    // and the article is no row of it, so Next lands on the NEWEST match, the top
-   // of the list (D87's behaviour, restored by the operator decision of
-   // 2026-10-20 that amends D88).
+   // of the list (D87's behaviour, restored by D196,
+   // which amends D88).
    it("keeps the reader steppable while a search query rebuilds the pane", async () => {
       await withPage(browser, async (p) => {
          await p.setViewport({ width: 1280, height: 900 })

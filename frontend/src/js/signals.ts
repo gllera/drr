@@ -1,5 +1,5 @@
 // signals.ts — the reactive primitive under the app's state model
-// (docs/superpowers/specs/2026-09-15-frontend-state-store-design.md). A LEAF,
+// (the frontend state store design, not in the repository). A LEAF,
 // like keys.ts/urlish.ts/motion.ts: it imports nothing.
 //
 // Version-based pull. Every signal and computed carries a version that bumps

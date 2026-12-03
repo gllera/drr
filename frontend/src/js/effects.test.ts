@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 // effects.ts registers the REAL derived-paint table against injected surfaces,
 // so this suite drives it with fakes and counts. A fresh module registry per
 // case: the model, the layout record and the effects must share one instance
-// (docs/superpowers/plans/2026-09-15-frontend-architecture-trio-index.md §2).
+// (the frontend architecture plan, not in the repository, §2).
 let model: typeof import("./model")
 let signals: typeof import("./signals")
 let effects: typeof import("./effects")

@@ -1027,7 +1027,7 @@ describe("search", () => {
       expect(lists()).toHaveLength(1)
    })
 
-   // Operator decision 2026-10-20, amending D88: a search lists only its
+   // D196, amending D88: a search lists only its
    // matches. An article that is not one is shown in the reader but never
    // listed, never counted, never a step target: from it ← has nothing and →
    // is the newest match (D87's Next).
@@ -2380,7 +2380,7 @@ describe("prefetch after a landing (§6.7)", () => {
       expect(pf.calls.at(-1)).toBe("schedule 9")
    })
 
-   it("a landing on a search's non-match warms Next's target: the newest match and on (operator decision 2026-10-20)", async () => {
+   it("a landing on a search's non-match warms Next's target: the newest match and on (D196)", async () => {
       s.commit([{ f: 2, t: "Other" }]) // 14, which no story query matches
       await boot()
       nav.applyFilter(["q:story"])
