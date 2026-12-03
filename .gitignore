@@ -2,13 +2,15 @@
 /.claude/settings.local.json
 /.claude/worktrees/
 /.ruff_cache/
-# Two documents under /docs/ are published: the design record
-# (DRR-DESIGN.md, the spec) and the deployment guide (SELF-HOSTING.md).
+# Two documents and the README's screenshots under /docs/ are published: the
+# design record (DRR-DESIGN.md, the spec), the deployment guide
+# (SELF-HOSTING.md) and docs/screenshots/.
 # Everything else there (the decision log, plans, codebase maps, findings)
 # stays local working material.
 /docs/*
 !/docs/DRR-DESIGN.md
 !/docs/SELF-HOSTING.md
+!/docs/screenshots/
 /FINDINGS-PLAN.md
 
 # Frontend

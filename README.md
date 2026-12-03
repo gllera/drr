@@ -8,6 +8,11 @@ light offline mode) from the same process. Read state lives on the server, so ev
 one reading position; title search runs on the server, and every read goes through one API behind
 your reverse proxy's login.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reader-dark.png">
+  <img alt="The drr reader: the lane list on the left and an article open on the right, with its summary above the body" src="docs/screenshots/reader-light.png" width="800">
+</picture>
+
 ## Is drr for you?
 
 - One person, many devices: there are no accounts.
