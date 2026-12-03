@@ -85,7 +85,7 @@ let cur: Mutable = empty()
 // another gen or a new instance; updated in place otherwise (§4.2). A restore
 // from a `store backup` copy is a new instance (D99), so no drr operation
 // lowers gen under one: there is no rollback rule (D130). A copy restored
-// any other way keeps the instance and is unsupported (SELF-HOSTING §8).
+// any other way keeps the instance and is unsupported (SELF-HOSTING §7).
 export let db: State = cur
 // countsRgen: the rgen of the counts and `saved` held now. One high-water mark
 // orders states, mark responses and saved responses (RDR-05).

@@ -144,7 +144,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 
 MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **HTTPS:** `drr serve`
 answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr
-checks itself ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) §6). Over HTTPS, as in the reader's
+checks itself ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) §5). Over HTTPS, as in the reader's
 management dialogs, a tool may use a shell command (an ingest or pipe step not starting with `#`)
 only when the store already holds it; stdio, like the CLI, may add a new one (D114).
 

@@ -76,7 +76,7 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   other article (D141). Categorizing is opt-in
   (D138): the tree itself claims tags and feeds too (sorted over the whole tree), and an
   article no source claims is never sent, holds no hit and is in no counter; with no source anywhere
-  nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §2.
+  nothing is sorted. The state carries the counts, `csort` and `cgen`. Setup: `docs/SELF-HOSTING.md` §9.
 - **Relevance tiers** (D189; schema 14): the same sorter call also scores each article
   `skip` 0, `maybe` 1, `read` 2 or `must` 3 against an operator-written **profile** (a settings
   row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`,
@@ -87,7 +87,7 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
   articles at or above it, and hides the unscored; the saved lane ignores it. The state's `tgen`
   moves with every tier write, and the reader reopens a lane open under a threshold when it does.
-  The digest's window lines carry the tier and its edition is stored `must`. Setup: `docs/SELF-HOSTING.md` §2.
+  The digest's window lines carry the tier and its edition is stored `must`. Setup: `docs/SELF-HOSTING.md` §9.
 - **AI transforms** (D140; schema 9): a pipe step `#ai name=<transform>` rewrites an article
   at fetch time through the Claude API (`--ai-key-file`): a stored transform (`drr transform`, MCP;
   prompt, field declaration, template) answers in a schema, drr checks the ids and verbatim
@@ -116,14 +116,14 @@ failing: informational by the operator's decision (D77 (4)) until the store pass
   member records its window's ids (`dw`), which the reader marks read in one action (D167). The `digest-*`
   settings are configuration only (own cap and model, same `ai-key-file`); at most 2 paid
   attempts a day per feed, failures through the fail streak and `notify-after`; previews are live
-  calls. Setup: `docs/SELF-HOSTING.md` section 10.
+  calls. Setup: `docs/SELF-HOSTING.md` section 12.
 - **`#strip` and the flight recorder** (D172, D174, D176): the `#strip` step removes
   boilerplate from an article's content, with a guard that keeps the article whole when a rule
   would remove too much. `#readability` reads only a web page, and a pipe holds one `#strip`.
   **The flight recorder** is `traces.db` beside `drr.db`: `drr serve`'s scheduled cycles record what
   each fetch took in from outside, and `drr trace` and the `drr_*_trace*`/`drr_replay` tools replay
   it through a candidate with no request. Disposable: a damaged file is set aside at runtime;
-  `docs/SELF-HOSTING.md` section 11.
+  `docs/SELF-HOSTING.md` section 13.
 - **The read API** (spec §4): `GET /api/state` (feeds, counts, watch rules, `instance`, `gen`,
   `rgen`), `GET /api/list` (a lane's page, by `before=`/`after=`/`at=`, or the saved set;
   a search is an ordered lane of the same pages, D88; `tier=1..3` keeps the articles at or above it, D189, and cards carry `tier`), `GET /api/article/{id}` (the row's member, gzip passed through; 410 once gone),

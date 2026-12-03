@@ -62,9 +62,9 @@ drr <command> [flags]
 | `feed import` / `export` | OPML in and out |
 | `recipe set` / `ls` / `show` / `rm` | Named `{ingest, pipe, secrets}` processing recipes |
 | `watch set` / `ls` / `show` / `rm` | Keyword watch rules (a per-article match; the reader shows each as a lane) |
-| `category ls` / `add` / `set` / `rm` / `sources` / `profile` / `sort` | The topic tree `drr serve` sorts articles into with the Claude API, the tags and feeds it claims, and the relevance profile the tiers are scored against ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 2) |
+| `category ls` / `add` / `set` / `rm` / `sources` / `profile` / `sort` | The topic tree `drr serve` sorts articles into with the Claude API, the tags and feeds it claims, and the relevance profile the tiers are scored against ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 9) |
 | `transform ls` / `show` / `set` / `rm` | AI transforms: the stored specs an `#ai` pipe step, a feed's summaries and the daily digest run ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) "AI transforms") |
-| `trace ls` / `show` / `replay` / `keep` / `export` / `stats` | The flight recorder: what `drr serve`'s fetches took in, replayed through a candidate pipe with no request ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 11) |
+| `trace ls` / `show` / `replay` / `keep` / `export` / `stats` | The flight recorder: what `drr serve`'s fetches took in, replayed through a candidate pipe with no request ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 13) |
 | `store export` / `import` | The whole configuration as JSON (feeds, recipes, watch rules, AI transforms, the category tree with its sources and the relevance profile, the dedup default) |
 | `store dedup` | Print or set the store-wide dedup horizon |
 | `store migrate` | Create or migrate `drr.db` to this binary's schema |
@@ -163,8 +163,8 @@ on `preview` and `feed add`/`upd`/`import`.
 
 Four more groups configure the optional AI features, each beside its feature in
 [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md): `--categorize-*` (the category sorter and the
-relevance tiers, section 2; on `serve`, `category sort` and `config`), `--ai-*` (the `#ai` step,
-"AI transforms"), `--summary-*` ("Article summaries") and `--digest-*` (section 10), those three on
+relevance tiers, section 9; on `serve`, `category sort` and `config`), `--ai-*` (the `#ai` step,
+"AI transforms"), `--summary-*` ("Article summaries") and `--digest-*` (section 12), those three on
 `fetch`, `serve`, `mcp`, `preview` and `config`. Without a key file (`--categorize-key-file`,
 `--ai-key-file`) none of them calls anything.
 
@@ -241,7 +241,7 @@ An *ingest strategy* is the I/O + parse step that turns a subscription URL into 
 
 The effective strategy is resolved per feed. Each feed names one recipe (`-r/--recipe` at add/upd/import time; empty or absent ⇒ `default`) and may carry its own feed-level override (`-i/--ingest` on `feed add`/`upd`; `-i ""` clears it). First non-empty wins: the feed's own `ingest`, then its recipe's, then the `default` recipe's; if all are empty, the built-in `#feed` is used. Recipes are managed with `drr recipe`.
 
-Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 10). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
+Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 12). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
 
 ```bash
 # Create a recipe that uses an external ingest command
@@ -411,7 +411,7 @@ A pipe is compiled before any item runs through it (D125): an unknown built-in o
 - `#embed` — rewrites known-provider `<iframe>` embeds (YouTube incl. shorts/nocookie, Vimeo, Dailymotion, Spotify, TikTok, Twitch incl. clips, SoundCloud, Streamable, Bandcamp) into a linked thumbnail (when derivable — YouTube and Dailymotion only) plus a labelled text link, so the post's video survives sanitization as a link instead of vanishing; TikTok and Bandcamp link the normalized player page, the only target derivable from an embed URL that names no author/artist; unknown iframes are left for `#sanitize` to strip; place before `#sanitize`
 - `#enclosure` — prepends media that rides outside the article body (RSS `<enclosure>`, Atom `<link rel="enclosure">`, `media:content`/`media:thumbnail` incl. `media:group`, `itunes:image`) as leading `<img>`/`<video controls>`/`<audio controls>` blocks; skips media already visible in the body; no-ops for external-ingest items; place before `#sanitize` (and before `#dedupmedia` if used)
 - `#untrack` — strips tracking freight: beacon images (known endpoints or ≤2px declared), `utm_*`/`fbclid`-class query parameters from links and media URLs (other params preserved verbatim), and the trailing WordPress footer ("The post … appeared first on …", or the Spanish "La entrada … aparece primero en …" / "se publicó primero en …" / "La noticia … fue publicada originalmente en … por …") as the article's last block, also inside the elements that wrap it, with an `<hr>` it leaves last; place before `#sanitize` and after `#unlazy`
-- `#strip` — removes boilerplate: `select="<CSS selector group>"` cuts what it matches, `block="/regex/"` a block whose whole text matches, and a guard keeps the article whole when a rule would remove too much of it (`max=<percent>`, default 25); a pipe holds at most one ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 11)
+- `#strip` — removes boilerplate: `select="<CSS selector group>"` cuts what it matches, `block="/regex/"` a block whose whole text matches, and a guard keeps the article whole when a rule would remove too much of it (`max=<percent>`, default 25); a pipe holds at most one ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 13)
 - `#ai name=<transform>` — rewrites the article through the Claude API into the card a stored transform declares; any failure leaves the article as it came, and a process with no `--ai-key-file` skips the feeds that use it ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) "AI transforms")
 - `#selfhost` — downloads remote `<img>`/`<video>`/`<audio>` media → `#`-marker → existing upload step converts (`DRR_ASSET_PROCESS`) and self-hosts to `assets/`; network-bound + fail-open per asset; place after `#default` so only sanitizer-approved media is downloaded (e.g. `["#default", "#selfhost"]`)
 
@@ -566,7 +566,7 @@ spec §4 and §2.6.
   every asset the snapshot references into `DIR/assets/`; a referenced file already gone is a
   warning on stderr, and the command still exits 0. The copy is a new instance (D99): readers
   adopt a restore of it as a replacement, dropping their caches and queued marks. Restore `drr.db`
-  and `assets/` from the same `DIR`; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) §8 has a
+  and `assets/` from the same `DIR`; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) §7 has a
   daily cron line and the restore.
 - `drr store vacuum` rebuilds `drr.db` without its free pages (SQLite's `VACUUM`, then a WAL
   checkpoint) and prints `drr.db: <before> → <after> bytes`: the one way the file shrinks after a

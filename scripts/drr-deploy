@@ -77,7 +77,7 @@ q() { printf '%q' "$1"; }                  # one word for the target's shell
 on() { ssh "$target" "$@"; }               # on <command line>: run it on the target
 field() { sed -n "s/^$1: //p" <<<"$2" | head -n 1; }   # field <name> <drr version output>
 remote_sha() { on "sha256sum < $(q "$1")" | cut -d' ' -f1; }
-as_drr() {  # as_drr <args>: the drr command line the service user runs on the store (SELF-HOSTING sections 8, 9)
+as_drr() {  # as_drr <args>: the drr command line the service user runs on the store (SELF-HOSTING sections 7, 8)
    echo "sudo -u $(q "$user") env DRR_CONFIG=$(q "$config") $(q "$bin") -o $(q "$store") $*"
 }
 put_bin() {  # put_bin <path on the target>: install it as the binary (the unit is stopped)
@@ -173,7 +173,7 @@ else
       die "store migrate refused (its output above says why); $target runs $live_ver on the unchanged store"
    fi
    on "sudo systemctl start $(q "$unit")" || true   # a unit that does not start is the poll's to report
-   way_back="the store is at schema $new_schema now, so the way back is the backup $backup with $bin.prev (docs/SELF-HOSTING.md, section 8)"
+   way_back="the store is at schema $new_schema now, so the way back is the backup $backup with $bin.prev (docs/SELF-HOSTING.md, section 7)"
 fi
 
 # 6. Health, and the sha of what is installed.

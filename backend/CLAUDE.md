@@ -125,7 +125,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   reader half is the `./#<id>` route link in `frontend/src/js/sanitize.ts`.
 - **`#strip`** (D174) — `mod/strip.go` (linear time, its prune and edge `<hr>` trim
   included; it keeps its most-worded removals on `RawItem.Stripped`, `keepRemoved`, which a replay
-  lists as `stripped`). Operator's guide: `docs/SELF-HOSTING.md` section 11.
+  lists as `stripped`). Operator's guide: `docs/SELF-HOSTING.md` section 13.
 - **The flight recorder** (D176) — `trace_capture.go` (the per-fetch capture: the recording
   transport and the `mod.Recorder` on the fetch's context, the item outcomes and hashes, handed over
   only after the feed's commit), `trace_writer.go` (the serve-owned writer goroutine: a queue that
@@ -140,7 +140,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   decision, takes it for a page. Coverage is scored by one guarded `scoreCoverage`
   that the writer and replay share: a panic there leaves the item without a coverage
   (`testHookCoverage` is its test seam). The seams live in `mod/tape.go` (`WithHTTPClient`, `Recorder`, `Tape`) and
-  `mod/notes.go` (`WithLogLevel`). Operator's guide: `docs/SELF-HOSTING.md` section 11.
+  `mod/notes.go` (`WithLogLevel`). Operator's guide: `docs/SELF-HOSTING.md` section 13.
 - **Categories** (D136) — `category.go` (the tree and the sorting state in the store
   session), `cmd_category.go` (`drr category ls|add|set|rm|sort|sources|profile`), `categorize.go` (the Claude API
   classifier: `categorizeFlags`, the cached system prompt, the schema-held answer, the key file,

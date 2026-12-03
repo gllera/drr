@@ -5,17 +5,37 @@ proxy in front doing TLS and forward authentication. drr has no authentication o
 proxy is the single gate: every read of the store goes through drr's API behind it. Everything here
 uses `example.com` placeholders and example paths; substitute your own. The design record is
 [`DRR-DESIGN.md`](DRR-DESIGN.md) (§2.6 is the security baseline, §6 its history, the first deployment
-beside srr included).
+beside srr included). A `D<n>` cites the maintainer's private decision log and needs no lookup: the
+sentence around it states the rule. "Spec §n" is a section of [`DRR-DESIGN.md`](DRR-DESIGN.md).
 
-## 1. Shape
+Part 1 takes a server from nothing to a running drr behind its gate: follow it in order. Part 2 is
+optional, one feature per section.
+
+- [Part 1: Required setup](#part-1-required-setup): [1. Shape](#1-shape) ·
+  [2. Install and start](#2-install-and-start) · [3. Caddy](#3-caddy) · [4. Authelia](#4-authelia) ·
+  [5. CLI and MCP on the server](#5-cli-and-mcp-on-the-server) · [6. Monitoring](#6-monitoring) ·
+  [7. Backups](#7-backups) · [8. Upgrades](#8-upgrades)
+- [Part 2: Optional features](#part-2-optional-features):
+  [9. Categories and relevance](#9-categories-and-relevance) · [10. AI transforms](#10-ai-transforms) ·
+  [11. Article summaries](#11-article-summaries) · [12. The daily digest](#12-the-daily-digest) ·
+  [13. #strip and the flight recorder](#13-strip-and-the-flight-recorder) ·
+  [14. External tools](#14-external-tools)
+- [Appendix: History](#appendix-history): the first deployment, and changes a new install never
+  meets
+
+## Part 1: Required setup
+
+### 1. Shape
 
 - **`drr serve` is the whole runtime.** It answers the reader (`/`; feed management is the
   reader's own dialogs, there is no admin page), the read and admin APIs (`/api/*`), the
-  self-hosted media (`/assets/*`) and, with `--interval`, runs the fetch loop. It listens on `127.0.0.1:8089` by default and requires a
-  loopback `Host` on every request, so the proxy rewrites `Host` to `localhost:8089`.
+  self-hosted media (`/assets/*`) and, with `--interval`, runs the fetch loop. It listens on
+  `127.0.0.1:8089` by default and requires a loopback `Host` on every request, so the proxy
+  rewrites `Host` to `localhost:8089`.
 - **drr sets its own security headers**: the reader CSP (`frame-ancestors 'none'` included) and
   the API's strict CSP, `nosniff`, `no-referrer`, `X-Frame-Options: DENY` on the reader and the API,
-  `sandbox` and a fixed Content-Type table on `/assets/*`, and every Cache-Control. The proxy adds none of them and must not rewrite them.
+  `sandbox` and a fixed Content-Type table on `/assets/*`, and every Cache-Control. The proxy
+  adds none of them and must not rewrite them.
 - **One forward-auth gate on every path but three**: the login portal itself (`/auth`, in
   section 4's host-only shape; the parent-domain shape puts it on a host of its own), the
   service-worker script (`/sw.<hash>.js`), which browsers fetch without cookies — a gated one never
@@ -25,7 +45,7 @@ beside srr included).
 - **The API answers `fetch()` only.** drr refuses any `/api/*` request a browser made for an
   `<img>`, a frame or a form (spec §2.6 item 1); the proxy repeats that check before the gate, so
   the rule does not rest on the binary alone.
-- **MCP is over SSH (stdio) as before, or over HTTPS at `/mcp` with a bearer token** (D91).
+- **MCP is over SSH (stdio), or over HTTPS at `/mcp` with a bearer token** (D91).
   Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token writes the
   store and runs the commands the store already holds, with whatever secret scopes a write grants
   them, so treat it as a secret of the `drr` user.
@@ -36,24 +56,31 @@ beside srr included).
   a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
   (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
   CLI and stdio `drr mcp`, local processes with the operator's trust, may add one.
+- **The SSRF guard covers drr's own requests, not a command's.** When drr fetches a feed, a page
+  for `#readability` or media for `#selfhost`, it refuses to connect to a private, loopback or
+  link-local address (`--allow-private-fetch`, or `DRR_ALLOW_PRIVATE_FETCH`, turns that off for
+  feeds on your own network). An external ingest or pipe step makes its own requests, outside the
+  guard: a command that fetches the URLs it is given must refuse private addresses itself, or a
+  feed URL, or a preview of the stored command over HTTP, can reach the box's loopback services.
 
-## 2. Install
+### 2. Install and start
 
 Build the binary first, on any box with the toolchain ([`backend/README.md`](../backend/README.md)):
-`make release-bins` writes `dist/drr-linux-amd64` and `dist/drr-linux-arm64`. Then, on the server:
+`make release-bins` writes `dist/drr-linux-amd64` and `dist/drr-linux-arm64`. Then, on the server
+(with the `arm64` binary on an ARM box):
 
 ```bash
 sudo useradd --system --home-dir /srv/drr --shell /usr/sbin/nologin drr
 sudo install -d -o root -g root -m 0755 /opt/drr/bin /etc/drr
 sudo install -o root -g root -m 0755 dist/drr-linux-amd64 /opt/drr/bin/drr
 sudo install -d -o drr -g drr -m 0750 /srv/drr
-sudo install -o root -g drr -m 0640 drr.yaml /etc/drr/drr.yaml
+: | sudo install -o root -g drr -m 0640 /dev/stdin /etc/drr/drr.yaml   # an empty config is valid
 ```
 
 `/etc/drr/drr.yaml` holds the configuration and the `secrets:` scopes (see
 [`backend/README.md`](../backend/README.md)); keep it readable by the `drr` group only. An empty
-file is a valid one: every setting has a default, and the sections below add the keys they need. drr has no
-built-in fallback to `/etc/drr`: the unit names the file with `DRR_CONFIG`.
+file is a valid one: every setting has a default, and the sections below add the keys they need.
+drr has no built-in fallback to `/etc/drr`: the unit names the file with `DRR_CONFIG`.
 
 A unit to start from (`/etc/systemd/system/drr.service`):
 
@@ -89,7 +116,253 @@ MemoryDenyWriteExecute=yes
 WantedBy=multi-user.target
 ```
 
-To serve MCP over HTTPS (section 6), make a token and have systemd hand it to the unit as a
+`MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
+ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above
+the service's own peak (`systemctl status drr` reports it) keeps one runaway from taking memory
+the box's other services need; drr refuses the feed content it knows can amplify the HTML
+parser's tree, so the cap is a backstop, not a limit drr works under. `drr serve` migrates an
+older `drr.db` at startup and does nothing else before it listens, so a restart is short; there is
+no recovery step after a crash (spec §3.3).
+
+Start it, and check that it answers on its loopback port:
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now drr
+curl -s -H 'Host: localhost:8089' http://127.0.0.1:8089/api/state | head -c 200   # answers JSON
+```
+
+`journalctl -u drr` shows its startup lines. The fetch loop runs a first cycle at once and then
+every `--interval`; an empty store has nothing to fetch yet.
+
+Until the proxy (sections 3 and 4) is in front, the reader answers only on the box itself. To try
+it from your own machine, forward the port over SSH (`ssh -L 8089:127.0.0.1:8089 drr.example.com`)
+and open `http://localhost:8089/`. Add feeds from the reader's feed editor, or as the service user
+(section 5), by URL or from an OPML file the `drr` user can read (`-n` lists what it would import):
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed add -t 'Example' -u https://example.com/feed.xml
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed import /tmp/feeds.opml -a
+```
+
+Both resolve each URL as they subscribe (a site's home page gives its feed) and store no article:
+the loop fetches a new feed at its next cycle, or the Fetch now button on its feed card does at
+once. To move an existing setup instead, `drr store import` takes the configuration JSON that
+`drr store export` wrote (feeds, recipes, watch rules, transforms, the category tree). Once
+sections 3 and 4 are in place, the reader is at `https://drr.example.com/`.
+
+### 3. Caddy
+
+The site block, in `/etc/caddy/Caddyfile` or a file it imports. Caddy gets the certificate for
+`drr.example.com` itself once the name resolves to the box:
+
+```caddyfile
+drr.example.com {
+	route {
+		# The forward-auth portal lives on this host under /auth, so its session
+		# cookie can be scoped to drr.example.com alone (section 4). It must be
+		# reachable without a session, so it comes before the gate.
+		@portal path /auth /auth/*
+		reverse_proxy @portal 127.0.0.1:9091
+
+		# /api/* is called with fetch() (Sec-Fetch-Dest: empty) and nothing else,
+		# bar the Export downloads of the reader's Maintenance dialog. Any other browser destination is
+		# markup riding this origin, refused here as well as by drr itself. A
+		# request with no Sec-Fetch-Dest at all (curl, an older browser) is left
+		# to drr.
+		@notfetch {
+			path /api/*
+			header Sec-Fetch-Dest *
+			not header Sec-Fetch-Dest empty
+			not {
+				method GET HEAD
+				path /api/export
+				header Sec-Fetch-Dest document
+			}
+		}
+		respond @notfetch 403
+		# "empty" is fetch()'s destination, but <a ping> and <link rel=prefetch>
+		# carry it too, in mode no-cors; fetch() runs in mode cors or same-origin.
+		@notfetchmode {
+			path /api/*
+			header Sec-Fetch-Dest empty
+			header Sec-Fetch-Mode *
+			not header Sec-Fetch-Mode cors
+			not header Sec-Fetch-Mode same-origin
+		}
+		respond @notfetchmode 403
+
+		# Browsers fetch the service-worker script WITHOUT cookies, so gating it
+		# would redirect the registration to the login page and the worker would
+		# never install. It is public build output, so it alone skips the gate.
+		#
+		# /mcp skips the gate as well: an MCP client cannot pass the forward-auth
+		# login, and drr checks the bearer token itself (401 without it). Drop the
+		# "not path /mcp" line if drr runs without --mcp-token-file.
+		@gated {
+			not path_regexp swscript ^/sw\.[0-9a-f]{8,}\.js$
+			not path /mcp
+		}
+		forward_auth @gated 127.0.0.1:9091 {
+			uri /auth/api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups
+		}
+
+		reverse_proxy 127.0.0.1:8089 {
+			header_up Host localhost:8089
+		}
+	}
+}
+```
+
+Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validate --config
+/etc/caddy/Caddyfile`). The gate fails closed: until Authelia answers (section 4), every gated
+request gets a `502` from Caddy, never drr's answer.
+
+### 4. Authelia
+
+`forward_auth` above expects Authelia (or anything speaking the same protocol) on
+`127.0.0.1:9091`. For a single operator this stays minimal:
+
+- A **file-based user backend** with one account.
+- An **access-control rule** for the drr hostname (`domain: drr.example.com`), `two_factor` or
+  `one_factor` at your choice.
+- **The session cookie**, in one of two shapes:
+  - **Host-only (recommended):** the portal on the drr host itself, under a path:
+    `server.address: tcp://127.0.0.1:9091/auth`, the `@portal` route above, and a session cookie
+    with `domain: drr.example.com` and `authelia_url: https://drr.example.com/auth`. Only this host
+    ever receives the cookie. A passkey is bound to the portal's hostname, so decide this before
+    enrolling one.
+  - **Parent domain (for one login across several sites, D124):** a portal at the root of its
+    own host (`auth.example.com`, a site block that proxies to `127.0.0.1:9091` with no gate, in
+    place of the `@portal` route), so `server.address: tcp://127.0.0.1:9091` with no `/auth` path,
+    one cookie with `domain: example.com` and `authelia_url: https://auth.example.com`, and section
+    3's `forward_auth` with `uri /api/authz/forward-auth` in place of
+    `/auth/api/authz/forward-auth`. One login then covers every gated site. The blast radius is
+    every sibling host of the parent domain: each one receives the cookie, tunnel-proxied hosts
+    and any unmaintained public binary included, and a
+    compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
+    `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
+    which rewrites the store and runs the commands the store already holds (since D114 it
+    cannot add a new one, section 1, which lowers the stakes). Choose it only when every sibling
+    is yours and kept patched; section 6 has the check.
+- The **filesystem notifier** is enough for one user.
+
+**The host-only shape in full.** Checked with Authelia 4.39.28: it passes
+`authelia validate-config`, and behind the Caddyfile above it sends every gated request to the
+portal until a login, lets the portal and the service-worker script through, and scopes the cookie
+to `drr.example.com`.
+
+```yaml
+# /etc/authelia/configuration.yml
+server:
+  address: 'tcp://127.0.0.1:9091/auth'
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: '/etc/authelia/users.yml'
+
+access_control:
+  default_policy: 'deny'
+  rules:
+    - domain: 'drr.example.com'
+      policy: 'two_factor'
+
+session:
+  cookies:
+    - domain: 'drr.example.com'
+      authelia_url: 'https://drr.example.com/auth'
+
+storage:
+  local:
+    path: '/var/lib/authelia/db.sqlite3'
+
+notifier:
+  filesystem:
+    filename: '/var/lib/authelia/notification.txt'
+```
+
+- `default_policy: 'deny'` refuses every host the rules do not name.
+- `password_reset.disable` turns off the reset-by-mail flow, which would need a third secret and a
+  mail server. With one account, change its password in the users file and restart Authelia.
+- `/var/lib/authelia` must exist, writable by the user Authelia runs as.
+- In a container, listen on `tcp://:9091/auth` instead and publish the port on loopback only
+  (`-p 127.0.0.1:9091:9091`).
+
+The users file holds the one account (mode 0600, owned by Authelia's user). Its password is the
+Argon2 hash `authelia crypto hash generate argon2` prints once it has prompted for the password (in
+a container, `docker run --rm -it authelia/authelia:4.39 authelia crypto hash generate argon2`):
+
+```yaml
+# /etc/authelia/users.yml
+users:
+  alice:
+    displayname: 'Alice'
+    password: '$argon2id$v=19$m=65536,t=3,p=4$…'   # the whole Digest it printed
+    email: 'alice@example.com'
+```
+
+Two secrets, the session secret and the storage encryption key, live in files only Authelia reads
+(add `-o <user>` to the `install` lines when Authelia does not run as root), named to it through
+its environment:
+
+```bash
+sudo install -d -m 0700 /etc/authelia/secrets
+for f in session storage; do head -c 32 /dev/urandom | xxd -p -c 64 | sudo install -m 0600 /dev/stdin /etc/authelia/secrets/$f; done
+```
+
+```ini
+# /etc/systemd/system/authelia.service.d/secrets.conf (in a container: the same two as -e options)
+[Service]
+Environment=AUTHELIA_SESSION_SECRET_FILE=/etc/authelia/secrets/session
+Environment=AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE=/etc/authelia/secrets/storage
+```
+
+With those two variables set, `authelia validate-config --config /etc/authelia/configuration.yml`
+says "Configuration parsed and loaded successfully without errors". Run
+`sudo systemctl daemon-reload` so systemd reads the drop-in, start Authelia, and
+`curl -s http://127.0.0.1:9091/auth/api/health` answers `{"status":"OK"}`.
+
+With `two_factor`, the first login asks you to register a second factor (a one-time password app,
+or a security key or passkey); registering one asks for a one-time code, which the filesystem
+notifier writes to `/var/lib/authelia/notification.txt` instead of mailing it. Tick **Remember
+me** at the login to keep the session for a month; without it the session lasts at most an hour
+(Authelia's `session` defaults). The parent-domain shape changes the three values the list above
+names (`server.address` without `/auth`, the cookie's `domain` and its `authelia_url`), and passes
+the same check. Authelia's own documentation is the reference for everything else.
+
+### 5. CLI and MCP on the server
+
+Run the CLI as the service user, against the same data dir; SQLite's lock lets it run beside the
+service:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed ls
+```
+
+A `drr fetch` run this way, or a `drr_fetch` through the stdio `drr mcp` registered below, keeps
+its own ingest cache unless it is given the service's (the unit sets `DRR_CACHE_DIR`). Keep it that
+way: two processes sharing a cache dir do not see each other's fetch cycles, so one may remove a
+downloaded file the other's feed has not stored yet, and that article keeps its `#` marker instead
+of the file (D90).
+
+Register the MCP tools over SSH. A non-interactive `ssh` command has no login PATH, so spell the
+binary's full path and the data dir:
+
+```bash
+claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr mcp
+```
+
+A non-interactive `ssh` cannot answer a password prompt either, so the ssh user needs passwordless
+sudo for exactly that command. For a user `alice`, in `/etc/sudoers.d/drr-mcp` (edit it with
+`sudo visudo -f /etc/sudoers.d/drr-mcp`; `\=` is how sudoers writes `=` inside an argument):
+
+```
+alice ALL=(drr) NOPASSWD: /usr/bin/env DRR_CONFIG\=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr mcp
+```
+
+To serve MCP over HTTPS instead (D91), make a token and have systemd hand it to the unit as a
 credential, which only the service reads and which stays out of the environment its external
 ingest and pipe commands inherit:
 
@@ -112,9 +385,289 @@ drr refuses to start when the file is unreadable, shorter than 32 characters (af
 holds whitespace inside, or can be read or written by others. Leave both lines out and `/mcp` does
 not exist.
 
-To have drr sort articles into the topic tree (categories), give it a Claude API key the same
-way: a file only the service reads, handed over as a credential. Without the key file nothing is
-sorted and nothing is sent anywhere (D136). Categorizing is also opt-in (D138): even with the key, nothing is sorted until you add a tag or feed to the tree's or a branch's sources (below):
+Then register it on your own machine. Keep the token out of shell history and argv: read it into a
+variable (type or paste it; nothing is echoed), register, unset:
+
+```bash
+read -rs DRR_MCP_TOKEN
+claude mcp add --transport http drr https://drr.example.com/mcp --header "Authorization: Bearer $DRR_MCP_TOKEN"
+unset DRR_MCP_TOKEN
+```
+
+The token now lives in the client's own MCP config file, so that file must stay private.
+
+Rotating the token is replacing `/etc/drr/mcp-token` and restarting `drr`: drr reads the file once
+at startup and keeps only its hash, so the old token works until the restart.
+
+A client that gives up on `drr_fetch` does not stop the cycle: it runs to its end. A serve process
+runs one fetch cycle at a time, so a retry, like any `drr_fetch` or the reader's Fetch now made
+while the loop's cycle runs, waits for the running cycle to end; a `drr_fetch` that waited says so
+in its result. Give the client a generous tool timeout for `drr_fetch` and prefer `feed_ids` to a
+whole-store cycle. A `drr fetch` or the stdio `drr mcp` is another process, which the service's
+cycles do not wait for: keep it off feeds whose external command must not run twice at once (a
+single-session login).
+
+### 6. Monitoring
+
+- The front door: an unauthenticated `GET https://drr.example.com/` answers with the portal's
+  redirect. Anything else means the proxy or the gate is down.
+- The service, over loopback on the box: `curl -s -H 'Host: localhost:8089'
+  http://127.0.0.1:8089/api/state` returns the state as JSON. Its `fetched_at` (unix seconds)
+  older than three fetch intervals means the loop has stalled: it advances with each feed that
+  commits new articles and at the end of every cycle, quiet ones included, so a stale value means
+  no feed has committed new articles and no cycle has ended since.
+- MCP, when `--mcp-token-file` is set: over loopback, with the header read from a private file, not
+  argv (curl 7.55 or later):
+
+  ```bash
+  hdr=$(umask 077; mktemp)
+  sudo sh -c 'printf "Authorization: Bearer %s\n" "$(cat /etc/drr/mcp-token)"' > "$hdr"
+  curl -s -H 'Host: localhost:8089' -H @"$hdr" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
+    http://127.0.0.1:8089/mcp
+  rm -f "$hdr"
+  ```
+
+  It answers with `result.serverInfo.name` `"drr"`. An unauthenticated
+  `POST https://drr.example.com/mcp` answering `401` is the healthy state; a redirect to the portal
+  means the Caddyfile still gates `/mcp`.
+- The session cookie's scope: read `session.cookies[].domain` in Authelia's configuration, or
+  the session cookie's `Set-Cookie` on the response to a login (the browser's developer tools
+  show it; Authelia sets the cookie when it saves a session, so a plain `curl -sI` of the portal
+  usually shows none). The drr host (`drr.example.com`, or no `Domain=` at all) is the host-only
+  shape; a parent domain (`example.com`) is the shared one (section 4), which is a choice to
+  re-confirm, not a default.
+- Failing feeds: every feed carries a failure streak, and the reader tints a failing feed
+  critical, but nothing pushes. The `notify:` key of `drr.yaml` (`--notify`, `DRR_NOTIFY`) is a
+  shell command run when a feed crosses `notify-after` consecutive failures (`DRR_NOTIFY_AFTER`,
+  default 5) and again when it recovers. The crossing is exact (streak equal to the threshold),
+  so there is one alert per outage and nothing to persist: a feed already past the threshold when
+  the hook is configured does not fire, and one that keeps failing across a restart does not
+  repeat. The context arrives only in the environment, never spliced into the command:
+  `SRR_NOTIFY_EVENT` (`fail` or `recover`), `SRR_NOTIFY_FEED` (title), `SRR_NOTIFY_FEED_ID`,
+  `SRR_NOTIFY_URL`, `SRR_NOTIFY_ERROR` and `SRR_NOTIFY_STREAK`; the feed title and error are
+  remote content, so quote them. These names, like `SRR_ASSET_DIR` for external pipe steps, keep
+  srr's `SRR_` spelling so srr's toolbox steps and hooks run unchanged; configuration inputs are
+  `DRR_*`. The hook gets every secret scope and runs after the feed's commit,
+  a feed's alerts in the order its commits landed and different feeds' side by side (D104). It
+  has no time limit unless `--cmd-timeout` sets one, and the next fetch cycle waits for it, so a
+  hook that hangs stalls fetching. A failing hook only logs a warning. For example, a Telegram
+  alert:
+
+  ```yaml
+  notify: /opt/drr/bin/drr-notify
+  notify-after: 5
+  ```
+
+  ```bash
+  #!/bin/sh
+  # /opt/drr/bin/drr-notify: BOT_TOKEN and CHAT_ID come from a secrets scope or the unit's environment
+  curl -fsS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+    --data-urlencode "chat_id=${CHAT_ID}" \
+    --data-urlencode "text=drr ${SRR_NOTIFY_EVENT}: ${SRR_NOTIFY_FEED} (#${SRR_NOTIFY_FEED_ID}) after ${SRR_NOTIFY_STREAK} failures: ${SRR_NOTIFY_ERROR}" >/dev/null
+  ```
+
+  Feeds already failing when the hook is first wired never cross, so review those by hand
+  (`drr feed ls`).
+- `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
+  4 on an inconsistency.
+- A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy
+  timeout. Each feed commits in its own session, so that means at least one session of the cycle
+  did not commit, and the `fetch complete` log line says how many feeds did (`committed=`,
+  `errored=`): the others are stored.
+
+### 7. Backups
+
+`drr store backup` takes a backup while drr serves and fetches; nothing needs to stop. Run it as the
+service user:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/2026-10-19
+```
+
+It writes `DIR/drr.db`, one consistent snapshot of the database (SQLite's `VACUUM INTO`): every
+transaction committed before it began, none committed after, never part of one, while fetches keep
+committing. The copy leaves the free pages out, and it is a new instance: it gets an `instance` of
+its own before it is published (see the restore below; D99). It is written under a temporary
+name in `DIR` (`.drr.db.partial-<random>`), fsynced, and only then hard-linked to `DIR/drr.db` (renamed to it on a
+filesystem without hard links, such as FAT or some network shares), so a crash leaves at most that
+temporary file (and its `-journal`), never a partial `drr.db`; delete such leftovers. With
+`--assets` the command then hard-links every asset that snapshot references into `DIR/assets/`, or
+copies it only when `DIR` is on another filesystem than the data dir (a different `st_dev`): a link
+costs no space only on the data dir's own filesystem, and there it stays the snapshot's file,
+because drr never changes an asset file in place. On the same filesystem a link that fails is an
+error, exit 1, never a quiet copy (D98). `DIR` is created when
+missing, and one that already holds a `drr.db` is refused. It prints one line,
+`backup DIR: drr.db <N> bytes, assets <K> (<L> linked, <C> copied, <M> missing)`, or without `--assets`, which
+writes `drr.db` alone, `backup DIR: drr.db <N> bytes, assets not linked (no --assets)`.
+
+The two belong together: restore `drr.db` and `assets/` from the same `DIR`, never a database with
+an asset tree from another moment. An asset swept between the snapshot and its link (or missing
+from the store) is reported on stderr as `backup: asset <key> is referenced but missing`, and the
+command still exits 0. That warning is the only report of an absent file: `store check` judges the
+database alone and never stats an asset file, so keep the command's stderr. Hard links share the
+files with the live data dir, so a backup on the same disk covers a damaged or lost `drr.db` and a
+deleted asset, not a failing disk: copy the backups off the host for that (`rsync -aH` keeps the
+files they share as one).
+
+Measured on a 110,530-article store (`drr.db` 436 MiB at schema 4), a backup took 0.8–1.1 s to a
+398 MiB `drr.db`, and linking its 453 assets added nothing measurable. A daily backup at 04:30
+that keeps about a week, in `/etc/cron.d/drr-backup` (create `/srv/drr-backup` first, owned by the
+service user, on the data dir's filesystem):
+
+```
+30 4 * * * drr /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/$(date +\%F) && find /srv/drr-backup -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
+```
+
+Where cron is not running (Ubuntu's cloud images ship it inactive), the same line is a systemd
+timer: a `oneshot` `drr-backup.service` with `User=drr`, `WorkingDirectory=/srv/drr-backup`
+(`find` must be able to return to where it started) and that command as its `ExecStart=/bin/sh -c
+"…"` (`$$(date +%%F)` inside a unit), plus a `drr-backup.timer` with `OnCalendar=*-*-* 04:30:00 UTC`
+and `Persistent=true`; `systemctl enable --now drr-backup.timer`. Under `ProtectSystem=strict` the
+service needs both paths under ONE entry, `ReadWritePaths=/srv` for `/srv/drr` and
+`/srv/drr-backup`: systemd bind-mounts each listed path separately, so with
+`ReadWritePaths=/srv/drr /srv/drr-backup` link(2) between them fails with EXDEV and the backup
+fails. The snapshot is taken on a write connection to the
+live database. Give the service `OnFailure=drr-backup-failed.service`, a oneshot that alerts you as
+the `notify` hook does for a failing feed (section 6), so a failing backup is not silent.
+
+A failure alert misses a run that never started (a stopped timer, a cron that is not running), so
+also watch the newest backup's age: as the service user (or root), `find /srv/drr-backup -mindepth
+2 -maxdepth 2 -name drr.db -mmin -1560 | grep -q .` exits 1 when no backup is younger than 26 hours.
+
+To restore, first check the copy as the service user, `/opt/drr/bin/drr -o DIR store check`, and
+restore only a copy that checks ok (the check writes no data, but it opens the copy in WAL mode, so
+`DIR` must be writable; the backup's own stderr said which assets, if any, were missing). Then stop
+drr, move the data dir aside, put the backup's `drr.db` and `assets/` in its place, owned by the
+service user, and start drr.
+
+A restored `store backup` copy is a new instance, so every reader treats it as a replacement, as
+it treats any new instance: it drops its cached articles and lists and its queued, unsent marks,
+and starts over from the restored state. That is the safe outcome. The restore hands out again the
+article ids the store allocated after the backup, and under the old instance a reader would show
+the article it had cached under a reused id (articles are cached for up to a year), send its
+queued marks to whichever article now has that id, and ignore the restored unread counts and
+★ Saved set until the store's read-state generation (`rgen`) passed the one it last saw. The reader
+has no other defence against a store that went back in time under the same instance. For the same
+reason restore a given `DIR` once: to restore the same backup again, back it up first
+(`drr -o DIR store backup --assets DIR2`, which gives `DIR2` an instance of its own) and restore
+`DIR2`.
+
+So restore only a `store backup` copy. A copy made any other way (a filesystem or ZFS snapshot of
+the data dir, an `rsync` or `cp` of it) keeps the instance of the store it was taken from. Before
+restoring one, copy it somewhere writable if it is not (a ZFS snapshot is read-only), check it as
+above, give it an instance of its own with `drr -o COPY store backup --assets DIR2`, and restore
+`DIR2`.
+
+### 8. Upgrades
+
+**Deploying a new `drr`.** On the build box, in the checkout of the commit to deploy, after
+`make release-bins`, name the host as an ssh destination whose user may sudo:
+
+```bash
+scripts/drr-deploy drr.example.com
+```
+
+It refuses unless the checkout has no uncommitted change to a tracked file and the
+`dist/drr-linux-<arch>` for the host's architecture, copied to a private directory there, prints in
+`drr version` exactly the `git describe --tags --always --dirty` that `release-bins` stamps: a
+build from before the last commit is never installed (D123). When the installed binary already
+has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
+lines decide:
+
+- **The same schema**: it runs the checkout's `drr-update drr --from FILE` on the host (below).
+- **A higher one**, or a running binary too old to print one: the procedure of the schema
+  paragraphs below, in order. `drr store backup --assets` with the running binary into
+  `/srv/drr-backup/<UTC time>-pre-<version>` (section 7: the service user owns that directory),
+  stop the service, install the build (the old binary kept as `/opt/drr/bin/drr.prev`),
+  `drr store migrate` over `ssh -t`, so its progress and errors are on your terminal, and start the
+  service. A refused migration leaves the store unchanged: the previous binary goes back and the
+  service starts on it.
+- **A lower one** is refused: the only way down is a backup.
+
+Either way it ends by running the staged `drr-update health <version>` on the host, which polls
+the service over its loopback until `/api/overview` reports the new version and `/api/state`
+answers, then checks the installed binary's sha256. A dropped ssh connection during the poll is
+retried until the timeout. `scripts/drr-deploy --help` lists the variables that override this
+guide's paths, unit and port. Then section 13's release check replays the recorded fetches
+through the new binary and lists what it changes.
+
+On the host, with `scripts/drr-update` installed as section 14 shows,
+`sudo /opt/drr/bin/drr-update drr --from FILE` installs a build with the running
+binary's schema and refuses any other. It keeps the replaced binary as `/opt/drr/bin/drr.prev`
+and each build as `/opt/drr/versions/<version>`, restarts the service and polls it as above for up
+to a minute (`DRR_HEALTH_TIMEOUT`). When the new build answers, it prunes the kept builds to the
+newest three; when it does not, it puts `drr.prev` back, restarts it and exits 1, keeping every
+build it found. `drr-update health VERSION` is that poll alone (no root, no install) and is what
+`scripts/drr-deploy` runs for its own health check. Going back a build by hand is the same command
+with a file from `/opt/drr/versions/`.
+
+**After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
+it listens, and every other command refuses the old schema until then, `drr store backup`
+included: take the backup (section 7) with the binary that is running, before you install the new
+one. A migration is one-way for the binary: the previous binary refuses the migrated file, and the
+way back is the backup. To watch a migration's progress and errors, and to keep `Restart=always`
+from retrying a refused one in a loop, stop the service, run it in a terminal, then start the
+service, which is the procedure `scripts/drr-deploy` runs:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store migrate
+```
+
+The oldest schema this drr opens is version 5. Every command refuses a `drr.db` below it, a backup
+taken before the upgrade to schema 5 for one, with an error naming the tag
+`drr-schema-chain-final`: run `drr store migrate` on that file with a drr built from the tag (its
+`docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
+
+`drr version` prints the schema the binary reads and writes (`Schema:`). The schemas after 5 add:
+6 `feeds.cm`, a feed's `check_minutes` (D135); 7 the category tree, its hits and the sort ledger
+(D136); 8 the sources a branch claims (D137); 9 the AI transforms (D140); 10 `categories.closed`,
+a closed branch (D141); 11 `feeds.sm`, whether a feed's new articles are summarized (D156); 12 the
+summary queue and the batch ledger (D158); 13 the deal keys of a transform's `dedup` (D184); 14
+the relevance tiers of articles and branches, with their unread counters (D189).
+
+A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
+once a backup exists.
+
+`drr serve` startup and `drr store migrate` also keep the search index's FTS5 configuration inside
+`drr.db` at `automerge=0` and `crisismerge=32`, which a fresh store has from the start, and drr
+merges the index itself after each fetch cycle, a feed deletion and a repair (D78).
+
+Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
+only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space
+back after a big deletion:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store vacuum
+```
+
+It prints the file's size before and after (`drr.db: <before> → <after> bytes`). The shrink happens
+in the WAL checkpoint after the rebuild, which waits up to the 15 s busy timeout for readers still on
+an older snapshot; a reader that outlasts it leaves a warning and an unchanged size (`X → X bytes`),
+and the file shrinks at a later checkpoint, or when you run the command again. It holds the
+store's write lock for the whole run, a few seconds per 100,000 articles (2.0–2.3 s at 110,530
+articles), so a fetch or a mark that commits meanwhile waits for it, and fails as busy
+past the 15 s busy timeout; readers keep reading. Run it with drr stopped or at a quiet moment, with
+about twice the size of `drr.db` free: SQLite builds the new copy in a temporary file (in
+`SQLITE_TMPDIR` or `TMPDIR`, else `/var/tmp`) and then writes it back through the WAL, and the two
+peaked at 798 MiB beside a 436 MiB `drr.db` (section 7's measured store).
+
+## Part 2: Optional features
+
+Each section adds one feature to the running instance of Part 1; none depends on another unless it
+says so. Sections 9 to 12 call the Claude API with a key you provide, and spend nothing without one.
+
+### 9. Categories and relevance
+
+drr can sort articles into a topic tree you define (categories) and score how much each one
+matters to you (relevance tiers, under "Relevance" below), both in the same Claude API calls.
+
+To have drr sort articles into the topic tree (categories), give it a Claude API key the way
+section 5 gives it the MCP token: a file only the service reads, handed over as a credential.
+Without the key file nothing is sorted and nothing is sent anywhere (D136). Categorizing is also
+opt-in (D138): even with the key, nothing is sorted until you add a tag or feed to the tree's or a
+branch's sources (below):
 
 ```bash
 sudo install -m 0600 -o root -g root /dev/null /etc/drr/categorize-key
@@ -129,8 +682,9 @@ Environment=DRR_CATEGORIZE_KEY_FILE=%d/categorize-key
 ```
 
 When the key reached drr, its startup line says so (`sorting categories with claude-haiku-5-5`)
-and the state's `csort` is true. The key is read from this file only, never from `ANTHROPIC_*` variables or an ant profile. drr
-refuses a key file that others can read or write, and trims surrounding whitespace. The other
+and the state's `csort` is true. The key is read from this file only, never from `ANTHROPIC_*`
+variables or an ant profile. drr refuses a key file that others can read or write, and trims
+surrounding whitespace. The other
 settings are top-level `drr.yaml` keys (or `DRR_CATEGORIZE_*` variables or `--categorize-*`
 flags), configuration only: none of them is in the store or settable over `/api/*` or `/mcp`.
 
@@ -138,7 +692,7 @@ flags), configuration only: none of them is in the store or settable over `/api/
 |---|---|---|
 | `categorize-key-file` | unset | The key file above; unset, categories are not sorted |
 | `categorize-model` | `claude-haiku-5-5` | The model that sorts |
-| `categorize-effort` | `medium` | `low`, `medium` or `high`; `medium` found clearly more of the topic articles than `low` in the effort probe, for about 20 % more (D142) |
+| `categorize-effort` | `medium` | `low`, `medium` or `high`; `medium` found clearly more of the topic articles than `low`, for about 20 % more (D142) |
 | `categorize-calls` | `10` | Most API calls one sorting round makes, at least 3 (a probe and a split's two calls) |
 | `categorize-timeout` | `2m` | One call's timeout, the SDK's retries included |
 
@@ -159,8 +713,19 @@ mis-sort its batch-mates as well as itself, though only into branches the tree h
 tree makes the recent articles candidates again, so a large edit costs one pass over the window.
 The cost is a few cheap Haiku calls per cycle at steady state, since the system prompt and the tree
 are a cached prefix; a first run over a large backlog is the one expense, bounded by
-`categorize-calls` per round. To fill the history beyond the window once, run it from the CLI (it
-needs the key file too, and runs in its own process):
+`categorize-calls` per round. To fill the history beyond the window once, run it from the CLI. It
+runs in its own process, as the `drr` user, and needs the key file too, which the credential above
+does not give it: make the file readable by the `drr` group and name it in `drr.yaml`, which the
+CLI reads (or pass `--categorize-key-file /etc/drr/categorize-key` on the command):
+
+```bash
+sudo chown root:drr /etc/drr/categorize-key && sudo chmod 0640 /etc/drr/categorize-key
+```
+
+```yaml
+# /etc/drr/drr.yaml
+categorize-key-file: /etc/drr/categorize-key
+```
 
 ```bash
 sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr category sort --since 30d
@@ -173,18 +738,94 @@ give unsortable articles another try without editing the tree. Every article get
 afresh in the run, so one the model leaves out is sent again until it is sorted or unsortable once
 more. `--until` closes the range (default now) and `--calls` sets the calls per round.
 
-**Sources** (D137, D138). Categorizing is opt-in: an article is sorted only when a source claims it, and with no source anywhere nothing is sorted (a line under the Categories dialog's Whole tree row says so, and its status line reads "off · no sources"). First-time setup is therefore: set the key, build the tree, then add the tags or feeds to sort. Either the tree itself claims them (`drr category sources --tags a,b --feeds 3,7`, the Sources button on the Categories dialog's Whole tree row, `drr_set_tree_sources`), and their articles are sorted over the whole tree, an empty answer being "No category"; or a branch does (`drr category add|set --tags a,b --feeds 3,7`, the Sources button on the branch's row, `drr_set_category`). `--tags=` or `--feeds=` clears one list, and an absent flag leaves it. An article's scope is the holder claiming its feed, else the holder claiming its feed's tag (an exact match, as the reader's tag lane matches), else none; a feed claim beats a tag claim across holders. An article with no scope is never sent to the API, holds no category and counts in no category; in category mode it shows nowhere, so read those feeds in tag mode. A branch-scoped article is sorted only within that branch: when the branch has no sub-branches, the article is placed there by drr with no API call; otherwise it goes in a call that offers only the branch's subtree, and an empty answer places it on the branch itself, never on "No category". A branch-scoped article never becomes unsortable: at its third miss it is placed on its scope. Each tag or feed is claimed by at most one holder (a second claim is refused, naming the holder), the tree holds at most 256 sources and a branch 32, and a feed source must exist. Deleting a feed releases its source.
+**Sources** (D137, D138). Categorizing is opt-in: an article is sorted only when a source claims
+it, and with no source anywhere nothing is sorted (a line under the Categories dialog's Whole tree
+row says so, and its status line reads "off · no sources"). First-time setup is therefore: set the
+key, build the tree, then add the tags or feeds to sort. Either the tree itself claims them
+(`drr category sources --tags a,b --feeds 3,7`, the Sources button on the Categories dialog's
+Whole tree row, `drr_set_tree_sources`), and their articles are sorted over the whole tree, an
+empty answer being "No category"; or a branch does (`drr category add|set --tags a,b --feeds 3,7`,
+the Sources button on the branch's row, `drr_set_category`). `--tags=` or `--feeds=` clears one
+list, and an absent flag leaves it.
 
-**Closed branches** (D141). A branch is open by default: an article the tree claims, or one of an ancestor's sources, may be filed in it. Closing it (`drr category set <id> --closed=true`, the "Only articles from these sources" checkbox in the branch's Sources popup, `drr_set_category` with `closed`) keeps every other article out: the branch and its subtree are offered only to calls for the articles of its own sources and of the branches inside it, never to a call over the whole tree, nor one for another branch's sources, nor one for an ancestor's. Use it for a branch whose description the model tends to stretch (a deals branch that picks up tech news, say), so the error goes away by rule rather than by effort. A scope whose sub-branches are all closed has nothing left to choose, so its articles are placed on it by drr with no API call; when every top-level branch is closed, the tree's own articles are placed on "No category" the same way. A closed branch with no source in its subtree simply receives nothing. Opening or closing a branch is a tree edit, as a sources change is: the claimed articles of the last 7 days are sorted again, so those of other sources leave a newly closed branch; older ones keep their categories until they are sorted again (`drr category sort --again --since …`). `--closed=false` opens it again, and an absent flag leaves it. The tree itself is never closed.
+An article's scope is the holder claiming its feed, else the holder claiming its feed's tag (an
+exact match, as the reader's tag lane matches), else none; a feed claim beats a tag claim across
+holders. An article with no scope is never sent to the API, holds no category and counts in no
+category; in category mode it shows nowhere, so read those feeds in tag mode. A branch-scoped
+article is sorted only within that branch: when the branch has no sub-branches, the article is
+placed there by drr with no API call; otherwise it goes in a call that offers only the branch's
+subtree, and an empty answer places it on the branch itself, never on "No category". A
+branch-scoped article never becomes unsortable: at its third miss it is placed on its scope. Each
+tag or feed is claimed by at most one holder (a second claim is refused, naming the holder), the
+tree holds at most 256 sources and a branch 32, and a feed source must exist. Deleting a feed
+releases its source.
 
-**Relevance** (D189). The sorter can also judge how much each article matters to you. Write a **profile**, a paragraph or two (at most 2,000 characters) on the topics you follow and the situation that makes a story matter to you in practice, and set it in the Categories dialog's Profile box, with `drr category profile set 'text'` (or `set --file PATH`; `drr category profile` prints it and `--clear` removes it) or with `drr_set_relevance_profile`. From then on the same call that files an article also gives it a tier: `must` (squarely your topic and it affects you), `read` (one of the two), `maybe` (loosely related) or `skip` (neither). It rides the same `--categorize-key-file` and the same 7-day window as the sorting, and an empty profile turns the model's scoring off: no call asks for a tier, and the reader hides its controls. A branch may carry a **fixed tier** (the branch editor's Tier select, `drr category add|set --tier`, `drr_set_category` with `tier`) that every article filed in it takes instead of the model's, and its sub-branches inherit it; a branch with no tier of its own and no ancestor's leaves the model's judgment. Fixed tiers need no profile: they are written whenever an article is filed in such a branch, while the model's tiers need one. In the reader, the lane sheet shows a button right of the Show read eye (and `t` cycles it) that steps a **per-device threshold** through all, must, read and above, and maybe and above: lanes list only the articles at or above it, newest first as before, the counts follow it, and Mark all read marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles are hidden under any threshold, and the saved lane ignores it; the daily digest's edition is stored as `must` so it always shows. A profile set while `drr serve` runs without `--categorize-key-file` turns the reader's controls on but scores nothing, so a threshold above all shows empty lanes (the digest's editions aside) until the key is configured. An article is scored only when a source claims its feed or tag, as for sorting, so claim a feed that stays unscored. Changing the profile or a branch's tier re-scores the last 7 days, which costs about as much as a tree edit (the sorting section above); older articles are scored with `drr category sort --again --since …`. The sorter's system block is cached for an hour, so a round every 10 minutes pays for the profile once. The Sorting status line in the dialog shows the 7-day split ("must 12 % · read 31 % · maybe 39 % · skip 18 % · 7 unscored"), `drr_overview` the same, and `drr category ls` the same as a `relevance:` line on stderr after its list (stdout stays the list alone), so you can tune the profile without reading a lane.
+**Closed branches** (D141). A branch is open by default: an article the tree claims, or one of an
+ancestor's sources, may be filed in it. Closing it (`drr category set <id> --closed=true`, the
+"Only articles from these sources" checkbox in the branch's Sources popup, `drr_set_category` with
+`closed`) keeps every other article out: the branch and its subtree are offered only to calls for
+the articles of its own sources and of the branches inside it, never to a call over the whole
+tree, nor one for another branch's sources, nor one for an ancestor's. Use it for a branch whose
+description the model tends to stretch (a deals branch that picks up tech news, say), so the error
+goes away by rule rather than by effort.
 
-Removing a claim (editing a sources list so it drops one, or deleting a branch that held sources) releases the articles no source claims any more: each sorting round first deletes their categories in batches of about 5,000 hits, newest first, until none is left, at no API cost. A store from before this change runs one such release on its first round. No release runs while a configuration error has stopped the sorter. Changing any holder's sources is a tree edit: it makes the recent articles candidates again, so adding a source re-sorts every claimed article of the last 7 days, not only the new source's; keep the list stable, or expect one pass over the window per edit. Changing a feed's tag is not a tree edit. A tag change that leaves the feed claimed nowhere releases its articles on the next round; one that brings a feed into a claim sorts its articles only after the next tree edit or `drr category sort --again`.
+A scope whose sub-branches are all closed has nothing left to choose, so its articles are placed on
+it by drr with no API call; when every top-level branch is closed, the tree's own articles are
+placed on "No category" the same way. A closed branch with no source in its subtree simply
+receives nothing. Opening or closing a branch is a tree edit, as a sources change is: the claimed
+articles of the last 7 days are sorted again, so those of other sources leave a newly closed
+branch; older ones keep their categories until they are sorted again
+(`drr category sort --again --since …`). `--closed=false` opens it again, and an absent flag leaves
+it. The tree itself is never closed.
+
+**Relevance** (D189). The sorter can also judge how much each article matters to you. Write a
+**profile**, a paragraph or two (at most 2,000 characters) on the topics you follow and the
+situation that makes a story matter to you in practice, and set it in the Categories dialog's
+Profile box, with `drr category profile set 'text'` (or `set --file PATH`; `drr category profile`
+prints it and `--clear` removes it) or with `drr_set_relevance_profile`. From then on the same call
+that files an article also gives it a tier: `must` (squarely your topic and it affects you), `read`
+(one of the two), `maybe` (loosely related) or `skip` (neither). It rides the same
+`--categorize-key-file` and the same 7-day window as the sorting, and an empty profile turns the
+model's scoring off: no call asks for a tier, and the reader hides its controls.
+
+A branch may carry a **fixed tier** (the branch editor's Tier select, `drr category add|set
+--tier`, `drr_set_category` with `tier`) that every article filed in it takes instead of the
+model's, and its sub-branches inherit it; a branch with no tier of its own and no ancestor's leaves
+the model's judgment. Fixed tiers need no profile: they are written whenever an article is filed in
+such a branch, while the model's tiers need one.
+
+In the reader, the lane sheet shows a button right of the Show read eye (and `t` cycles it) that
+steps a **per-device threshold** through all, must, read and above, and maybe and above: lanes list
+only the articles at or above it, newest first as before, the counts follow it, and Mark all read
+marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles
+are hidden under any threshold, and the saved lane ignores it; the daily digest's edition is stored
+as `must` so it always shows. A profile set while `drr serve` runs without `--categorize-key-file`
+turns the reader's controls on but scores nothing, so a threshold above all shows empty lanes (the
+digest's editions aside) until the key is configured.
+
+An article is scored only when a source claims its feed or tag, as for sorting, so claim a feed
+that stays unscored. Changing the profile or a branch's tier re-scores the last 7 days, which costs
+about as much as a tree edit (the sorting section above); older articles are scored with
+`drr category sort --again --since …`. The sorter's system block is cached for an hour, so a round
+every 10 minutes pays for the profile once. The Sorting status line in the dialog shows the 7-day
+split ("must 12 % · read 31 % · maybe 39 % · skip 18 % · 7 unscored"), `drr_overview` the same, and
+`drr category ls` the same as a `relevance:` line on stderr after its list (stdout stays the list
+alone), so you can tune the profile without reading a lane.
+
+Removing a claim (editing a sources list so it drops one, or deleting a branch that held sources)
+releases the articles no source claims any more: each sorting round first deletes their categories
+in batches of about 5,000 hits, newest first, until none is left, at no API cost. No release runs
+while a configuration error has stopped the sorter. Changing any holder's sources is a tree edit:
+it makes the recent articles candidates again, so adding a source re-sorts every claimed article of
+the last 7 days, not only the new source's; keep the list stable, or expect one pass over the
+window per edit. Changing a feed's tag is not a tree edit. A tag change that leaves the feed
+claimed nowhere releases its articles on the next round; one that brings a feed into a claim sorts
+its articles only after the next tree edit or `drr category sort --again`.
 
 The tree and its sources travel in `drr store export` and `store import` (the tree's own are the top-level `category_sources`; feed sources
 are feed URLs there; in an import document an absent `tags` or `feeds` leaves the branch's list alone and `"tags": []` clears it, and an export omits empty lists; a closed branch exports `"closed": true`, an open one nothing, and in an import an absent `closed` leaves the branch as it is while `false` opens it); the article-to-branch sorting is derived state and is not exported.
 
-## AI transforms
+### 10. AI transforms
 
 An AI transform rewrites an article at fetch time: an operator-written prompt, a declaration of the
 answer's fields and an HTML template (D140). A pipe step `#ai name=<transform>` sends the
@@ -233,13 +874,13 @@ NFC with all whitespace, no-break spaces included, ignored and every dash or min
 hyphen, so `-47%` matches `−47%` and `72,99€` matches `72,99 €`), `link` or `image`
 (the model answers with an id the article was given, never a URL: drr sends each link as its text plus an id
 (`l1`) and each image as its alt text plus an id (`i1`), and puts the real URL back), or `bool`; a trailing `?` makes a
-field nullable. A `use: digest` transform (section 10) also has `ref`, an article of the digest's window. The template runs with `missingkey=error`, escapes what the model wrote, and has
+field nullable. A `use: digest` transform (section 12) also has `ref`, an article of the digest's window. The template runs with `missingkey=error`, escapes what the model wrote, and has
 one helper beyond the standard ones, `pct`: two price strings in, `-38%` out, empty when either
 does not parse. Its output goes through `#sanitize` (put `#ai` before `#default`). The reader
 styles a fixed set of hooks inside an article body, `data-drr` on `section`, `img`, `p`, `span`,
 `s`, `hr` and `a`: `card`, `photo`, `product`, `prices`, `price`, `old`, `discount`, `note`, `where`,
-`buy`, `sep` (the sanitizer drops any other value). A summary's cards (D156, "Article
-summaries") add `summary`, `lead`, `points`, `figures`, `steps`, `step`, `code` and `links`, on
+`buy`, `sep` (the sanitizer drops any other value). A summary's cards (D156, section 11)
+add `summary`, `lead`, `points`, `figures`, `steps`, `step`, `code` and `links`, on
 `ul`, `ol`, `li`, `table`, `tr`, `th`, `td`, `pre`, `code` and `div` too. A transform that does not parse, whose schema
 cannot be built, or whose template or title template fails a dry run over sample answers (every optional field set, every one
 null, and one list item with its optional fields null) is refused, so one is never stored in a state the step cannot use. A model
@@ -295,22 +936,26 @@ transforms also travel in `drr store export` / `import` (the top-level `transfor
 names an unknown transform is refused when it is written, over the CLI, `/api` and MCP alike.
 There is no reader dialog.
 
-**Two more uses.** A transform's `use` is `rewrite` (the default, above), `summary` ("Article
-summaries") or `digest` (section 10, the daily digest, D159): a digest transform is read
+**Two more uses.** A transform's `use` is `rewrite` (the default, above), `summary` (section 11,
+article summaries) or `digest` (section 12, the daily digest, D159): a digest transform is read
 over a window of articles rather than one, declares `ref` fields, and is run by a `#digest` feed,
 never by an `#ai` step.
 
-**The key and the settings.** Like categories, the key is a file read from disk and never from
-`ANTHROPIC_*` variables or an ant profile; drr refuses one that is unreadable, empty, holds
-whitespace inside, or can be read or written by others, and the command fails at startup. It
-may be the same file as the categories key. Unlike the sorter, which only `drr serve` runs, every
-process that runs a pipe needs it (`drr serve`, `drr fetch`, stdio `drr mcp`, `drr preview`), and
-in this guide's setup the CLI runs as `drr` too, so make the file readable by the `drr` group and name it in
-`drr.yaml`, where `drr serve` and every `sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml …` command
-read it:
+**The key and the settings.** Like categories (section 9), the key is a file read from disk and
+never from `ANTHROPIC_*` variables or an ant profile; drr refuses one that is unreadable, empty,
+holds whitespace inside, or can be read or written by others, and the command fails at startup.
+It may be the same file as the categories key. Unlike the sorter's background rounds, which only
+`drr serve` runs, every process that runs a pipe needs it (`drr serve`, `drr fetch`, stdio
+`drr mcp`, `drr preview`), and in this guide's setup the CLI runs as `drr` too, so make the file
+readable by the `drr` group and name it in `drr.yaml`, where `drr serve` and every
+`sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml …` command read it. After section 9 the file
+already exists and these lines keep it; without section 9 they create it, and the editor gets its
+one line, the API key:
 
 ```bash
+sudo touch /etc/drr/categorize-key   # section 9's key file, or a new empty one
 sudo chown root:drr /etc/drr/categorize-key && sudo chmod 0640 /etc/drr/categorize-key
+sudoedit /etc/drr/categorize-key     # a new file: one line, the API key
 ```
 
 ```yaml
@@ -355,6 +1000,9 @@ sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr previe
   -p '#readability selector=article' -p '#ai name=deals' -p '#default'
 ```
 
+`drr preview` serves its page on `localhost:8080` (`--addr` moves it); on a headless server, reach
+it through `ssh -L 8080:localhost:8080 drr.example.com` and open `http://localhost:8080/`.
+
 **Cost and the cap.** One call per article, one article after another within a feed, so each call
 adds its few seconds to its feed's fetch. At Haiku 5.5's list price a few hundred thousand input
 tokens a day cost cents. The daily cap and the usage counters live in memory, per process:
@@ -364,15 +1012,7 @@ WARN. `drr serve` reports the usage per transform, since it started and for toda
 including the cache's, rewritten, kept, failed by reason), in `/api/overview` and `drr_overview`
 under `ai` (the model is left out over MCP); a CLI process logs its totals as it ends.
 
-`MemoryDenyWriteExecute=yes` suits drr itself (pure Go, no cgo); relax it only if an external
-ingest, pipe or asset command you configure needs to map executable memory. A `MemoryMax=` above
-the service's own peak (`systemctl status drr` reports it) keeps one runaway from taking memory
-the box's other services need; drr refuses the feed content it knows can amplify the HTML
-parser's tree, so the cap is a backstop, not a limit drr works under. `drr serve` migrates an
-older `drr.db` at startup and does nothing else before it listens, so a restart is short; there is
-no recovery step after a crash (spec §3.3).
-
-## Article summaries
+### 11. Article summaries
 
 A feed can have each new article summarized at fetch time (D156; schema 12: `feeds.sm`, the summary queue and the batch ledger):
 a summary card the reader shows first, with the article one tap away. It is made by an AI
@@ -457,7 +1097,7 @@ template: |
   </div>
 ```
 
-Store it with `drr transform set summary -f summary.yaml`. The example keeps a summary to a lead, points and the main picture; a transform may add a label-and-value list (`verbatim` values), how-to steps with `code` and `links`, which the hooks below style. The field types are those of "AI transforms" plus `code`, which only a `use: summary` transform may declare, a list holds objects of scalar fields (so
+Store it with `drr transform set summary -f summary.yaml`. The example keeps a summary to a lead, points and the main picture; a transform may add a label-and-value list (`verbatim` values), how-to steps with `code` and `links`, which the hooks below style. The field types are those of section 10 plus `code`, which only a `use: summary` transform may declare, a list holds objects of scalar fields (so
 `points` is a list of `{point: text}`), and the same dry run refuses a template that cannot render. The summary's `data-drr` hooks are `summary`, `lead`,
 `points`, `figures`, `steps`, `step`, `code` and `links`, on `div`, `p`, `ul`, `ol`, `li`,
 `table`, `tr`, `th`, `td`, `pre` and `code`; the sanitizer drops any other value. A transform
@@ -533,417 +1173,7 @@ report the engine under `ai.summary` (calls, tokens, summarized, kept, failed by
 cap, and in batch mode the queue, above), absent without a key unless `summary-batch` is on. Measured on 2026-10-25 (10 real articles, Haiku 5.5, effort low),
 a summary took 2.7–4.5 s and cost about 0.06 cents.
 
-## 3. Caddy
-
-```caddyfile
-drr.example.com {
-	route {
-		# The forward-auth portal lives on this host under /auth, so its session
-		# cookie can be scoped to drr.example.com alone (section 4). It must be
-		# reachable without a session, so it comes before the gate.
-		@portal path /auth /auth/*
-		reverse_proxy @portal 127.0.0.1:9091
-
-		# /api/* is called with fetch() (Sec-Fetch-Dest: empty) and nothing else,
-		# bar the Export downloads of the reader's Maintenance dialog. Any other browser destination is
-		# markup riding this origin, refused here as well as by drr itself. A
-		# request with no Sec-Fetch-Dest at all (curl, an older browser) is left
-		# to drr.
-		@notfetch {
-			path /api/*
-			header Sec-Fetch-Dest *
-			not header Sec-Fetch-Dest empty
-			not {
-				method GET HEAD
-				path /api/export
-				header Sec-Fetch-Dest document
-			}
-		}
-		respond @notfetch 403
-		# "empty" is fetch()'s destination, but <a ping> and <link rel=prefetch>
-		# carry it too, in mode no-cors; fetch() runs in mode cors or same-origin.
-		@notfetchmode {
-			path /api/*
-			header Sec-Fetch-Dest empty
-			header Sec-Fetch-Mode *
-			not header Sec-Fetch-Mode cors
-			not header Sec-Fetch-Mode same-origin
-		}
-		respond @notfetchmode 403
-
-		# Browsers fetch the service-worker script WITHOUT cookies, so gating it
-		# would redirect the registration to the login page and the worker would
-		# never install. It is public build output, so it alone skips the gate.
-		#
-		# /mcp skips the gate as well: an MCP client cannot pass the forward-auth
-		# login, and drr checks the bearer token itself (401 without it). Drop the
-		# "not path /mcp" line if drr runs without --mcp-token-file.
-		@gated {
-			not path_regexp swscript ^/sw\.[0-9a-f]{8,}\.js$
-			not path /mcp
-		}
-		forward_auth @gated 127.0.0.1:9091 {
-			uri /auth/api/authz/forward-auth
-			copy_headers Remote-User Remote-Groups
-		}
-
-		reverse_proxy 127.0.0.1:8089 {
-			header_up Host localhost:8089
-		}
-	}
-}
-```
-
-Validate as the user Caddy runs as before a reload (`sudo -u caddy caddy validate --config
-/etc/caddy/Caddyfile`).
-
-## 4. Authelia
-
-`forward_auth` above expects Authelia (or anything speaking the same protocol) on
-`127.0.0.1:9091`. For a single operator this stays minimal:
-
-- A **file-based user backend** with one account.
-- An **access-control rule** for the drr hostname (`domain: drr.example.com`), `two_factor` or
-  `one_factor` at your choice.
-- **The session cookie**, in one of two shapes:
-  - **Host-only (recommended):** the portal on the drr host itself, under a path:
-    `server.address: tcp://:9091/auth`, the `@portal` route above, and a session cookie with
-    `domain: drr.example.com` and `authelia_url: https://drr.example.com/auth`. Only this host
-    ever receives the cookie. A passkey is bound to the portal's hostname, so decide this before
-    enrolling one.
-  - **Parent domain (what a shared-login estate uses, D124):** a portal at the root of its
-    own host (`auth.example.com`, a site block that proxies to `127.0.0.1:9091` with no gate, in
-    place of the `@portal` route), so `server.address: tcp://:9091` with no `/auth` path, one
-    cookie with `domain: example.com` and `authelia_url: https://auth.example.com`, and section
-    3's `forward_auth` with `uri /api/authz/forward-auth` in place of
-    `/auth/api/authz/forward-auth`. One login then covers every gated site. The blast radius is every sibling host of the parent domain: each one receives
-    the cookie, tunnel-proxied hosts and any unmaintained public binary included, and a
-    compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
-    `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
-    which rewrites the store and runs the commands the store already holds (since D114 it
-    cannot add a new one, section 1, which lowers the stakes). Choose it only when every sibling
-    is yours and kept patched; section 7 has the check.
-- The **filesystem notifier** is enough for one user.
-
-Authelia's own documentation is the configuration reference; this states only the shape drr needs.
-
-## 5. The srr import (history)
-
-The first data dir was built from an srr store by `drr import srr` (spec §6), and drr ran beside
-srr on one box, with fewer resources than srr (`CPUWeight=50`, `DRR_ASSET_WORKERS=1`, its own cache
-dir) and with srr's login-session ingest (a Telegram client) kept out of drr, through an omitted
-secret scope and `DRR_FETCH_EXCLUDE_TAG`, until srr was retired. The importer went with srr
-(D118): a new install starts empty and adds its feeds, or restores a configuration with
-`drr store import`.
-
-## 6. CLI and MCP on the server
-
-Run the CLI as the service user, against the same data dir; SQLite's lock lets it run beside the
-service:
-
-```bash
-sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed ls
-```
-
-A `drr fetch` run this way, or a `drr_fetch` through the stdio `drr mcp` registered below, keeps
-its own ingest cache unless it is given the service's (the unit sets `DRR_CACHE_DIR`). Keep it that
-way: two processes sharing a cache dir do not see each other's fetch cycles, so one may remove a
-downloaded file the other's feed has not stored yet, and that article keeps its `#` marker instead
-of the file (D90).
-
-Register the MCP tools over SSH. A non-interactive `ssh` command has no login PATH, so spell the
-binary's full path and the data dir:
-
-```bash
-claude mcp add drr -- ssh drr.example.com sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr mcp
-```
-
-Or, with the token of section 2, over HTTPS (D91). Keep the token out of shell history and
-argv: read it into a variable (type or paste it; nothing is echoed), register, unset:
-
-```bash
-read -rs DRR_MCP_TOKEN
-claude mcp add --transport http drr https://drr.example.com/mcp --header "Authorization: Bearer $DRR_MCP_TOKEN"
-unset DRR_MCP_TOKEN
-```
-
-The token now lives in the client's own MCP config file, so that file must stay private.
-
-A client that gives up on `drr_fetch` does not stop the cycle: it runs to its end. A serve process
-runs one fetch cycle at a time, so a retry, like any `drr_fetch` or the reader's Fetch now made
-while the loop's cycle runs, waits for the running cycle to end; a `drr_fetch` that waited says so
-in its result. Give the client a generous tool timeout for `drr_fetch` and prefer `feed_ids` to a whole-store
-cycle. A `drr fetch` or the stdio `drr mcp` is another process, which the service's cycles do not
-wait for: keep it off feeds whose external command must not run twice at once (a single-session
-login).
-
-Rotating the token is replacing `/etc/drr/mcp-token` and restarting `drr`: drr reads the file once
-at startup and keeps only its hash, so the old token works until the restart.
-
-## 7. Monitoring
-
-- The front door: an unauthenticated `GET https://drr.example.com/` answers with the portal's
-  redirect. Anything else means the proxy or the gate is down.
-- The service, over loopback on the box: `curl -s -H 'Host: localhost:8089'
-  http://127.0.0.1:8089/api/state` returns the state as JSON. Its `fetched_at` (unix seconds)
-  older than three fetch intervals means the loop has stalled: it advances with each feed that
-  commits new articles and at the end of every cycle, quiet ones included, so a stale value means
-  no feed has committed new articles and no cycle has ended since.
-- MCP, when `--mcp-token-file` is set: over loopback, with the header read from a private file, not
-  argv (curl 7.55 or later):
-
-  ```bash
-  hdr=$(umask 077; mktemp)
-  sudo sh -c 'printf "Authorization: Bearer %s\n" "$(cat /etc/drr/mcp-token)"' > "$hdr"
-  curl -s -H 'Host: localhost:8089' -H @"$hdr" -H 'Content-Type: application/json' \
-    -H 'Accept: application/json, text/event-stream' -d \
-    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}' \
-    http://127.0.0.1:8089/mcp
-  rm -f "$hdr"
-  ```
-
-  It answers with `result.serverInfo.name` `"drr"`. An unauthenticated
-  `POST https://drr.example.com/mcp` answering `401` is the healthy state; a redirect to the portal
-  means the Caddyfile still gates `/mcp`.
-- The session cookie's scope: read `session.cookies[].domain` in Authelia's configuration, or
-  the session cookie's `Set-Cookie` on the response to a login (the browser's developer tools
-  show it; Authelia sets the cookie when it saves a session, so a plain `curl -sI` of the portal
-  usually shows none). The drr host (`drr.example.com`, or no `Domain=` at all) is the host-only
-  shape; a parent domain (`example.com`) is the shared one (section 4), which is a choice to
-  re-confirm, not a default.
-- Failing feeds: every feed carries a failure streak, and the reader tints a failing feed
-  critical, but nothing pushes. The `notify:` key of `drr.yaml` (`--notify`, `DRR_NOTIFY`) is a
-  shell command run when a feed crosses `notify-after` consecutive failures (`DRR_NOTIFY_AFTER`,
-  default 5) and again when it recovers. The crossing is exact (streak equal to the threshold),
-  so there is one alert per outage and nothing to persist: a feed already past the threshold when
-  the hook is configured does not fire, and one that keeps failing across a restart does not
-  repeat. The context arrives only in the environment, never spliced into the command:
-  `SRR_NOTIFY_EVENT` (`fail` or `recover`), `SRR_NOTIFY_FEED` (title), `SRR_NOTIFY_FEED_ID`,
-  `SRR_NOTIFY_URL`, `SRR_NOTIFY_ERROR` and `SRR_NOTIFY_STREAK`; the feed title and error are
-  remote content, so quote them. The hook gets every secret scope and runs after the feed's commit,
-  a feed's alerts in the order its commits landed and different feeds' side by side (D104). It
-  has no time limit unless `--cmd-timeout` sets one, and the next fetch cycle waits for it, so a
-  hook that hangs stalls fetching. A failing hook only logs a warning. For example, a Telegram
-  alert:
-
-  ```yaml
-  notify: /opt/drr/bin/drr-notify
-  notify-after: 5
-  ```
-
-  ```bash
-  #!/bin/sh
-  # /opt/drr/bin/drr-notify: BOT_TOKEN and CHAT_ID come from a secrets scope or the unit's environment
-  curl -fsS --max-time 20 "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-    --data-urlencode "chat_id=${CHAT_ID}" \
-    --data-urlencode "text=drr ${SRR_NOTIFY_EVENT}: ${SRR_NOTIFY_FEED} (#${SRR_NOTIFY_FEED_ID}) after ${SRR_NOTIFY_STREAK} failures: ${SRR_NOTIFY_ERROR}" >/dev/null
-  ```
-
-  Feeds already failing when the hook is first wired never cross, so review those by hand
-  (`drr feed ls`).
-- `drr store check` (as the service user) checks the store's consistency; it reads only, and exits
-  4 on an inconsistency.
-- A one-shot `drr fetch` exits 3 ("store busy") when a write met the store's lock past the busy
-  timeout. Each feed commits in its own session, so that means at least one session of the cycle
-  did not commit, and the `fetch complete` log line says how many feeds did (`committed=`,
-  `errored=`): the others are stored.
-
-## 8. Backups
-
-`drr store backup` takes a backup while drr serves and fetches; nothing needs to stop. Run it as the
-service user:
-
-```bash
-sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/2026-10-19
-```
-
-It writes `DIR/drr.db`, one consistent snapshot of the database (SQLite's `VACUUM INTO`): every
-transaction committed before it began, none committed after, never part of one, while fetches keep
-committing. The copy leaves the free pages out, and it is a new instance: it gets an `instance` of
-its own before it is published (see the restore below; D99). It is written under a temporary
-name in `DIR` (`.drr.db.partial-<random>`), fsynced, and only then hard-linked to `DIR/drr.db` (renamed to it on a
-filesystem without hard links, such as FAT or some network shares), so a crash leaves at most that
-temporary file (and its `-journal`), never a partial `drr.db`; delete such leftovers. With
-`--assets` the command then hard-links every asset that snapshot references into `DIR/assets/`, or
-copies it only when `DIR` is on another filesystem than the data dir (a different `st_dev`): a link
-costs no space only on the data dir's own filesystem, and there it stays the snapshot's file,
-because drr never changes an asset file in place. On the same filesystem a link that fails is an
-error, exit 1, never a quiet copy (D98). `DIR` is created when
-missing, and one that already holds a `drr.db` is refused. It prints one line,
-`backup DIR: drr.db <N> bytes, assets <K> (<L> linked, <C> copied, <M> missing)`, or without `--assets`, which
-writes `drr.db` alone, `backup DIR: drr.db <N> bytes, assets not linked (no --assets)`.
-
-The two belong together: restore `drr.db` and `assets/` from the same `DIR`, never a database with
-an asset tree from another moment. An asset swept between the snapshot and its link (or missing
-from the store) is reported on stderr as `backup: asset <key> is referenced but missing`, and the
-command still exits 0. That warning is the only report of an absent file: `store check` judges the
-database alone and never stats an asset file, so keep the command's stderr. Hard links share the
-files with the live data dir, so a backup on the same disk covers a damaged or lost `drr.db` and a
-deleted asset, not a failing disk: copy the backups off the host for that (`rsync -aH` keeps the
-files they share as one).
-
-Measured on the development box, a copy of the production store (110,530 articles, `drr.db` 436 MiB
-at schema 4) backed up in 0.8–1.1 s to a 398 MiB `drr.db`, and linking its 453 assets added
-nothing measurable. A daily backup at 04:30 that keeps about a week, in `/etc/cron.d/drr-backup`
-(create `/srv/drr-backup` first, owned by the service user, on the data dir's filesystem):
-
-```
-30 4 * * * drr /opt/drr/bin/drr -o /srv/drr store backup --assets /srv/drr-backup/$(date +\%F) && find /srv/drr-backup -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
-```
-
-Where cron is not running (Ubuntu's cloud images ship it inactive), the same line is a systemd
-timer: a `oneshot` `drr-backup.service` with `User=drr`, `WorkingDirectory=/srv/drr-backup`
-(`find` must be able to return to where it started) and that command as its `ExecStart=/bin/sh -c
-"…"` (`$$(date +%%F)` inside a unit), plus a `drr-backup.timer` with `OnCalendar=*-*-* 04:30:00 UTC`
-and `Persistent=true`; `systemctl enable --now drr-backup.timer`. Under `ProtectSystem=strict` the
-service needs both paths under ONE entry, `ReadWritePaths=/srv` for `/srv/drr` and
-`/srv/drr-backup`: systemd bind-mounts each listed path separately, so with
-`ReadWritePaths=/srv/drr /srv/drr-backup` link(2) between them fails with EXDEV and the backup
-fails (it used to copy every asset silently). The snapshot is taken on a write connection to the
-live database. Give the service `OnFailure=drr-backup-failed.service`, a oneshot that alerts you as
-the `notify` hook does for a failing feed (§7), so a failing backup is not silent.
-
-A failure alert misses a run that never started (a stopped timer, a cron that is not running), so
-also watch the newest backup's age: as the service user (or root), `find /srv/drr-backup -mindepth
-2 -maxdepth 2 -name drr.db -mmin -1560 | grep -q .` exits 1 when no backup is younger than 26 hours.
-
-To restore, first check the copy as the service user, `/opt/drr/bin/drr -o DIR store check`, and
-restore only a copy that checks ok (the check writes no data, but it opens the copy in WAL mode, so
-`DIR` must be writable; the backup's own stderr said which assets, if any, were missing). Then stop
-drr, move the data dir aside, put the backup's `drr.db` and `assets/` in its place, owned by the
-service user, and start drr.
-
-A restored `store backup` copy is a new instance, so every reader treats it as a replacement, as
-it treats any new instance: it drops its cached articles and lists and its queued, unsent marks,
-and starts over from the restored state. That is the safe outcome. The restore hands out again the
-article ids the store allocated after the backup, and under the old instance a reader would show
-the article it had cached under a reused id (articles are cached for up to a year), send its
-queued marks to whichever article now has that id, and ignore the restored unread counts and
-★ Saved set until the store's read-state generation (`rgen`) passed the one it last saw. The reader
-has no other defence against a store that went back in time under the same instance. For the same
-reason restore a given `DIR` once: to restore the same backup again, back it up first
-(`drr -o DIR store backup --assets DIR2`, which gives `DIR2` an instance of its own) and restore
-`DIR2`.
-
-So restore only a `store backup` copy. A copy made any other way (a filesystem or ZFS snapshot of
-the data dir, an `rsync` or `cp` of it) keeps the instance of the store it was taken from. Before
-restoring one, copy it somewhere writable if it is not (a ZFS snapshot is read-only), check it as
-above, give it an instance of its own with `drr -o COPY store backup --assets DIR2`, and restore
-`DIR2`.
-
-## 9. Toolchain and updates
-
-This section is optional: drr alone reads feeds, and its default recipe (`#sanitize`, `#minify`)
-runs no other program. It is for a setup whose recipes shell out to `webify` (media conversion,
-as `--asset-process`), `uv` and the Python ingest scripts of the public `srr-toolbox` repository
-(sources that are not feeds). `scripts/drr-update` installs and refreshes all three under
-`/opt/drr`, which is why the unit in section 2 puts `/opt/drr/bin` first on `PATH`.
-
-```bash
-sudo install -o root -g root -m 0755 scripts/drr-update /opt/drr/bin/drr-update
-sudo /opt/drr/bin/drr-update   # uv, webify, toolbox, in that order
-```
-
-What lands where, all `root:root` and not writable by the `drr` user:
-
-- `/opt/drr/bin/webify` and `/opt/drr/bin/uv`: the latest GitHub releases of `gllera/webify` and
-  `astral-sh/uv`, each sanity-checked with `--version` and installed atomically.
-- `/opt/drr/toolbox`: a clone of `gllera/srr-toolbox` with its `.venv` built by `uv sync --locked`
-  on the system Python.
-- `/opt/drr/bin/<script>`: one absolute symlink per executable in the toolbox's `bin/`. A script
-  the toolbox drops loses its link on the next run; a name that is a real file there (the `drr`
-  binary) is never replaced, and links that point elsewhere are left alone.
-
-Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a run with nothing new changes nothing. Name components to
-update only those (`sudo /opt/drr/bin/drr-update webify`). The `drr` binary is not among them: a
-first install is section 2, and an upgrade is `scripts/drr-deploy`, below.
-
-**Deploying a new `drr`.** On the build box, in the checkout of the commit to deploy, after
-`make release-bins`, name the host as an ssh destination whose user may sudo:
-
-```bash
-scripts/drr-deploy drr.example.com
-```
-
-It refuses unless the checkout has no uncommitted change to a tracked file and the
-`dist/drr-linux-<arch>` for the host's architecture, copied to a private directory there, prints in
-`drr version` exactly the `git describe --tags --always --dirty` that `release-bins` stamps: a
-build from before the last commit is never installed (D123). When the installed binary already
-has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
-lines decide:
-
-- **The same schema**: it runs the checkout's `drr-update drr --from FILE` on the host (below).
-- **A higher one**, or a running binary too old to print one: the procedure of the schema
-  paragraphs below, in order. `drr store backup --assets` with the running binary into
-  `/srv/drr-backup/<UTC time>-pre-<version>` (section 8: the service user owns that directory),
-  stop the service, install the build (the old binary kept as `/opt/drr/bin/drr.prev`),
-  `drr store migrate` over `ssh -t`, so its progress and errors are on your terminal, and start the
-  service. A refused migration leaves the store unchanged: the previous binary goes back and the
-  service starts on it.
-- **A lower one** is refused: the only way down is a backup.
-
-Either way it ends by running the staged `drr-update health <version>` on the host, which polls
-the service over its loopback until `/api/overview` reports the new version and `/api/state`
-answers, then checks the installed binary's sha256. A dropped ssh connection during the poll is
-retried until the timeout. `scripts/drr-deploy --help` lists the variables that override this guide's paths, unit and port.
-
-On the host, `sudo /opt/drr/bin/drr-update drr --from FILE` installs a build with the running
-binary's schema and refuses any other. It keeps the replaced binary as `/opt/drr/bin/drr.prev`
-and each build as `/opt/drr/versions/<version>`, restarts the service and polls it as above for up
-to a minute (`DRR_HEALTH_TIMEOUT`). When the new build answers, it prunes the kept builds to the
-newest three; when it does not, it puts `drr.prev` back, restarts it and exits 1, keeping every
-build it found. `drr-update health VERSION` is that poll alone (no root, no install) and is what
-`scripts/drr-deploy` runs for its own health check. Going back a build by hand is the same command
-with a file from `/opt/drr/versions/`.
-
-**After an upgrade that changes the schema**, `drr serve` migrates `drr.db` when it starts, before
-it listens, and every other command refuses the old schema until then, `drr store backup`
-included: take the backup (section 8) with the binary that is running, before you install the new
-one. A migration is one-way for the binary: the previous binary refuses the migrated file, and the
-way back is the backup. To watch a migration's progress and errors, and to keep `Restart=always`
-from retrying a refused one in a loop, stop the service, run it in a terminal, then start the
-service, which is the procedure `scripts/drr-deploy` runs:
-
-```bash
-sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store migrate
-```
-
-The oldest schema this drr opens is version 5. Every command refuses a `drr.db` below it, a backup
-taken before the upgrade to schema 5 for one, with an error naming the tag
-`drr-schema-chain-final`: run `drr store migrate` on that file with a drr built from the tag (its
-`docs/SELF-HOSTING.md` has each step's time and disk budget), and this drr opens the result.
-
-Schema 6 adds `feeds.cm`, a feed's `check_minutes` (D135). Schema 11 adds `feeds.sm`, whether a
-feed's new articles are summarized (D156); schema 12 adds the summary queue and the batch ledger (D158);
-schema 13 adds the deal keys of a transform's `dedup` (D184).
-
-A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
-once a backup exists.
-
-`drr serve` startup and `drr store migrate` also keep the search index's FTS5 configuration inside
-`drr.db` at `automerge=0` and `crisismerge=32`, which a fresh store has from the start, and drr
-merges the index itself after each fetch cycle, a feed deletion and a repair (D78).
-
-Deleting a large feed frees pages inside `drr.db` that later fetches reuse; the file itself shrinks
-only when `drr store vacuum` rebuilds it, which drr never runs on its own (D78). To give the space
-back after a big deletion:
-
-```bash
-sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr store vacuum
-```
-
-It prints the file's size before and after (`drr.db: <before> → <after> bytes`). The shrink happens
-in the WAL checkpoint after the rebuild, which waits up to the 15 s busy timeout for readers still on
-an older snapshot; a reader that outlasts it leaves a warning and an unchanged size (`X → X bytes`),
-and the file shrinks at a later checkpoint, or when you run the command again. It holds the
-store's write lock for the whole run, a few seconds per 100,000 articles (2.0–2.3 s at 110,530 on
-the development box), so a fetch or a mark that commits meanwhile waits for it, and fails as busy
-past the 15 s busy timeout; readers keep reading. Run it with drr stopped or at a quiet moment, with
-about twice the size of `drr.db` free: SQLite builds the new copy in a temporary file (in
-`SQLITE_TMPDIR` or `TMPDIR`, else `/var/tmp`) and then writes it back through the WAL, and the two
-peaked at 798 MiB beside the 436 MiB file above.
-
-## 10. The daily digest
+### 12. The daily digest
 
 drr writes the daily digest itself (D159). A **digest feed** is a feed whose ingest is
 `#digest`: once a day, at a time you choose, `drr serve` sends the Claude API one Message Batches
@@ -951,11 +1181,8 @@ request over a window of other feeds' articles and stores the answer as one arti
 **edition**, in that feed. The edition is an ordinary article: it is read, saved, searched and
 kept like any other, and its story links open the cited articles in the reader. Below its body
 the reader offers "Mark the N articles of this digest read", which marks every article the edition
-was written from read in one action, cited or not, with an Undo (D167); an edition stored
-before this has no such action. It needs the same
-`ai-key-file` as the other AI features (see "AI transforms"). The toolbox script `drr-digest-gen`,
-which used to write the digest outside drr as an RSS feed, is retired: with it go its sudoers
-rule, its systemd units and the public directory it wrote.
+was written from read in one action, cited or not, with an Undo (D167). It needs the same
+`ai-key-file` as the other AI features (section 10).
 
 **Setup.** Store a digest transform (below), then add the feed. Its URL is not a web address but
 the digest's own parameters:
@@ -981,14 +1208,14 @@ digest:[<tag or feed id>[,<tag or feed id>…]]?lang=<Language>[&at=HH:MM][&tran
 |---|---|---|
 | `<tag or feed id>[,…]` | every feed | What the window reads: the feeds that carry one of the tags, and the feeds listed by id (`drr feed ls`), together and in any order. An item made only of digits is a feed id (no tag is all digits), any other a tag: `digest:spanish,english,12,40?lang=Spanish` reads two tags and feeds 12 and 40, `digest:12?lang=Spanish` feed 12 alone, and `digest:?lang=Spanish` every feed. An id that no longer names a feed is skipped |
 | `lang` | required | The language the edition is written in, as a name the model understands (`Spanish`) |
-| `at` | `07:00` | The time the edition is due, always in UTC: `06:00` is 07:00 in Madrid in winter and 08:00 in summer. There is no zone parameter, and a URL with `tz` is refused |
+| `at` | `07:00` | The time the edition is due, always in UTC: `06:00` is 07:00 in Central Europe in winter and 08:00 in summer. There is no zone parameter, and a URL with `tz` is refused |
 | `transform` | `digest` | The name of the stored `use: digest` transform |
 
 The URL is unique per feed, so two editions (say, Spanish and English) are two feeds with two
 URLs, and they may share one transform. Changing a feed's URL keeps its seen rows.
 
-**The digest transform.** A `use: digest` transform is written like any other (see "AI
-transforms"), with one more field type: `ref` (or `ref?`, optional), an article of the window.
+**The digest transform.** A `use: digest` transform is written like any other (section 10),
+with one more field type: `ref` (or `ref?`, optional), an article of the window.
 The model never writes a URL. Drr numbers the window's articles `[1]`, `[2]` … and the model
 answers a `ref` with an article's number; drr checks it and the template then gets an object
 `{title, feed, link, href}` for it, where `href` is `./#<article id>`, the reader's own route to
@@ -1078,7 +1305,7 @@ from the `#ai` feeds in `skipped`. At each cycle:
   summary, its text cut to 600. A window of more than 5,000 articles, or whose text is over
   `digest-max-input`, is an error; a window with no article is an error too, never an empty
   edition (it means the fetch loop is broken).
-- **Tiers.** When relevance is on ("Relevance" in section 2), each window line carries its article's tier in brackets after the header (` [must]`, none when unscored), which the prompt may weigh, for instance to lead with `must` and `read` stories; the window itself is not narrowed. The stored edition is tier `must` by rule, with no call, so it shows under every threshold. To use the tiers, add a sentence to the prompt in your `digest.yaml` and `drr transform set digest -f digest.yaml` (or `drr_set_transform`).
+- **Tiers.** When relevance is on ("Relevance" in section 9), each window line carries its article's tier in brackets after the header (` [must]`, none when unscored), which the prompt may weigh, for instance to lead with `must` and `read` stories; the window itself is not narrowed. The stored edition is tier `must` by rule, with no call, so it shows under every threshold. To use the tiers, add a sentence to the prompt in your `digest.yaml` and `drr transform set digest -f digest.yaml` (or `drr_set_transform`).
 - **The header** (D164). Above the articles, drr sends:
   - the language, the edition's date and the number of articles;
   - the period the window covers: from the checkpoint's `at` (the previous due instant, at most
@@ -1119,9 +1346,9 @@ from the `#ai` feeds in `skipped`. At each cycle:
   and the feed fails until a digest transform is stored again. When the attempts are used up,
   every cycle until the next due instant returns an error and spends nothing.
 - **Failures** are the feed's ordinary fetch errors: they count in its failure streak, show in the
-  reader as a failing feed, and fire the `notify` hook (section 7) when the streak reaches
-  `notify-after`. This replaces the `drr-digest-failed.service` unit of the old script. Past the
-  daily cap the digest waits for the next UTC day, as an error in the meantime.
+  reader as a failing feed, and fire the `notify` hook (section 6) when the streak reaches
+  `notify-after`. Past the daily cap the digest waits for the next UTC day, as an error in the
+  meantime.
 
 **Previewing.** `drr preview 'digest:english?lang=Spanish' -i '#digest'` (the transform must be
 stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's, or the Recipes
@@ -1149,29 +1376,15 @@ the caller gives up, or `digest-timeout` cuts it, before it answers (its estimat
 reader's Preview waits up to 10 minutes). Try a new prompt this way before storing it for the feed. It works in any process
 with a key, `drr serve`'s included, and writes nothing: no batch, no attempt, no checkpoint.
 
-**Converting a feed that read the old digest.** If a feed subscribed to the generator's RSS, point
-it at the new source; it keeps its past editions:
-
-```bash
-drr feed upd <id> -u 'digest:…' -i '#digest' --dedup-days <store default>
-```
-
-`--dedup-days` takes the store default again (`0`) if the old feed had its dedup pool switched off
-(`-1`) for the generator. Convert after the old generator's last edition: the feed's first fetch
-then marks that day as published (see "The first fetch"), and the first edition drr writes comes
-at the next `at`, over what arrived after that day's due instant. Remove the generator's units and
-public directory when that edition has arrived.
-
 **The checkpoint `digest-<feed id>`** is the digest feed's own: its `at` says which editions are
 published, its `id` where the next window starts. The feed's first fetch writes it and each edition
 moves it. Setting it by hand (MCP `drr_set_checkpoint`, `id` being the `last_id` that
 `drr_get_checkpoint` returns) marks published the edition due at or before that moment and starts
 the next window after `id`. A batch already sent still publishes, and its edition then moves the
-checkpoint to its own window's end, over the value you set. It is the cutover tool: the first
-fetch sets it for a conversion made after the old generator's last edition, and you set it to cut
-over at another moment, once that edition is out. Leave it alone otherwise.
+checkpoint to its own window's end, over the value you set. Leave it alone unless you are moving a
+feed's editions over from another digest (the appendix has the one such cutover).
 
-## 11. #strip and the flight recorder
+### 13. #strip and the flight recorder
 
 Two tools for feeds whose articles are stored wrong (carrying the same boilerplate in every
 article, say) and for testing a fix before it is stored: the **`#strip`** pipe step and the
@@ -1227,13 +1440,10 @@ preview or `--ai live`.
 - **`#readability selector=` keeps the elements it matches** (D182). Each match is
   stored whole, with its own tag and attributes, in document order: `div.entry > p, div.entry >
   figure` keeps every `<p>` and `<figure>`, a selected `<a>` keeps its `href`, a `blockquote`
-  its class. Before this release only the children of each match were kept, so a `p` group came
-  out as bare text and a container's wrapper was dropped; a selector that names a container
-  (`div.entry`, `article`) now stores the container too. A match inside an earlier match is not
-  repeated. Matches that hold neither text nor media (a container the page has not filled yet)
-  count as a page with no article found (see the next point). A replay across this release lists
-  every article of a feed with a `selector=` as changed: that is this change, not a regression
-  (see Release check).
+  its class, and a selector that names a container (`div.entry`, `article`) stores the container
+  too. A match inside an earlier match is not repeated. Matches that hold neither text nor media
+  (a container the page has not filled yet) count as a page with no article found (see the next
+  point).
 - **A page that fails for a while is tried again.** In `drr serve`'s scheduled fetches, when
   `#readability` cannot read an item's page for a reason that may pass (a network error, a
   timeout, HTTP 429 or 5xx, an empty answer or a page with no article found), the item is held
@@ -1362,14 +1572,100 @@ the way to test a pipe or recipe change on recorded pages. It is on by default a
 - **Release check.** After installing a new binary, run `drr trace replay --all --since 7d`: it
   replays every recording through the new binary's own pipe and lists the items whose result
   changed. On the same binary it must list none; across a release, each one is a behaviour
-  change to read before it reaches the feeds. Across the release that keeps `selector=`'s
-  elements whole (D182), expect these, which are its changes, not regressions: every
-  article of a feed with a `selector=` is listed as changed, except on a feed whose pipe also runs
-  `#ai`, where most are counted not replayable (`not recorded: ai <transform>`), since the
-  transform now reads another input, whose answer the recording does not hold; and an article
-  whose WordPress trailer `#untrack` now removes (the Spanish forms, and a trailer of any form
-  inside a wrapper, so on a feed with a container `selector=` or the heuristic `#readability`,
-  D180) or that `#strip` now strips because the short text it leaves keeps media
-  (D181) is listed as changed too.
+  change to read before it reaches the feeds.
 
-The feed doctor that came with these (content checks over stored articles, the weekly `#checkup` feed, the reader's page-error line and an ask-first procedure over MCP) is parked: the tag `feed-doctor-full` holds it whole.
+### 14. External tools
+
+This section is optional: drr alone reads feeds, and its default recipe (`#sanitize`, `#minify`)
+runs no other program. It is for a setup whose recipes shell out to two companion projects, which
+drr does not need:
+
+- [`webify`](https://github.com/gllera/webify) converts media, one static binary: video to
+  H.264/AAC MP4, audio to AAC M4A and images to AVIF. drr runs it on each self-hosted asset as
+  `--asset-process`.
+- [`srr-toolbox`](https://github.com/gllera/srr-toolbox) holds Python ingest scripts for sources
+  that are not feeds (a Telegram channel, a YouTube channel, an X account, a site's sitemap) and a
+  few pipe steps, run with `uv`. Its `srr-` prefix is historical: it was the toolbox of srr, drr's
+  predecessor, whose external command protocol drr kept.
+
+Those scripts make their own requests, outside drr's SSRF guard (section 1).
+`scripts/drr-update` installs and refreshes all three (`webify`, `uv` and the toolbox) under
+`/opt/drr`, which is why the unit in section 2 puts `/opt/drr/bin` first on `PATH`.
+
+```bash
+sudo install -o root -g root -m 0755 scripts/drr-update /opt/drr/bin/drr-update
+sudo /opt/drr/bin/drr-update   # uv, webify, toolbox, in that order
+```
+
+What lands where, all `root:root` and not writable by the `drr` user:
+
+- `/opt/drr/bin/webify` and `/opt/drr/bin/uv`: the latest GitHub releases of `gllera/webify` and
+  `astral-sh/uv`, each sanity-checked with `--version` and installed atomically.
+- `/opt/drr/toolbox`: a clone of `gllera/srr-toolbox` with its `.venv` built by `uv sync --locked`
+  on the system Python.
+- `/opt/drr/bin/<script>`: one absolute symlink per executable in the toolbox's `bin/`. A script
+  the toolbox drops loses its link on the next run; a name that is a real file there (the `drr`
+  binary) is never replaced, and links that point elsewhere are left alone.
+
+Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a
+run with nothing new changes nothing. Name components to update only those
+(`sudo /opt/drr/bin/drr-update webify`). The `drr` binary is not among them: a
+first install is section 2, and an upgrade is `scripts/drr-deploy`, section 8.
+
+## Appendix: History
+
+Notes on the one deployment drr was first built for, and on changes a new install never meets.
+None of it is a step to follow.
+
+**The srr import.** The first data dir was built from an srr store by `drr import srr` (spec §6),
+and drr ran beside srr on one box, with fewer resources than srr (`CPUWeight=50`,
+`DRR_ASSET_WORKERS=1`, its own cache dir) and with srr's login-session ingest (a Telegram client)
+kept out of drr, through an omitted secret scope and `DRR_FETCH_EXCLUDE_TAG`, until srr was
+retired. The importer went with srr
+(D118): a new install starts empty and adds its feeds, or restores a configuration with
+`drr store import`.
+
+**Backups across D98.** Section 7's single `ReadWritePaths=/srv` entry is there because the backup
+hard-links from `/srv/drr` into `/srv/drr-backup`, and with two entries every link fails with
+EXDEV. Before D98 such a backup copied every asset silently; since D98 the failed link fails the
+backup.
+
+**Category opt-in** (D138). A store from before categorizing became opt-in runs one release of the
+articles no source claims (section 9) on its first sorting round.
+
+**The old digest generator** (D159). The toolbox script `drr-digest-gen`, which used to write the
+digest outside drr as an RSS feed, is retired: with it go its sudoers rule, its systemd units and
+the public directory it wrote. A failing digest now fires the `notify` hook (section 12,
+"Failures"), which replaces the `drr-digest-failed.service` unit of the old script. An edition
+stored before D167 has no "Mark the N articles of this digest read" action.
+
+**Converting a feed that read the old digest.** If a feed subscribed to the generator's RSS, point
+it at the new source; it keeps its past editions:
+
+```bash
+drr feed upd <id> -u 'digest:…' -i '#digest' --dedup-days <store default>
+```
+
+`--dedup-days` takes the store default again (`0`) if the old feed had its dedup pool switched off
+(`-1`) for the generator. Convert after the old generator's last edition: the feed's first fetch
+then marks that day as published (section 12, "The first fetch"), and the first edition drr writes
+comes at the next `at`, over what arrived after that day's due instant. Remove the generator's
+units and public directory when that edition has arrived. The feed's checkpoint
+`digest-<feed id>` (section 12) is the cutover tool: the first fetch sets it for a conversion made
+after the old generator's last edition, and you set it to cut over at another moment, once that
+edition is out.
+
+**`#readability selector=` before D182.** Before D182 only the children of each match were kept,
+so a `p` group came out as bare text and a container's wrapper was dropped. Across the release
+that keeps `selector=`'s elements whole, the release check (section 13) lists these as changed,
+which are its changes, not regressions: every article of a feed with a `selector=`, except on a
+feed whose pipe also runs `#ai`, where most are counted not replayable
+(`not recorded: ai <transform>`), since the transform now reads another input, whose answer the
+recording does not hold; and an article whose WordPress trailer `#untrack` now removes (the
+Spanish forms, and a trailer of any form inside a wrapper, so on a feed with a container
+`selector=` or the heuristic `#readability`, D180) or that `#strip` now strips because the short
+text it leaves keeps media (D181).
+
+**The feed doctor.** The feed doctor that came with `#strip` and the flight recorder (content
+checks over stored articles, the weekly `#checkup` feed, the reader's page-error line and an
+ask-first procedure over MCP) is parked: the tag `feed-doctor-full` holds it whole.

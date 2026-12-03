@@ -171,7 +171,7 @@ deploy_drr() {  # deploy_drr <file>
    done
    [ -n "$ns" ] || die "drr: $from prints no Schema: line"
    [ -n "$os" ] || die "drr: $live ($ov) prints no Schema: line, so a schema change cannot be ruled out: deploy with scripts/drr-deploy, which migrates"
-   [ "$ns" = "$os" ] || die "drr: schema $os -> $ns: drr-update installs only a build with the running schema; scripts/drr-deploy migrates (docs/SELF-HOSTING.md, section 9)"
+   [ "$ns" = "$os" ] || die "drr: schema $os -> $ns: drr-update installs only a build with the running schema; scripts/drr-deploy migrates (docs/SELF-HOSTING.md, section 8)"
    if [ "$(sha "$tmp/drr")" = "$(sha "$live")" ]; then
       echo "==> drr: $live is already $nv"
       return 0
