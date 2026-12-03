@@ -131,7 +131,7 @@ type traceItemOut struct {
 	Dropped   string     `json:"dropped,omitempty" jsonschema:"The step that dropped the item, or held when #readability held it back for the next fetch; absent when it was kept."`
 	Why       string     `json:"why,omitempty" jsonschema:"Why the item is kept past 7 days: sample, note or keep; absent for a plain 7-day recording."`
 	Until     int64      `json:"until,omitzero" jsonschema:"When the recording of this item expires, unix seconds, for a sample, note or keep."`
-	Coverage  *float64   `json:"coverage,omitzero" jsonschema:"The stored article's coverage of its page, 0 to 1, when the item has a recorded page (spec §9.4)."`
+	Coverage  *float64   `json:"coverage,omitzero" jsonschema:"The stored article's coverage of its page, 0 to 1, when the item has a recorded page."`
 }
 
 type listTracesOut struct {
@@ -431,7 +431,7 @@ type replayArticleOut struct {
 	Hash           string       `json:"hash,omitempty" jsonschema:"The replayed outcome's hash, comparable with the recorded one."`
 	Same           *bool        `json:"same,omitzero" jsonschema:"Present only for a replay of the recorded pipe on the binary that recorded it, with every input recorded: whether it reproduced the recorded hash. False is a bug, not noise."`
 	Reference      bool         `json:"reference,omitzero" jsonschema:"True when the item's page was its reference page, fetched after the recording."`
-	Coverage       *coverageOut `json:"coverage,omitzero" jsonschema:"The replayed content's coverage of the item's recorded page (spec §9.4); absent without a recorded page."`
+	Coverage       *coverageOut `json:"coverage,omitzero" jsonschema:"The replayed content's coverage of the item's recorded page; absent without a recorded page."`
 	Error          string       `json:"error,omitempty" jsonschema:"Why the item is not replayed: not recorded: ‹what› (a request, command, ingest or AI answer the recording lacks), the pipe's error or the reason the item is missing."`
 	Unrecorded     []string     `json:"unrecorded,omitempty" jsonschema:"What the replay could not check, the first 20: media URLs with no recorded outcome, which stay remote; \"the page past ‹N› bytes: ‹url›\" when the replay read a page past the part the recording holds (its fetch stopped at maxbody, a truncated note), what a larger maxbody would read being unknown; and \"the page under other request settings: ‹url›\" when the candidate's #readability asks with another ua or timeout than the recorded one, whose recorded answer was to the old request. Preview such a change live."`
 	UnrecordedMore int          `json:"unrecorded_more,omitzero" jsonschema:"How many more entries unrecorded has than the 20 listed."`

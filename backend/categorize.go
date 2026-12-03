@@ -42,7 +42,7 @@ import (
 type categorizeFlags struct {
 	CategorizeKeyFile string        `name:"categorize-key-file" env:"DRR_CATEGORIZE_KEY_FILE" type:"path" help:"File holding the Claude API key that sorts articles into categories (not readable or writable by others; surrounding whitespace is trimmed). Unset, categories are not sorted. The key is read from this file only, never from ANTHROPIC_* variables or an ant profile."`
 	CategorizeModel   string        `name:"categorize-model" default:"claude-haiku-5-5" env:"DRR_CATEGORIZE_MODEL" help:"Claude model that sorts articles into categories."`
-	CategorizeEffort  string        `name:"categorize-effort" default:"medium" enum:"low,medium,high" env:"DRR_CATEGORIZE_EFFORT" help:"The model's effort when sorting articles (low, medium or high). medium is the default: it found clearly more of the topic articles than low, for about 20% more (D142)."`
+	CategorizeEffort  string        `name:"categorize-effort" default:"medium" enum:"low,medium,high" env:"DRR_CATEGORIZE_EFFORT" help:"The model's effort when sorting articles (low, medium or high). medium is the default: it found clearly more of the topic articles than low, for about 20% more."`
 	CategorizeCalls   int           `name:"categorize-calls" default:"10" env:"DRR_CATEGORIZE_CALLS" help:"Most Claude API calls of up to 100 articles each that one sorting round makes (at least 3); a backlog drains over successive rounds."`
 	CategorizeTimeout time.Duration `name:"categorize-timeout" default:"2m" env:"DRR_CATEGORIZE_TIMEOUT" help:"Timeout for one sorting call to the Claude API, the SDK's retries included (Go duration)."`
 	CategorizeBaseURL string        `name:"categorize-base-url" hidden:"" env:"DRR_CATEGORIZE_BASE_URL"`

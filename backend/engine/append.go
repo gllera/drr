@@ -172,7 +172,7 @@ func (t *Tx) InsertArticles(ctx context.Context, arts []NewArticle, sizes map[st
 			return fmt.Errorf("article id %d is not above %d: ids ascend and are never reused", a.ID, prev)
 		}
 		if !validTier(a.Prep.Tier) {
-			return fmt.Errorf("article %d: tier %d is not 0..3 (D189)", a.ID, *a.Prep.Tier)
+			return fmt.Errorf("article %d: tier %d is not 0..3", a.ID, *a.Prep.Tier)
 		}
 		prev = a.ID
 	}
