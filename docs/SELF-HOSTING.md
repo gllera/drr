@@ -1600,12 +1600,30 @@ sudo /opt/drr/bin/drr-update   # uv, webify, toolbox, in that order
 What lands where, all `root:root` and not writable by the `drr` user:
 
 - `/opt/drr/bin/webify` and `/opt/drr/bin/uv`: the latest GitHub releases of `gllera/webify` and
-  `astral-sh/uv`, each sanity-checked with `--version` and installed atomically.
+  `astral-sh/uv`, checked (below) and installed atomically.
 - `/opt/drr/toolbox`: a clone of `gllera/srr-toolbox` with its `.venv` built by `uv sync --locked`
   on the system Python.
 - `/opt/drr/bin/<script>`: one absolute symlink per executable in the toolbox's `bin/`. A script
   the toolbox drops loses its link on the next run; a name that is a real file there (the `drr`
   binary) is never replaced, and links that point elsewhere are left alone.
+
+**What `drr-update` verifies** (D197). It checks a release download before anything runs, and
+replaces nothing on any failure:
+
+- uv's published checksum (`<asset>.sha256`) is required: a missing file, or a mismatch, refuses
+  the install.
+- webify's is checked when its release publishes one. Today it publishes none, so the script
+  installs it and prints `UNVERIFIED`; it verifies the day a checksum appears.
+- The new binary must answer `--version` as the service user (`DRR_SERVICE_USER`, default `drr`),
+  never as root, before it is installed.
+
+The checksum comes from the same host as the download, so it catches a corrupt or swapped file,
+not a compromised release.
+
+The toolbox follows the default branch of `gllera/srr-toolbox`, fast-forwarded on each run. To
+pin it, set `DRR_TOOLBOX_REF` to a tag or commit of the toolbox
+(`sudo env DRR_TOOLBOX_REF=<tag> /opt/drr/bin/drr-update toolbox`): it is checked out detached, and
+a ref the clone does not have fails the run. Unset, the next run follows the default branch again.
 
 Re-run `sudo /opt/drr/bin/drr-update` (sudo's `secure_path` omits `/opt/drr/bin`) to update; a
 run with nothing new changes nothing. Name components to update only those

@@ -17,13 +17,15 @@
 #                     python, never a uv-managed one that would live in /root)
 #   /opt/drr/versions the last three drr builds, one file per version
 #
-#   toolbox -> clone-if-missing, else fast-forward, gllera/srr-toolbox; uv sync
+#   toolbox -> clone-if-missing, else fast-forward, gllera/srr-toolbox (or, with
+#              DRR_TOOLBOX_REF, check that tag or commit out, detached); uv sync
 #              --locked; mirror its bin/ as absolute symlinks in /opt/drr/bin.
 #              Links for scripts the toolbox dropped are pruned; a name that
 #              is a real file in /opt/drr/bin (the drr binary) is never
 #              replaced, and links that point elsewhere are never touched.
 #   webify  -> latest gllera/webify release -> /opt/drr/bin/webify
 #   uv      -> latest astral-sh/uv release  -> /opt/drr/bin/uv
+#
 #   drr     -> FILE (a `make release-bins` build; scripts/drr-deploy copies one
 #              here) -> /opt/drr/bin/drr, run alone. Refused unless FILE's
 #              `drr version` prints the running binary's Schema: line: a schema
@@ -41,6 +43,16 @@
 #              did answer (nothing when none) to stdout and exits 1. scripts/drr-deploy runs it on
 #              the target, so the health contract lives here only.
 #
+#   Release downloads are checked before anything runs (D197). uv
+#   publishes a `<asset>.sha256` file per asset: it is required, and a missing
+#   file or a mismatch refuses the install and leaves the installed binary
+#   alone. webify's releases publish no checksum today: the script says so and
+#   installs unverified, and verifies the day a `<asset>.sha256` appears. The
+#   checksum comes from the same host as the tarball, so it catches a corrupt or
+#   swapped download, not a compromised release. The `--version` probe runs as
+#   the service user (DRR_SERVICE_USER, default drr) through runuser when this
+#   runs as root, never as root.
+#
 # Without `drr --from`, the drr binary is not touched; a first install is
 # docs/SELF-HOSTING.md, section 2.
 #
@@ -48,6 +60,9 @@
 #   DRR_PREFIX          install root (default /opt/drr); when set, the root check
 #                       is skipped (tests run unprivileged)
 #   DRR_TOOLBOX_REPO    toolbox git URL (default https://github.com/gllera/srr-toolbox.git)
+#   DRR_TOOLBOX_REF     a tag or commit of the toolbox to check out instead of the
+#                       default branch's head (unset: the default branch, fast-forwarded)
+#   DRR_SERVICE_USER    the user the `--version` probe runs as when root (default drr)
 #   DRR_UV              the uv that runs `sync` (default $DRR_PREFIX/bin/uv)
 #   DRR_UNIT            drr's systemd unit (default drr)
 #   DRR_ADDR            the address drr serve listens on (default 127.0.0.1:8089)
@@ -73,6 +88,7 @@ BIN=$PREFIX/bin
 TOOLBOX=$PREFIX/toolbox
 REPO=${DRR_TOOLBOX_REPO:-https://github.com/gllera/srr-toolbox.git}
 UV=${DRR_UV:-$BIN/uv}
+SVC=${DRR_SERVICE_USER:-drr}
 umask 022
 # The venv links its interpreter: a uv-managed python would land in /root,
 # which the service user cannot reach, so only ever build on the system one.
@@ -83,6 +99,32 @@ latest_tag() {  # latest_tag <owner/repo>: the tag off the /releases/latest redi
    url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest") \
       || die "cannot resolve latest release of $1"
    echo "${url##*/}"
+}
+
+verify_sum() {  # verify_sum <file> <sha-url> <required|optional>: check <file> against its published sha256
+   local file=$1 url=$2 mode=$3 code want
+   code=$(curl -sSL -w '%{http_code}' -o "$file.sha256" "$url") || die "cannot fetch $url"
+   case "$code" in
+      200) ;;
+      404) if [ "$mode" = optional ]; then
+              echo "    no checksum published at $url: installing UNVERIFIED"
+              return 0
+           fi
+           die "no checksum at $url: not installing" ;;
+      *)   die "fetching $url answered HTTP $code: not installing" ;;
+   esac
+   want=$(awk 'NR==1{print $1}' "$file.sha256")
+   [[ $want =~ ^[0-9a-fA-F]{64}$ ]] || die "$url holds no sha256: not installing"
+   [ "$(sha "$file")" = "${want,,}" ] || die "sha256 of $(basename "$file") does not match $url: not installing"
+   echo "    sha256 verified against $url"
+}
+
+probe_version() {  # probe_version <bin> <label>: run `--version` as the service user, never as root
+   if [ "$(id -u)" -eq 0 ]; then
+      runuser -u "$SVC" -- "$1" --version >/dev/null 2>&1 || die "downloaded $2 fails '--version' as $SVC: not installing"
+   else
+      "$1" --version >/dev/null 2>&1 || die "downloaded $2 fails '--version': not installing"
+   fi
 }
 
 install_bin() {  # install_bin <src> <dest>: atomic replace (.new + mv); swaps out a symlink dest
@@ -234,7 +276,8 @@ for t in "${targets[@]}"; do
    case "$t" in
       toolbox) need git "the toolbox clone"
                [ -n "$uv_ahead" ] || have_uv || die "no uv at $UV: run 'drr-update uv' first" ;;
-      webify|uv) need curl "release downloads"; need tar "release downloads" ;;
+      webify|uv) need curl "release downloads"; need tar "release downloads"; need sha256sum "the checksum"
+                 [ "$(id -u)" -ne 0 ] || need runuser "the --version probe" ;;
    esac
 done
 case "$(uname -m)" in
@@ -243,6 +286,7 @@ case "$(uname -m)" in
    *)       die "unsupported arch '$(uname -m)' (releases ship amd64|arm64 only)" ;;
 esac
 tmp=$(mktemp -d)
+chmod 755 "$tmp"   # the service user runs the `--version` probe from here
 trap 'rm -rf "$tmp"' EXIT
 
 for t in "${targets[@]}"; do
@@ -252,9 +296,19 @@ for t in "${targets[@]}"; do
          echo "==> toolbox: cloning $REPO into $TOOLBOX"
          mkdir -p "$PREFIX"
          git clone -q "$REPO" "$TOOLBOX"
-      else
+      elif [ -z "${DRR_TOOLBOX_REF:-}" ]; then
          echo "==> toolbox: fast-forwarding $TOOLBOX"
+         if ! git -C "$TOOLBOX" symbolic-ref -q HEAD >/dev/null; then   # left detached by an earlier pin
+            git -C "$TOOLBOX" fetch -q origin
+            git -C "$TOOLBOX" checkout -q "$(git -C "$TOOLBOX" symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')"
+         fi
          git -C "$TOOLBOX" pull -q --ff-only
+      fi
+      if [ -n "${DRR_TOOLBOX_REF:-}" ]; then
+         case "$DRR_TOOLBOX_REF" in -*) die "DRR_TOOLBOX_REF '$DRR_TOOLBOX_REF' is not a tag or commit" ;; esac
+         echo "==> toolbox: checking out $DRR_TOOLBOX_REF"
+         git -C "$TOOLBOX" fetch -q --tags origin
+         git -C "$TOOLBOX" checkout -q --detach "$DRR_TOOLBOX_REF^{commit}" || die "toolbox: no tag or commit '$DRR_TOOLBOX_REF'"
       fi
       have_uv || die "no uv at $UV"
       echo "==> toolbox: syncing python deps from uv.lock"
@@ -266,18 +320,22 @@ for t in "${targets[@]}"; do
    webify)
       tag=$(latest_tag gllera/webify)
       echo "==> webify: downloading webify-linux-$arch.tar.gz from gllera/webify $tag"
-      curl -fsSL "https://github.com/gllera/webify/releases/download/$tag/webify-linux-$arch.tar.gz" -o "$tmp/webify.tar.gz"
+      wurl=https://github.com/gllera/webify/releases/download/$tag/webify-linux-$arch.tar.gz
+      curl -fsSL "$wurl" -o "$tmp/webify.tar.gz"
+      verify_sum "$tmp/webify.tar.gz" "$wurl.sha256" optional
       tar -C "$tmp" -xzf "$tmp/webify.tar.gz" webify
-      "$tmp/webify" --version >/dev/null 2>&1 || die "downloaded webify fails '--version': not installing"
+      probe_version "$tmp/webify" webify
       install_bin "$tmp/webify" "$BIN/webify"
       echo "==> webify: installed $BIN/webify ($("$BIN/webify" --version 2>/dev/null | head -1))"
       ;;
    uv)
       tag=$(latest_tag astral-sh/uv)
       echo "==> uv: downloading uv-$uv_triple.tar.gz from astral-sh/uv $tag"
-      curl -fsSL "https://github.com/astral-sh/uv/releases/download/$tag/uv-$uv_triple.tar.gz" -o "$tmp/uv.tar.gz"
+      uurl=https://github.com/astral-sh/uv/releases/download/$tag/uv-$uv_triple.tar.gz
+      curl -fsSL "$uurl" -o "$tmp/uv.tar.gz"
+      verify_sum "$tmp/uv.tar.gz" "$uurl.sha256" required
       tar -C "$tmp" -xzf "$tmp/uv.tar.gz" --strip-components=1 "uv-$uv_triple/uv"
-      "$tmp/uv" --version >/dev/null 2>&1 || die "downloaded uv fails '--version': not installing"
+      probe_version "$tmp/uv" uv
       install_bin "$tmp/uv" "$BIN/uv"
       echo "==> uv: installed $BIN/uv ($("$BIN/uv" --version))"
       ;;
