@@ -7,6 +7,8 @@
 // restriction, sandbox="").
 
 import { errText, LONG_TIMEOUT_MS, mapi, PROBE_TIMEOUT_MS } from "./api"
+import { PACK_BASE } from "../base"
+import { linkHref } from "../sanitize"
 import { closeDialog, h, openDialog, overrideChip } from "./kit"
 import type { FeedListView, PreviewArticle } from "./types"
 
@@ -43,6 +45,9 @@ export async function renderPreviewInto(
       )
       out.replaceChildren(h("div", { class: "muted" }, `${arts.length} articles`))
       for (const a of arts) {
+         // The item's link is feed content: the reader's link filter, as the
+         // article view applies it; no safe href renders the title as text.
+         const href = a.link ? linkHref(a.link, PACK_BASE) : null
          out.append(
             h(
                "article",
@@ -50,7 +55,7 @@ export async function renderPreviewInto(
                h(
                   "h4",
                   {},
-                  a.link ? h("a", { href: a.link, target: "_blank", rel: "noopener" }, a.title || "") : a.title || "",
+                  href !== null ? h("a", { href, target: "_blank", rel: "noopener" }, a.title || "") : a.title || "",
                ),
                // Empty sandbox = scripts, inline event handlers and javascript:
                // URLs all disabled; the srcdoc document renders the HTML inert.

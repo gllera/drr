@@ -128,6 +128,19 @@ describe("/api/preview probe", () => {
       expect(out.textContent).toBe("the fetch loop holds the store lock — retry (store busy)")
    })
 
+   it("sends an item's link through the reader's link filter", async () => {
+      stubFetch([
+         { title: "Bad", link: "javascript:alert(1)", content: "" },
+         { title: "Good", link: "https://example.com/g", content: "" },
+      ])
+      const out = document.createElement("div")
+      await renderPreviewInto(out, FEED.url, "default")
+      const [bad, good] = [...out.querySelectorAll("h4")]
+      expect(bad.querySelector("a")).toBeNull()
+      expect(bad.textContent).toBe("Bad")
+      expect(good.querySelector("a")!.getAttribute("href")).toBe("https://example.com/g")
+   })
+
    it("previewState starts on the default recipe with no URL", () => {
       expect(previewState).toEqual({ url: "", recipe: "default" })
    })
