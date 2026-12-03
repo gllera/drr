@@ -38,11 +38,11 @@ def main():
     ap.add_argument("--data-dir", required=True, help="the store to sample from (read only)")
     ap.add_argument("--run", required=True, help="run directory; arts.json is written here")
     ap.add_argument("--as-user", help="run drr through `sudo -u USER` (off by default)")
-    ap.add_argument("--tags", nargs="+", default=["spanish", "english"], help="tags to sample (default %(default)s)")
+    ap.add_argument("--tags", nargs="+", required=True, help="tags to sample, as in your store")
     ap.add_argument("--tag-count", type=int, default=15, help="articles per tag (default %(default)s)")
     ap.add_argument("--per-feed", type=int, default=2, help="most articles from one feed (default %(default)s)")
     ap.add_argument("--feed-cap", action="append", default=[], metavar="ID=N",
-                    help="a different per-feed cap for one feed id, repeatable (the 2026-10-25 run used 32=4)")
+                    help="a different per-feed cap for one feed id, repeatable")
     ap.add_argument("--min-chars", type=int, default=1000, help="shortest article text (default %(default)s)")
     ap.add_argument("--max-chars", type=int, default=25000, help="longest article text (default %(default)s)")
     ap.add_argument("--seed", type=int, default=20261025, help="shuffle seed (default %(default)s)")
