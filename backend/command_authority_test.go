@@ -388,9 +388,9 @@ func saw(t *testing.T, path string) string {
 	return string(data)
 }
 
-// grantRefusal checks a remote refusal of a new pairing: it names the scope
+// grantRefusalMsg checks a remote refusal of a new pairing: it names the scope
 // as a new grant for a shell command and the CLI command that grants it.
-func grantRefusal(t *testing.T, where, msg, cli string) {
+func grantRefusalMsg(t *testing.T, where, msg, cli string) {
 	t.Helper()
 	if !strings.Contains(msg, "is a new grant for the shell command") || !strings.Contains(msg, "do it with the CLI ("+cli+")") {
 		t.Errorf("%s: refusal = %q, want it to name a new grant and %q", where, msg, "do it with the CLI ("+cli+")")
@@ -507,7 +507,7 @@ func TestAPIRefusesNewGrants(t *testing.T) {
 				if rec.Code != http.StatusBadRequest {
 					t.Fatalf("a new pairing: %s %s = %d (%s), want 400", rt.method, rt.path, rec.Code, rec.Body)
 				}
-				grantRefusal(t, rt.name, rec.Body.String(), rt.cli)
+				grantRefusalMsg(t, rt.name, rec.Body.String(), rt.cli)
 				if got := saw(t, marker); got != "" {
 					t.Errorf("the refused command ran (it saw %q)", got)
 				}
@@ -547,7 +547,7 @@ func TestAPIRefusesNewGrantsBeforeTheProbe(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("a new pairing = %d (%s), want 400", rec.Code, rec.Body)
 	}
-	grantRefusal(t, "create", rec.Body.String(), "drr feed add")
+	grantRefusalMsg(t, "create", rec.Body.String(), "drr feed add")
 	if probed {
 		t.Error("the refused feed write probed its URL first")
 	}
@@ -635,7 +635,7 @@ func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
 			t.Errorf("%s %v: a new pairing was accepted over /mcp", c.tool, c.args)
 			continue
 		}
-		grantRefusal(t, c.tool, e, c.cli)
+		grantRefusalMsg(t, c.tool, e, c.cli)
 	}
 	if got := saw(t, ingestSaw); got != "" {
 		t.Fatalf("a refused command ran over /mcp (it saw %q)", got)
@@ -729,14 +729,14 @@ func TestRemoteRefusesWideningTheDefaultRecipeGrant(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("widen the default recipe over the API = %d (%s), want 400", rec.Code, rec.Body)
 	}
-	grantRefusal(t, "PUT default recipe", rec.Body.String(), "drr recipe set")
+	grantRefusalMsg(t, "PUT default recipe", rec.Body.String(), "drr recipe set")
 
 	cs := mcpHTTPSession(t)
 	e := callConfig(t, cs, "drr_set_recipe", map[string]any{"name": defaultRecipeName, "secrets": []string{"tg"}}, nil)
 	if e == "" {
 		t.Fatal("drr_set_recipe widened the default recipe over /mcp")
 	}
-	grantRefusal(t, "drr_set_recipe default", e, "drr recipe set")
+	grantRefusalMsg(t, "drr_set_recipe default", e, "drr recipe set")
 
 	if got := saw(t, ingestSaw); got != "" {
 		t.Errorf("a refused write ran the command (it saw %q)", got)
@@ -750,5 +750,74 @@ func TestRemoteRefusesWideningTheDefaultRecipeGrant(t *testing.T) {
 	}
 	if s := reopenDB(t).Recipes()[defaultRecipeName].Secrets; !slices.Equal(s, []string{"tg"}) {
 		t.Errorf("the CLI stored the default recipe's grant %q, want [tg]", s)
+	}
+}
+
+// D204: the pure cores (commandsIn, commandRefusal, grantRefusal)
+// give the same verdict as the store-reading wrappers, for the cases the
+// config editor will judge in memory.
+func TestAuthorityCoresMatchWrappers(t *testing.T) {
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "A", URL: "https://a.example.com/feed", Ingest: "cmd-a", Secrets: []string{"s1"}})
+	ctx := withRemoteCaller(context.Background())
+
+	var recipes map[string]Recipe
+	var feeds map[int]*Feed
+	if err := withDBCtx(ctx, false, func(ctx context.Context, d *DB) error {
+		var err error
+		if recipes, err = d.Recipes(ctx); err != nil {
+			return err
+		}
+		feeds, err = d.Feeds(ctx)
+		return err
+	}); err != nil {
+		t.Fatalf("read the store: %v", err)
+	}
+	stored := commandsIn(recipes, feeds)
+
+	same := func(name string, wrapper, core error) {
+		t.Helper()
+		switch {
+		case wrapper == nil && core == nil:
+		case wrapper == nil || core == nil || wrapper.Error() != core.Error():
+			t.Errorf("%s: wrapper = %v, core = %v", name, wrapper, core)
+		}
+	}
+	for _, c := range []struct {
+		name, ingest string
+		wantErr      bool
+	}{
+		{"new command", "cmd-new", true},
+		{"held command", "cmd-a", false},
+	} {
+		w := withDBCtx(ctx, false, func(ctx context.Context, d *DB) error {
+			return refuseNewCommands(ctx, d, "drr feed add", c.ingest, nil)
+		})
+		core := commandRefusal("drr feed add", c.ingest, nil, stored)
+		same(c.name, w, core)
+		if (w != nil) != c.wantErr {
+			t.Errorf("%s: refused = %v, want %v", c.name, w != nil, c.wantErr)
+		}
+	}
+
+	for _, c := range []struct {
+		name, cmd, scope, url string
+		wantErr               bool
+	}{
+		{"new pairing", "cmd-a", "s2", "https://a.example.com/feed", true},
+		{"held pairing, new host", "cmd-a", "s1", "https://b.example.com/feed", true},
+		{"held pairing, held host", "cmd-a", "s1", "https://a.example.com/feed", false},
+	} {
+		uses := func(map[string]Recipe, map[int]*Feed) []runUse {
+			return []runUse{{run: Recipe{Ingest: c.cmd, Secrets: []string{c.scope}}, url: c.url, fetches: true}}
+		}
+		w := withDBCtx(ctx, false, func(ctx context.Context, d *DB) error {
+			return refuseNewGrants(ctx, d, "drr feed upd", "drr feed upd", uses)
+		})
+		core := grantRefusal("drr feed upd", "drr feed upd", recipes, feeds, uses(recipes, feeds))
+		same(c.name, w, core)
+		if (w != nil) != c.wantErr {
+			t.Errorf("%s: refused = %v, want %v", c.name, w != nil, c.wantErr)
+		}
 	}
 }

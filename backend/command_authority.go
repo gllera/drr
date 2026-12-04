@@ -116,6 +116,26 @@ func refuseNewCommands(ctx context.Context, db *DB, cli, ingestVal string, pipe 
 	if !isRemoteCaller(ctx) {
 		return nil
 	}
+	if !hasCommand(ingestVal, pipe) {
+		return nil
+	}
+	stored, err := storedCommands(ctx, db)
+	if err != nil {
+		return err
+	}
+	return commandRefusal(cli, ingestVal, pipe, stored)
+}
+
+// hasCommand reports whether ingestVal or a step of pipe is a shell command.
+func hasCommand(ingestVal string, pipe []string) bool {
+	return ingestCommand(ingestVal) || slices.ContainsFunc(pipe, pipeCommand)
+}
+
+// commandRefusal is refuseNewCommands's check over a given set of stored
+// commands (commandsIn's), without the remote test or the read (D204):
+// the error for the first shell command among ingestVal and pipe that stored
+// lacks, or nil.
+func commandRefusal(cli, ingestVal string, pipe []string, stored map[string]bool) error {
 	type candidate struct{ what, flag, cmd string }
 	var cands []candidate
 	if ingestCommand(ingestVal) {
@@ -125,13 +145,6 @@ func refuseNewCommands(ctx context.Context, db *DB, cli, ingestVal string, pipe 
 		if pipeCommand(s) {
 			cands = append(cands, candidate{"pipe step", "-p", s})
 		}
-	}
-	if len(cands) == 0 {
-		return nil
-	}
-	stored, err := storedCommands(ctx, db)
-	if err != nil {
-		return err
 	}
 	for _, c := range cands {
 		if !stored[c.cmd] {
@@ -153,6 +166,12 @@ func storedCommands(ctx context.Context, db *DB) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	return commandsIn(recipes, feeds), nil
+}
+
+// commandsIn is storedCommands's set over given recipes and feeds
+// (D204).
+func commandsIn(recipes map[string]Recipe, feeds map[int]*Feed) map[string]bool {
 	set := map[string]bool{}
 	add := func(ingest string, pipe []string) {
 		set[ingest] = true
@@ -166,7 +185,7 @@ func storedCommands(ctx context.Context, db *DB) (map[string]bool, error) {
 	for _, f := range feeds {
 		add(f.Ingest, f.Pipe)
 	}
-	return set, nil
+	return set
 }
 
 // pairing is one secret scope a run grants one of its shell commands.
@@ -296,7 +315,13 @@ func refuseNewGrants(ctx context.Context, db *DB, cli, hostCLI string, uses func
 	if err != nil {
 		return err
 	}
-	want := uses(recipes, feeds)
+	return grantRefusal(cli, hostCLI, recipes, feeds, uses(recipes, feeds))
+}
+
+// grantRefusal is refuseNewGrants's check after its reads (D204):
+// the error for the first pairing or host in want that the store of recipes
+// and feeds does not make, or nil.
+func grantRefusal(cli, hostCLI string, recipes map[string]Recipe, feeds map[int]*Feed, want []runUse) error {
 	if !slices.ContainsFunc(want, func(u runUse) bool { return len(pairings(u.run)) > 0 }) {
 		return nil
 	}
