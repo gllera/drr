@@ -199,7 +199,8 @@ func TestConfigRoutesRoundTrip(t *testing.T) {
 	}
 
 	// Feed 0's tag edited in the text; feed 1 removed, with the branch claim
-	// that names it; the profile given a second line.
+	// that names it, which goes with the feed's row and re-sorts nothing
+	// (fix wave F2(b)); the profile given a second line.
 	edited := routeEdit(t, replaceOnce(t, y, "tag: news", "tag: world"), func(d *configDoc) {
 		d.Feeds = slices.DeleteFunc(d.Feeds, func(f docFeed) bool { return *f.ID == 1 })
 		docBranchOf(d, 1).Feeds = nil
@@ -213,7 +214,7 @@ func TestConfigRoutesRoundTrip(t *testing.T) {
 			Name: "relevance_profile", Before: `"Go and security"`, After: `"Go and security\nRust too"`,
 			Diff: "@@ -1 +1,2 @@\n Go and security\n+Rust too\n",
 		}}, Effects: []string{"resort"}},
-		{Op: "~", Kind: "category", Key: "1", Label: "AI/Agents", Fields: []wireField{{Name: "feeds", Before: `["https://b.example.com/feed"]`}}, Effects: []string{"resort"}},
+		{Op: "~", Kind: "category", Key: "1", Label: "AI/Agents", Fields: []wireField{{Name: "feeds", Before: `["https://b.example.com/feed"]`}}},
 		{Op: "~", Kind: "feed", Key: "0", Label: "Alpha & Co", Fields: []wireField{{Name: "tag", Before: `"news"`, After: `"world"`}}},
 	}
 	if !reflect.DeepEqual(p.Changes, want) {

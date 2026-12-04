@@ -697,6 +697,16 @@ func validateImportSources(want []categoryConfig, tree *treeSourcesConfig, live 
 	return first
 }
 
+// missingSourceError is a holder's feed source that names no feed of the
+// store or the document. Store import reports it as it is; the config
+// editor, whose document names a feed by its id, says why when the URL is a
+// stored feed's (endCheck.checkSources).
+type missingSourceError struct{ URL string }
+
+func (e *missingSourceError) Error() string {
+	return fmt.Sprintf("feed source %q is no feed of the store or the document", e.URL)
+}
+
 // checkSourceClaims is validateImportSources's check, handing each holder's
 // refusal to report, with the holder's index in want (-1 for the tree), and
 // going on while report returns true: the config editor's end state collects
@@ -763,7 +773,7 @@ func checkSourceClaims(want []categoryConfig, tree *treeSourcesConfig, live []en
 		}
 		for _, u := range feeds {
 			if !urls[u] && !staged[u] {
-				return fmt.Errorf("feed source %q is no feed of the store or the document", u)
+				return &missingSourceError{URL: u}
 			}
 		}
 		kept := 0

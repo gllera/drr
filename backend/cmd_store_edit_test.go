@@ -394,7 +394,7 @@ func TestStoreEditErrorReopens(t *testing.T) {
 			{"titel: Beta", 0, `feeds/1: unknown member "titel"`},
 		}},
 		{"two errors", sedIn(`s|^    url: https://b.example.com/feed$|    url: not-a-url|`), []wantErr{
-			{"path: AI/Agents", 1, `category 1 "AI/Agents": feed source "https://b.example.com/feed" is no feed of the store or the document`},
+			{"path: AI/Agents", 1, `category 1 "AI/Agents": feed 1 "Beta" now has URL not-a-url: write it in this branch's feeds too (sources name feeds by URL)`},
 			{"url: not-a-url", 0, `feed 1 "Beta": invalid url "not-a-url"`},
 		}},
 	} {

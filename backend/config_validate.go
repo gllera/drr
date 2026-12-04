@@ -95,8 +95,9 @@ type endCheck struct {
 	// normalizeRecipe leaves it, a feed as normalizeFeed does, the profile as
 	// validateProfile returns it, a branch as storedBranch writes it, and the
 	// tree's sources in the store's order. A member that fails its check is
-	// left as merged has it. Its lists and maps are its own; an entry's own
-	// lists are merged's until replaced, and are never changed in place.
+	// left as merged has it. Its Recipes, Categories and Feeds are its own;
+	// its Transforms and Watch, and an entry's own lists, are merged's until
+	// replaced, and are never changed in place.
 	end configDoc
 
 	transforms map[string]string   // every transform of the end state, name → spec
@@ -335,6 +336,16 @@ func (c *endCheck) checkCategories() {
 				continue
 			}
 			if parentMissing || parentNew || parent != was {
+				if was != engine.TopLevel && categoryPathKey(parentPath) == categoryPathKey(storePath[was]) {
+					// It names its parent's stored path, and the parent,
+					// kept by id, is renamed: a path names a branch's
+					// whole line, so every descendant's path follows the
+					// rename (fix wave F4).
+					if now := cats[kept[was]].Path; categoryPathKey(now) != categoryPathKey(storePath[was]) {
+						c.add(ptr+"/path", entry, fmt.Errorf("its parent, category %d, is now %q: write its path as %s/%s", was, now, now, name))
+						continue
+					}
+				}
 				where := "it is a top-level branch"
 				if was != engine.TopLevel {
 					where = fmt.Sprintf("its parent is category %d, %q in this document", was, cats[kept[was]].Path)
@@ -474,6 +485,9 @@ func (c *endCheck) checkSources() {
 		c.end.CategorySources = &treeSourcesConfig{Tags: storedSources(ts.Tags), Feeds: storedSources(ts.Feeds)}
 	}
 	checkSourceClaims(c.merged.Categories, c.merged.CategorySources, nil, c.feeds, nil, nil, nil, func(i int, err error) bool {
+		if ms := (*missingSourceError)(nil); errors.As(err, &ms) {
+			err = c.missingSource(ms, i < 0)
+		}
 		if i < 0 {
 			c.add("/category_sources", "category_sources", err)
 		} else {
@@ -481,6 +495,30 @@ func (c *endCheck) checkSources() {
 		}
 		return true
 	})
+}
+
+// missingSource says why a holder's feed source names no feed of the end
+// state when its URL is a stored feed's (D204, fix wave F2(a),
+// ruling R28): sources name feeds by URL and the document names a feed by
+// its id, so a feed the edit keeps under a new URL, or removes, leaves its
+// stored URL in the sources that claimed it. tree is whether the holder is
+// the tree. Any other URL is ms as it is.
+func (c *endCheck) missingSource(ms *missingSourceError, tree bool) error {
+	where := "this branch's feeds"
+	if tree {
+		where = "the tree's feeds"
+	}
+	for _, f := range c.store.Feeds {
+		if f.ID == nil || f.URL != ms.URL {
+			continue
+		}
+		if k, kept := c.keptFeed[*f.ID]; kept {
+			now := c.merged.Feeds[k]
+			return fmt.Errorf("%s now has URL %s: write it in %s too (sources name feeds by URL)", feedEntry(now), now.URL, where)
+		}
+		return fmt.Errorf("%s is deleted: remove its URL from %s too (sources name feeds by URL)", feedEntry(f), where)
+	}
+	return ms
 }
 
 // feedNames names the end state's feeds of the given keys, in the document's

@@ -243,7 +243,7 @@ func changeList(ctx context.Context, db *DB, from, to *configDoc) ([]configChang
 	if err != nil {
 		return nil, err
 	}
-	return cs, annotateChanges(ctx, db, cs)
+	return cs, annotateChanges(ctx, db, from, to, cs)
 }
 
 // afterDeletions is store, the plan's store document, as step 2's deletions

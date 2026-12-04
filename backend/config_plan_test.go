@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -61,6 +62,20 @@ func planOf(t *testing.T, base, mine *configDoc) *configPlan {
 		t.Fatalf("planConfigEdit: %v", err)
 	}
 	return p
+}
+
+// fieldsAfter is the After of each of c's fields named, in that order, ""
+// for one c does not change.
+func fieldsAfter(c *configChange, names ...string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		for _, f := range c.Fields {
+			if f.Name == n {
+				out[i] = f.After
+			}
+		}
+	}
+	return out
 }
 
 // changeOf is the plan's change of the item kind/key, nil when it has none.
@@ -187,7 +202,7 @@ func TestPlanCosts(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := annotateChanges(ctx, db, again); err != nil {
+		if err := annotateChanges(ctx, db, &p.Store, &p.Merged, again); err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(again, p.Changes) || changesFingerprint(again) != p.Fingerprint {
@@ -240,6 +255,108 @@ func TestPlanEffects(t *testing.T) {
 			}
 			if c := changeOf(p, tc.kind, tc.key); c == nil || !slices.Equal(c.Effects, tc.effects) {
 				t.Errorf("change %+v, want %s %s with effects %v", p.Changes[0], tc.kind, tc.key, tc.effects)
+			}
+		})
+	}
+}
+
+// D204 (fix wave F2(b), ruling R28): "resort" mirrors what the
+// engine does to the tree's version (ctv), which is what makes the sorter
+// sort the window again, paid. A holder's sources move it only when its set
+// of tags and feed ids changes (setSources), and a branch only when its own
+// name, description, closed flag or tier does (UpdateCategory); a deleted
+// feed's claim goes with its row and moves nothing. So the spec's headline
+// edit, a claimed feed's URL changed and written in both places, lists no
+// paid note and applies; so do a claimed feed deleted with its source, and a
+// sub-branch whose path changes only because its parent was renamed (F4).
+// A feed re-added on the URL a deleted feed held, while a branch claims it,
+// re-claims it in step 3, which moves ctv: the note is on the new feed. In
+// every case ctv moves, and the sorter is asked for a round, exactly when
+// the list names a "resort".
+func TestPlanResortMirrorsTheEngine(t *testing.T) {
+	const a2, b, b2 = "https://a2.example.com/feed", "https://b.example.com/feed", "https://b2.example.com/feed"
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T)
+		edit  func(d *configDoc)
+		want  map[string][]string // op kind key → effects, every change of the list
+	}{
+		{"a claimed feed's URL written in both places", nil, func(d *configDoc) {
+			docFeedOf(d, 1).URL = b2
+			docBranchOf(d, 1).Feeds = []string{b2}
+		}, map[string][]string{"~ category 1": nil, "~ feed 1": {"seen-kept"}}},
+		{"the tree's claimed feed's URL written in both places", func(t *testing.T) {
+			if _, err := runCategory(t, "sources", "--feeds", "0"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(d *configDoc) {
+			docFeedOf(d, 0).URL = a2
+			d.CategorySources.Feeds = []string{a2}
+		}, map[string][]string{"~ category_sources": nil, "~ feed 0": {"seen-kept"}}},
+		{"a claimed feed deleted with its source", nil, func(d *configDoc) {
+			d.Feeds = slices.DeleteFunc(d.Feeds, func(f docFeed) bool { return *f.ID == 1 })
+			docBranchOf(d, 1).Feeds = nil
+		}, map[string][]string{"- feed 1": nil, "~ category 1": nil}},
+		{"a parent renamed, its sub-branch's path rewritten", nil, func(d *configDoc) {
+			docBranchOf(d, 0).Path = "ML"
+			docBranchOf(d, 1).Path = "ML/Agents"
+		}, map[string][]string{"~ category 0": {"resort"}, "~ category 1": nil}},
+		{"a branch's tags reordered", func(t *testing.T) {
+			if _, err := runCategory(t, "set", "0", "--tags", "news,tech"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(d *configDoc) { docBranchOf(d, 0).Tags = []string{"tech", "news"} }, nil},
+		{"a claimed feed re-added on its URL", nil, func(d *configDoc) {
+			d.Feeds = slices.DeleteFunc(d.Feeds, func(f docFeed) bool { return *f.ID == 1 })
+			d.Feeds = append(d.Feeds, newFeed(nil, "Beta again", b))
+		}, map[string][]string{"- feed 1": nil, "+ feed new:1": {"resort"}}},
+		{"a claimed feed's URL given to another, the source written", nil, func(d *configDoc) {
+			d.Feeds = slices.DeleteFunc(d.Feeds, func(f docFeed) bool { return *f.ID == 1 })
+			docFeedOf(d, 0).URL = b
+			d.Categories[1].Feeds = []string{b}
+		}, map[string][]string{"- feed 1": nil, "~ feed 0": {"seen-kept", "resort"}}},
+		{"a source moved between branches", nil, func(d *configDoc) {
+			docBranchOf(d, 1).Feeds = nil
+			docBranchOf(d, 2).Feeds = []string{b}
+		}, map[string][]string{"~ category 1": {"resort"}, "~ category 2": {"resort"}}},
+		{"a branch's description", nil, func(d *configDoc) { docBranchOf(d, 2).Description = "Spanish news" },
+			map[string][]string{"~ category 2": {"resort"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedConfigFixture(t)
+			if tc.setup != nil {
+				tc.setup(t)
+			}
+			s := &sorter{kick: make(chan struct{}, 1)}
+			setProcSorter(t, s)
+			base := storeDoc(t)
+			mine := cloneDoc(t, &base)
+			tc.edit(&mine)
+			p := confirm(t, &base, &mine)
+			got := map[string][]string{}
+			for _, c := range p.Changes {
+				got[strings.TrimSpace(string(c.Op)+" "+c.Kind+" "+c.Key)] = c.Effects
+			}
+			if len(got) != len(tc.want) || !maps.EqualFunc(got, tc.want, slices.Equal) {
+				t.Fatalf("effects %v, want %v:\n%s", got, tc.want, changesText(p.Changes))
+			}
+			var out bytes.Buffer
+			renderPlan(&out, p)
+			paid := strings.Contains(out.String(), "(paid)")
+			if paid != resorts(p.Changes) {
+				t.Errorf("the list names a paid re-sort %v, its changes %v:\n%s", paid, resorts(p.Changes), out.String())
+			}
+
+			tv := treeVersion(t)
+			if _, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint); err != nil {
+				t.Fatalf("applyConfigPlan: %v", err)
+			}
+			wantStoreIs(t, &p.Merged)
+			if moved := treeVersion(t) != tv; moved != resorts(p.Changes) {
+				t.Errorf("ctv moved %v, but the list names a re-sort %v:\n%s", moved, resorts(p.Changes), out.String())
+			}
+			if kicked := len(s.kick) == 1; kicked != resorts(p.Changes) {
+				t.Errorf("the sorter asked for a round %v, the list names a re-sort %v", kicked, resorts(p.Changes))
 			}
 		})
 	}
@@ -465,9 +582,11 @@ func TestPlanRefusesInvalid(t *testing.T) {
 }
 
 // D204: the list shows each change as the store will keep it. A
-// profile ending in a line break is listed trimmed (validateProfile), and a
-// feed's pipe with a padded step and a blank one as normalizeFeed stores it.
-// Once applied, the same text planned against the new base lists nothing: a
+// profile ending in a line break is listed trimmed (validateProfile), a
+// feed's pipe with a padded step and a blank one as normalizeFeed stores it,
+// and a branch's padded description and unordered tags as storedBranch
+// writes them, which is what the store reads back (fix wave F10). Once
+// applied, the same text planned against the new base lists nothing: a
 // value the writers rewrite is not listed again on every plan.
 func TestPlanShowsStoredForm(t *testing.T) {
 	seedConfigFixture(t)
@@ -475,6 +594,7 @@ func TestPlanShowsStoredForm(t *testing.T) {
 	mine := cloneDoc(t, &base)
 	mine.RelevanceProfile = new("Rust and Go\n")
 	docFeedOf(&mine, 1).Pipe = []string{" #readability ", "  ", "#default"}
+	mine.Categories = append(mine.Categories, categoryConfig{Path: "AI/Tools", Description: "  Coding tools\n", Tags: []string{"rust", "go"}})
 
 	p := confirm(t, &base, &mine)
 	if c := changeOf(p, "relevance_profile", ""); c == nil || len(c.Fields) != 1 || c.Fields[0].After != `"Rust and Go"` {
@@ -484,13 +604,24 @@ func TestPlanShowsStoredForm(t *testing.T) {
 		c.Fields[0].After != `["#readability","#default"]` {
 		t.Errorf("feed 1's change = %+v, want its pipe's After as stored:\n%s", c, changesText(p.Changes))
 	}
-	if len(p.Changes) != 2 {
-		t.Errorf("the plan lists %d changes, want 2:\n%s", len(p.Changes), changesText(p.Changes))
+	if c := changeOf(p, "category", "new:3"); c == nil || !slices.Equal(fieldsAfter(c, "description", "tags"), []string{`"Coding tools"`, `["go","rust"]`}) {
+		t.Errorf("the new branch's change = %+v, want its description trimmed and its tags in order:\n%s", c, changesText(p.Changes))
+	}
+	if len(p.Changes) != 3 {
+		t.Errorf("the plan lists %d changes, want 3:\n%s", len(p.Changes), changesText(p.Changes))
 	}
 	if _, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint); err != nil {
 		t.Fatalf("applyConfigPlan: %v", err)
 	}
+	stored := storeDoc(t)
+	if b := docBranchOf(&stored, 3); b == nil || b.Description != "Coding tools" || !slices.Equal(b.Tags, []string{"go", "rust"}) {
+		t.Errorf("the store reads back branch 3 as %+v, want the description trimmed and the tags in order", b)
+	}
 
+	// The re-plan's text names the new branch by the id the store gave it,
+	// as the document opened again does, still padded and unordered: the
+	// form storedBranch lists is the one the store reads back.
+	mine.Categories[3].ID = new(int64(3))
 	next := storeDoc(t)
 	again := planOf(t, &next, &mine)
 	if len(again.Changes) != 0 || len(again.Conflicts) != 0 {
@@ -532,7 +663,7 @@ func TestRenderPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setEffects(changes)
+	setEffects(changes, &from, &to)
 	for i := range changes {
 		switch c := &changes[i]; {
 		case c.Op == '-' && c.Kind == "feed":

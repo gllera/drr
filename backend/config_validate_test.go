@@ -356,7 +356,17 @@ func TestValidateEndStateRefusesMove(t *testing.T) {
 			d.Categories[1].Path = "Fresh/Agents"
 			d.Categories = append(d.Categories, categoryConfig{Path: "Fresh"})
 		}},
-		{"a renamed parent left behind", "/categories/1/path", move, func(d *configDoc) { d.Categories[0].Path = "ML" }},
+		// Fix wave F4: the parent kept its id and changed its name, so the
+		// error says the path to write, not a move.
+		{"a renamed parent left behind", "/categories/1/path", `category 1 "AI/Agents": its parent, category 0, is now "ML": write its path as ML/Agents`, func(d *configDoc) {
+			d.Categories[0].Path = "ML"
+		}},
+		{"a renamed parent left behind, and the branch renamed", "/categories/1/path", `category 1 "AI/Bots": its parent, category 0, is now "ML": write its path as ML/Bots`, func(d *configDoc) {
+			d.Categories[0].Path, d.Categories[1].Path = "ML", "AI/Bots"
+		}},
+		{"a renamed parent, and another one written", "/categories/1/path", `category 1 "Spain/Agents": ` + move + ` (its parent is category 0, "ML" in this document)`, func(d *configDoc) {
+			d.Categories[0].Path, d.Categories[1].Path = "ML", "Spain/Agents"
+		}},
 		{"the parent removed", "/categories/0/path", `category 1 "AI/Agents": its parent, category 0 "AI", is removed`, func(d *configDoc) {
 			d.Categories = d.Categories[1:]
 		}},
@@ -518,8 +528,8 @@ func TestValidateEndStateRefuses(t *testing.T) {
 		{"a source that is no feed", "/category_sources", `category_sources: feed source "https://z.example.com/feed" is no feed`, func(d *configDoc) {
 			d.CategorySources.Feeds = []string{"https://z.example.com/feed"}
 		}},
-		{"a source that loses its feed", "/categories/1", `category 1 "AI/Agents": feed source "https://b.example.com/feed" is no feed`, func(d *configDoc) {
-			d.Feeds = d.Feeds[:1]
+		{"a source that names a new feed nowhere", "/categories/1", `category 1 "AI/Agents": feed source "https://z.example.com/feed" is no feed of the store or the document`, func(d *configDoc) {
+			d.Categories[1].Feeds = []string{"https://z.example.com/feed"}
 		}},
 		{"a URL listed twice", "/feeds/1/url", `feed 1 "Beta": the url "https://a.example.com/feed" is listed twice (also feed 0 "Alpha & Co")`, func(d *configDoc) {
 			d.Feeds[1].URL = d.Feeds[0].URL
@@ -536,6 +546,58 @@ func TestValidateEndStateRefuses(t *testing.T) {
 			}
 		})
 	}
+}
+
+// D204 (fix wave F2(a), ruling R28): sources name feeds by URL,
+// and a feed by its id. A source left on the stored URL of a feed the edit
+// keeps under a new URL, or deletes, is refused with what to write: the new
+// URL in the holder's feeds too, or the source gone with its feed. A
+// branch's and the tree's alike.
+func TestValidateEndStateSourcesNameFeedsByURL(t *testing.T) {
+	const b, b2 = "https://b.example.com/feed", "https://b2.example.com/feed"
+	byTree := func(d *configDoc) {
+		d.Categories[1].Feeds = nil
+		d.CategorySources.Feeds = []string{b}
+	}
+	for _, tc := range []struct {
+		name, pointer, msg string
+		edit               func(*configDoc)
+	}{
+		{"a branch's feed under a new URL", "/categories/1",
+			`category 1 "AI/Agents": feed 1 "Beta" now has URL ` + b2 + `: write it in this branch's feeds too (sources name feeds by URL)`,
+			func(d *configDoc) { d.Feeds[1].URL = b2 }},
+		{"a branch's feed deleted", "/categories/1",
+			`category 1 "AI/Agents": feed 1 "Beta" is deleted: remove its URL from this branch's feeds too (sources name feeds by URL)`,
+			func(d *configDoc) { d.Feeds = d.Feeds[:1] }},
+		{"the tree's feed under a new URL", "/category_sources",
+			`category_sources: feed 1 "Beta 2" now has URL ` + b2 + `: write it in the tree's feeds too (sources name feeds by URL)`,
+			func(d *configDoc) {
+				byTree(d)
+				d.Feeds[1].URL, d.Feeds[1].Title = b2, "Beta 2"
+			}},
+		{"the tree's feed deleted", "/category_sources",
+			`category_sources: feed 1 "Beta" is deleted: remove its URL from the tree's feeds too (sources name feeds by URL)`,
+			func(d *configDoc) {
+				byTree(d)
+				d.Feeds = d.Feeds[:1]
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seedConfigFixture(t)
+			ces := endErrors(t, endState(t, false, tc.edit))
+			if len(ces) != 1 || !hasError(ces, tc.pointer, tc.msg) {
+				t.Fatalf("errors:\n%swant one at %s: %s", errorsText(ces), tc.pointer, tc.msg)
+			}
+		})
+	}
+	// store import keeps its message: its document names no feed by id.
+	t.Run("store import", func(t *testing.T) {
+		seedConfigFixture(t)
+		err := importDoc(`{"version":1,"categories":[{"path":"AI/Agents","feeds":["` + b2 + `"]}],"feeds":[]}`)
+		if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), `feed source "`+b2+`" is no feed of the store or the document`) {
+			t.Fatalf("import = %v, want the source refused as no feed", err)
+		}
+	})
 }
 
 // Over HTTP each new or changed feed and recipe is judged against the store

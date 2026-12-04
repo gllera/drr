@@ -83,7 +83,7 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 		if p.Changes, err = diffDocs(&p.Store, &p.Merged); err != nil {
 			return err
 		}
-		return annotateChanges(ctx, db, p.Changes)
+		return annotateChanges(ctx, db, &p.Store, &p.Merged, p.Changes)
 	})
 	var ces configErrors
 	if err != nil && (p == nil || !errors.As(err, &ces)) {
@@ -93,39 +93,161 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 	return p, err
 }
 
-// annotateChanges fills each change of cs, a list diffDocs made from the
-// store's document as db's session reads it, with what the plan shows beside
-// it: its side effects and, for a removal, its cost. The plan annotates its
-// list with it, and the apply annotates the list it computes again before
-// comparing the two fingerprints, so the two lists are made alike. A store
-// that lacks a removed feed or branch is an error.
-func annotateChanges(ctx context.Context, db *DB, cs []configChange) error {
-	setEffects(cs)
+// annotateChanges fills each change of cs, the list diffDocs made from the
+// document from, the store's as db's session reads it, to the document to,
+// with what the plan shows beside it: its side effects and, for a removal,
+// its cost. The plan annotates its list with it, and the apply annotates the
+// list it computes again before comparing the two fingerprints, so the two
+// lists are made alike. A store that lacks a removed feed or branch is an
+// error.
+func annotateChanges(ctx context.Context, db *DB, from, to *configDoc, cs []configChange) error {
+	setEffects(cs, from, to)
 	return setCosts(ctx, db, cs)
 }
 
-// setEffects names each change's side effects (the design's "The change
-// list"), as the list shows them on its line: "resort" for any change of the
-// tree (a branch added, changed or removed, or the tree's sources) or of the
-// relevance profile, which moves the tree's version or the profile so the
-// sorter sorts and scores its window again, paid (D136, D137, D189);
-// "watch-restart" for a watch rule whose spec changes, which drops its hits
-// and matches from now on; "seen-kept" for a feed whose URL changes, which
-// keeps its seen history (D92). It depends on the change alone, so a list
-// diffDocs computes again later names the same effects.
-func setEffects(cs []configChange) {
+// setEffects names each change of cs, the list from the document from to the
+// document to, with its side effects (the design's "The change list"), as
+// the list shows them on its line:
+//   - "resort" for a change that moves the tree's version (ctv) or the
+//     relevance profile, so the sorter sorts and scores its window again,
+//     paid (D136, D137, D189). It says exactly what the engine does
+//     (D204, fix wave F2(b)), and never a paid re-sort that does
+//     not happen: a branch added or removed; a branch whose own name (its
+//     path's last name: a sub-branch whose path changes only with its
+//     parent's rename keeps its own), description, closed flag or tier
+//     changes (UpdateCategory); a holder of sources, a branch or the tree,
+//     whose set of tags and feeds changes (setSources), a feed counted by
+//     its id, so a claimed feed's URL written anew in both places moves
+//     nothing, nor does a deleted feed's claim, which goes with its row
+//     (D137). A holder the list leaves whose set changes all the same (a
+//     feed removed and its URL given to another, which the holder then
+//     claims) is set again in step 3, and the note goes on the change of
+//     each feed it claims anew. And the profile;
+//   - "watch-restart" for a watch rule whose spec changes, which drops its
+//     hits and matches from now on;
+//   - "seen-kept" for a feed whose URL changes, which keeps its seen history
+//     (D92).
+//
+// It depends on the two documents alone, so a list diffDocs computes again
+// later names the same effects.
+func setEffects(cs []configChange, from, to *configDoc) {
+	was, now := sourceSets(from, to)
+	names := func(doc *configDoc) map[string]string {
+		out := make(map[string]string, len(doc.Categories))
+		for i, b := range doc.Categories {
+			_, name, _ := splitParent(b.Path)
+			out[entryKey(b.ID, i)] = name
+		}
+		return out
+	}
+	wasName, nowName := names(from), names(to)
+	resort := func(c *configChange) {
+		if !slices.Contains(c.Effects, "resort") {
+			c.Effects = append(c.Effects, "resort")
+		}
+	}
+	listed := map[string]bool{} // the holders cs changes
 	for i := range cs {
 		c := &cs[i]
 		c.Effects = nil
 		switch {
-		case c.Kind == "category", c.Kind == "category_sources", c.Kind == "relevance_profile":
+		case c.Kind == "category" && c.Op != '~', c.Kind == "relevance_profile":
 			c.Effects = []string{"resort"}
+		case c.Kind == "category":
+			listed[c.Key] = true
+			if branchMetaChanges(c, wasName[c.Key], nowName[c.Key]) || !slices.Equal(was[c.Key], now[c.Key]) {
+				c.Effects = []string{"resort"}
+			}
+		case c.Kind == "category_sources":
+			listed[treeHolder] = true
+			if !slices.Equal(was[treeHolder], now[treeHolder]) {
+				c.Effects = []string{"resort"}
+			}
 		case c.Kind == "watch" && c.Op == '~' && changesField(c, "spec"):
 			c.Effects = []string{"watch-restart"}
 		case c.Kind == "feed" && c.Op == '~' && changesField(c, "url"):
 			c.Effects = []string{"seen-kept"}
 		}
 	}
+	for h, keys := range now {
+		if listed[h] || slices.Equal(was[h], keys) {
+			continue
+		}
+		for _, k := range keys {
+			f, ok := strings.CutPrefix(k, "f:")
+			if !ok || slices.Contains(was[h], k) {
+				continue
+			}
+			for i := range cs {
+				if c := &cs[i]; c.Kind == "feed" && c.Op != '-' && c.Key == f {
+					resort(c)
+				}
+			}
+		}
+	}
+}
+
+// treeHolder is the tree's key among sourceSets' holders; a branch's is its
+// change key.
+const treeHolder = "tree"
+
+// sourceSets is each holder's set of sources in the document from, as the
+// store holds it once the feeds to removes are gone (their claims go with
+// their rows), and in the document to: "t:<tag>" and "f:<feed key>", sorted,
+// by holder. A feed's key is its id, or new:<i> for to's i-th feed, a new
+// one, as diffDocs keys it; a URL that names no feed of its document holds
+// nothing.
+func sourceSets(from, to *configDoc) (was, now map[string][]string) {
+	kept := map[string]bool{}
+	for i, f := range to.Feeds {
+		kept[entryKey(f.ID, i)] = true
+	}
+	keysOf := func(doc *configDoc, keep func(string) bool) func(tags, feeds []string) []string {
+		byURL := map[string]string{}
+		for i, f := range doc.Feeds {
+			if k := entryKey(f.ID, i); keep(k) {
+				byURL[f.URL] = k
+			}
+		}
+		return func(tags, feeds []string) []string {
+			out := make([]string, 0, len(tags)+len(feeds))
+			for _, t := range tags {
+				out = append(out, "t:"+t)
+			}
+			for _, u := range feeds {
+				if k, ok := byURL[u]; ok {
+					out = append(out, "f:"+k)
+				}
+			}
+			slices.Sort(out)
+			return slices.Compact(out)
+		}
+	}
+	sets := func(doc *configDoc, keys func(tags, feeds []string) []string) map[string][]string {
+		out := map[string][]string{}
+		for i, b := range doc.Categories {
+			out[entryKey(b.ID, i)] = keys(b.Tags, b.Feeds)
+		}
+		if ts := doc.CategorySources; ts != nil {
+			out[treeHolder] = keys(ts.Tags, ts.Feeds)
+		} else {
+			out[treeHolder] = keys(nil, nil)
+		}
+		return out
+	}
+	was = sets(from, keysOf(from, func(k string) bool { return kept[k] }))
+	now = sets(to, keysOf(to, func(string) bool { return true }))
+	return was, now
+}
+
+// branchMetaChanges is whether c, a stored branch's change, changes what
+// UpdateCategory compares: its own name (was and now, its path's last name
+// before and after: a path whose last name stays changes only with a
+// parent's rename), description, closed flag or tier.
+func branchMetaChanges(c *configChange, was, now string) bool {
+	return was != now || slices.ContainsFunc(c.Fields, func(f fieldChange) bool {
+		return f.Name == "description" || f.Name == "closed" || f.Name == "tier"
+	})
 }
 
 func changesField(c *configChange, name string) bool {
