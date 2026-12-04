@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -784,5 +785,62 @@ func TestImportIgnoresIDs(t *testing.T) {
 		`"feeds":[{"id":0,"title":"A2","url":"https://a.example.com/feed"},{"id":1,"title":"B","url":"https://b.example.com/feed"}]}`
 	if string(got) != want {
 		t.Fatalf("after the import:\n%s\nwant\n%s", got, want)
+	}
+}
+
+// D204: `drr store export -f yaml` writes the config editor's
+// document without its ids and its head comment, and `drr store import`
+// reads it back (a document is YAML unless its first non-space byte is
+// "{"): the store it rebuilds exports the same JSON. YAML import refuses
+// what the codec refuses, at its line.
+func TestStoreExportYAML(t *testing.T) {
+	seedConfigFixture(t)
+	out := captureCmdStdout(t)
+	if err := (&ExportAllCmd{Format: "yaml"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	y := out.String()
+	if regexp.MustCompile(`(?m)^[ -]*id:`).MatchString(y) || strings.HasPrefix(y, "#") {
+		t.Fatalf("the YAML export holds an id or a head comment:\n%s", y)
+	}
+	if !strings.HasPrefix(y, "version: 1\ndedup_days: 45\n") || !strings.Contains(y, "\n  deals: |\n    prompt: |\n") {
+		t.Fatalf("the YAML export:\n%s", y)
+	}
+
+	setupEmptyDB(t)
+	captureCmdStdout(t)
+	if err := importDoc("\n" + y); err != nil {
+		t.Fatalf("import the YAML export: %v", err)
+	}
+	if _, raw := exportDoc(t); raw != exportBeforeIDs {
+		t.Fatalf("the store the YAML rebuilt exports:\n%s\nwant\n%s", raw, exportBeforeIDs)
+	}
+
+	err := importDoc("version: 1\nfeeds: &a []\n")
+	var ye *yamlError
+	if !errors.As(err, &ye) || !errors.Is(err, errValidation) || ye.Line != 2 || !strings.Contains(err.Error(), "anchors are not allowed") {
+		t.Fatalf("import of an anchor = %v, want the codec's refusal at line 2", err)
+	}
+
+	// A hand-edited YAML document decodes strictly, as drr store edit reads
+	// it: a misspelt key is refused at its line, never dropped, and nothing
+	// is written. The JSON branch keeps the export's lenient decode.
+	_, before := exportDoc(t)
+	misspelt := strings.Replace(y, "title: Beta\n", "titel: Beta\n", 1)
+	err = importDoc(misspelt)
+	ye = nil
+	head, _, found := strings.Cut(misspelt, "titel: Beta\n")
+	if !found {
+		t.Fatalf("the YAML export has no Beta title to misspell:\n%s", y)
+	}
+	line := strings.Count(head, "\n") + 1
+	if !errors.As(err, &ye) || !errors.Is(err, errValidation) || ye.Line != line || !strings.Contains(err.Error(), `unknown member "titel"`) {
+		t.Fatalf("import of a misspelt key = %v, want an unknown member refused at line %d", err, line)
+	}
+	if _, after := exportDoc(t); after != before {
+		t.Fatalf("a refused YAML import wrote the store:\n%s\nwant\n%s", after, before)
+	}
+	if err := importDoc(`{"version": 1, "titel": "x"}`); err != nil {
+		t.Fatalf("a JSON document with an unknown member = %v, want it imported as before", err)
 	}
 }

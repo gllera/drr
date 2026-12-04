@@ -115,12 +115,19 @@ type categoryConfig struct {
 	Tier *string `json:"tier,omitzero"`
 }
 
-// ExportAllCmd writes the whole store configuration as one JSON document.
-type ExportAllCmd struct{}
+// ExportAllCmd writes the whole store configuration as one document: JSON,
+// or with -f yaml the document `drr store edit` opens, without its ids and
+// its head comment (D204).
+type ExportAllCmd struct {
+	Format string `short:"f" default:"json" enum:"json,yaml" help:"The document's format: json, or yaml as drr store edit writes it (without ids)."`
+}
 
 func (o *ExportAllCmd) Run() error {
 	return withDB(false, func(ctx context.Context, db *DB) error {
 		out, err := configDocBytes(ctx, db)
+		if err == nil && o.Format == "yaml" {
+			out, err = docToYAML(out, nil, nil)
+		}
 		if err != nil {
 			return err
 		}
@@ -255,9 +262,10 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	}, nil
 }
 
-// ImportAllCmd restores a document written by `drr store export`.
+// ImportAllCmd restores a document written by `drr store export`, JSON or
+// YAML.
 type ImportAllCmd struct {
-	File string `short:"f" type:"path" help:"Read JSON from PATH instead of stdin."`
+	File string `short:"f" type:"path" help:"Read the document (JSON or YAML) from PATH instead of stdin."`
 
 	in io.Reader // test seam; defaults to os.Stdin
 }
@@ -267,10 +275,21 @@ func (o *ImportAllCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	// Ids decode and go unused: applyConfigDoc matches feeds by URL and
-	// branches by path, as an id is store-local (D204).
+	// JSON when the first non-space byte is "{", else YAML. A YAML document
+	// is a person's hand-edited text, so it decodes as drr store edit reads
+	// one (decodeEditDoc): the codec refuses a hostile document before it
+	// expands, and a misspelt key is refused at its line, not dropped. JSON
+	// keeps the export's lenient decode (D204). Ids decode and go
+	// unused: applyConfigDoc matches feeds by URL and branches by path, as
+	// an id is store-local.
 	var doc configDoc
-	if err := jsonx.Unmarshal(data, &doc); err != nil {
+	if t := bytes.TrimLeft(data, " \t\r\n"); len(t) == 0 || t[0] != '{' {
+		d, err := decodeEditDoc(data)
+		if err != nil {
+			return fmt.Errorf("decode config: %w", err)
+		}
+		doc = *d
+	} else if err := jsonx.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("decode config: %w", err)
 	}
 	if err := checkDocVersion(doc.Version); err != nil {

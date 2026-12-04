@@ -84,8 +84,9 @@ type FeedGroup struct {
 }
 
 type StoreGroup struct {
-	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, categories, dedup default) as JSON."`
-	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export' (feeds matched by url; fetch state untouched)."`
+	Edit    StoreEditCmd    `cmd:"" help:"Edit the whole store configuration as one YAML document in $VISUAL or $EDITOR: every change is listed, a deletion with its cost, and applied only once confirmed."`
+	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, transforms, categories, dedup default) as JSON, or YAML with -f yaml."`
+	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export', JSON or YAML (feeds matched by url; fetch state untouched; nothing deleted)."`
 	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, the title index, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
@@ -98,7 +99,7 @@ type CLI struct {
 	Fetch     FetchCmd       `cmd:"" help:"Fetch feed articles (one cycle, or a loop with --interval)."`
 	Art       ArtCmd         `cmd:"" aliases:"a" help:"List stored articles."`
 	Feed      FeedGroup      `cmd:"" aliases:"f" help:"Feed management."`
-	StoreCmd  StoreGroup     `cmd:"" name:"store" help:"Store-level operations: config export/import, dedup default, migrate, check, backup, vacuum."`
+	StoreCmd  StoreGroup     `cmd:"" name:"store" help:"Store-level operations: config edit/export/import, dedup default, migrate, check, backup, vacuum."`
 	Asset     AssetGroup     `cmd:"" help:"Self-hosted asset tooling (repair a stored object)."`
 	Recipe    RecipeGroup    `cmd:"" help:"Manage processing recipes (named {ingest, pipe} bundles)."`
 	Trace     TraceGroup     `cmd:"" help:"The flight recorder: list, inspect, replay and keep the recorded fetches."`

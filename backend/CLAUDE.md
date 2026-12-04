@@ -163,6 +163,18 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `drr_list_articles` `min_tier` (`mcp_categories.go`, `mcp_tools.go`), the config export's
   `relevance_profile` and branch `tier`, and the digest window's `[must]` labels
   (`digest_source.go`).
+- **The config editor** (D204) — `cmd_config_export.go` (`configDoc`, the document;
+  `drr store export`, `-f yaml` too, and `store import`, which reads JSON or YAML and never
+  deletes), `config_yaml.go` (the YAML codec: `docToYAML`, `docFromYAML`, which refuses aliases,
+  anchors, merge keys, non-string keys and nesting past 64 levels before anything expands, and
+  `yamlLineOf`), `config_merge.go` (`mergeDocs`, the three-way merge by item and field, and
+  `diffDocs`), `config_validate.go` (`validateEndState`: every error of the end state as
+  `configErrors`), `config_plan.go` (`planConfigEdit`, each removal's cost, the side effects and the
+  fingerprint, `renderPlan`, `mergedYAML`, `decodeEditDoc`, `lineOfError`), `config_apply.go`
+  (`applyConfigPlan`: the check, the batched feed and branch deletions, one write session,
+  `errPlanMoved`) and `cmd_store_edit.go` (`drr store edit`: the editor loop, the error block, the
+  prompt, a kept file and its `.base`, `--resume`; `stdinIsTerminal` and `editAnswers` are its
+  test seams, as the stdlib has no pty).
 
 ## Invariants (preserve when editing)
 
@@ -532,7 +544,9 @@ masked.
   `linkFile` (engine) are vars a test swaps, as are `summaryCall` and `summaryText` (the summarizer's
   model call and text extraction, D156) and `testHookCoverage` (`scoreCoverage`, the coverage
   score the recorder's writer and replay share, which no real input is known to make panic;
-  `FuzzCoverageOf` looks for one, D176). No mocking
+  `FuzzCoverageOf` looks for one, D176), and `stdinIsTerminal` and `editAnswers` (`drr store edit`'s
+  terminal check and the answers it reads: the standard library has no pty, so no portable real
+  condition makes a test's stdin a terminal, D204). No mocking
   frameworks: real SQLite, real files, real subprocesses. The fetch cycle's tests synchronise on
   channels, gate files, the server's request order and polls of the store, never on a fixed sleep.
 - **Parallel and race.** A seam-free engine test of about 0.1 s or more calls `t.Parallel`, as do

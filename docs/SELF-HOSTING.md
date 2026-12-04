@@ -165,9 +165,10 @@ sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed i
 
 Both resolve each URL as they subscribe (a site's home page gives its feed) and store no article:
 the loop fetches a new feed at its next cycle, or the Fetch now button on its feed card does at
-once. To move an existing setup instead, `drr store import` takes the configuration JSON that
-`drr store export` wrote (feeds, recipes, watch rules, transforms, the category tree). Once
-sections 3 and 4 are in place, the reader is at `https://drr.example.com/`.
+once. To move an existing setup instead, `drr store import` takes the configuration document that
+`drr store export` wrote, as JSON or, with `-f yaml`, as YAML (feeds, recipes, watch rules,
+transforms, the category tree). Once sections 3 and 4 are in place, the reader is at
+`https://drr.example.com/`.
 
 ### 3. Caddy
 
@@ -427,6 +428,53 @@ in its result. Give the client a generous tool timeout for `drr_fetch` and prefe
 whole-store cycle. A `drr fetch` or the stdio `drr mcp` is another process, which the service's
 cycles do not wait for: keep it off feeds whose external command must not run twice at once (a
 single-session login).
+
+#### Editing the whole configuration
+
+`drr store edit` opens everything `drr.db` keeps as configuration (the dedup default, recipes, watch
+rules, transforms, the category tree and its sources, the relevance profile and the feeds) as one
+YAML document in `$VISUAL` or `$EDITOR`, else `vi`. sudo resets the environment, so name the editor
+in the command:
+
+```bash
+sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml EDITOR=vi /opt/drr/bin/drr -o /srv/drr store edit
+```
+
+Save and close the editor, and drr lists every change before it writes anything: `+` an addition,
+`~` a change with each field before and after (a line diff for a transform, the profile or a
+description), `-` a deletion. **Removing an entry deletes it**, and a feed goes with its articles,
+★ Saved ones too. The list gives each deletion's cost (a feed's articles and saved articles, a
+branch's sub-branches and filed articles) and names a change's side effects: a re-sort of the last
+7 days of articles through the Claude API, which is paid (any change to the tree, its sources, a
+tier or the profile), a watch rule that matches only from then on, a URL change that keeps the
+feed's seen history. Answer `y` to apply exactly that list, `e` to edit again or `q` to quit.
+
+Feeds and branches carry an `id`: keep it, and a URL change or a rename keeps the feed and its
+articles, or the branch and its filed ones. An entry without an id is new. Transforms, recipes and
+watch rules are keyed by name, so renaming one removes it and adds another. Comments are not kept:
+the document is rebuilt from the store each time it is opened. Saving it unchanged, or with only
+its line endings or a byte-order mark changed, is no change and writes nothing.
+
+An error (a YAML mistake, a bad URL, a recipe a feed still names) shows every error found, and
+editing again puts them above your text as comments, `# error (line N): …`, each naming its line.
+A change made elsewhere while the editor is open (in the reader, over MCP, by the fetch loop) is
+kept, not undone: the merge works field by field. Only a field changed on both sides to different
+values, an entry removed on one side and changed on the other, or an entry both sides added
+differently is a conflict, marked `!` in the list, and `y` is not offered while one stands. Editing
+again opens the store's current document with your changes, a `# conflict:` comment above each
+conflicting field giving the store's value. If the store changes between the list and your `y` so
+that the list would differ, drr shows the new list and asks again.
+
+Quitting, or an editor that exits with an error (vim's `:cq`), writes nothing and keeps your text,
+printing its path (for example `/tmp/drr-config-123.yaml`) with its base beside it as
+`/tmp/drr-config-123.yaml.base`. `drr store edit --resume /tmp/drr-config-123.yaml` reopens it later
+and merges it with the store as it is then. `store edit` needs a terminal: with stdin from a pipe
+it refuses (exit 4).
+
+`drr store export -f yaml` writes the same document without ids, and `drr store import` reads
+either format. It reads YAML as `store edit` does, so a misspelt key is refused with its line
+rather than dropped. Import only adds and updates (feeds matched by URL, branches by path) and
+never deletes.
 
 ### 6. Monitoring
 
