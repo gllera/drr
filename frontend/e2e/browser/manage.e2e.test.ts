@@ -2,8 +2,9 @@
 // design §4; D82): the picker's Manage face, entered from
 // the settings menu, and the one feed card — the editor with its status and
 // Content lines — the Recipes and Maintenance dialogs off the same menu,
-// the session prompt landing above an open dialog, and the reader's refusal
-// to be framed. There is no admin page any more:
+// the Configuration dialog off the store card (the whole configuration as
+// YAML, D204), the session prompt landing above an open dialog,
+// and the reader's refusal to be framed. There is no admin page any more:
 // every management action is a native <dialog> over the reader, writing
 // through the reader's own transport, and every mutation ends in a refresh —
 // which is how the open picker learns of a renamed, added or deleted feed,
@@ -11,7 +12,8 @@
 //
 // One data dir for the file (D38), so the cases build on each other in order:
 // feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, a
-// recipe is created, and Fetch all runs over what is left.
+// recipe is created, Fetch all runs over what is left, and the Configuration
+// dialog renames feed 0 again.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -516,6 +518,61 @@ describe("browser: the management dialogs", () => {
          ).toEqual(["Export OPML", "Export config (JSON)"])
          await clickDialogButton(page, "maintenance", "Close")
          await waitGone(page, "maintenance")
+      } finally {
+         await close()
+      }
+   })
+
+   // D204: the store card's Configuration… opens the whole
+   // configuration as YAML (GET /api/config); a title changed in the text is
+   // reviewed as one change (POST /api/config/plan) and applied
+   // (POST /api/config/apply), and the refresh re-titles the picker's row and
+   // the feed card. Escape with the text edited asks first (ruling R26), in
+   // the real browser's key handling.
+   it("Configuration… edits a feed's title in the YAML, reviews it and applies it", async () => {
+      const [page, close] = await open()
+      try {
+         await openManage(page)
+         await page.click(".srr-picker .srr-picker-title-manage") // the store card
+         await page.waitForSelector("dialog.srr-info-dialog[open] .srr-info-config")
+         await page.click("dialog.srr-info-dialog[open] .srr-info-config")
+         await waitDialog(page, "config", "Configuration")
+         expect(await page.$("dialog.srr-info-dialog")).toBeNull() // the card closed first
+         const yaml = await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")
+         expect(yaml).toMatch(/^# drr configuration\. /)
+         expect(yaml).toContain("    title: Alpha Prime\n")
+
+         await page.$eval("dialog.srr-mdlg.config textarea.srr-config-text", (e) => {
+            const t = e as HTMLTextAreaElement
+            t.value = t.value.replace("    title: Alpha Prime\n", "    title: Alpha Configured\n")
+            t.dispatchEvent(new Event("input", { bubbles: true }))
+         })
+         await page.focus("dialog.srr-mdlg.config textarea.srr-config-text")
+         await page.keyboard.press("Escape")
+         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-discard:not([hidden])")
+         await clickDialogButton(page, "config", "Keep editing")
+         expect(await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")).toContain(
+            "    title: Alpha Configured\n",
+         )
+
+         const at = mark(d)
+         await clickDialogButton(page, "config", "Review changes")
+         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-review:not([hidden]) .srr-config-count")
+         expect(
+            await page.$$eval("dialog.srr-mdlg.config .srr-config-list > li > .line", (ls) =>
+               ls.map((l) => l.textContent),
+            ),
+         ).toEqual(['~ feed 0 "Alpha Configured"  title: Alpha Prime → Alpha Configured'])
+         await clickDialogButton(page, "config", "Apply")
+         await waitGone(page, "config")
+         expect(since(d, at, /^POST \/api\/config\/plan$/)).toHaveLength(1)
+         expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(1)
+
+         await waitRowTitle(page, 0, "Alpha Configured")
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
+         await waitDialog(page, "feed-editor", "Edit feed #0")
+         expect(await $value(page, "#f_title")).toBe("Alpha Configured")
+         expect((await api(d).state()).feeds["0"].title).toBe("Alpha Configured")
       } finally {
          await close()
       }

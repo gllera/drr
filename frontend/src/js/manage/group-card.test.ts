@@ -47,6 +47,8 @@ const manageFetch = vi.hoisted(() => ({
 vi.mock("./fetch", () => manageFetch)
 const maintenance = vi.hoisted(() => ({ showMaintenanceDialog: vi.fn<() => Promise<void>>(async () => {}) }))
 vi.mock("./maintenance", () => maintenance)
+const config = vi.hoisted(() => ({ showConfigDialog: vi.fn<() => Promise<void>>(async () => {}) }))
+vi.mock("./config", () => config)
 
 const overviewMod = vi.hoisted(() => ({
    overview: vi.fn<() => unknown>(() => null),
@@ -284,10 +286,14 @@ describe("the store card", () => {
       expect(rows.has("Error")).toBe(false) // no crit feed → the Error row stays absent
    })
 
-   it("acts (Fetch all, Maintenance…) and carries no per-feed Fetch now", () => {
+   it("acts (Fetch all, Maintenance…, Configuration…) and carries no per-feed Fetch now", () => {
       seedStore()
       openStoreCard()
-      expect($$(".srr-info-actions button").map((b) => b.textContent)).toEqual(["Fetch all", "Maintenance…"])
+      expect($$(".srr-info-actions button").map((b) => b.textContent)).toEqual([
+         "Fetch all",
+         "Maintenance…",
+         "Configuration…",
+      ])
       expect($(".srr-info-actions")).toBe($(".srr-info-body").lastElementChild)
       expect($$(".srr-info-fetch")).toHaveLength(0)
       expect($$(".srr-info-actions a")).toHaveLength(0) // admin.html is gone (design §4.4)
@@ -423,5 +429,15 @@ describe("Fetch all on the store card", () => {
       $(".srr-info-maint").click()
       expect(card()).toBeNull()
       expect(maintenance.showMaintenanceDialog).toHaveBeenCalledTimes(1)
+   })
+
+   // D204: the whole configuration's editor, closing the card for
+   // the reason Maintenance… does (its numbers would go stale beneath it).
+   it("Configuration… closes the card and opens the dialog", () => {
+      openStore()
+      $(".srr-info-config").click()
+      expect(card()).toBeNull()
+      expect(config.showConfigDialog).toHaveBeenCalledTimes(1)
+      expect(maintenance.showMaintenanceDialog).not.toHaveBeenCalled()
    })
 })

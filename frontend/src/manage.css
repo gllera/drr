@@ -1,5 +1,5 @@
 /* manage.css — the management dialogs (feed editor, Recipes, Maintenance,
-   confirm, preview), admin.css's component rules re-homed in the reader
+   Configuration, confirm, preview), admin.css's component rules re-homed in the reader
    (admin-integration design §4). Every rule nests under
    the scope `dialog.srr-mdlg`, so nothing in this file matches outside a
    manage dialog, and admin's bare class names (.btn, .row, .chip, .steps, …)
@@ -1015,6 +1015,148 @@ dialog.srr-mdlg {
    }
    & article.preview h4 {
       margin: 0 0 0.4em;
+   }
+
+   /* --- the Configuration dialog (manage/config.ts, D204) ------- */
+   /* The whole configuration as YAML: the text box takes the window's height
+      and keeps the document's lines whole (it scrolls sideways itself, never
+      the dialog); the change list in the same dialog, one line per change in
+      the terminal's words, a stripe per op, a deletion tinted with its cost in
+      the error colour, a conflict in the warning one. */
+   & textarea.srr-config-text {
+      display: block;
+      box-sizing: border-box;
+      height: calc(100dvh - 14em);
+      min-height: 16em;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      white-space: pre;
+      overflow: auto;
+      tab-size: 2;
+   }
+   & .srr-config-errors {
+      margin: 0 0 0.6em;
+      padding: 0;
+      list-style: none;
+      font-family: var(--font-mono);
+   }
+   & .srr-config-errors:empty {
+      display: none;
+   }
+   & .srr-config-deleted,
+   & .srr-config-moved {
+      margin: 0 0 0.6em;
+      padding: 0.45em 0.7em;
+      border-radius: var(--radius);
+      font-size: 0.85em;
+      overflow-wrap: anywhere;
+   }
+   & .srr-config-deleted {
+      border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
+   }
+   /* The close guard's question (R26): a bar above the panes, its two buttons
+      on its own line, right-aligned like every footer. */
+   & .srr-config-discard {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5em 1em;
+      margin: 0 0 0.7em;
+      padding: 0.5em 0.7em;
+      border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--err) 8%, var(--surface-raised));
+   }
+   & .srr-config-discard[hidden] {
+      display: none;
+   }
+   & .srr-config-discard p {
+      margin: 0;
+      font-weight: 600;
+   }
+   & .srr-config-discard .row {
+      margin-top: 0;
+   }
+   & .srr-config-moved {
+      border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+      background: color-mix(in srgb, var(--warn) 10%, var(--surface-raised));
+   }
+   & .srr-config-count {
+      margin: 0 0 0.4em;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+   }
+   & .srr-config-list {
+      list-style: none;
+      margin: 0.5em 0 0;
+      padding: 0;
+      max-height: max(12em, calc(100dvh - 17em));
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.5;
+   }
+   & .srr-config-list:empty {
+      display: none;
+   }
+   & .srr-config-list > li {
+      margin: 0 0 0.3em;
+      padding: 0.3em 0.6em;
+      border-left: 3px solid var(--border);
+      border-radius: 2px;
+   }
+   & .srr-config-list > li[data-op="+"] {
+      border-left-color: var(--ok);
+   }
+   & .srr-config-list > li[data-op="~"] {
+      border-left-color: var(--signal);
+   }
+   & .srr-config-list > li.srr-config-del {
+      border-left-color: var(--err);
+      background: color-mix(in srgb, var(--err) 8%, transparent);
+   }
+   & .srr-config-list > li.srr-config-conflict {
+      border-left-color: var(--warn);
+      background: color-mix(in srgb, var(--warn) 10%, transparent);
+   }
+   & .srr-config-list .line {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+   }
+   & .srr-config-list .op {
+      font-weight: 700;
+   }
+   & .srr-config-del .cost {
+      color: var(--err);
+      font-weight: 600;
+   }
+   & .srr-config-list .note {
+      color: var(--muted);
+      font-size: 0.9em;
+      font-style: italic;
+   }
+   & .srr-config-list pre.diff {
+      margin: 0.35em 0 0.1em;
+      padding: 0.45em 0.65em;
+      border-radius: var(--radius);
+      background: var(--well);
+      color: var(--well-ink);
+      font-size: 0.95em;
+      white-space: pre;
+      overflow: auto;
+   }
+   & .srr-config-list pre.diff .add {
+      color: var(--ok);
+   }
+   & .srr-config-list pre.diff .rem {
+      color: var(--err);
+   }
+   & .srr-config-list pre.diff .hunk {
+      color: var(--idle);
    }
 
    /* --- the in-dialog notice ------------------------------------------------ */

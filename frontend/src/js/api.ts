@@ -26,13 +26,17 @@ export class ApiError extends Error {
    readonly kind: ApiErrorKind
    readonly status: number // 0 when no response arrived
    readonly error?: string // the {error} field of a JSON error body
+   // A non-2xx answer's JSON body, whole: the Configuration dialog's 400 lists
+   // every error with its line, and its 409 the new change list (D204).
+   readonly body?: unknown
 
-   constructor(kind: ApiErrorKind, status: number, message: string, error?: string) {
+   constructor(kind: ApiErrorKind, status: number, message: string, error?: string, body?: unknown) {
       super(message)
       this.name = "ApiError"
       this.kind = kind
       this.status = status
       this.error = error
+      this.body = body
    }
 }
 
@@ -226,16 +230,24 @@ async function send<T>(
          }
       }
       // Any other status is an error whatever its body (spec §4.4); a JSON
-      // {error} body only names it.
+      // {error} body only names it, and rides the error whole.
       let error: string | undefined
+      let errBody: unknown
       if (isJson(res)) {
          try {
-            error = errorField(await res.json())
+            errBody = await res.json()
+            error = errorField(errBody)
          } catch (e) {
             if (a.why !== null) throw lost(a.why, what, e, "http", res.status)
          }
       }
-      throw new ApiError("http", res.status, `${what}: ${res.status}${error === undefined ? "" : ` ${error}`}`, error)
+      throw new ApiError(
+         "http",
+         res.status,
+         `${what}: ${res.status}${error === undefined ? "" : ` ${error}`}`,
+         error,
+         errBody,
+      )
    } finally {
       a.release()
    }

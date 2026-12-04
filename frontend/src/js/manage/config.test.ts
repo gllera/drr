@@ -1,0 +1,890 @@
+// manage/config.ts: the Configuration dialog (D204; the config
+// editor design's "Part 2"). The store's whole configuration as one YAML
+// document in a monospaced textarea; Review changes plans the edit and shows
+// the full change list in the same dialog (deletions with their cost, the
+// side effects as notes, a long text's line diff), Apply applies exactly that
+// list and ends in mutated(). A conflict hides Apply, and Back to editing
+// loads the merged text against the new base; a 400 lists its errors above
+// the text; a 409 on Apply shows the new list. The routes are stubbed (their
+// own tests are Go's): the bodies are serve_config.go's views.
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { shimDialog } from "../testkit/dialog"
+import type { ConfigChangeView, ConfigPlanView, OverviewView } from "./types"
+
+vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+
+import * as refresh from "../refresh"
+import { showConfigDialog } from "./config"
+import { setNotice } from "./kit"
+import { invalidate } from "./overview"
+
+const json = (status: number, body: unknown): Response =>
+   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+
+const SNAPSHOT: OverviewView = {
+   feeds: [],
+   tags: [],
+   recipes: {},
+   gen: 1,
+   last_id: -1,
+   fetched_at: 0,
+   total: 0,
+   dedup_days: 30,
+   version: "test",
+}
+
+// The document as GET /api/config opens it, and as the operator edits it:
+// feed 12 gains a tag, feed 40 is removed.
+const OPENED = `# drr configuration.
+feeds:
+  - id: 12
+    title: Foo
+    url: https://example.com/foo.xml
+    tags: [english]
+  - id: 40
+    title: Old blog
+    url: https://example.com/old.xml
+`
+const EDITED = `# drr configuration.
+feeds:
+  - id: 12
+    title: Foo
+    url: https://example.com/foo.xml
+    tags: [english, ai]
+`
+
+const TAG_CHANGE: ConfigChangeView = {
+   op: "~",
+   kind: "feed",
+   key: "12",
+   label: "Foo",
+   fields: [{ name: "tags", before: '["english"]', after: '["english","ai"]' }],
+}
+const FEED_DELETE: ConfigChangeView = {
+   op: "-",
+   kind: "feed",
+   key: "40",
+   label: "Old blog",
+   cost: { articles: 3, saved: 1, branches: 0, filed: 0 },
+}
+const PLAN: ConfigPlanView = { changes: [TAG_CHANGE, FEED_DELETE], base: OPENED, plan: "fp-1" }
+
+interface Call {
+   method: string
+   path: string
+   body?: unknown
+}
+
+// The stubbed fetch: GET /api/overview answers the snapshot (mutated()'s
+// re-read); every other route answers from its queue, in order. A queued
+// promise holds its request in flight until the test settles it (pending()).
+type Answer = Response | Promise<Response>
+function stubFetch(answers: Record<string, Answer[]>): Call[] {
+   const calls: Call[] = []
+   vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+         const u = new URL(input, "http://localhost")
+         const method = init?.method ?? "GET"
+         calls.push({
+            method,
+            path: u.pathname,
+            body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+         })
+         if (method === "GET" && u.pathname === "/api/overview") return json(200, SNAPSHOT)
+         const r = answers[`${method} ${u.pathname}`]?.shift()
+         if (!r) throw new Error(`no answer for ${method} ${u.pathname}`)
+         return r
+      }),
+   )
+   return calls
+}
+
+const dialog = (): HTMLDialogElement | null => document.querySelector<HTMLDialogElement>("dialog.config")
+const text = (): HTMLTextAreaElement => dialog()!.querySelector<HTMLTextAreaElement>("textarea.srr-config-text")!
+const visible = (el: Element): boolean => el.closest("[hidden]") === null
+// The dialog's buttons a user can see, by label.
+const buttons = (): string[] =>
+   [...dialog()!.querySelectorAll("button")].filter(visible).map((b) => b.textContent ?? "")
+const button = (label: string): HTMLButtonElement => {
+   const b = [...dialog()!.querySelectorAll("button")].find((x) => visible(x) && x.textContent === label)
+   if (!b) throw new Error(`no visible button "${label}"`)
+   return b
+}
+const list = (): HTMLElement => dialog()!.querySelector<HTMLElement>(".srr-config-list")!
+// Each change's or conflict's line, as the terminal's list writes it.
+const lines = (): string[] => [...list().querySelectorAll(":scope > li > .line")].map((l) => l.textContent ?? "")
+const errors = (): string[] =>
+   [...dialog()!.querySelectorAll(".srr-config-errors > li")].filter(visible).map((li) => li.textContent ?? "")
+const writes = (calls: Call[]): Call[] => calls.filter((c) => c.method !== "GET")
+const tick = () => new Promise((r) => setTimeout(r, 0))
+const settle = async () => {
+   for (let i = 0; i < 10; i++) await tick()
+}
+const edit = (value: string): void => {
+   text().value = value
+   text().dispatchEvent(new Event("input", { bubbles: true }))
+}
+
+// An answer the test settles later: the request stays in flight until then.
+function pending(): { answer: Promise<Response>; settle: (r: Response) => void } {
+   let settle!: (r: Response) => void
+   const answer = new Promise<Response>((r) => (settle = r))
+   return { answer, settle }
+}
+
+// Opens the dialog on OPENED, edits it to EDITED and reviews it against `plan`;
+// `more` queues the answers after it (another plan's after `plan`).
+async function review(plan: Answer, more: Record<string, Answer[]> = {}): Promise<Call[]> {
+   const calls = stubFetch({
+      ...more,
+      "GET /api/config": [json(200, { yaml: OPENED })],
+      "POST /api/config/plan": [plan, ...(more["POST /api/config/plan"] ?? [])],
+   })
+   await showConfigDialog()
+   edit(EDITED)
+   button("Review changes").click()
+   await settle()
+   return calls
+}
+
+let shown: string[]
+
+beforeAll(shimDialog)
+
+beforeEach(() => {
+   for (const d of document.querySelectorAll("dialog")) d.dispatchEvent(new Event("close"))
+   document.body.replaceChildren()
+   invalidate()
+   shown = []
+   setNotice((t) => shown.push(t))
+   vi.mocked(refresh.requestRefresh).mockClear()
+})
+
+afterEach(() => {
+   vi.unstubAllGlobals()
+})
+
+describe("opening", () => {
+   it("opens the GET's YAML in a full-height monospaced textarea, nothing else read", async () => {
+      const calls = stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
+      await showConfigDialog()
+      expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/config"])
+      expect(dialog()!.className).toBe("srr-mdlg config srr-mdlg-lg")
+      expect(dialog()!.open).toBe(true)
+      expect(dialog()!.querySelector("h3")!.textContent).toBe("Configuration")
+      expect(text().value).toBe(OPENED)
+      expect(text().getAttribute("spellcheck")).toBe("false")
+      expect(buttons()).toEqual(["Close", "Review changes"])
+      expect(errors()).toEqual([])
+   })
+
+   it("a failed read opens nothing and notices the error", async () => {
+      stubFetch({ "GET /api/config": [json(500, { error: "store down" })] })
+      await showConfigDialog()
+      expect(dialog()).toBeNull()
+      expect(shown).toEqual(["store down"])
+   })
+
+   it("Close with the text as loaded closes it and writes nothing", async () => {
+      const calls = stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
+      await showConfigDialog()
+      button("Close").click()
+      expect(dialog()).toBeNull()
+      expect(writes(calls)).toEqual([])
+   })
+})
+
+// Ruling R26 (D204): no close loses edited text without asking.
+// Escape, the browser's cancel, Close, and a close the browser forces with no
+// cancel, all ask "Discard your changes?" in the dialog while the text
+// differs from what GET loaded; never a native confirm().
+const escape = (at: Element): void => {
+   at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+}
+const discard = (): HTMLElement => dialog()!.querySelector<HTMLElement>(".srr-config-discard")!
+
+describe("closing with edited text (R26)", () => {
+   async function open(): Promise<Call[]> {
+      const calls = stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
+      await showConfigDialog()
+      return calls
+   }
+
+   it("Escape with the text unchanged closes", async () => {
+      await open()
+      escape(text())
+      expect(dialog()).toBeNull()
+   })
+
+   it("Escape with edited text keeps the dialog and the text, and asks", async () => {
+      await open()
+      edit(EDITED)
+      escape(text())
+      expect(dialog()!.open).toBe(true)
+      expect(text().value).toBe(EDITED)
+      expect(visible(discard())).toBe(true)
+      expect(discard().querySelector("p")!.textContent).toBe("Discard your changes?")
+      expect(document.activeElement).toBe(button("Keep editing"))
+      expect(buttons()).toEqual(["Keep editing", "Discard", "Close", "Review changes"])
+   })
+
+   it("Keep editing goes back to the text; Escape on the question does the same", async () => {
+      await open()
+      edit(EDITED)
+      escape(text())
+      button("Keep editing").click()
+      expect(visible(discard())).toBe(false)
+      expect(document.activeElement).toBe(text())
+      escape(text())
+      expect(visible(discard())).toBe(true)
+      escape(button("Keep editing"))
+      expect(visible(discard())).toBe(false)
+      expect(dialog()!.open).toBe(true)
+      expect(text().value).toBe(EDITED)
+   })
+
+   it("Discard closes and writes nothing", async () => {
+      const calls = await open()
+      edit(EDITED)
+      button("Close").click()
+      expect(dialog()!.open).toBe(true) // Close asks too
+      button("Discard").click()
+      expect(dialog()).toBeNull()
+      expect(writes(calls)).toEqual([])
+   })
+
+   it("the browser's cancel (a back gesture) asks", async () => {
+      await open()
+      edit(EDITED)
+      dialog()!.dispatchEvent(new Event("cancel", { cancelable: true }))
+      expect(dialog()!.open).toBe(true)
+      expect(visible(discard())).toBe(true)
+   })
+
+   it("a close the browser forces with no cancel shows the dialog again, the text and the question in it", async () => {
+      await open()
+      edit(EDITED)
+      dialog()!.close()
+      expect(dialog()).not.toBeNull()
+      expect(dialog()!.open).toBe(true)
+      expect(text().value).toBe(EDITED)
+      expect(visible(discard())).toBe(true)
+   })
+
+   it("asks from the change list too: the reviewed text is the operator's", async () => {
+      await review(json(200, PLAN))
+      escape(dialog()!)
+      expect(dialog()!.open).toBe(true)
+      expect(visible(discard())).toBe(true)
+   })
+
+   it("the merged text after a conflict counts as edited", async () => {
+      const merged: ConfigPlanView = {
+         changes: [],
+         conflicts: [{ kind: "dedup_days", key: "", label: "", field: "dedup_days", mine: "14", store: "60" }],
+         merged: OPENED + "# merged\ndedup_days: 14\n",
+         base: OPENED,
+         plan: "fp-c",
+      }
+      await review(json(200, merged))
+      button("Back to editing").click()
+      escape(text())
+      expect(visible(discard())).toBe(true)
+   })
+})
+
+// Fix wave F3 (D204): a reload, a closed tab or a navigation away
+// asks first (beforeunload) while the dialog holds edited text or an Apply
+// is in flight, and the guard goes once the dialog closes for good.
+describe("leaving the page", () => {
+   // A browser's BeforeUnloadEvent has a returnValue of its own, which the
+   // guard sets too; jsdom's keeps Event's legacy boolean, so the test's
+   // event is given one.
+   const unload = (): Event => {
+      const e = new Event("beforeunload", { cancelable: true })
+      Object.defineProperty(e, "returnValue", { value: "", writable: true })
+      window.dispatchEvent(e)
+      return e
+   }
+   const asked = (e: Event): boolean => e.defaultPrevented && Boolean((e as BeforeUnloadEvent).returnValue)
+   // How many guards this test's dialogs added, and how many of those they
+   // removed (an earlier test's dialog, torn down, may remove its own).
+   const guards = (): { added: number; removed: number } => {
+      const mine = add.mock.calls.filter(([type]) => type === "beforeunload").map(([, fn]) => fn)
+      const removed = remove.mock.calls.filter(([type, fn]) => type === "beforeunload" && mine.includes(fn))
+      return { added: mine.length, removed: removed.length }
+   }
+   let add: ReturnType<typeof vi.spyOn>
+   let remove: ReturnType<typeof vi.spyOn>
+   beforeEach(() => {
+      add = vi.spyOn(window, "addEventListener")
+      remove = vi.spyOn(window, "removeEventListener")
+   })
+   afterEach(() => {
+      add.mockRestore()
+      remove.mockRestore()
+   })
+
+   it("asks while the text differs from what GET loaded, and not once it is the same again", async () => {
+      stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
+      await showConfigDialog()
+      expect(asked(unload())).toBe(false)
+      edit(EDITED)
+      expect(asked(unload())).toBe(true)
+      edit(OPENED)
+      expect(asked(unload())).toBe(false)
+   })
+
+   it("asks while an Apply is in flight, and the guard goes when it lands and closes the dialog", async () => {
+      const held = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [held.answer] })
+      button("Apply").click()
+      await settle()
+      expect(asked(unload())).toBe(true)
+      held.settle(json(200, { deleted: 1, applied: 1 }))
+      await settle()
+      expect(dialog()).toBeNull()
+      expect(asked(unload())).toBe(false)
+      expect(guards()).toEqual({ added: 1, removed: 1 })
+   })
+
+   it("Discard and Close take the guard away; a close the browser forces keeps it", async () => {
+      stubFetch({ "GET /api/config": [json(200, { yaml: OPENED }), json(200, { yaml: OPENED })] })
+      await showConfigDialog()
+      edit(EDITED)
+      dialog()!.close() // shown again, with the question
+      expect(asked(unload())).toBe(true)
+      button("Discard").click()
+      expect(dialog()).toBeNull()
+      expect(asked(unload())).toBe(false)
+      expect(guards()).toEqual({ added: 1, removed: 1 })
+
+      await showConfigDialog()
+      button("Close").click()
+      expect(dialog()).toBeNull()
+      expect(guards()).toEqual({ added: 2, removed: 2 })
+   })
+})
+
+// Fix round 1 (D204): an Apply in flight cannot be discarded, and
+// its outcome is never lost; a Review in flight takes no typing, and its list
+// clears a question asked meanwhile.
+describe("requests in flight", () => {
+   const applyButton = (): HTMLButtonElement =>
+      [...dialog()!.querySelectorAll<HTMLButtonElement>(".srr-config-review .row button")].at(-1)!
+
+   it("Escape and the browser's cancel during an Apply do nothing; Apply reads Applying…, and the outcome lands", async () => {
+      const held = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [held.answer] })
+      button("Apply").click()
+      await settle()
+      expect(applyButton().textContent).toBe("Applying…")
+      expect(applyButton().disabled).toBe(true)
+      expect(button("Back to editing").disabled).toBe(true)
+      escape(dialog()!)
+      dialog()!.dispatchEvent(new Event("cancel", { cancelable: true }))
+      expect(dialog()!.open).toBe(true)
+      expect(visible(discard())).toBe(false)
+      held.settle(json(409, { changes: [TAG_CHANGE], base: OPENED, plan: "fp-2", error: "moved" }))
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-moved")).not.toBeNull()
+      expect(lines()).toEqual(['~ feed 12 "Foo"  tags: english → english, ai'])
+      expect(button("Apply").disabled).toBe(false)
+      escape(dialog()!) // the guard is back once the apply ended
+      expect(visible(discard())).toBe(true)
+   })
+
+   it("a close the browser forces during an Apply shows the dialog again, with no question", async () => {
+      const held = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [held.answer] })
+      button("Apply").click()
+      await settle()
+      dialog()!.close()
+      expect(dialog()!.open).toBe(true)
+      expect(visible(discard())).toBe(false)
+      held.settle(json(200, { deleted: 1, applied: 1 }))
+      await settle()
+      expect(dialog()).toBeNull()
+      expect(shown).toEqual(["Applied 2 changes"])
+   })
+
+   it("a failure that lands after the dialog left the page goes through the notice, deletions named", async () => {
+      const held = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [held.answer] })
+      button("Apply").click()
+      await settle()
+      dialog()!.remove() // the page tore it down: nothing a close guard sees
+      held.settle(json(500, { error: "the plan could not be made again", deleted: ["Old blog"] }))
+      await settle()
+      expect(shown).toEqual([
+         "Deleted before the apply stopped: Old blog. The other changes were not applied: the plan could not be made again",
+      ])
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("a moved list or errors landing after the dialog left say so through the notice", async () => {
+      const moved = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [moved.answer] })
+      button("Apply").click()
+      await settle()
+      dialog()!.remove()
+      moved.settle(json(409, { changes: [TAG_CHANGE], base: OPENED, plan: "fp-2", error: "moved" }))
+      await settle()
+      expect(shown).toEqual(["The configuration was not applied: it changed while you were editing"])
+
+      shown.length = 0
+      const bad = pending()
+      await review(json(200, PLAN), { "POST /api/config/apply": [bad.answer] })
+      button("Apply").click()
+      await settle()
+      dialog()!.remove()
+      bad.settle(json(400, { error: "x", errors: [{ line: 4, message: "feed 12: url: not a URL" }] }))
+      await settle()
+      expect(shown).toEqual(["The configuration was not applied: line 4: feed 12: url: not a URL"])
+   })
+
+   it("the text is read-only while a Review is in flight", async () => {
+      const held = pending()
+      await review(held.answer)
+      expect(text().readOnly).toBe(true)
+      expect(button("Review changes").disabled).toBe(true)
+      held.settle(json(200, PLAN))
+      await settle()
+      button("Back to editing").click()
+      expect(text().readOnly).toBe(false)
+      expect(text().value).toBe(EDITED)
+   })
+
+   it("a failed Review gives the text back to typing", async () => {
+      await review(json(500, { error: "disk full" }))
+      expect(errors()).toEqual(["disk full"])
+      expect(text().readOnly).toBe(false)
+   })
+
+   it("Escape during a Review asks; the list arriving clears the question", async () => {
+      const held = pending()
+      await review(held.answer)
+      escape(text())
+      expect(visible(discard())).toBe(true)
+      held.settle(json(200, PLAN))
+      await settle()
+      expect(lines()).toHaveLength(2)
+      expect(visible(discard())).toBe(false)
+   })
+})
+
+describe("Review changes", () => {
+   it("posts the base and the text, and lists a ~ change and a - change with its cost", async () => {
+      const calls = await review(json(200, PLAN))
+      expect(writes(calls)).toEqual([
+         { method: "POST", path: "/api/config/plan", body: { base: OPENED, yaml: EDITED } },
+      ])
+      expect(visible(text())).toBe(false)
+      expect(dialog()!.querySelector(".srr-config-count")!.textContent).toBe("2 changes")
+      expect(lines()).toEqual([
+         '~ feed 12 "Foo"  tags: english → english, ai',
+         '- feed 40 "Old blog"  3 articles, 1 saved: deleted for good',
+      ])
+      const del = list().querySelectorAll(".srr-config-del")
+      expect(del).toHaveLength(1)
+      expect(del[0].querySelector(".cost")!.textContent).toBe("3 articles, 1 saved: deleted for good")
+      expect(buttons()).toEqual(["Back to editing", "Apply"])
+   })
+
+   it("names each side effect as a note, and shows a long text's line diff in a <pre>", async () => {
+      const diff = "@@ -1 +1 @@\n-Keep prices verbatim.\n+Keep prices and stock verbatim.\n"
+      const plan: ConfigPlanView = {
+         changes: [
+            {
+               op: "~",
+               kind: "transform",
+               key: "deals",
+               label: "deals",
+               fields: [{ name: "spec", before: '"a"', after: '"b"', diff }],
+            },
+            {
+               op: "~",
+               kind: "category",
+               key: "7",
+               label: "AI",
+               fields: [{ name: "description", before: '"x"', after: '"y"', diff: "@@ -1 +1 @@\n-x\n+y\n" }],
+               effects: ["resort"],
+            },
+            {
+               op: "~",
+               kind: "feed",
+               key: "31",
+               label: "Bar",
+               fields: [{ name: "url", before: '"https://a.example.com/rss"', after: '"https://b.example.com/rss"' }],
+               effects: ["seen-kept"],
+            },
+            {
+               op: "~",
+               kind: "watch",
+               key: "deals",
+               label: "deals",
+               fields: [{ name: "spec", before: '"a"', after: '"b"', diff: "@@ -1 +1 @@\n-a\n+b\n" }],
+               effects: ["watch-restart"],
+            },
+            {
+               op: "~",
+               kind: "dedup_days",
+               key: "",
+               label: "",
+               fields: [{ name: "dedup_days", before: "30", after: "14" }],
+            },
+            {
+               op: "+",
+               kind: "feed",
+               key: "new:0",
+               label: "Example News",
+               fields: [
+                  { name: "title", before: "", after: '"Example News"' },
+                  { name: "url", before: "", after: '"https://example.com/feed.xml"' },
+               ],
+            },
+            {
+               op: "-",
+               kind: "category",
+               key: "9",
+               label: "Old/Topic",
+               cost: { articles: 0, saved: 0, branches: 1, filed: 1234 },
+            },
+            {
+               op: "-",
+               kind: "feed",
+               key: "0",
+               label: "Zero",
+               cost: { articles: 1, saved: 1234, branches: 0, filed: 0 },
+            },
+         ],
+         base: OPENED,
+         plan: "fp-1",
+      }
+      await review(json(200, plan))
+      expect(lines()).toEqual([
+         "~ transform deals  spec:",
+         '~ category 7 "AI"  description:   ⟳ re-sorts the last 7 days of articles (paid)',
+         '~ feed 31 "Bar"  url: https://a.example.com/rss → https://b.example.com/rss   (seen history kept)',
+         "~ watch deals  spec:   matches only from now on",
+         "~ dedup_days: 30 → 14",
+         '+ feed "Example News"  url: https://example.com/feed.xml',
+         '- category 9 "Old/Topic"  1 sub-branch, 1,234 articles filed (the articles stay)',
+         '- feed 0 "Zero"  1 article, 1,234 saved: deleted for good',
+      ])
+      const items = [...list().querySelectorAll(":scope > li")]
+      expect(items[0].querySelector("pre")!.textContent).toBe(diff)
+      expect([...items[1].querySelectorAll(".note")].map((n) => n.textContent)).toEqual([
+         "⟳ re-sorts the last 7 days of articles (paid)",
+      ])
+      expect(items[2].querySelector(".note")!.textContent).toBe("(seen history kept)")
+      expect(items[3].querySelector(".note")!.textContent).toBe("matches only from now on")
+      // Both deletions are marked, feed 0 included (D5).
+      expect(items.map((li) => li.classList.contains("srr-config-del"))).toEqual([
+         false,
+         false,
+         false,
+         false,
+         false,
+         false,
+         true,
+         true,
+      ])
+   })
+
+   it("puts the server's text in as text, never as markup", async () => {
+      const plan: ConfigPlanView = {
+         changes: [
+            {
+               op: "-",
+               kind: "feed",
+               key: "5",
+               label: "<img src=x onerror=alert(1)>",
+               cost: { articles: 0, saved: 0, branches: 0, filed: 0 },
+            },
+         ],
+         base: OPENED,
+         plan: "fp-1",
+      }
+      await review(json(200, plan))
+      expect(list().querySelector("img")).toBeNull()
+      expect(lines()[0]).toContain('"<img src=x onerror=alert(1)>"')
+   })
+
+   it("with no changes says so and offers no Apply", async () => {
+      await review(json(200, { changes: [], base: OPENED, plan: "fp-0" }))
+      expect(dialog()!.querySelector(".srr-config-count")!.textContent).toBe("No changes")
+      expect(lines()).toEqual([])
+      expect(buttons()).toEqual(["Back to editing"])
+   })
+
+   it("Back to editing keeps the operator's text, and the next review sends the same base", async () => {
+      const calls = await review(json(200, PLAN), { "POST /api/config/plan": [json(200, PLAN)] })
+      button("Back to editing").click()
+      expect(visible(text())).toBe(true)
+      expect(text().value).toBe(EDITED)
+      button("Review changes").click()
+      await settle()
+      const plans = writes(calls).filter((c) => c.path === "/api/config/plan")
+      expect(plans.map((c) => c.body)).toEqual([
+         { base: OPENED, yaml: EDITED },
+         { base: OPENED, yaml: EDITED },
+      ])
+   })
+})
+
+describe("Apply", () => {
+   it("posts {base, yaml, plan}, closes, and ends in mutated()", async () => {
+      const calls = await review(json(200, PLAN), { "POST /api/config/apply": [json(200, { deleted: 1, applied: 1 })] })
+      button("Apply").click()
+      await settle()
+      expect(writes(calls).at(-1)).toEqual({
+         method: "POST",
+         path: "/api/config/apply",
+         body: { base: OPENED, yaml: EDITED, plan: "fp-1" },
+      })
+      expect(dialog()).toBeNull()
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/overview" })
+      expect(shown).toEqual(["Applied 2 changes"])
+   })
+
+   // The plan's base is the store as the plan read it, which pairs with its
+   // merged text, not with the operator's: applied against it, a feed the
+   // reader added during the edit would read as a deletion of the operator's.
+   // So the base moves only with the text it pairs with (Back to editing after
+   // a conflict), and a store that moved before the plan changes neither.
+   it("sends the base the text was edited from, even when the plan read a store that moved", async () => {
+      const moved = { ...PLAN, base: OPENED + "  - id: 41\n    title: Added in the reader\n" }
+      const calls = await review(json(200, moved), {
+         "POST /api/config/apply": [json(200, { deleted: 1, applied: 1 })],
+      })
+      button("Apply").click()
+      await settle()
+      expect(writes(calls).at(-1)!.body).toEqual({ base: OPENED, yaml: EDITED, plan: "fp-1" })
+   })
+
+   it("a 409 shows the notice and the new list, and Apply then confirms the new one", async () => {
+      const next: ConfigPlanView = { changes: [TAG_CHANGE], base: OPENED, plan: "fp-2" }
+      const calls = await review(json(200, PLAN), {
+         "POST /api/config/apply": [
+            json(409, { ...next, error: "the configuration changed since the list was shown" }),
+            json(200, { deleted: 0, applied: 1 }),
+         ],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-moved")!.textContent).toBe(
+         "The configuration changed while you were editing. Review the changes again.",
+      )
+      expect(lines()).toEqual(['~ feed 12 "Foo"  tags: english → english, ai'])
+      expect(buttons()).toEqual(["Back to editing", "Apply"])
+      expect(refresh.requestRefresh).not.toHaveBeenCalled() // nothing was written
+      button("Apply").click()
+      await settle()
+      expect(writes(calls).at(-1)!.body).toEqual({ base: OPENED, yaml: EDITED, plan: "fp-2" })
+      expect(dialog()).toBeNull()
+      expect(shown).toEqual(["Applied 1 change"])
+   })
+
+   it("a 409 after deletions ran names them, and the reader refreshes", async () => {
+      const next: ConfigPlanView = { changes: [TAG_CHANGE], base: OPENED, plan: "fp-2" }
+      await review(json(200, PLAN), {
+         "POST /api/config/apply": [json(409, { ...next, error: "moved", deleted: ["Old blog"] })],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-deleted")!.textContent).toBe(
+         "Deleted before the apply stopped: Old blog",
+      )
+      expect(dialog()!.querySelector(".srr-config-moved")).not.toBeNull()
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("another failure stays in the list with its message, Apply usable again", async () => {
+      await review(json(200, PLAN), { "POST /api/config/apply": [json(500, { error: "disk full" })] })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-review .formerr")!.textContent).toBe("disk full")
+      expect(lines()).toHaveLength(2)
+      expect(button("Apply").disabled).toBe(false)
+      expect(dialog()!.querySelector(".srr-config-moved")).toBeNull()
+   })
+
+   it("a 500 after deletions ran names them and refreshes, the list and the text kept", async () => {
+      await review(json(200, PLAN), {
+         "POST /api/config/apply": [json(500, { error: "the plan could not be made again", deleted: ["Old blog"] })],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-review .formerr")!.textContent).toBe(
+         "the plan could not be made again",
+      )
+      expect(dialog()!.querySelector(".srr-config-deleted")!.textContent).toBe(
+         "Deleted before the apply stopped: Old blog",
+      )
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      expect(lines()).toHaveLength(2)
+      button("Back to editing").click()
+      expect(text().value).toBe(EDITED)
+   })
+
+   // A 409 is also the store busy (msgLockContention): no `changes`, so it is
+   // never a new list. The list stays, with Apply, to retry.
+   it("a busy 409 shows its error and keeps the list and Apply, to retry", async () => {
+      const busy = "store is locked by another drr process — the fetch loop may be running; try again"
+      const calls = await review(json(200, PLAN), {
+         "POST /api/config/apply": [json(409, { error: busy }), json(200, { deleted: 1, applied: 1 })],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-review .formerr")!.textContent).toBe(busy)
+      expect(dialog()!.querySelector(".srr-config-moved")).toBeNull()
+      expect(lines()).toHaveLength(2)
+      expect(refresh.requestRefresh).not.toHaveBeenCalled()
+      button("Apply").click()
+      await settle()
+      expect(writes(calls).at(-1)!.body).toEqual({ base: OPENED, yaml: EDITED, plan: "fp-1" })
+      expect(dialog()).toBeNull()
+   })
+
+   it("a busy 409 after deletions ran names them and refreshes, and is no new list", async () => {
+      await review(json(200, PLAN), {
+         "POST /api/config/apply": [json(409, { error: "store is locked", deleted: ["Old blog"] })],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-review .formerr")!.textContent).toBe("store is locked")
+      expect(dialog()!.querySelector(".srr-config-deleted")!.textContent).toBe(
+         "Deleted before the apply stopped: Old blog",
+      )
+      expect(dialog()!.querySelector(".srr-config-moved")).toBeNull()
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("a 400 goes back to the text with its errors above it", async () => {
+      await review(json(200, PLAN), {
+         "POST /api/config/apply": [
+            json(400, { error: "line 4: x", errors: [{ line: 4, message: "feed 12: url: not a URL" }] }),
+         ],
+      })
+      button("Apply").click()
+      await settle()
+      expect(visible(text())).toBe(true)
+      expect(text().value).toBe(EDITED)
+      expect(errors()).toEqual(["line 4: feed 12: url: not a URL"])
+   })
+})
+
+describe("conflicts", () => {
+   const MERGED = '# drr configuration.\n# conflict: the store now has "https://c.example.com/rss"\nfeeds: []\n'
+   const STORE = "# drr configuration.\nfeeds: []\n"
+   const CONFLICTED: ConfigPlanView = {
+      changes: [],
+      conflicts: [
+         {
+            kind: "feed",
+            key: "31",
+            label: "Bar",
+            field: "url",
+            mine: '"https://b.example.com/rss"',
+            store: '"https://c.example.com/rss"',
+         },
+         { kind: "feed", key: "40", label: "Old blog", field: "", mine: "", store: '{"title":"Old blog"}' },
+         { kind: "dedup_days", key: "", label: "", field: "dedup_days", mine: "14", store: "60" },
+      ],
+      merged: MERGED,
+      base: STORE,
+      plan: "fp-c",
+   }
+
+   it("hide Apply, and Back to editing loads the merged text against the returned base", async () => {
+      const calls = await review(json(200, CONFLICTED), { "POST /api/config/plan": [json(200, PLAN)] })
+      expect(dialog()!.querySelector(".srr-config-count")!.textContent).toBe("3 conflicts")
+      expect(lines()).toEqual([
+         '! feed 31 "Bar"  url: yours https://b.example.com/rss, the store now https://c.example.com/rss: edit to resolve',
+         '! feed 40 "Old blog": yours and the store\'s differ: edit to resolve',
+         "! dedup_days: yours 14, the store now 60: edit to resolve",
+      ])
+      expect(list().querySelectorAll(".srr-config-conflict")).toHaveLength(3)
+      expect(buttons()).toEqual(["Back to editing"])
+      button("Back to editing").click()
+      expect(visible(text())).toBe(true)
+      expect(text().value).toBe(MERGED)
+      button("Review changes").click()
+      await settle()
+      expect(writes(calls).at(-1)!.body).toEqual({ base: STORE, yaml: MERGED })
+   })
+
+   it("found by the apply's check hide Apply too, and Back to editing loads the merged text", async () => {
+      const calls = await review(json(200, PLAN), {
+         "POST /api/config/apply": [json(409, { ...CONFLICTED, error: "moved" })],
+         "POST /api/config/plan": [json(200, PLAN)],
+      })
+      button("Apply").click()
+      await settle()
+      expect(dialog()!.querySelector(".srr-config-moved")).not.toBeNull()
+      expect(buttons()).toEqual(["Back to editing"])
+      button("Back to editing").click()
+      expect(text().value).toBe(MERGED)
+      button("Review changes").click()
+      await settle()
+      expect(writes(calls).at(-1)!.body).toEqual({ base: STORE, yaml: MERGED })
+   })
+})
+
+describe("errors", () => {
+   it("a 400 lists each error above the text as line N: message, and keeps the text", async () => {
+      await review(
+         json(400, {
+            error: "line 4: feed 12: url: not a URL\nrecipe gone: still named by feed 7",
+            errors: [
+               { line: 4, message: "feed 12: url: not a URL" },
+               { line: 0, message: "recipe gone: still named by feed 7" },
+            ],
+         }),
+      )
+      expect(errors()).toEqual(["line 4: feed 12: url: not a URL", "recipe gone: still named by feed 7"])
+      const box = dialog()!.querySelector(".srr-config-errors")!
+      expect(box.compareDocumentPosition(text()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(visible(text())).toBe(true)
+      expect(text().value).toBe(EDITED)
+      expect(button("Review changes").disabled).toBe(false)
+   })
+
+   it("a failure with no error list shows its message, and the next review clears it", async () => {
+      await review(json(400, { error: "invalid JSON body" }), {
+         "POST /api/config/plan": [json(200, PLAN)],
+      })
+      expect(errors()).toEqual(["invalid JSON body"])
+      button("Review changes").click()
+      await settle()
+      expect(errors()).toEqual([])
+      expect(lines()).toHaveLength(2)
+   })
+
+   it("an error in the base document has no line and says so", async () => {
+      await review(
+         json(400, {
+            error: "the base document: yaml: did not find expected key",
+            errors: [{ line: 0, message: "the base document: yaml: did not find expected key" }],
+         }),
+      )
+      expect(errors()).toEqual(["the base document: yaml: did not find expected key"])
+      expect(text().value).toBe(EDITED)
+   })
+
+   it("a busy 409 on Review shows its error above the text, which stays", async () => {
+      await review(json(409, { error: "store is locked by another drr process" }), {
+         "POST /api/config/plan": [json(200, PLAN)],
+      })
+      expect(errors()).toEqual(["store is locked by another drr process"])
+      expect(visible(text())).toBe(true)
+      expect(text().value).toBe(EDITED)
+      button("Review changes").click()
+      await settle()
+      expect(lines()).toHaveLength(2)
+   })
+})

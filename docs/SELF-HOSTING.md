@@ -471,6 +471,18 @@ printing its path (for example `/tmp/drr-config-123.yaml`) with its base beside 
 and merges it with the store as it is then. `store edit` needs a terminal: with stdin from a pipe
 it refuses (exit 4).
 
+The reader edits the same document. Its settings menu's **Manage feeds…** opens the feed list,
+whose title (Manage feeds) opens the store card, and the card's **Configuration…** shows the
+document in a text box. **Review changes** lists every change in the same words, deletions with
+their cost and the paid re-sorts as notes, and **Apply** applies exactly that list. Errors show
+above the text, each with its line. A conflict hides Apply, and **Back to editing** opens the
+merged document with its `# conflict:` comments. If the store changes before Apply so that the list
+would differ, the dialog shows the new list for you to confirm again.
+Closing the dialog with edited text asks before discarding it. Over HTTP the edit cannot add a
+shell command, give one a new secret scope or take one to a new host (D114, D200, D202): such a
+document is refused before anything is written, and its error names the CLI command to use. The
+reader keeps no text once the dialog closes, so there is no `--resume`.
+
 `drr store export -f yaml` writes the same document without ids, and `drr store import` reads
 either format. It reads YAML as `store edit` does, so a misspelt key is refused with its line
 rather than dropped. Import only adds and updates (feeds matched by URL, branches by path) and

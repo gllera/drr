@@ -179,3 +179,98 @@ export interface ImportDryRun {
    feeds?: ImportFeed[]
    skipped?: ImportFeed[]
 }
+
+// The configuration editor's routes (D204; backend serve_config.go,
+// the config editor design's "Part 2"). The values a change or a conflict
+// carries are the compact JSON of each side, "" when absent; manage/config.ts
+// writes them as the terminal's list does.
+
+// GET /api/config: the store's configuration as the editor's YAML document,
+// which the dialog keeps as its base (backend configDocView).
+export interface ConfigDocView {
+   yaml: string
+}
+
+// One field of a change (backend configFieldView): before and after as compact
+// JSON; diff, the terminal's line diff, for a long text (a transform's or a
+// watch rule's spec, the relevance profile, a branch's description).
+export interface ConfigFieldChange {
+   name: string
+   before: string
+   after: string
+   diff?: string
+}
+
+// What a removal loses (backend configCostView): a feed's articles and ★
+// Saved ones, a branch's sub-branches and filed articles.
+export interface ConfigCost {
+   articles: number
+   saved: number
+   branches: number
+   filed: number
+}
+
+// One change of the list, in apply order (backend configChangeView). kind is
+// one of backend config_merge.go's docKinds names ("dedup_days", "transform",
+// "recipe", "watch", "relevance_profile", "category", "feed",
+// "category_sources"); key the name, a feed's or branch's id as text,
+// new:<index> for a new entry, or "" for a single item; effects any of
+// "resort", "watch-restart", "seen-kept".
+export interface ConfigChangeView {
+   op: "+" | "~" | "-"
+   kind: string
+   key: string
+   label: string
+   fields?: ConfigFieldChange[]
+   cost?: ConfigCost
+   effects?: string[]
+}
+
+// A field, or with field "" the whole item, that the operator and the store
+// both changed differently (backend configConflictView).
+export interface ConfigConflict {
+   kind: string
+   key: string
+   label: string
+   field: string
+   mine: string
+   store: string
+}
+
+// POST /api/config/plan's 200, and the apply's 409 (backend configPlanView,
+// configMovedView): the changes (none while a conflict remains), the
+// conflicts, the merged text to edit again with them, the store's document as
+// the plan read it (the base the merged text pairs with), the list's
+// fingerprint, which the apply takes as plan. A 409 adds its error and the
+// labels of the feeds and branches deleted before the store moved, which stand.
+export interface ConfigPlanView {
+   changes: ConfigChangeView[]
+   conflicts?: ConfigConflict[]
+   merged?: string
+   base: string
+   plan: string
+   error?: string
+   deleted?: string[]
+}
+
+// One error of an edit: the 1-based line of the operator's text, 0 when none
+// is known, and its message, which names its entry (backend configErrorView).
+export interface ConfigError {
+   line: number
+   message: string
+}
+
+// The 400 of the plan or the apply (backend configErrorsView): every error, and
+// for an apply the labels deleted before the store moved, as the 409 has them.
+export interface ConfigErrorsView {
+   error: string
+   errors: ConfigError[]
+   deleted?: string[]
+}
+
+// POST /api/config/apply's 200 (backend configAppliedView): the feeds and
+// branches deleted, and the other changes written.
+export interface ConfigAppliedView {
+   deleted: number
+   applied: number
+}

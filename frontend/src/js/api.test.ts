@@ -469,4 +469,17 @@ describe("apiRequest", () => {
       })
       expect(model.sessionExpired()).toBe(false)
    })
+
+   // The Configuration dialog's 400 carries every error with its line, and its
+   // 409 the new change list (D204): a non-2xx JSON body rides the
+   // error whole, beside the {error} it is named by.
+   it("keeps a non-2xx JSON body whole on the error; a non-JSON one leaves it undefined", async () => {
+      const body = { error: "line 4: bad", errors: [{ line: 4, message: "bad" }] }
+      answer = async () => json(400, body)
+      const e = await apiRequest("POST", "/api/config/plan", {}).catch((x: unknown) => x)
+      expect(e).toMatchObject({ kind: "http", status: 400, error: "line 4: bad", body })
+      answer = async () => new Response("forbidden", { status: 403, headers: { "Content-Type": "text/plain" } })
+      const t = await apiRequest("POST", "/api/config/plan", {}).catch((x: unknown) => x)
+      expect((t as ApiError).body).toBeUndefined()
+   })
 })

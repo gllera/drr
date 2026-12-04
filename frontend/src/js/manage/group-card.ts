@@ -4,8 +4,9 @@
 // manage/feed-health.ts's primitives, the same grids the feed card's Health
 // and Content sections use — every value read from the resident state when
 // the card opens. The store card alone acts: "Fetch all" through the one
-// runner (manage/fetch.ts) and "Maintenance…". The feed card is the editor
-// (manage/feed-editor.ts), not a card here.
+// runner (manage/fetch.ts), "Maintenance…" and "Configuration…" (the whole
+// configuration as one YAML document, manage/config.ts, D204). The
+// feed card is the editor (manage/feed-editor.ts), not a card here.
 //
 // A card is one of the reader's dialogs on dialog.ts's mechanism (D127;
 // picker.ts, which opens it, held it on the reader's overlay before): a
@@ -20,6 +21,7 @@ import { el, formatBytes } from "../fmt"
 import * as nav from "../nav"
 import { errText } from "./api"
 import { noSourcesAnywhere, sortingSummary } from "./categories"
+import { showConfigDialog } from "./config"
 import { addRow, feedGrade, fmtTime, infoSection } from "./feed-health"
 import { fetchAll } from "./fetch"
 import { pulseMessage, storePulse, type Pulse } from "./health"
@@ -87,8 +89,8 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
    if (crit > 0) addRow(health.dl, "Error", String(crit))
    frag.appendChild(health.sec)
 
-   // The store card alone acts (design §4.1): "Fetch all" and "Maintenance…";
-   // the tag card has no actions row.
+   // The store card alone acts (design §4.1): "Fetch all", "Maintenance…" and
+   // "Configuration…"; the tag card has no actions row.
    if (storeWide) frag.appendChild(storeActions())
 
    return frag
@@ -116,9 +118,10 @@ function pulseChip(p: Pulse): HTMLSpanElement {
 // The store card's actions row: "Fetch all" through the one runner
 // (manage/fetch.ts, shared with the Maintenance dialog — a cycle already
 // running anywhere is refused in place, never queued) with a one-line
-// progress readout above the row, and "Maintenance…", which closes the card
-// and opens the dialog: dialogs stack, but the card's numbers are a snapshot
-// that Maintenance's fetches, checks and imports would leave stale beneath it.
+// progress readout above the row, then "Maintenance…" and "Configuration…",
+// each of which closes the card and opens its dialog: dialogs stack, but the
+// card's numbers are a snapshot that Maintenance's fetches, checks and imports,
+// or a configuration edit's deletions, would leave stale beneath it.
 // While a cycle runs the button reads "Cancel" and stops watching it; the
 // card's close does too, like the feed card's "Fetch now".
 function storeActions(): HTMLElement {
@@ -145,7 +148,15 @@ function storeActions(): HTMLElement {
       if (card) closeDialog(card)
       void showMaintenanceDialog()
    })
-   row.append(btn, maint)
+   const config = el("button", "srr-dialog-btn srr-info-config")
+   config.type = "button"
+   config.textContent = "Configuration…"
+   config.addEventListener("click", () => {
+      const card = config.closest("dialog")
+      if (card) closeDialog(card)
+      void showConfigDialog()
+   })
+   row.append(btn, maint, config)
    return row
 }
 

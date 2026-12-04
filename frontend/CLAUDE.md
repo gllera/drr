@@ -2,9 +2,9 @@
 
 ## Project
 
-**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Categories, Maintenance);
-there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One Parcel
-build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
+**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Categories, Maintenance,
+Configuration); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
+Parcel build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
 The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
 and, from its dialogs, the admin API; there is no static store to read.
 
@@ -84,7 +84,7 @@ kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `lay
 
 The management dialogs are `manage/` (D81): `feed-editor.ts` (the feed card, with
 `feed-health.ts`'s readouts), `group-card.ts` (the store and tag cards), `recipes.ts`,
-`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
+`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, `config.ts` (the store card's Configuration…: the whole configuration as one YAML document, its change list and apply over `/api/config`, D204; a 400's errors and a 409's new list ride `ApiError.body`), over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
 snapshot), `api.ts` (`mapi`, `errText`), `fetch.ts` (the one "Fetch all" runner), `health.ts`,
 `preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg`.
 
