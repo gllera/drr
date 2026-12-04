@@ -1146,3 +1146,129 @@ func TestReaderRebindingDespiteSameOrigin(t *testing.T) {
 		t.Error("a rebound request wrote")
 	}
 }
+
+// D204: the configuration editor's routes under the baseline
+// (spec §2.6). GET /api/config, POST /api/config/plan and POST
+// /api/config/apply require a loopback Host (a rebound page's same-origin
+// metadata does not help), answer only fetch()-shaped requests (no document
+// navigation, unlike GET /api/export, and no markup's no-cors ping or
+// prefetch), take only a JSON body labelled application/json and decoded
+// strictly (one value, no member named twice, none unknown), carry the API
+// header set, and answer a wrong method 405. GET has no side effect, and no
+// refused request writes; the proxied fetch() shape passes.
+func TestServeContractConfigRoutes(t *testing.T) {
+	seedConfigFixture(t)
+	y := routeOpen(t)
+	edited := replaceOnce(t, y, "tag: news", "tag: world")
+	p := wireOf[wirePlan](t, routePlan(t, y, edited), http.StatusOK)
+	routes := []struct{ method, path, body string }{
+		{"GET", "/api/config", ""},
+		{"POST", "/api/config/plan", routeBody(t, "base", y, "yaml", edited)},
+		{"POST", "/api/config/apply", routeBody(t, "base", y, "yaml", edited, "plan", p.Plan)},
+	}
+	before, tag := storeDoc(t), stateTag(t)
+	send := func(method, path, body string, set func(*http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		var rd io.Reader
+		if body != "" {
+			rd = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, path, rd)
+		req.Host = "localhost:8088"
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		set(req)
+		rec := httptest.NewRecorder()
+		newMux().ServeHTTP(rec, req)
+		return rec
+	}
+	refusals := map[string]func(*http.Request){
+		"non-loopback Host": func(r *http.Request) { r.Host = "evil.example.com" },
+		"cross-origin":      func(r *http.Request) { r.Header.Set("Origin", "http://evil.example.com") },
+		"rebound": func(r *http.Request) {
+			r.Host = "evil.example.com:8088"
+			r.Header.Set("Origin", "https://drr.example.com")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+		},
+		"proxied cross-site": func(r *http.Request) {
+			r.Header.Set("Origin", "https://drr.example.com")
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+		},
+		"a ping or prefetch": func(r *http.Request) {
+			r.Header.Set("Sec-Fetch-Dest", "empty")
+			r.Header.Set("Sec-Fetch-Mode", "no-cors")
+		},
+	}
+	for _, dest := range []string{"document", "image", "script", "iframe"} {
+		refusals["destination "+dest] = func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", dest) }
+	}
+	api := map[string]string{"Content-Security-Policy": webUICSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+	for _, rt := range routes {
+		for name, set := range refusals {
+			rec := send(rt.method, rt.path, rt.body, set)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s, %s = %d, want 403 (%s)", rt.method, rt.path, name, rec.Code, rec.Body)
+			}
+			for k, v := range api {
+				if got := rec.Result().Header.Get(k); got != v {
+					t.Errorf("%s %s, %s: %s = %q, want %q", rt.method, rt.path, name, k, got, v)
+				}
+			}
+		}
+		if rt.body == "" {
+			continue
+		}
+		for _, ct := range []string{"", "text/plain", "text/plain;charset=UTF-8", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"} {
+			if rec := doRawReq(t, newMux(), rt.method, rt.path, ct, rt.body); rec.Code != http.StatusUnsupportedMediaType {
+				t.Errorf("%s %s with Content-Type %q = %d, want 415", rt.method, rt.path, ct, rec.Code)
+			}
+		}
+		inner := strings.TrimSuffix(rt.body, "}")
+		for name, body := range map[string]string{
+			"trailing data":     rt.body + " {}",
+			"a member twice":    inner + `,"yaml":"version: 1"}`,
+			"an unknown member": inner + `,"bogus":1}`,
+			"a wrong-case name": strings.Replace(rt.body, `"yaml":`, `"YAML":`, 1),
+			"not an object":     `["version: 1"]`,
+			"invalid UTF-8":     inner + ",\"x\":\"\xff\"}",
+		} {
+			if rec := doReq(t, newMux(), rt.method, rt.path, body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "decode request body") {
+				t.Errorf("%s %s with %s = %d (%.300s), want 400 from the decode", rt.method, rt.path, name, rec.Code, rec.Body)
+			}
+		}
+	}
+	for _, m := range []struct{ method, path string }{
+		{"POST", "/api/config"}, {"PUT", "/api/config"}, {"DELETE", "/api/config"},
+		{"GET", "/api/config/plan"}, {"GET", "/api/config/apply"}, {"PUT", "/api/config/apply"},
+	} {
+		if rec := doReq(t, newMux(), m.method, m.path, ""); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d, want 405", m.method, m.path, rec.Code)
+		}
+	}
+	for range 2 {
+		if rec := doReq(t, newMux(), "GET", "/api/config", ""); rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/config = %d (%s)", rec.Code, rec.Body)
+		}
+	}
+	if after := storeDoc(t); docJSON(t, &after) != docJSON(t, &before) || stateTag(t) != tag {
+		t.Fatalf("a GET or a refused request wrote:\n%s", docJSON(t, &after))
+	}
+
+	// The reader's own shape, through the proxy: fetch() in cors mode,
+	// same-origin, the browser's non-loopback Origin.
+	reader := func(r *http.Request) {
+		r.Header.Set("Origin", "https://drr.example.com")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Sec-Fetch-Dest", "empty")
+		r.Header.Set("Sec-Fetch-Mode", "cors")
+	}
+	for _, rt := range routes {
+		if rec := send(rt.method, rt.path, rt.body, reader); rec.Code != http.StatusOK {
+			t.Errorf("the reader's %s %s = %d, want 200 (%s)", rt.method, rt.path, rec.Code, rec.Body)
+		}
+	}
+	if f := docFeedOf(new(storeDoc(t)), 0); f.Tag != "world" {
+		t.Errorf("feed 0's tag %q after the reader's apply, want world", f.Tag)
+	}
+}

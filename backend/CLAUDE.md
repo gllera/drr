@@ -88,7 +88,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
   `serve_mcp_token.go` (D91); the admin API `serve_feeds.go`, `serve_recipes.go`, `serve_tools.go`,
-  `serve_overview.go`, `serve_fetch.go`, `serve_categories.go` (the tree's admin routes). `api_dto.go` is the read API's wire contract, which
+  `serve_overview.go`, `serve_fetch.go`, `serve_categories.go` (the tree's admin routes), `serve_config.go` (the configuration editor's `GET /api/config`, `POST /api/config/plan` and `/apply`, D204). `api_dto.go` is the read API's wire contract, which
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,

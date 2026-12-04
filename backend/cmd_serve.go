@@ -387,17 +387,23 @@ const msgLockContention = "store is locked by another drr process — the fetch 
 // 400 default is also logged with the request's method and path (D113), so a
 // store-IO failure that surfaces as a validation-shaped 400 leaves a trace.
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	status, msg := errStatus(r, err)
+	writeErrStatus(w, status, msg)
+}
+
+// errStatus is writeErr's mapping, the status and the message, logging the
+// 400 default: a route whose error body carries more than the message (the
+// configuration apply's deleted labels) classifies through it as well.
+func errStatus(r *http.Request, err error) (int, string) {
 	if errors.Is(err, os.ErrExist) {
-		writeErrStatus(w, http.StatusConflict, msgLockContention)
-		return
+		return http.StatusConflict, msgLockContention
 	}
 	// 404 is decided STRUCTURALLY: the true not-found producers (FeedByID) wrap
 	// the stdlib fs.ErrNotExist sentinel, so classification no longer depends on
 	// error wording — a validation message that happens to contain "not found"
 	// can't silently become a 404, and a renamed message can't stop being one.
 	if errors.Is(err, fs.ErrNotExist) {
-		writeErrStatus(w, http.StatusNotFound, err.Error())
-		return
+		return http.StatusNotFound, err.Error()
 	}
 	// Default 400: handler errors here are overwhelmingly validation rejections
 	// (bad recipe/url/format, dangling refs) which downstream tests assert as 400.
@@ -405,7 +411,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	// message in the body; validation and infra errors aren't distinguishable at
 	// this shared helper, so every one is logged.
 	slog.Error("admin api error", "method", r.Method, "path", r.URL.Path, "err", err)
-	writeErrStatus(w, http.StatusBadRequest, err.Error())
+	return http.StatusBadRequest, err.Error()
 }
 
 // maxRequestBody caps every management-API request body. The GUI is loopback/
@@ -486,6 +492,9 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/dedup", handleDedup)
 	mux.HandleFunc("GET /api/export", handleExport)
 	mux.HandleFunc("POST /api/import", handleImport)
+	mux.HandleFunc("GET /api/config", getConfig)
+	mux.HandleFunc("POST /api/config/plan", postConfigPlan)
+	mux.HandleFunc("POST /api/config/apply", postConfigApply)
 	mux.HandleFunc("POST /api/fetch", handleFetch)
 	mux.HandleFunc("POST /api/store/check", handleStoreCheck)
 }

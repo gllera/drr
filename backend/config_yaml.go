@@ -238,11 +238,15 @@ func yamlEmptyDoc(d *yaml.Node) bool {
 	return c.Kind == yaml.ScalarNode && c.Tag == "!!null" && c.Value == "" && c.Anchor == "" && c.Style == 0
 }
 
+// yamlWrapErr is the parser's error at its line. The parser begins some
+// messages with that line ("line 3: did not find …"), which is cut from the
+// message: Error and the reader's errors view each add it once.
 func yamlWrapErr(err error) *yamlError {
 	msg := strings.TrimPrefix(err.Error(), "yaml: ")
 	line := 1
 	if m := yamlLineRe.FindStringSubmatch(msg); m != nil {
 		line, _ = strconv.Atoi(m[1])
+		msg = strings.TrimPrefix(msg, m[0]+": ")
 	}
 	return &yamlError{Line: line, Msg: msg}
 }
