@@ -273,13 +273,31 @@ func (o *ImportAllCmd) Run() error {
 	if err := jsonx.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("decode config: %w", err)
 	}
-	if doc.Version > configExportVersion {
-		return fmt.Errorf("config document version %d is newer than this drr supports (%d)", doc.Version, configExportVersion)
+	if err := checkDocVersion(doc.Version); err != nil {
+		return err
 	}
 
 	return withDB(true, func(ctx context.Context, db *DB) error {
 		return applyConfigDoc(ctx, db, &doc)
 	})
+}
+
+// checkDocVersion refuses a document newer than this drr writes. Store
+// import and the config editor's end state share it (D204).
+func checkDocVersion(v int) error {
+	if v > configExportVersion {
+		return fmt.Errorf("config document version %d is newer than this drr supports (%d)", v, configExportVersion)
+	}
+	return nil
+}
+
+// checkDedupDefault refuses a negative store-wide dedup default. Store import
+// and the config editor's end state share it (D204).
+func checkDedupDefault(days int) error {
+	if days < 0 {
+		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", days)
+	}
+	return nil
 }
 
 // storeImportCLI is the cli applyConfigDoc's recipe and feed writes name
@@ -296,8 +314,8 @@ const storeImportCLI = "drr store import"
 // stays exactly at its pre-import state. It reads no id: a feed is matched
 // by URL and a branch by path (D204).
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
-	if doc.DedupDays < 0 {
-		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", doc.DedupDays)
+	if err := checkDedupDefault(doc.DedupDays); err != nil {
+		return err
 	}
 	// Recipes must validate before the feeds that reference them, and a feed
 	// may name a recipe this document introduces — so stage the merged map and
@@ -525,21 +543,10 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 	inDoc := map[string]bool{}
 	added := 0
 	for _, c := range want {
+		if err := checkCategoryEntry(c); err != nil {
+			return fmt.Errorf("category %q: %w", c.Path, err)
+		}
 		segs := splitCategoryPath(c.Path)
-		for i, name := range segs {
-			desc := ""
-			if i == len(segs)-1 {
-				desc = strings.TrimSpace(c.Description)
-			}
-			if err := validateCategory(name, desc); err != nil {
-				return fmt.Errorf("category %q: %w", c.Path, err)
-			}
-		}
-		if c.Tier != nil {
-			if _, err := parseTierArg(*c.Tier); err != nil {
-				return fmt.Errorf("category %q: %w", c.Path, err)
-			}
-		}
 		key := categoryPathKey(c.Path)
 		if inDoc[key] {
 			return fmt.Errorf("category %q: listed twice in the document (names match ignoring case)", c.Path)
@@ -557,6 +564,29 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 	}
 	if len(live)+added > engine.MaxCategories {
 		return fmt.Errorf("categories: the import would leave %d branches, at most %d", len(live)+added, engine.MaxCategories)
+	}
+	return nil
+}
+
+// checkCategoryEntry is one branch entry's own check: every segment of its
+// path passes validateCategory (the description, trimmed as it is stored, on
+// the last) and its tier is a tier's name. validateCategoryTree and the config
+// editor's end state share it (D204).
+func checkCategoryEntry(c categoryConfig) error {
+	segs := splitCategoryPath(c.Path)
+	for i, name := range segs {
+		desc := ""
+		if i == len(segs)-1 {
+			desc = strings.TrimSpace(c.Description)
+		}
+		if err := validateCategory(name, desc); err != nil {
+			return err
+		}
+	}
+	if c.Tier != nil {
+		if _, err := parseTierArg(*c.Tier); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -636,6 +666,23 @@ func importSourceKeys(tags, feedURLs []string) []string {
 // as the caller's session read them; staged is the URLs of the document's
 // feeds.
 func validateImportSources(want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, all map[int]*Feed, rootTags []string, rootFeeds []int64, staged map[string]bool) error {
+	var first error
+	checkSourceClaims(want, tree, live, all, rootTags, rootFeeds, staged, func(i int, err error) bool {
+		who := "category_sources"
+		if i >= 0 {
+			who = fmt.Sprintf("category %q", want[i].Path)
+		}
+		first = refuse("%s: %w", who, err)
+		return false
+	})
+	return first
+}
+
+// checkSourceClaims is validateImportSources's check, handing each holder's
+// refusal to report, with the holder's index in want (-1 for the tree), and
+// going on while report returns true: the config editor's end state collects
+// them all (D204).
+func checkSourceClaims(want []categoryConfig, tree *treeSourcesConfig, live []engine.Category, all map[int]*Feed, rootTags []string, rootFeeds []int64, staged map[string]bool, report func(i int, err error) bool) {
 	urls := make(map[string]bool, len(all)+len(staged))
 	urlOf := make(map[int64]string, len(all))
 	for id, f := range all {
@@ -688,17 +735,16 @@ func validateImportSources(want []categoryConfig, tree *treeSourcesConfig, live 
 	if tree == nil || tree.Feeds == nil {
 		stand(treeHolder, importSourceKeys(nil, feedURLs(rootFeeds)))
 	}
-	// claim checks one holder's lists and records their claims: who opens
-	// each refusal, and haveTags and haveFeeds are the holder's stored
-	// lists' lengths (a list the document leaves alone still counts against
-	// the cap).
-	claim := func(who string, h engine.SourceHolder, tags, feeds []string, haveTags, haveFeeds int) error {
+	// claim checks one holder's lists and records their claims: haveTags and
+	// haveFeeds are the holder's stored lists' lengths (a list the document
+	// leaves alone still counts against the cap).
+	claim := func(h engine.SourceHolder, tags, feeds []string, haveTags, haveFeeds int) error {
 		if err := validateCategorySources(tags); err != nil {
-			return refuse("%s: %w", who, err)
+			return err
 		}
 		for _, u := range feeds {
 			if !urls[u] && !staged[u] {
-				return refuse("%s: feed source %q is no feed of the store or the document", who, u)
+				return fmt.Errorf("feed source %q is no feed of the store or the document", u)
 			}
 		}
 		kept := 0
@@ -708,23 +754,19 @@ func validateImportSources(want []categoryConfig, tree *treeSourcesConfig, live 
 		if feeds == nil {
 			kept += haveFeeds
 		}
-		if err := claims.Claim(h, importSourceKeys(tags, feeds), kept, nil); err != nil {
-			return refuse("%s: %w", who, err)
-		}
-		return nil
+		return claims.Claim(h, importSourceKeys(tags, feeds), kept, nil)
 	}
 	if tree != nil {
-		if err := claim("category_sources", treeHolder, tree.Tags, tree.Feeds, len(rootTags), len(rootFeeds)); err != nil {
-			return err
+		if err := claim(treeHolder, tree.Tags, tree.Feeds, len(rootTags), len(rootFeeds)); err != nil && !report(-1, err) {
+			return
 		}
 	}
-	for _, c := range want {
+	for i, c := range want {
 		lc := liveByKey[categoryPathKey(c.Path)] // none for a branch the import adds
-		if err := claim(fmt.Sprintf("category %q", c.Path), engine.SourceHolder{Path: c.Path}, c.Tags, c.Feeds, len(lc.Tags), len(lc.Feeds)); err != nil {
-			return err
+		if err := claim(engine.SourceHolder{Path: c.Path}, c.Tags, c.Feeds, len(lc.Tags), len(lc.Feeds)); err != nil && !report(i, err) {
+			return
 		}
 	}
-	return nil
 }
 
 // applyImportSources sets the sources the document lists, after its feeds are

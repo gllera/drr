@@ -1,0 +1,579 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"drr/aitx"
+	"drr/engine"
+)
+
+// End-state validation of a configuration edit (D204; the config
+// editor design's "The change list" and Part 2's "Command authority"). The
+// merged document is judged as the store the edit leaves, before anything is
+// written: a recipe may go with the last feed that named it, and a feed may
+// name a recipe the same edit adds. Every check is the one the store's
+// writers make (normalizeFeed, normalizeRecipe, aitx.Parse, checkAIUse,
+// checkDigestUse, validateWatchRule, validateProfile, the tree's entry check
+// and source claims), run over the end state's maps. On top come the checks
+// the apply's order needs: a URL or a sibling name the store holds on an
+// entry that stays cannot be taken in the same edit (the writes would
+// collide mid-session), a branch keeps its parent, and over HTTP each write
+// is judged as the apply's write session will judge it.
+
+// configError is one error of an edit. Pointer is a JSON pointer (RFC 6901)
+// into the merged document, "" for an error with no place there (an item the
+// edit removes). Msg names its entry (`feed 12 "Foo": …`, `new feed "Bar":
+// …`), so it stays right where no line can be found for the pointer.
+type configError struct{ Pointer, Msg string }
+
+// configErrors is every error an edit's end state holds. It is errValidation,
+// so the CLI exits 4 and HTTP answers 400.
+type configErrors []configError
+
+func (es configErrors) Error() string {
+	msgs := make([]string, len(es))
+	for i, e := range es {
+		msgs[i] = e.Msg
+	}
+	return strings.Join(msgs, "\n")
+}
+
+func (configErrors) Unwrap() error { return errValidation }
+
+// validateEndState judges merged, the document an edit leaves, against store,
+// the store's document as the caller's read session (db's) read it, and
+// returns nil or every error found as configErrors. A store error is returned
+// as it is.
+func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) error {
+	c := &endCheck{store: store, merged: merged}
+	if err := checkDocVersion(merged.Version); err != nil {
+		c.add("/version", "", err)
+	}
+	if err := checkDedupDefault(merged.DedupDays); err != nil {
+		c.add("/dedup_days", "", err)
+	}
+	c.checkTransforms()
+	c.checkRecipes()
+	c.checkWatchAndProfile()
+	c.checkCategories()
+	c.checkFeeds()
+	c.checkSources()
+	c.checkRemovals()
+	if isRemoteCaller(ctx) {
+		if err := c.checkAuthority(ctx, db); err != nil {
+			return err
+		}
+	}
+	if len(c.errs) > 0 {
+		return c.errs
+	}
+	return nil
+}
+
+// endCheck is one validation: the two documents, the errors found, and the
+// end state's maps, built once and shared by the checks.
+type endCheck struct {
+	store, merged *configDoc
+	errs          configErrors
+
+	transforms map[string]string   // every transform of the end state, name → spec
+	uses       map[string]aitx.Use // the new and changed transforms that parse
+	recipes    map[string]Recipe   // normalized where they pass, default seeded
+
+	// feeds is the end state's feeds, normalized where they pass, by key: a
+	// stored feed's id, or -(i+1) for merged.Feeds[i] when it is new (or
+	// names an id the store does not hold, or one listed before it).
+	feeds    map[int]*Feed
+	feedKeys []int           // merged.Feeds[i]'s key in feeds
+	feedAt   map[int]int     // a key of feeds → its index in merged.Feeds
+	keptFeed map[int]int     // a stored feed's id → its index in merged.Feeds
+	byKey    map[string]int  // a feed's change key (diffDocs's) → its index
+	newURLs  map[string]bool // the URLs of the feeds keyed below 0
+}
+
+func (c *endCheck) add(pointer, entry string, err error) {
+	msg := err.Error()
+	if entry != "" {
+		msg = entry + ": " + msg
+	}
+	c.errs = append(c.errs, configError{Pointer: pointer, Msg: msg})
+}
+
+// feedEntry names a feed of the document in an error.
+func feedEntry(f docFeed) string {
+	if f.ID == nil {
+		return fmt.Sprintf("new feed %q", f.Title)
+	}
+	return fmt.Sprintf("feed %d %q", *f.ID, f.Title)
+}
+
+// categoryEntry names a branch of the document in an error.
+func categoryEntry(b categoryConfig) string {
+	if b.ID == nil {
+		return fmt.Sprintf("new category %q", b.Path)
+	}
+	return fmt.Sprintf("category %d %q", *b.ID, b.Path)
+}
+
+// joinNames is names as "a", "a and b" or "a, b and c".
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// checkTransforms parses each new or changed transform. An unchanged one was
+// judged when it was stored, and the pipes that name it are judged at their
+// own entries (normalizeFeed, normalizeRecipe).
+func (c *endCheck) checkTransforms() {
+	c.transforms = maps.Clone(c.merged.Transforms)
+	if c.transforms == nil {
+		c.transforms = map[string]string{}
+	}
+	c.uses = map[string]aitx.Use{}
+	for _, name := range slices.Sorted(maps.Keys(c.merged.Transforms)) {
+		spec := c.merged.Transforms[name]
+		if old, ok := c.store.Transforms[name]; ok && old == spec {
+			continue
+		}
+		t, err := aitx.Parse(name, []byte(spec))
+		if err != nil {
+			c.add("/transforms/"+pointerToken(name), "", err)
+			continue
+		}
+		c.uses[name] = t.Use
+	}
+}
+
+// checkRecipes normalizes every recipe against the end state's transforms
+// and checks each against the default it expands, which the end state may
+// change too. The default stays: a store always has one.
+func (c *endCheck) checkRecipes() {
+	c.recipes = make(map[string]Recipe, len(c.merged.Recipes)+1)
+	valid := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(c.merged.Recipes)) {
+		raw := c.merged.Recipes[name]
+		r, err := normalizeRecipe(name, raw, c.transforms)
+		if err != nil {
+			c.add("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), err)
+			r = raw
+		} else {
+			valid[name] = true
+		}
+		c.recipes[name] = r
+	}
+	if _, ok := c.recipes[defaultRecipeName]; !ok {
+		def, stored := c.store.Recipes[defaultRecipeName]
+		if stored {
+			c.add("", "", fmt.Errorf("cannot remove the reserved %q recipe", defaultRecipeName))
+		} else {
+			def = Recipe{Pipe: defaultRootPipe()} // as the session seeds it
+		}
+		c.recipes[defaultRecipeName] = def
+	}
+	// The feeds that run a recipe are judged at their own entries
+	// (normalizeFeed's stripOnePerFeed), so none is passed here.
+	for _, name := range slices.Sorted(maps.Keys(valid)) {
+		if name == defaultRecipeName {
+			continue
+		}
+		if err := stripOnePerRecipe(name, c.recipes, nil, nil); err != nil {
+			c.add("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), err)
+		}
+	}
+}
+
+func (c *endCheck) checkWatchAndProfile() {
+	for _, name := range slices.Sorted(maps.Keys(c.merged.Watch)) {
+		// validateWatchRule's errors name the rule.
+		if err := validateWatchRule(name, c.merged.Watch[name]); err != nil {
+			c.add("/watch/"+pointerToken(name), "", err)
+		}
+	}
+	if p := c.merged.RelevanceProfile; p != nil {
+		if _, err := validateProfile(*p); err != nil {
+			c.add("/relevance_profile", "relevance_profile", err)
+		}
+	}
+}
+
+// sibling is a stored branch's place: its parent's id (engine.TopLevel for a
+// top-level branch) and its name's key (categoryPathKey, as the store's
+// sibling index compares names).
+type sibling struct {
+	parent int64
+	name   string
+}
+
+// splitParent cuts a path at its last "/": the parent's path and the name,
+// child false when the path has no parent.
+func splitParent(path string) (parent, name string, child bool) {
+	i := strings.LastIndexByte(path, '/')
+	if i < 0 {
+		return "", path, false
+	}
+	return path[:i], path[i+1:], true
+}
+
+// checkCategories checks the tree. Each entry passes the tree's entry check
+// and the branch count stays within the store's cap; ids are the store's,
+// once each; paths are unique by key, so siblings' names are. A stored
+// branch keeps its parent (the store cannot move one) and that parent stays
+// (removing a branch removes its subtree); a new branch's parent is in the
+// end state. A branch may not take the name a sibling that stays holds in
+// the store.
+func (c *endCheck) checkCategories() {
+	cats := c.merged.Categories
+	if n := len(cats); n > engine.MaxCategories {
+		c.add("/categories", "categories", fmt.Errorf("the edit would leave %d branches, at most %d", n, engine.MaxCategories))
+	}
+	storePath := map[int64]string{}
+	storeID := map[string]int64{} // path key → id
+	for _, b := range c.store.Categories {
+		if b.ID != nil {
+			storePath[*b.ID] = b.Path
+			storeID[categoryPathKey(b.Path)] = *b.ID
+		}
+	}
+	stored := map[int64]sibling{}
+	siblings := map[sibling]int64{}
+	for id, path := range storePath {
+		s := sibling{parent: engine.TopLevel}
+		parent, name, child := splitParent(path)
+		if child {
+			p, ok := storeID[categoryPathKey(parent)]
+			if !ok {
+				continue // a store document lists every parent
+			}
+			s.parent = p
+		}
+		s.name = categoryPathKey(name)
+		stored[id] = s
+		siblings[s] = id
+	}
+
+	kept := map[int64]int{} // a stored branch's id → its index in cats
+	known := make([]bool, len(cats))
+	for i, b := range cats {
+		if b.ID == nil {
+			continue
+		}
+		ptr := fmt.Sprintf("/categories/%d/id", i)
+		if _, dup := kept[*b.ID]; dup {
+			c.add(ptr, categoryEntry(b), fmt.Errorf("id %d is listed twice", *b.ID))
+		} else if _, ok := stored[*b.ID]; !ok {
+			c.add(ptr, categoryEntry(b), fmt.Errorf("unknown id %d: the store holds no such branch; leave the id out to add one", *b.ID))
+		} else {
+			kept[*b.ID], known[i] = i, true
+		}
+	}
+	byPath := map[string]int{}
+	for i, b := range cats {
+		if key := categoryPathKey(b.Path); !mapHas(byPath, key) {
+			byPath[key] = i
+		}
+	}
+
+	for i, b := range cats {
+		entry, ptr := categoryEntry(b), fmt.Sprintf("/categories/%d", i)
+		if err := checkCategoryEntry(b); err != nil {
+			c.add(ptr, entry, err)
+		}
+		if byPath[categoryPathKey(b.Path)] != i {
+			c.add(ptr+"/path", entry, errors.New("another branch of its parent has this name (names match ignoring case)"))
+			continue
+		}
+		parentPath, name, child := splitParent(b.Path)
+		parent, parentNew, parentMissing := engine.TopLevel, false, false
+		if child {
+			switch k, ok := byPath[categoryPathKey(parentPath)]; {
+			case !ok:
+				parentMissing = true
+			case known[k]:
+				parent = *cats[k].ID
+			default:
+				parentNew = true
+			}
+		}
+		if known[i] {
+			was := stored[*b.ID].parent
+			if was != engine.TopLevel && !mapHas(kept, was) {
+				c.add(ptr+"/path", entry, fmt.Errorf("its parent, category %d %q, is removed, and removing a branch removes its sub-branches: remove this one too, or keep its parent", was, storePath[was]))
+				continue
+			}
+			if parentMissing || parentNew || parent != was {
+				where := "it is a top-level branch"
+				if was != engine.TopLevel {
+					where = fmt.Sprintf("its parent is category %d, %q in this document", was, cats[kept[was]].Path)
+				}
+				c.add(ptr+"/path", entry, fmt.Errorf("moving a branch to another parent is not supported (%s)", where))
+				continue
+			}
+		} else if parentMissing {
+			c.add(ptr+"/path", entry, fmt.Errorf("its parent %q is not in the document", parentPath))
+			continue
+		}
+		if parentNew {
+			continue // a branch the edit adds has no stored sub-branch
+		}
+		key := categoryPathKey(name)
+		owner, held := siblings[sibling{parent, key}]
+		if !held || (known[i] && owner == *b.ID) {
+			continue
+		}
+		if k, stays := kept[owner]; stays {
+			if _, now, _ := splitParent(cats[k].Path); categoryPathKey(now) != key {
+				c.add(ptr+"/path", entry, fmt.Errorf("takes the name of category %d, which stays: change one, save, then the other", owner))
+			}
+		}
+	}
+}
+
+func mapHas[K comparable, V any](m map[K]V, k K) bool {
+	_, ok := m[k]
+	return ok
+}
+
+// checkFeeds checks every feed and builds the end state's feed map: ids are
+// the store's, once each; the title is set, the URL valid and unique, and not
+// one a stored feed that stays holds in the store; and normalizeFeed passes
+// against the end state's recipes and transforms (Summarize on a #digest
+// feed included).
+func (c *endCheck) checkFeeds() {
+	storeURL := map[int]string{}
+	owner := map[string]int{} // a stored URL → its feed's id
+	for _, f := range c.store.Feeds {
+		if f.ID != nil {
+			storeURL[*f.ID] = f.URL
+			owner[f.URL] = *f.ID
+		}
+	}
+	feeds := c.merged.Feeds
+	c.feeds = make(map[int]*Feed, len(feeds))
+	c.feedKeys = make([]int, len(feeds))
+	c.feedAt = make(map[int]int, len(feeds))
+	c.keptFeed = map[int]int{}
+	c.byKey = make(map[string]int, len(feeds))
+	c.newURLs = map[string]bool{}
+	for i, f := range feeds {
+		c.feedKeys[i] = -(i + 1)
+		if f.ID == nil {
+			c.byKey["new:"+strconv.Itoa(i)] = i
+			continue
+		}
+		ptr := fmt.Sprintf("/feeds/%d/id", i)
+		key := strconv.Itoa(*f.ID)
+		if _, dup := c.byKey[key]; dup {
+			c.add(ptr, feedEntry(f), fmt.Errorf("id %d is listed twice", *f.ID))
+			continue
+		}
+		c.byKey[key] = i
+		if _, ok := storeURL[*f.ID]; !ok {
+			c.add(ptr, feedEntry(f), fmt.Errorf("unknown id %d: the store holds no such feed; leave the id out to add one", *f.ID))
+			continue
+		}
+		c.keptFeed[*f.ID], c.feedKeys[i] = i, *f.ID
+	}
+
+	refs := pipeRefs{recipes: c.recipes, transforms: c.transforms}
+	seen := map[string]int{}
+	for i, f := range feeds {
+		entry, ptr := feedEntry(f), fmt.Sprintf("/feeds/%d", i)
+		self := c.feedKeys[i]
+		if f.Title == "" {
+			c.add(ptr+"/title", entry, errors.New("title is required"))
+		}
+		switch j, dup := seen[f.URL]; {
+		case !validFeedURL(f.URL):
+			c.add(ptr+"/url", entry, fmt.Errorf("invalid url %q", f.URL))
+		case dup:
+			c.add(ptr+"/url", entry, fmt.Errorf("the url %q is listed twice (also %s)", f.URL, feedEntry(feeds[j])))
+		default:
+			seen[f.URL] = i
+			if o, held := owner[f.URL]; held && o != self {
+				if k, stays := c.keptFeed[o]; stays && feeds[k].URL != f.URL {
+					c.add(ptr+"/url", entry, fmt.Errorf("takes the URL of feed %d, which stays: change one, save, then the other", o))
+				}
+			}
+		}
+		ch := &Feed{}
+		writeConfig(ch, f.feedConfig)
+		if err := normalizeFeed(ch, refs); err != nil {
+			c.add(ptr, entry, err)
+		}
+		c.feeds[self] = ch
+		c.feedAt[self] = i
+		if self < 0 {
+			c.newURLs[f.URL] = true
+		}
+	}
+}
+
+// checkSources checks every holder's sources with store import's claim
+// check over the end state alone: no live branch and no stored list stands,
+// since merged lists every branch and an absent list is an empty one.
+func (c *endCheck) checkSources() {
+	checkSourceClaims(c.merged.Categories, c.merged.CategorySources, nil, c.feeds, nil, nil, nil, func(i int, err error) bool {
+		if i < 0 {
+			c.add("/category_sources", "category_sources", err)
+		} else {
+			c.add(fmt.Sprintf("/categories/%d", i), categoryEntry(c.merged.Categories[i]), err)
+		}
+		return true
+	})
+}
+
+// feedNames names the end state's feeds of the given keys, in the document's
+// order.
+func (c *endCheck) feedNames(keys []int) []string {
+	at := make([]int, 0, len(keys))
+	for _, k := range keys {
+		at = append(at, c.feedAt[k])
+	}
+	slices.Sort(at)
+	at = slices.Compact(at)
+	names := make([]string, len(at))
+	for i, j := range at {
+		names[i] = feedEntry(c.merged.Feeds[j])
+	}
+	return names
+}
+
+// checkRemovals checks a new or changed transform's use against the pipes
+// and #digest feeds of the end state that name it, and that nothing in the
+// end state names a transform or a recipe the edit removes. A feed that is
+// not a stored one is judged at its own entry (normalizeFeed), so the use
+// checks skip it, as store import skips the feeds its document brings, and
+// no message names it by its key.
+func (c *endCheck) checkRemovals() {
+	for _, name := range slices.Sorted(maps.Keys(c.uses)) {
+		ptr, use := "/transforms/"+pointerToken(name), c.uses[name]
+		if err := checkAIUse(name, use, c.feeds, c.recipes, c.newURLs, nil); err != nil {
+			c.add(ptr, "", err)
+		}
+		if err := checkDigestUse(name, use, c.feeds, c.recipes, c.newURLs); err != nil {
+			c.add(ptr, "", err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.store.Transforms)) {
+		if mapHas(c.merged.Transforms, name) {
+			continue
+		}
+		names := c.feedNames(slices.Concat(aiFeedsNaming(c.feeds, c.recipes, name, nil), digestFeedsNaming(c.feeds, c.recipes, name, nil)))
+		for _, r := range aiRecipesNaming(c.recipes, name, nil) {
+			names = append(names, fmt.Sprintf("recipe %q", r))
+		}
+		if len(names) > 0 {
+			c.add("", "", fmt.Errorf("transform %q is removed, but it is still named by %s", name, joinNames(names)))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.store.Recipes)) {
+		if name == defaultRecipeName || mapHas(c.merged.Recipes, name) {
+			continue
+		}
+		var keys []int
+		for i, f := range c.merged.Feeds {
+			if f.Recipe == name {
+				keys = append(keys, c.feedKeys[i])
+			}
+		}
+		if len(keys) > 0 {
+			c.add("", "", fmt.Errorf("recipe %q is removed, but it is still named by %s", name, joinNames(c.feedNames(keys))))
+		}
+	}
+}
+
+// checkAuthority judges, for a remote caller, each new or changed recipe and
+// feed as the apply's write session will (storeRecipe, storeFeed: D114,
+// D200, D202), in its order (diffDocs's), against the store as that session
+// finds it: without the feeds the deletions before it remove and, stricter
+// than the session, which removes them after its writes, without the recipes
+// the edit removes; and with each earlier write of the session made. So a
+// write the session would refuse is refused before any deletion runs.
+func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	changes, err := diffDocs(c.store, c.merged)
+	if err != nil {
+		if len(c.errs) > 0 {
+			return nil // an edit already refused (an id listed twice) has no change list
+		}
+		return err
+	}
+	removedRecipes, removedFeeds := map[string]Recipe{}, map[int]*Feed{}
+	for name, r := range recipes {
+		if !mapHas(c.merged.Recipes, name) {
+			removedRecipes[name] = r
+			delete(recipes, name)
+		}
+	}
+	for id, f := range feeds {
+		if !mapHas(c.keptFeed, id) {
+			removedFeeds[id] = f
+			delete(feeds, id)
+		}
+	}
+	// judge records check's refusal against the session's store, and says
+	// when only what the edit removes holds what the write needs.
+	judge := func(ptr, entry string, check func(map[string]Recipe, map[int]*Feed) error) {
+		err := check(recipes, feeds)
+		if err == nil {
+			return
+		}
+		msg := err.Error()
+		if len(removedRecipes)+len(removedFeeds) > 0 {
+			rs, fs := maps.Clone(recipes), maps.Clone(feeds)
+			maps.Copy(rs, removedRecipes)
+			maps.Copy(fs, removedFeeds)
+			if check(rs, fs) == nil {
+				msg += "; only what this edit removes holds it: keep that in this edit and remove it in the next"
+			}
+		}
+		c.errs = append(c.errs, configError{Pointer: ptr, Msg: entry + ": " + msg})
+	}
+	for _, ch := range changes {
+		if ch.Op == '-' {
+			continue
+		}
+		switch ch.Kind {
+		case "recipe":
+			name, r, cli := ch.Key, c.recipes[ch.Key], "drr recipe set"
+			judge("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), func(rs map[string]Recipe, fs map[int]*Feed) error {
+				if err := commandRefusal(cli, r.Ingest, r.Pipe, commandsIn(rs, fs)); err != nil {
+					return err
+				}
+				with := maps.Clone(rs)
+				with[name] = r
+				return grantRefusal(cli, cli, rs, fs, storeRuns(with, fs))
+			})
+			recipes[name] = r
+		case "feed":
+			i, ok := c.byKey[ch.Key]
+			if !ok {
+				continue
+			}
+			f, cli := c.feeds[c.feedKeys[i]], feedCLI(ch.Op == '+')
+			judge(fmt.Sprintf("/feeds/%d", i), feedEntry(c.merged.Feeds[i]), func(rs map[string]Recipe, fs map[int]*Feed) error {
+				if err := commandRefusal(cli, f.Ingest, f.Pipe, commandsIn(rs, fs)); err != nil {
+					return err
+				}
+				return grantRefusal(cli, cli, rs, fs, []runUse{{run: f.effective(rs), url: f.URL, fetches: true}})
+			})
+			feeds[c.feedKeys[i]] = f
+		}
+	}
+	return nil
+}
