@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -729,6 +730,98 @@ func TestApplyInterruptedDeletionFinishes(t *testing.T) {
 		t.Errorf("Deleted %v, Applied %v", got, keyed(res.Applied))
 	}
 	wantStoreIs(t, &p.Merged)
+	assertStoreClean(t)
+}
+
+// withCategoryBatches sets removeCategory's budget to n hits a session and
+// its seam between sessions to between, for the test.
+func withCategoryBatches(t *testing.T, n int, between func()) {
+	t.Helper()
+	oldBudget, oldBetween := categoryBatchBudget, betweenCategoryBatches
+	categoryBatchBudget, betweenCategoryBatches = n, between
+	t.Cleanup(func() { categoryBatchBudget, betweenCategoryBatches = oldBudget, oldBetween })
+}
+
+// fileInBranch stores n articles of the fixture's feed 1 and files each in
+// branch, n hits for its deletion to take.
+func fileInBranch(t *testing.T, branch int64, n int) {
+	t.Helper()
+	f1 := reopenDB(t).Feeds()[1]
+	items := make([]*Item, n)
+	for i := range items {
+		items[i] = &Item{Feed: f1, Title: fmt.Sprintf("filed %d", i)}
+	}
+	putArticles(t, items...)
+	var verdicts []engine.SortVerdict
+	for _, id := range feedArticles(t, 1) {
+		verdicts = append(verdicts, engine.SortVerdict{ID: id, Categories: []int64{branch}})
+	}
+	tv := treeVersion(t)
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		_, stale, err := db.Tx().ApplySorts(ctx, tv, verdicts)
+		if stale {
+			return errors.New("stale tree version")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cutSpain is an edit of the fixture that removes branch 2, Spain, filed
+// with 3 articles, and adds a watch rule, with its confirmed plan; the
+// branch's deletion, one hit a session, is cut after its first session by
+// another process taking the store's lock, which release gives back.
+func cutSpain(t *testing.T) (base, mine configDoc, p *configPlan, release func()) {
+	t.Helper()
+	fileInBranch(t, 2, 3)
+	base = storeDoc(t)
+	mine = cloneDoc(t, &base)
+	mine.Categories = slices.DeleteFunc(mine.Categories, func(b categoryConfig) bool { return *b.ID == 2 })
+	mine.Watch["go"] = "title=/go/"
+	p = confirm(t, &base, &mine)
+	release = func() {}
+	withCategoryBatches(t, 1, func() { release = holdStoreLock(t) })
+	t.Cleanup(func() { release() })
+	return base, mine, p, func() { release() }
+}
+
+// D204 (fix wave F5): a branch deletion cut after its first
+// session leaves the branch marked gone, so the document no longer shows it,
+// with hits left. The apply says so (Cut), and its hint names the command
+// that finishes it, which does.
+func TestApplyCutBranchDeletion(t *testing.T) {
+	seedConfigFixture(t)
+	base, mine, p, release := cutSpain(t)
+	res, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint)
+	release()
+	if !errors.Is(err, engine.ErrBusy) || res == nil || len(res.Deleted)+len(res.Applied) != 0 {
+		t.Fatalf("applyConfigPlan = %+v, %v; want the store busy with nothing done", res, err)
+	}
+	if got := keyed(res.Cut); !slices.Equal(got, []string{"- category 2"}) {
+		t.Fatalf("Cut %v, want branch 2", got)
+	}
+	if got := keyed(res.NotApplied); !slices.Equal(got, []string{"- category 2", "+ watch go"}) {
+		t.Errorf("NotApplied %v, want the branch and the watch rule", got)
+	}
+	const hint = `category 2 "Spain" was partly deleted and no longer shows in the configuration: finish it with drr category rm 2`
+	if got := cutHint(res.Cut[0]); got != hint {
+		t.Errorf("cutHint = %q, want %q", got, hint)
+	}
+	after := storeDoc(t)
+	if docBranchOf(&after, 2) != nil || len(catHits(t)) == 0 {
+		t.Fatalf("after the cut: branch 2 %+v, hits %v; want it gone from the document with hits left", docBranchOf(&after, 2), catHits(t))
+	}
+
+	withCategoryBatches(t, 1, nil)
+	if _, err := runCategory(t, "rm", "2"); err != nil {
+		t.Fatalf("drr category rm 2: %v", err)
+	}
+	for article, branches := range catHits(t) {
+		if slices.Contains(branches, 2) {
+			t.Errorf("article %d still filed in branch 2 after drr category rm 2", article)
+		}
+	}
 	assertStoreClean(t)
 }
 

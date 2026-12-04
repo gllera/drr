@@ -261,7 +261,8 @@ func postConfigApply(w http.ResponseWriter, r *http.Request) {
 // Every one carries the labels of the feeds and branches deleted before it
 // stopped. On the last two, the cause is a failure, and the client may be
 // gone (the apply outlives its request): the labels are logged at WARN as
-// well.
+// well, and a branch deletion the failure cut partway adds to the error,
+// and to the WARN line, how to finish it (cutHint).
 func writeApplyErr(w http.ResponseWriter, r *http.Request, res *configApplied, err error, mineYAML []byte, mine *configDoc) {
 	deleted := changeLabels(res.Deleted)
 	if v, ok := editErrorsView(err, mineYAML, mine, res.Plan); ok {
@@ -286,8 +287,12 @@ func writeApplyErr(w http.ResponseWriter, r *http.Request, res *configApplied, e
 	} else {
 		status, msg = errStatus(r, err)
 	}
-	if len(deleted) > 0 {
-		slog.Warn("config apply: stopped after deleting", "deleted", deleted, "status", status, "err", err)
+	cut := cutHints(res.Cut)
+	if len(cut) > 0 {
+		msg += "\n" + strings.Join(cut, "\n")
+	}
+	if len(deleted) > 0 || len(cut) > 0 {
+		slog.Warn("config apply: stopped after deleting", "deleted", deleted, "cut", cut, "status", status, "err", err)
 	}
 	writeJSON(w, status, configFailedView{Error: msg, Deleted: deleted})
 }

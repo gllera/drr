@@ -45,11 +45,32 @@ var errPlanMoved = errors.New("the configuration changed since the list was show
 
 // configApplied is what an apply did: the deletions that finished, the other
 // changes, written together in one session (all of them or none), and the
-// confirmed changes not applied. On errPlanMoved, Plan is the edit planned
-// against the store as it is now.
+// confirmed changes not applied. Cut is the branch deletion among NotApplied
+// that a failure cut after its first session: the branch is marked gone, so
+// no document shows it, and its hits are left (cutHint). On errPlanMoved,
+// Plan is the edit planned against the store as it is now.
 type configApplied struct {
 	Deleted, Applied, NotApplied []configChange
+	Cut                          []configChange
 	Plan                         *configPlan
+}
+
+// cutHint is what to do about c, a branch deletion cut partway
+// (configApplied.Cut; D204, fix wave F5): the document no longer
+// shows the branch, so editing again cannot finish it, and deleting it again
+// does (removeCategory).
+func cutHint(c configChange) string {
+	return fmt.Sprintf("%s was partly deleted and no longer shows in the configuration: finish it with drr category rm %s",
+		changeSubject(c.Kind, c.Key, c.Label), c.Key)
+}
+
+// cutHints is cutHint of each of cs.
+func cutHints(cs []configChange) []string {
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = cutHint(c)
+	}
+	return out
 }
 
 // applyConfigPlan applies the edit mine makes of base, the document as
@@ -67,7 +88,9 @@ type configApplied struct {
 //     feed with fewer articles, and applying the same edit again lists the
 //     same changes (a removed feed's article count is no part of the list's
 //     identity) and finishes it, unless the cut deletion took a ★ Saved
-//     article: that is another list, handed back as errPlanMoved.
+//     article: that is another list, handed back as errPlanMoved. A branch's
+//     deletion cut so is Cut: the branch is gone from every document, and
+//     only deleting it again finishes it (cutHint).
 func applyConfigPlan(ctx context.Context, base, mine *configDoc, fingerprint string) (*configApplied, error) {
 	out := &configApplied{}
 	p, err := planConfigEdit(ctx, base, mine)
@@ -88,7 +111,10 @@ func applyConfigPlan(ctx context.Context, base, mine *configDoc, fingerprint str
 		}
 	}
 	for i, c := range dels {
-		if err := deleteEntry(ctx, c); err != nil {
+		if cut, err := deleteEntry(ctx, c); err != nil {
+			if cut {
+				out.Cut = []configChange{c}
+			}
 			out.NotApplied = slices.Concat(dels[i:], rest)
 			if errors.Is(err, errPlanMoved) || errors.Is(err, fs.ErrNotExist) {
 				return out.replan(ctx, base, mine)
@@ -152,14 +178,16 @@ func (a *configApplied) replan(ctx context.Context, base, mine *configDoc) (*con
 // removeCategory check it in the deletion's first session, so exactly
 // against a write that commits before it; the operator confirmed losing
 // that much, and no more. A feed or a branch already gone is
-// fs.ErrNotExist: another writer removed it after step 1.
-func deleteEntry(ctx context.Context, c configChange) error {
+// fs.ErrNotExist: another writer removed it after step 1. cut is a branch
+// deletion that failed after its first session committed, which marked the
+// branch gone (removeCategory: an error with hits removed).
+func deleteEntry(ctx context.Context, c configChange) (cut bool, err error) {
 	subject := changeSubject(c.Kind, c.Key, c.Label)
 	switch c.Kind {
 	case "feed":
 		id, err := strconv.Atoi(c.Key)
 		if err != nil {
-			return fmt.Errorf("config apply: feed key %q: %w", c.Key, err)
+			return false, fmt.Errorf("config apply: feed key %q: %w", c.Key, err)
 		}
 		var saved int64
 		if c.Cost != nil {
@@ -171,29 +199,32 @@ func deleteEntry(ctx context.Context, c configChange) error {
 			}
 			return nil
 		}); err != nil {
-			return fmt.Errorf("%s: %w", subject, err)
+			return false, fmt.Errorf("%s: %w", subject, err)
 		}
-		return nil
+		return false, nil
 	case "category":
 		id, err := strconv.ParseInt(c.Key, 10, 64)
 		if err != nil {
-			return fmt.Errorf("config apply: branch key %q: %w", c.Key, err)
+			return false, fmt.Errorf("config apply: branch key %q: %w", c.Key, err)
 		}
 		var branches int64
 		if c.Cost != nil {
 			branches = c.Cost.Branches
 		}
-		if _, err := removeCategory(ctx, id, func(tree []engine.Category) error {
+		hits, err := removeCategory(ctx, id, func(tree []engine.Category) error {
 			if cost := branchCost(tree, id); cost != nil && cost.Branches > branches {
 				return errPlanMoved
 			}
 			return nil
-		}); err != nil {
-			return fmt.Errorf("%s: %w", subject, err)
+		})
+		if err != nil {
+			// A batch that is not the last removes hits, its budget's
+			// worth, so hits mean the first session committed.
+			return hits > 0, fmt.Errorf("%s: %w", subject, err)
 		}
-		return nil
+		return false, nil
 	}
-	return fmt.Errorf("config apply: %s is no batched deletion", subject)
+	return false, fmt.Errorf("config apply: %s is no batched deletion", subject)
 }
 
 // writeRest is step 3: every change but step 2's deletions, in one write

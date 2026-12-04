@@ -281,20 +281,28 @@ func (s *editSession) confirm(ctx context.Context, mine *configDoc, p *configPla
 		case errors.Is(err, errPlanMoved):
 			// No Plan: the store moved and the re-plan failed, so there is no
 			// list to show. Before default, which would offer to edit again.
-			listChanges("drr store edit: applied before the error:", res.Deleted)
-			listChanges("drr store edit: not applied:", res.NotApplied)
-			fmt.Fprintf(stdout, "drr store edit: %s\n", visibleLine(err.Error()))
+			stopped(res, err)
 			return false, s.keep(err)
 		default:
-			listChanges("drr store edit: applied before the error:", res.Deleted)
-			listChanges("drr store edit: not applied:", res.NotApplied)
-			fmt.Fprintf(stdout, "drr store edit: %s\n", visibleLine(err.Error()))
+			stopped(res, err)
 			if s.ask("[e]dit again, [q]uit: ", "eq") == 'q' {
 				return false, s.keep(err)
 			}
 			return true, nil
 		}
 	}
+}
+
+// stopped lists what an apply that failed with err did and did not do, and
+// how to finish a branch deletion it cut partway (cutHint), which editing
+// again cannot: the document no longer shows the branch.
+func stopped(res *configApplied, err error) {
+	listChanges("drr store edit: applied before the error:", res.Deleted)
+	listChanges("drr store edit: not applied:", res.NotApplied)
+	for _, h := range cutHints(res.Cut) {
+		fmt.Fprintf(stdout, "drr store edit: %s\n", h)
+	}
+	fmt.Fprintf(stdout, "drr store edit: %s\n", visibleLine(err.Error()))
 }
 
 // moved says the store changed under the apply, and lists the deletions

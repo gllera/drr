@@ -470,6 +470,34 @@ func TestConfigRoutesApplyOutlivesRequest(t *testing.T) {
 	}
 }
 
+// D204 (fix wave F5): a branch deletion cut partway leaves the
+// branch out of the document with hits left; the failure's error, and its
+// WARN line, say how to finish it.
+func TestConfigRoutesApplyCutBranchDeletion(t *testing.T) {
+	seedConfigFixture(t)
+	fileInBranch(t, 2, 3)
+	y := routeOpen(t)
+	mine := routeEdit(t, y, func(d *configDoc) {
+		d.Categories = slices.DeleteFunc(d.Categories, func(b categoryConfig) bool { return *b.ID == 2 })
+	})
+	p := wireOf[wirePlan](t, routePlan(t, y, mine), http.StatusOK)
+	release := func() {}
+	withCategoryBatches(t, 1, func() { release = holdStoreLock(t) })
+	t.Cleanup(func() { release() })
+	logs := captureLogs(t)
+
+	rec := postApply(t, context.Background(), y, mine, p.Plan)
+	release()
+	const hint = `category 2 "Spain" was partly deleted and no longer shows in the configuration: finish it with drr category rm 2`
+	got := wireOf[wireFailed](t, rec, http.StatusConflict)
+	if got.Error != msgLockContention+"\n"+hint || len(got.Deleted) != 0 {
+		t.Errorf("answer %+v, want the lock's message, then the hint", got)
+	}
+	if l := logs.String(); !strings.Contains(l, "level=WARN") || !strings.Contains(l, "drr category rm 2") {
+		t.Errorf("logs:\n%s\nwant a WARN line with the hint", l)
+	}
+}
+
 // D204: an apply that stops on a failure after step 2 deleted
 // something (here the store locked by another process between two batches of
 // the second feed's deletion) answers as writeErr classifies the failure,

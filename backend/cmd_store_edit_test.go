@@ -373,6 +373,28 @@ func TestStoreEditWarnsWhenRemovalFails(t *testing.T) {
 	}
 }
 
+// D204 (fix wave F5): a branch deletion cut partway leaves the
+// branch out of the document with hits left; after "not applied:" the edit
+// says how to finish it.
+func TestStoreEditCutBranchDeletion(t *testing.T) {
+	seedConfigFixture(t)
+	fileInBranch(t, 2, 3)
+	release := func() {}
+	withCategoryBatches(t, 1, func() { release = holdStoreLock(t) })
+	t.Cleanup(func() { release() })
+	roundEditor(t, sedIn(`/^  - id: 2$/,/^    closed: true$/d`))
+	out, err := runStoreEdit(t, &StoreEditCmd{}, strings.NewReader("y\nq\n"))
+	release()
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("Run = %v, want the store busy; output:\n%s", err, out)
+	}
+	want := "drr store edit: not applied:\n  - category 2 \"Spain\"\n" +
+		"drr store edit: category 2 \"Spain\" was partly deleted and no longer shows in the configuration: finish it with drr category rm 2\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("output:\n%s\nwant it to hold:\n%s", out, want)
+	}
+}
+
 // An error reopens the editor on the operator's text with the errors as a
 // comment block above it, in line order, each naming its line in the text
 // reopened: an error of the end state (a bad URL; a feed source the edit
