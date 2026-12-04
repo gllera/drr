@@ -985,3 +985,69 @@ INSERT INTO categories(name, total, unread) VALUES ('kept', 3, 2);`)
 		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
 	}
 }
+
+// D203: migration 15 gives the hits their article's tier (NULL
+// for an unscored one) and adds every lane index's tiered twin, which then
+// holds the scored rows alone; the migrated schema is a fresh store's.
+func TestMigration15MirrorsHitTiersIntoTheTwins(t *testing.T) {
+	dir := t.TempDir()
+	full := migrations
+	migrations = full[:10:10] // the baseline and migrations 6 to 14
+	restored := false
+	restore := func() {
+		if !restored {
+			migrations, restored = full, true
+		}
+	}
+	t.Cleanup(restore)
+	d, err := openDB(ctx, dir, Migrate)
+	if err != nil {
+		t.Fatalf("openDB at version 14: %v", err)
+	}
+	if err := d.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO feeds(id, url, title) VALUES (0, 'https://a.example/f', 'A');
+INSERT INTO articles(id, feed_id, fetched_at, read, tier) VALUES (0, 0, 100, 0, 2), (1, 0, 101, 1, NULL), (2, 0, 102, 1, 0);
+INSERT INTO watch_rules(name, spec, since) VALUES ('r', 'x', 0);
+INSERT INTO watch_hits(article_id, rule, read) VALUES (0, 'r', 0), (1, 'r', 1);
+INSERT INTO categories(id, name) VALUES (0, 'kept');
+INSERT INTO category_hits(article_id, category, read) VALUES (0, 0, 0), (2, 0, 1), (1, -1, 1);`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restore()
+
+	s := openAt(t, dir, Options{Mode: Migrate})
+	for q, want := range map[string][]string{
+		`SELECT article_id || ':' || coalesce(tier, 'none') FROM watch_hits ORDER BY article_id`:                       {"0:2", "1:none"},
+		`SELECT article_id || '/' || category || ':' || coalesce(tier, 'none') FROM category_hits ORDER BY article_id`: {"0/0:2", "1/-1:none", "2/0:0"},
+		// The twins hold the scored rows, the unread twins the scored unread ones.
+		`SELECT id FROM articles INDEXED BY articles_tier WHERE tier IS NOT NULL ORDER BY id`:                                                   {"0", "2"},
+		`SELECT id FROM articles INDEXED BY articles_unread_id_tier WHERE read = 0 AND tier IS NOT NULL ORDER BY id`:                            {"0"},
+		`SELECT article_id FROM category_hits INDEXED BY category_lane_tier WHERE category = 0 AND tier IS NOT NULL ORDER BY article_id`:        {"0", "2"},
+		`SELECT article_id FROM watch_hits INDEXED BY watch_unread_tier WHERE rule = 'r' AND read = 0 AND tier IS NOT NULL ORDER BY article_id`: {"0"},
+	} {
+		if got := queryStrings(t, s, q); !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", q, got, want)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = openDB(ctx, dir, Existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	want, err := os.ReadFile(schemaGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := schemaDump(t, d); got != string(want) {
+		t.Errorf("a migrated store's schema differs from %s\n--- got\n%s", schemaGolden, got)
+	}
+}

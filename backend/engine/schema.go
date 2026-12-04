@@ -36,6 +36,7 @@ var migrations = []migration{
 	{version: 12, from: 11, up: addSummaryQueue},
 	{version: 13, from: 12, up: addDedupKeys},
 	{version: 14, from: 13, up: addRelevance},
+	{version: 15, from: 14, up: addTierIndexes},
 }
 
 // baselineVersion is the schema the baseline creates, and the oldest one
@@ -56,8 +57,9 @@ func latestVersion() int { return migrations[len(migrations)-1].version }
 // and seen columns read as migration 5's DROP and ADD COLUMN left them.
 // A fresh store then runs migrations 6 (feeds.cm), 7 (the category
 // tables), 8 (category_sources), 9 (ai_transforms), 10 (categories.closed),
-// 11 (feeds.sm), 12 (summary_queue, ai_batches), 13 (dedup_keys) and
-// 14 (the relevance tiers), so the golden is schema 14.
+// 11 (feeds.sm), 12 (summary_queue, ai_batches), 13 (dedup_keys),
+// 14 (the relevance tiers) and 15 (the tiered twins), so the golden is
+// schema 15.
 // TestSchemaGolden pins every object against engine/testdata/schema.sql, in
 // whose order (by table, each table before its indexes) they are written
 // here, and perfdb's cache key hashes the same text: an edit here is a
@@ -171,6 +173,43 @@ func addRelevance(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// tierTwinsDDL is every lane index's tiered twin (D203): the
+// lane index's keys then tier, partial on tier IS NOT NULL beside the lane
+// index's own read = 0, so a lane under a threshold walks the scored
+// members alone and tests the tier in the index; the all lane's walks the
+// rowid, so its twins lead with id. The hits' twins read the hit's tier,
+// which mirrors its article's as read does. The bound: a thresholded page
+// still walks every scored member below the threshold between its cursor and
+// the LIMIT-th member at or above it (for a tag lane, in each feed of the
+// tag), and the first_unread probe and the newer_unread count walk the same
+// way, so a large lane scored almost entirely below the threshold costs one
+// index entry per member (measured ~35–40 ns per entry on the gate box).
+const tierTwinsDDL = `
+CREATE INDEX articles_tier           ON articles(id, tier) WHERE tier IS NOT NULL;
+CREATE INDEX articles_unread_id_tier ON articles(id, tier) WHERE read = 0 AND tier IS NOT NULL;
+CREATE INDEX articles_feed_tier      ON articles(feed_id, id, tier) WHERE tier IS NOT NULL;
+CREATE INDEX articles_unread_tier    ON articles(feed_id, id, tier) WHERE read = 0 AND tier IS NOT NULL;
+CREATE INDEX watch_rule_tier         ON watch_hits(rule, article_id, tier) WHERE tier IS NOT NULL;
+CREATE INDEX watch_unread_tier       ON watch_hits(rule, article_id, tier) WHERE read = 0 AND tier IS NOT NULL;
+CREATE INDEX category_lane_tier      ON category_hits(category, article_id, tier) WHERE tier IS NOT NULL;
+CREATE INDEX category_unread_tier    ON category_hits(category, article_id, tier) WHERE read = 0 AND tier IS NOT NULL;`
+
+// addTierIndexes is migration 15 (D203): watch_hits.tier and
+// category_hits.tier, each hit's mirror of its article's tier (NULL
+// unscored), copied from the articles, then the tiered twins
+// (tierTwinsDDL), which hold the scored rows alone: a store with no
+// profile and no fixed tier builds them empty. ALTER TABLE ADD COLUMN, not
+// a rebuild.
+func addTierIndexes(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `
+ALTER TABLE watch_hits ADD COLUMN tier INTEGER;
+ALTER TABLE category_hits ADD COLUMN tier INTEGER;
+UPDATE watch_hits SET tier = a.tier FROM articles a WHERE a.id = watch_hits.article_id AND a.tier IS NOT NULL;
+UPDATE category_hits SET tier = a.tier FROM articles a WHERE a.id = category_hits.article_id AND a.tier IS NOT NULL;`+
+		tierTwinsDDL)
+	return err
 }
 
 // addCategories is migration 7 (D136): the category tree

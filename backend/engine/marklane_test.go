@@ -319,20 +319,22 @@ func markPlanRows() []planRow {
 			`SEARCH watch_hits USING COVERING INDEX watch_unread \(rule=\? AND article_id<\?\)`)},
 		{"markLane c:", markLaneSQL[LaneCategory], []any{int64(0), 50}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH category_hits USING COVERING INDEX category_unread \(category=\? AND article_id<\?\)`)},
-		// Under a threshold (D189) the same paths, the tier read
-		// from the row each one visits; its argument comes after upto.
+		// Under a threshold (D189) the tiered twins of the same
+		// indexes (D203), which hold the scored unread members alone
+		// and their tiers, a hit's its own mirror; the threshold's argument
+		// comes after upto.
 		{"markLane all, tier", markLaneTierSQL[LaneAll], []any{50, TierRead},
-			wantPlan(`SEARCH articles USING INDEX articles_unread_id \(id<\?\)`)},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_id_tier \(id<\?\)`)},
 		{"markLane f:, tier", markLaneTierSQL[LaneFeed], []any{0, 50, TierRead},
-			wantPlan(`SEARCH articles USING INDEX articles_unread \(feed_id=\? AND id<\?\)`)},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_tier \(feed_id=\? AND id<\?\)`)},
 		{"markLane t:, tier", markLaneTierSQL[LaneTag], []any{"big", 50, TierRead},
-			wantPlan(`SEARCH articles USING INDEX articles_unread \(feed_id=\? AND id<\?\)`)},
+			wantPlan(`SEARCH articles USING COVERING INDEX articles_unread_tier \(feed_id=\? AND id<\?\)`)},
 		{"markLane w:, tier", markLaneTierSQL[LaneWatch], []any{"x", 50, TierRead},
 			wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
-				`SEARCH watch_hits USING COVERING INDEX watch_unread \(rule=\? AND article_id<\?\)`)},
+				`SEARCH watch_hits USING COVERING INDEX watch_unread_tier \(rule=\? AND article_id<\?\)`)},
 		{"markLane c:, tier", markLaneTierSQL[LaneCategory], []any{int64(0), 50, TierRead},
 			wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`,
-				`SEARCH category_hits USING COVERING INDEX category_unread \(category=\? AND article_id<\?\)`)},
+				`SEARCH category_hits USING COVERING INDEX category_unread_tier \(category=\? AND article_id<\?\)`)},
 		{"D64 named feed counts", namedFeedCountsSQL, []any{"[1,2]"}, wantPlan(`SEARCH feeds USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"D64 named rule counts", namedRuleCountsSQL, []any{"[1,2]"},

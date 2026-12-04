@@ -524,10 +524,12 @@ func perfReads(c *perfClient, dist string, sh perfdb.Shapes, enforce bool) ([]pe
 		ats, cursors = append(ats, strconv.FormatInt(sh.DeepID, 10)), []string{"before", "after"}
 	}
 	// Every list row has a sibling under the threshold 2, at the same budget
-	// (D189). A tiered statement reads the lane's own index and tests
-	// each row's tier, so a lane with no article at or above the threshold is
-	// its worst case: the page scans to the lane's end. The saved lane takes no
-	// tier (a 400), so its row has none.
+	// (D189). A tiered statement walks the tiered twin of the lane's
+	// index (D203), which holds the lane's scored members alone, so
+	// its cost is the scored members' walk and an unscored one is never read;
+	// the perf stores score 88 % of their articles in perfdb.TierOf's mix,
+	// half of those at or above 2, so the rows walk scored lanes. The saved
+	// lane takes no tier (a 400), so its row has none.
 	tiers := []struct{ query, shape string }{{"", ""}, {"&tier=2", " tier=2"}}
 	for _, lane := range lanes {
 		for _, at := range ats {

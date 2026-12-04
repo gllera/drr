@@ -396,6 +396,10 @@ func TestPlanSorting(t *testing.T) {
 		// watch hits by their primary key's range.
 		{"an article's tier", sortSetTierSQL, []any{2, 1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"an article's unread rules", sortUnreadRulesSQL, []any{1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		// Its hits' mirror of the tier (D203): each table's
+		// primary-key range for the article.
+		{"an article's watch hit tiers", sortTierWatchHitsSQL, []any{2, 1}, wantPlan(`SEARCH watch_hits USING PRIMARY KEY \(article_id=\?\)`)},
+		{"an article's category hit tiers", sortTierCatHitsSQL, []any{2, 1}, wantPlan(`SEARCH category_hits USING PRIMARY KEY \(article_id=\?\)`)},
 	})
 }
 

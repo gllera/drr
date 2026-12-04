@@ -436,6 +436,41 @@ func TestFirstUnreadUnreadEmptyIsOneProbe(t *testing.T) {
 	}
 }
 
+// D203: a retier moves an article into and out of every lane's
+// threshold at once. The w: and c: lanes read the hit's mirror of its
+// article's tier, so the write updates every hit of the article: a read
+// one's as well as an unread one's, under a verdict that keeps the hits
+// (5 and 4) and one that rewrites them (2, which gains sport).
+func TestListPageTierFollowsARetier(t *testing.T) {
+	s, ids, lanes := tierStore(t)
+	news := lanes[4].Category
+	sport := addCat(t, s, TopLevel, "sport")
+	mark(t, s, true, ids[2])
+	applySorts(t, s, treeVersion(t, s),
+		SortVerdict{ID: ids[5], Categories: []int64{news}, Tier: tierOf(TierMust)},        // unscored → must
+		SortVerdict{ID: ids[4], Categories: []int64{news}, Tier: tierOf(TierSkip)},        // must → skip
+		SortVerdict{ID: ids[2], Categories: []int64{news, sport}, Tier: tierOf(TierRead)}) // read: maybe → read
+	requireRecount(t, s, "after the retier")
+	for _, l := range lanes {
+		for _, c := range []struct {
+			min    int
+			unread bool
+			want   []int64
+		}{
+			{TierMust, false, []int64{ids[5]}},
+			{TierRead, false, []int64{ids[5], ids[3], ids[2]}},
+			{TierRead, true, []int64{ids[5], ids[3]}},
+			{TierMaybe, false, []int64{ids[5], ids[3], ids[2]}},
+		} {
+			q := tierQ(anchorQ(l, AtNewest, MaxPageLimit), c.min)
+			q.Unread = c.unread
+			if p := listPage(t, s, q); !slices.Equal(cardIDs(p.Cards), c.want) {
+				t.Errorf("%s tier %d unread=%v after the retier: ids %v, want %v", l, c.min, c.unread, cardIDs(p.Cards), c.want)
+			}
+		}
+	}
+}
+
 // D189: newer_unread under a threshold counts only the unread
 // articles at or above it, above the page's newest card: after the skip
 // article, one card a page.

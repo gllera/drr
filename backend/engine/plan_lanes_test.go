@@ -8,9 +8,12 @@ var laneArg = map[LaneKind][]any{LaneAll: nil, LaneFeed: {0}, LaneTag: {"big"}, 
 // lanePlanRows is spec §8's table for the ordered lanes (design §3.8): per
 // kind, the outer access path of below/above (any filter), their unread
 // variants and newer_unread, then each under a tier threshold
-// (D189): the T variants keep their twins' index and loop order,
-// the tier a test on the article row each candidate reads by its rowid or
-// its index (so an index that covered its twin no longer covers it).
+// (D189): the T variants walk the tiered twin of their untiered
+// statement's index (D203: the same keys then tier, partial on
+// tier IS NOT NULL), so an unscored member is never read and the tier is
+// tested in the index, a hit's on its own mirror of its article's tier; the
+// all lane's twin replaces its rowid walk. Under a threshold the w: and c:
+// newer_unread count from the hits' twin alone, as their untiered count does.
 func lanePlanRows() []planRow {
 	idx := func(index, op string) string {
 		return `SEARCH a USING (COVERING )?INDEX ` + index + ` \(feed_id=\? AND id` + op + `\?\)`
@@ -33,12 +36,12 @@ func lanePlanRows() []planRow {
 			belowU: wantPlan(`SEARCH a USING (COVERING )?INDEX articles_unread_id \(id<\?\)`),
 			aboveU: wantPlan(`SEARCH a USING (COVERING )?INDEX articles_unread_id \(id>\?\)`),
 			newer:  wantPlan(`SEARCH a USING COVERING INDEX articles_unread_id \(id>\?\)`),
-			// The rowid scan, and the unread index that reads each row's tier.
-			belowT:  wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid<\?\)`),
-			aboveT:  wantPlan(`SEARCH a USING INTEGER PRIMARY KEY \(rowid>\?\)`),
-			belowUT: wantPlan(`SEARCH a USING INDEX articles_unread_id \(id<\?\)`),
-			aboveUT: wantPlan(`SEARCH a USING INDEX articles_unread_id \(id>\?\)`),
-			newerT:  wantPlan(`SEARCH a USING INDEX articles_unread_id \(id>\?\)`),
+			// The rowid walk's twin, and the unread index's.
+			belowT:  wantPlan(`SEARCH a USING INDEX articles_tier \(id<\?\)`),
+			aboveT:  wantPlan(`SEARCH a USING INDEX articles_tier \(id>\?\)`),
+			belowUT: wantPlan(`SEARCH a USING INDEX articles_unread_id_tier \(id<\?\)`),
+			aboveUT: wantPlan(`SEARCH a USING INDEX articles_unread_id_tier \(id>\?\)`),
+			newerT:  wantPlan(`SEARCH a USING COVERING INDEX articles_unread_id_tier \(id>\?\)`),
 		},
 		LaneFeed: {
 			below:   wantPlan(idx("articles_feed", "<")),
@@ -46,11 +49,11 @@ func lanePlanRows() []planRow {
 			belowU:  wantPlan(idx("articles_unread", "<")),
 			aboveU:  wantPlan(idx("articles_unread", ">")),
 			newer:   wantPlan(idx("articles_unread", ">")),
-			belowT:  wantPlan(idx("articles_feed", "<")),
-			aboveT:  wantPlan(idx("articles_feed", ">")),
-			belowUT: wantPlan(idx("articles_unread", "<")),
-			aboveUT: wantPlan(idx("articles_unread", ">")),
-			newerT:  wantPlan(idx("articles_unread", ">")),
+			belowT:  wantPlan(idx("articles_feed_tier", "<")),
+			aboveT:  wantPlan(idx("articles_feed_tier", ">")),
+			belowUT: wantPlan(idx("articles_unread_tier", "<")),
+			aboveUT: wantPlan(idx("articles_unread_tier", ">")),
+			newerT:  wantPlan(idx("articles_unread_tier", ">")),
 		},
 		LaneTag: { // the IN-list: SQLite stops each arm at the LIMIT; the temp b-tree merges them (spec §8)
 			below:   wantPlan(idx("articles_feed", "<")).withTemp(),
@@ -58,11 +61,11 @@ func lanePlanRows() []planRow {
 			belowU:  wantPlan(idx("articles_unread", "<")).withTemp(),
 			aboveU:  wantPlan(idx("articles_unread", ">")).withTemp(),
 			newer:   wantPlan(idx("articles_unread", ">")),
-			belowT:  wantPlan(idx("articles_feed", "<")).withTemp(),
-			aboveT:  wantPlan(idx("articles_feed", ">")).withTemp(),
-			belowUT: wantPlan(idx("articles_unread", "<")).withTemp(),
-			aboveUT: wantPlan(idx("articles_unread", ">")).withTemp(),
-			newerT:  wantPlan(idx("articles_unread", ">")),
+			belowT:  wantPlan(idx("articles_feed_tier", "<")).withTemp(),
+			aboveT:  wantPlan(idx("articles_feed_tier", ">")).withTemp(),
+			belowUT: wantPlan(idx("articles_unread_tier", "<")).withTemp(),
+			aboveUT: wantPlan(idx("articles_unread_tier", ">")).withTemp(),
+			newerT:  wantPlan(idx("articles_unread_tier", ">")),
 		},
 		LaneWatch: {
 			below:   wantPlan(hits("watch_rule", "<"), rowidEq),
@@ -70,11 +73,11 @@ func lanePlanRows() []planRow {
 			belowU:  wantPlan(hits("watch_unread", "<"), rowidEq),
 			aboveU:  wantPlan(hits("watch_unread", ">"), rowidEq),
 			newer:   wantPlan(hits("watch_unread", ">")), // no join: the index alone answers it
-			belowT:  wantPlan(hits("watch_rule", "<"), rowidEq),
-			aboveT:  wantPlan(hits("watch_rule", ">"), rowidEq),
-			belowUT: wantPlan(hits("watch_unread", "<"), rowidEq),
-			aboveUT: wantPlan(hits("watch_unread", ">"), rowidEq),
-			newerT:  wantPlan(hits("watch_unread", ">"), rowidEq), // the tier is the article's: one PK probe per hit
+			belowT:  wantPlan(hits("watch_rule_tier", "<"), rowidEq),
+			aboveT:  wantPlan(hits("watch_rule_tier", ">"), rowidEq),
+			belowUT: wantPlan(hits("watch_unread_tier", "<"), rowidEq),
+			aboveUT: wantPlan(hits("watch_unread_tier", ">"), rowidEq),
+			newerT:  wantPlan(hits("watch_unread_tier", ">")), // the hit's own tier: no join
 		},
 		LaneCategory: { // the watch lane's shapes over category_hits (D136)
 			below:   wantPlan(cats("category_lane", "<"), rowidEq),
@@ -82,11 +85,11 @@ func lanePlanRows() []planRow {
 			belowU:  wantPlan(cats("category_unread", "<"), rowidEq),
 			aboveU:  wantPlan(cats("category_unread", ">"), rowidEq),
 			newer:   wantPlan(cats("category_unread", ">")),
-			belowT:  wantPlan(cats("category_lane", "<"), rowidEq),
-			aboveT:  wantPlan(cats("category_lane", ">"), rowidEq),
-			belowUT: wantPlan(cats("category_unread", "<"), rowidEq),
-			aboveUT: wantPlan(cats("category_unread", ">"), rowidEq),
-			newerT:  wantPlan(cats("category_unread", ">"), rowidEq),
+			belowT:  wantPlan(cats("category_lane_tier", "<"), rowidEq),
+			aboveT:  wantPlan(cats("category_lane_tier", ">"), rowidEq),
+			belowUT: wantPlan(cats("category_unread_tier", "<"), rowidEq),
+			aboveUT: wantPlan(cats("category_unread_tier", ">"), rowidEq),
+			newerT:  wantPlan(cats("category_unread_tier", ">")),
 		},
 	}
 	var rows []planRow

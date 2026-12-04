@@ -52,10 +52,13 @@ var searchScope = map[LaneKind]string{
 }
 
 // searchTierTest is a threshold's test on an FTS5 row f (D189):
-// its article's tier, one probe by rowid, inside the MATCH statement and
-// after the scope's test, so the cut's LIMIT counts only the matches the
-// threshold shows. Its argument follows the scope's, before the keyset's.
-const searchTierTest = ` AND EXISTS (SELECT 1 FROM articles s NOT INDEXED WHERE s.id = f.rowid AND s.tier >= ?)`
+// its article's tier, one probe of the all lane's tiered twin
+// (D203), which holds the scored articles alone, so an unscored
+// match misses at once and its row is never read; inside the MATCH
+// statement and after the scope's test, so the cut's LIMIT counts only the
+// matches the threshold shows. Its argument follows the scope's, before the
+// keyset's.
+const searchTierTest = ` AND EXISTS (SELECT 1 FROM articles s INDEXED BY articles_tier WHERE s.id = f.rowid AND s.tier >= ?)`
 
 // searchPageStmts are a search's statements, one laneSQL per scope kind
 // (D88), so the ordered-lane pager runs a search as it runs a lane: its

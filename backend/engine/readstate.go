@@ -64,11 +64,31 @@ var markLaneWhere = map[LaneKind]string{
     AND read = 0`,
 }
 
+// markLaneTierWhere is each ordered lane's mark under a tier threshold
+// (D189): its unread members at or above it, the ones the lane shows,
+// through the tiered twin of the mark's index (D203), which holds
+// the scored unread members alone, so an unscored one is never read and
+// stays unread (SQL's NULL >= ? is never true). The test is on the
+// articles row in all, f: and t:, and on the hit's mirror of its article's
+// tier in w: and c:, inside their hits' subquery, as their lanes test it.
+// Its argument comes after upto.
+var markLaneTierWhere = map[LaneKind]string{
+	LaneAll:  `UPDATE articles INDEXED BY articles_unread_id_tier SET read = 1 WHERE read = 0 AND id <= ? AND tier >= ?`,
+	LaneFeed: `UPDATE articles INDEXED BY articles_unread_tier SET read = 1 WHERE feed_id = ? AND read = 0 AND id <= ? AND tier >= ?`,
+	LaneTag: `UPDATE articles INDEXED BY articles_unread_tier SET read = 1
+  WHERE feed_id IN (SELECT id FROM feeds WHERE tag = ?) AND read = 0 AND id <= ? AND tier >= ?`,
+	LaneWatch: `UPDATE articles NOT INDEXED SET read = 1
+  WHERE id IN (SELECT article_id FROM watch_hits INDEXED BY watch_unread_tier
+      WHERE rule = ? AND read = 0 AND article_id <= ? AND tier >= ?)
+    AND read = 0`,
+	LaneCategory: `UPDATE articles NOT INDEXED SET read = 1
+  WHERE id IN (SELECT article_id FROM category_hits INDEXED BY category_unread_tier
+      WHERE category = ? AND read = 0 AND article_id <= ? AND tier >= ?)
+    AND read = 0`,
+}
+
 // markLaneSQL marks read every unread member of an ordered lane up to an id;
-// markLaneTierSQL only those at or above a tier threshold (D189),
-// the members the lane shows under it: its test is on the articles UPDATE's
-// own row (the outer UPDATE of w: and c:), its argument after upto, and
-// SQL's NULL >= ? leaves an unscored article unread.
+// markLaneTierSQL only those at or above a tier threshold.
 var markLaneSQL, markLaneTierSQL = buildMarkLaneSQL()
 
 func buildMarkLaneSQL() (plain, tiered map[LaneKind]string) {
@@ -77,7 +97,7 @@ func buildMarkLaneSQL() (plain, tiered map[LaneKind]string) {
 	plain, tiered = map[LaneKind]string{}, map[LaneKind]string{}
 	for k, where := range markLaneWhere {
 		plain[k] = where + returning
-		tiered[k] = where + ` AND tier >= ?` + returning
+		tiered[k] = markLaneTierWhere[k] + returning
 	}
 	return plain, tiered
 }

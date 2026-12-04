@@ -873,9 +873,10 @@ func searchPlanRows() []planRow {
 		// (D136).
 		cExists = `SEARCH h EXISTS USING PRIMARY KEY \(article_id=\? AND category=\?\)`
 		// Under a threshold (D189) the cut reads each candidate's
-		// tier from its articles row, one probe by rowid; the count reads it
-		// from the row its join already holds.
-		sTier = `SEARCH s EXISTS USING INTEGER PRIMARY KEY \(rowid=\?\)`
+		// tier from the all lane's tiered twin (D203), one probe that
+		// misses at once for an unscored match and never reads its row; the
+		// count reads it from the row its join already holds.
+		sTier = `SEARCH s EXISTS USING COVERING INDEX articles_tier \(id=\? AND tier>\?\)`
 	)
 	scopeLine := map[LaneKind]string{LaneFeed: sFeed, LaneTag: sTag, LaneWatch: hExists, LaneCategory: cExists}
 	names := map[LaneKind]string{LaneAll: "all", LaneFeed: "f:", LaneTag: "t:", LaneWatch: "w:", LaneCategory: "c:"}

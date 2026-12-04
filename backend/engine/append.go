@@ -204,7 +204,8 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 		return err
 	}
 	defer insFTS.Close()
-	insHit, err := t.tx.PrepareContext(ctx, `INSERT INTO watch_hits(article_id, rule, read) VALUES (?, ?, ?)`)
+	// A hit carries its article's read flag and tier (D203).
+	insHit, err := t.tx.PrepareContext(ctx, `INSERT INTO watch_hits(article_id, rule, read, tier) VALUES (?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -226,7 +227,7 @@ VALUES (?, ?, ?, nullif(?, 0), ?, nullif(?, ''), ?, ?, ?)`)
 			if !r.matches(a.Prep) {
 				continue
 			}
-			if _, err := insHit.ExecContext(ctx, a.ID, r.name, boolInt(a.Read)); err != nil {
+			if _, err := insHit.ExecContext(ctx, a.ID, r.name, boolInt(a.Read), a.Prep.Tier); err != nil {
 				return err
 			}
 			rd := d.rule(r.name)

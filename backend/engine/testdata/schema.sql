@@ -2,7 +2,7 @@
 -- (backend/engine/schema_test.go); regenerate with `go test ./engine -run TestSchemaGolden
 -- -update` from backend/ and review the diff. Each object's sql is the text sqlite_schema
 -- stores, verbatim; a shadow table, sqlite_sequence and an automatic index are SQLite's own.
--- user_version 14, application_id 0x64727200
+-- user_version 15, application_id 0x64727200
 
 -- table ai_batches
 CREATE TABLE ai_batches(id TEXT PRIMARY KEY, kind TEXT NOT NULL, sent_at INTEGER NOT NULL,
@@ -61,6 +61,14 @@ CREATE INDEX articles_feed_fetched ON articles(feed_id, fetched_at);
 --   1|2|fetched_at|0|BINARY|1
 --   2|-1||0|BINARY|0
 
+-- index articles_feed_tier on articles
+CREATE INDEX articles_feed_tier      ON articles(feed_id, id, tier) WHERE tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|feed_id|0|BINARY|1
+--   1|0|id|0|BINARY|1
+--   2|9|tier|0|BINARY|1
+--   3|-1||0|BINARY|0
+
 -- index articles_id_feed on articles
 CREATE INDEX articles_id_feed ON articles(id, feed_id);
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
@@ -74,6 +82,13 @@ CREATE INDEX articles_saved     ON articles(saved) WHERE saved IS NOT NULL;
 --   0|7|saved|0|BINARY|1
 --   1|-1||0|BINARY|0
 
+-- index articles_tier on articles
+CREATE INDEX articles_tier           ON articles(id, tier) WHERE tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|0|id|0|BINARY|1
+--   1|9|tier|0|BINARY|1
+--   2|-1||0|BINARY|0
+
 -- index articles_unread on articles
 CREATE INDEX articles_unread    ON articles(feed_id, id) WHERE read = 0;
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
@@ -86,6 +101,21 @@ CREATE INDEX articles_unread_id ON articles(id) WHERE read = 0;
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
 --   0|0|id|0|BINARY|1
 --   1|-1||0|BINARY|0
+
+-- index articles_unread_id_tier on articles
+CREATE INDEX articles_unread_id_tier ON articles(id, tier) WHERE read = 0 AND tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|0|id|0|BINARY|1
+--   1|9|tier|0|BINARY|1
+--   2|-1||0|BINARY|0
+
+-- index articles_unread_tier on articles
+CREATE INDEX articles_unread_tier    ON articles(feed_id, id, tier) WHERE read = 0 AND tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|feed_id|0|BINARY|1
+--   1|0|id|0|BINARY|1
+--   2|9|tier|0|BINARY|1
+--   3|-1||0|BINARY|0
 
 -- virtual articles_fts
 CREATE VIRTUAL TABLE articles_fts USING fts5(tf, content='', contentless_delete=1, detail=full, tokenize='unicode61 remove_diacritics 0', prefix='3');
@@ -165,12 +195,13 @@ CREATE UNIQUE INDEX categories_sibling ON categories(parent, name COLLATE NOCASE
 --   2|-1||0|BINARY|0
 
 -- table category_hits
-CREATE TABLE category_hits(article_id INTEGER, category INTEGER, read INTEGER NOT NULL DEFAULT 0,
+CREATE TABLE category_hits(article_id INTEGER, category INTEGER, read INTEGER NOT NULL DEFAULT 0, tier INTEGER,
   PRIMARY KEY(article_id, category)) WITHOUT ROWID;
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|article_id|INTEGER|1||1|0
 --   1|category|INTEGER|1||2|0
 --   2|read|INTEGER|1|0|0|0
+--   3|tier|INTEGER|0||0|0
 
 -- index category_lane on category_hits
 CREATE INDEX category_lane   ON category_hits(category, article_id);
@@ -178,11 +209,25 @@ CREATE INDEX category_lane   ON category_hits(category, article_id);
 --   0|1|category|0|BINARY|1
 --   1|0|article_id|0|BINARY|1
 
+-- index category_lane_tier on category_hits
+CREATE INDEX category_lane_tier      ON category_hits(category, article_id, tier) WHERE tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|category|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+--   2|3|tier|0|BINARY|1
+
 -- index category_unread on category_hits
 CREATE INDEX category_unread ON category_hits(category, article_id) WHERE read = 0;
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
 --   0|1|category|0|BINARY|1
 --   1|0|article_id|0|BINARY|1
+
+-- index category_unread_tier on category_hits
+CREATE INDEX category_unread_tier    ON category_hits(category, article_id, tier) WHERE read = 0 AND tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|category|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+--   2|3|tier|0|BINARY|1
 
 -- table category_sorts
 CREATE TABLE category_sorts(article_id INTEGER PRIMARY KEY, tv INTEGER NOT NULL, state INTEGER NOT NULL,
@@ -329,12 +374,13 @@ CREATE INDEX summary_queue_batch ON summary_queue(batch) WHERE batch IS NOT NULL
 --   1|-1||0|BINARY|0
 
 -- table watch_hits
-CREATE TABLE watch_hits(article_id INTEGER, rule TEXT, read INTEGER NOT NULL DEFAULT 0,
+CREATE TABLE watch_hits(article_id INTEGER, rule TEXT, read INTEGER NOT NULL DEFAULT 0, tier INTEGER,
   PRIMARY KEY(article_id, rule)) WITHOUT ROWID;
 -- PRAGMA table_xinfo: cid|name|type|notnull|dflt_value|pk|hidden
 --   0|article_id|INTEGER|1||1|0
 --   1|rule|TEXT|1||2|0
 --   2|read|INTEGER|1|0|0|0
+--   3|tier|INTEGER|0||0|0
 
 -- index watch_rule on watch_hits
 CREATE INDEX watch_rule   ON watch_hits(rule, article_id);
@@ -342,11 +388,25 @@ CREATE INDEX watch_rule   ON watch_hits(rule, article_id);
 --   0|1|rule|0|BINARY|1
 --   1|0|article_id|0|BINARY|1
 
+-- index watch_rule_tier on watch_hits
+CREATE INDEX watch_rule_tier         ON watch_hits(rule, article_id, tier) WHERE tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|rule|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+--   2|3|tier|0|BINARY|1
+
 -- index watch_unread on watch_hits
 CREATE INDEX watch_unread ON watch_hits(rule, article_id) WHERE read = 0;
 -- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
 --   0|1|rule|0|BINARY|1
 --   1|0|article_id|0|BINARY|1
+
+-- index watch_unread_tier on watch_hits
+CREATE INDEX watch_unread_tier       ON watch_hits(rule, article_id, tier) WHERE read = 0 AND tier IS NOT NULL;
+-- PRAGMA index_xinfo: seqno|cid|name|desc|coll|key
+--   0|1|rule|0|BINARY|1
+--   1|0|article_id|0|BINARY|1
+--   2|3|tier|0|BINARY|1
 
 -- table watch_rules
 CREATE TABLE watch_rules(name TEXT PRIMARY KEY, spec TEXT NOT NULL, since INTEGER NOT NULL,

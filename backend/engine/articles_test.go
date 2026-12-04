@@ -527,7 +527,8 @@ func TestListArticlesPlans(t *testing.T) {
 	}
 	var rows []planRow
 	// MinTier (D189) adds tier >= ? as a test on the row: each case
-	// keeps its index, which no longer covers (no index holds tier); the
+	// keeps its index, which no longer covers. ListArticles is not pinned
+	// to the tiered twins (D203), the indexes that hold tier; the
 	// count is drr_list_articles' total under min_tier.
 	for flags := range 8 {
 		unread, saved, tiered := flags&1 != 0, flags&2 != 0, flags&4 != 0

@@ -74,8 +74,9 @@ func Production(d Dist) Spec { return Spec{Articles: 1_000_000, Feeds: 600, Dist
 // and the build ends with the cycle end's merge rounds (D78). 6: two
 // top-level categories, dense and sparse, hold the articles whose titles
 // carry the rule markers, and every other article is under No category
-// (D136).
-const GeneratorVersion = 6
+// (D136). 7: the same sorting scores every live article with TierOf's
+// tier (D203), so the gate's tier rows walk scored lanes.
+const GeneratorVersion = 7
 
 // MergePages is the leaf pages one of the build's FTS5 merge rounds writes:
 // the cycle end's own (the main package's ftsMergePages, pinned equal by
@@ -382,9 +383,38 @@ func buildCaughtUp(ctx context.Context, dir string, spec Spec) error {
 	})
 }
 
+// rateUnscored is the share of articles the build leaves unscored
+// (D203): ~12 %, the production 7-day unscored share. The twins
+// leave the unscored out whatever the share.
+const rateUnscored = 0.12
+
+// TierOf is article id's relevance tier in the build (D189,
+// D203): unscored (nil) with probability rateUnscored, else the
+// harness's sort-round mix (the main package's perfVerdictTier): of every
+// ten, two must, three read, three maybe, two skip.
+func TierOf(id int64, seed uint64) *int {
+	if unitDraw(seed, id, 26) < rateUnscored {
+		return nil
+	}
+	var t int
+	switch k := draw(seed, id, 27) % 10; {
+	case k < 2:
+		t = engine.TierMust
+	case k < 5:
+		t = engine.TierRead
+	case k < 8:
+		t = engine.TierMaybe
+	default:
+		t = engine.TierSkip
+	}
+	return &t
+}
+
 // applyCategories adds the two branches and sorts every live article:
 // verdicts in batches of engine.ExpireBudget, an article whose title carries
-// both markers under both branches.
+// both markers under both branches, each with TierOf's tier, which
+// ApplySorts writes to the article and mirrors into its hits and buckets as
+// a scored round does (D203).
 func applyCategories(ctx context.Context, st *engine.Store, v *vocab, spec Spec, l layout) error {
 	var dense, sparse int64
 	var tv int64
@@ -413,7 +443,7 @@ func applyCategories(ctx context.Context, st *engine.Store, v *vocab, spec Spec,
 			if strings.Contains(title, sparseMarker) {
 				cats = append(cats, sparse)
 			}
-			vs = append(vs, engine.SortVerdict{ID: id, Categories: cats})
+			vs = append(vs, engine.SortVerdict{ID: id, Categories: cats, Tier: TierOf(id, spec.Seed)})
 		}
 		if err := st.Write(ctx, func(tx *engine.Tx) error {
 			_, stale, err := tx.ApplySorts(ctx, tv, vs)

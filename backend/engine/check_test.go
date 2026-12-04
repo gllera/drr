@@ -144,6 +144,11 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 		{"hit read mismatch", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `UPDATE watch_hits SET read = 1 - read WHERE article_id = ?`, c.ids[2])
 		}, func(checkStore) string { return "1 watch hits disagree with their article's read flag" }},
+		// D203: a hit mirrors its article's tier, which the
+		// thresholded lanes read from the hit.
+		{"hit tier mismatch", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE watch_hits SET tier = 3 WHERE article_id = ?`, c.ids[2])
+		}, func(checkStore) string { return "1 watch hits disagree with their article's tier" }},
 		{"invalid key row", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO asset_refs(key, n, owner_feed, size) VALUES ('drr.db', 0, 0, 1)`)
 		}, func(checkStore) string { return `asset_refs row "drr.db" is not an asset key` }},
@@ -178,6 +183,9 @@ func TestCheckFindsEachCorruption(t *testing.T) {
 		{"category hit read mismatch", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `UPDATE category_hits SET read = 1 - read WHERE article_id = ?`, c.ids[1])
 		}, func(checkStore) string { return "1 category hits disagree with their article's read flag" }},
+		{"category hit tier mismatch", func(t *testing.T, c checkStore) {
+			exec(t, c.s, `UPDATE category_hits SET tier = 0 WHERE article_id = ?`, c.ids[1])
+		}, func(checkStore) string { return "1 category hits disagree with their article's tier" }},
 		{"orphan sorts row", func(t *testing.T, c checkStore) {
 			exec(t, c.s, `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (999, 0, 1, 0)`)
 		}, func(checkStore) string { return "1 category_sorts rows name an article that does not exist" }},
@@ -701,6 +709,48 @@ func TestRepairMovesOrphanedArticlesToNoCategory(t *testing.T) {
 	requireSortedHaveHits(t, c.s, "after the repair")
 	requireClean(t, c.s)
 	requireRecount(t, c.s, "after the repair")
+}
+
+// D203: a repair re-mirrors each hit's tier from its article, as
+// it does the read flag, says so for each table, and moves tgen: the hits'
+// tiered twins are what a thresholded w: or c: lane reads, so its members
+// changed. The store checks clean after.
+func TestRepairRemirrorsHitTiers(t *testing.T) {
+	c := newCheckStore(t)
+	exec(t, c.s, `UPDATE watch_hits SET tier = 3 WHERE article_id = ?`, c.ids[2])
+	exec(t, c.s, `UPDATE category_hits SET tier = 0 WHERE article_id = ?`, c.ids[1])
+	before := settingsOf(t, c.s)
+	r, err := c.s.Repair(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.OK() || len(r.Warnings) != 0 {
+		var b bytes.Buffer
+		_, _ = r.WriteTo(&b)
+		t.Fatalf("repair left a finding:\n%s", b.String())
+	}
+	repaired := strings.Join(r.Repaired, "\n")
+	for _, want := range []string{
+		"re-mirrored 1 watch hits from their articles' tiers",
+		"re-mirrored 1 category hits from their articles' tiers",
+	} {
+		if !strings.Contains(repaired, want) {
+			t.Errorf("repaired = %q, want a line containing %q", r.Repaired, want)
+		}
+	}
+	if after := settingsOf(t, c.s); after.TGen != before.TGen+1 {
+		t.Errorf("tgen %d → %d, want +1", before.TGen, after.TGen)
+	}
+	requireClean(t, c.s)
+	requireRecount(t, c.s, "after the repair")
+	// A repair with no tier to re-mirror leaves tgen.
+	tgen := settingsOf(t, c.s).TGen
+	if _, err := c.s.Repair(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := settingsOf(t, c.s).TGen; got != tgen {
+		t.Errorf("a repair with nothing to re-mirror moved tgen %d → %d", tgen, got)
+	}
 }
 
 // cgen moves only when a repair rewrote a category hit (D136): a

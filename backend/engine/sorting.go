@@ -109,11 +109,18 @@ JOIN articles a ON a.id = j.value JOIN feeds f ON f.id = a.feed_id`
 	// whose buckets its tier change moves (D189): one
 	// watch_hits primary-key range.
 	sortUnreadRulesSQL = `SELECT rule FROM watch_hits WHERE article_id = ? AND read = 0`
+	// sortTierWatchHitsSQL and sortTierCatHitsSQL mirror an article's new
+	// tier ?1 into its hits, read or unread (D203): the hits'
+	// tiered twins are what a w: or c: lane under a threshold reads. One
+	// primary-key range each; a hit that already holds it (inserted with
+	// it in this write) is left alone.
+	sortTierWatchHitsSQL = `UPDATE watch_hits SET tier = ?1 WHERE article_id = ?2 AND tier IS NOT ?1`
+	sortTierCatHitsSQL   = `UPDATE category_hits SET tier = ?1 WHERE article_id = ?2 AND tier IS NOT ?1`
 	// sortHitsSQL is an article's hits as they stand, which a verdict
 	// that leaves them so does not rewrite (writeVerdicts).
 	sortHitsSQL       = `SELECT category, read FROM category_hits WHERE article_id = ?`
 	sortDeleteHitsSQL = `DELETE FROM category_hits WHERE article_id = ? RETURNING category, read`
-	sortInsertHitSQL  = `INSERT INTO category_hits(article_id, category, read) VALUES (?, ?, ?)`
+	sortInsertHitSQL  = `INSERT INTO category_hits(article_id, category, read, tier) VALUES (?, ?, ?, ?)`
 	sortSortedSQL     = `INSERT INTO category_sorts(article_id, tv, state, misses) VALUES (?, ?, 1, 0)
 ON CONFLICT(article_id) DO UPDATE SET tv = excluded.tv, state = 1, misses = 0`
 	// sortMissSQL counts one miss: misses + 1 under the row's own tv, else a
@@ -343,7 +350,8 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 	for _, p := range []struct {
 		dst **sql.Stmt
 		sql string
-	}{{&st.tier, sortSetTierSQL}, {&st.rules, sortUnreadRulesSQL}} {
+	}{{&st.tier, sortSetTierSQL}, {&st.rules, sortUnreadRulesSQL},
+		{&st.watchTiers, sortTierWatchHitsSQL}, {&st.catTiers, sortTierCatHitsSQL}} {
 		if *p.dst, err = t.tx.PrepareContext(ctx, p.sql); err != nil {
 			return 0, false, false, fmt.Errorf("prepare sorting statement: %w", err)
 		}
@@ -379,7 +387,7 @@ func (t *Tx) writeVerdicts(ctx context.Context, tv int64, vs []SortVerdict, top 
 				return 0, false, false, err
 			}
 			for _, c := range set {
-				if _, err := st.insertHit.ExecContext(ctx, v.ID, c, boolInt(read)); err != nil {
+				if _, err := st.insertHit.ExecContext(ctx, v.ID, c, boolInt(read), next); err != nil {
 					return 0, false, false, fmt.Errorf("article %d: category hit %d: %w", v.ID, c, err)
 				}
 				cd := d.cat(c)
@@ -639,9 +647,10 @@ func (t *Tx) bumpHitChange(ctx context.Context, changed, reached bool) error {
 // call: the driver has no statement cache (InsertArticles' note).
 type sortStmts struct {
 	read, deleteHits, insertHit, upsert *sql.Stmt
-	// tier and rules are a tier write's (writeTier, D189), which
+	// tier and rules are a tier write's (writeTier, D189), and
+	// watchTiers and catTiers its hits' mirror (D203), which
 	// writeVerdicts alone compiles: no other sorting write changes a tier.
-	tier, rules *sql.Stmt
+	tier, rules, watchTiers, catTiers *sql.Stmt
 }
 
 // prepareSortStmts compiles the shared statements and upsertSQL, the call's
@@ -666,7 +675,7 @@ func (t *Tx) prepareSortStmts(ctx context.Context, upsertSQL string) (*sortStmts
 }
 
 func (st *sortStmts) close() {
-	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert, st.tier, st.rules} {
+	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert, st.tier, st.rules, st.watchTiers, st.catTiers} {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -711,15 +720,20 @@ func (st *sortStmts) articleRead(ctx context.Context, id int64) (read bool, tier
 	return false, nil, false, fmt.Errorf("article %d: %w", id, err)
 }
 
-// writeTier stores to, a tier, as article id's and, when the article is
-// unread, moves it from tier from's bucket to to's on its feed and on every
-// rule its unread watch hits name (D189), unread left as it is;
-// its branches' buckets are writeVerdicts'. A read article's change moves
-// no counter.
+// writeTier stores to, a tier, as article id's and as each of its hits'
+// (D203) and, when the article is unread, moves it from tier from's
+// bucket to to's on its feed and on every rule its unread watch hits name
+// (D189), unread left as it is; its branches' buckets are
+// writeVerdicts'. A read article's change moves no counter.
 func (st *sortStmts) writeTier(ctx context.Context, id int64, read bool, from, to *int, d *deltas) error {
 	var feed int
 	if err := st.tier.QueryRowContext(ctx, *to, id).Scan(&feed); err != nil {
 		return fmt.Errorf("article %d: tier: %w", id, err)
+	}
+	for _, mirror := range []*sql.Stmt{st.watchTiers, st.catTiers} {
+		if _, err := mirror.ExecContext(ctx, *to, id); err != nil {
+			return fmt.Errorf("article %d: hit tiers: %w", id, err)
+		}
 	}
 	if read {
 		return nil

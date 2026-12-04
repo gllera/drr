@@ -79,6 +79,24 @@ func TestPlacementRates(t *testing.T) {
 	}
 }
 
+// D203: TierOf's mix over 1M ids (±1 % relative): rateUnscored
+// unscored, and of the scored two in ten must, three read, three maybe, two
+// skip (the harness's sort-round mix).
+func TestTierRates(t *testing.T) {
+	const n = 1_000_000
+	var got engine.Buckets
+	for id := range int64(n) {
+		got[engine.TierBucket(TierOf(id, small.Seed))]++
+	}
+	scored := 1 - rateUnscored
+	// The buckets: unscored, then skip, maybe, read, must.
+	for bucket, rate := range []float64{rateUnscored, scored * 0.2, scored * 0.3, scored * 0.3, scored * 0.2} {
+		if rel := (float64(got[bucket])/n - rate) / rate; rel > 0.01 || rel < -0.01 {
+			t.Errorf("bucket %d: %d of %d = %.5f, want %.5f (±1 %% relative)", bucket, got[bucket], n, float64(got[bucket])/n, rate)
+		}
+	}
+}
+
 func TestVocabularyAvoidsTheGatedTokens(t *testing.T) {
 	v := newVocab(small.Seed)
 	if len(v.words) != vocabSize {
@@ -240,6 +258,79 @@ func TestBuildSmallStoreCategories(t *testing.T) {
 	}
 	if counts[engine.NoCategory]+counts[sh.DenseCategory]+counts[sh.SparseCategory] < live {
 		t.Errorf("hits %v do not cover %d articles", counts, live)
+	}
+}
+
+// D203: the build scores every live article with TierOf's tier
+// through the categories' ApplySorts, so its hits mirror it and its buckets
+// carry it (a clean check); and each branch and rule the gate pages holds
+// scored articles on both sides of the threshold 2, so a tiered page walks
+// scored members, beside unscored ones its twins leave out.
+func TestBuildSmallStoreTiers(t *testing.T) {
+	dir := t.TempDir()
+	if err := Build(ctx, dir, small); err != nil {
+		t.Fatal(err)
+	}
+	st := open(t, dir)
+	requireClean(t, st)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, engine.FileName)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT id, tier FROM articles ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live, unscored int
+	for rows.Next() {
+		var id int64
+		var tier *int
+		if err := rows.Scan(&id, &tier); err != nil {
+			t.Fatal(err)
+		}
+		live++
+		if want := TierOf(id, small.Seed); engine.TierBucket(tier) != engine.TierBucket(want) {
+			t.Fatalf("article %d: tier bucket %d, want %d", id, engine.TierBucket(tier), engine.TierBucket(want))
+		}
+		if tier == nil {
+			unscored++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	if live != small.Articles || unscored == 0 || unscored == live {
+		t.Errorf("%d live articles, %d unscored", live, unscored)
+	}
+	for _, q := range []string{
+		`SELECT 'category ' || category, sum(tier >= 2), sum(tier < 2) FROM category_hits GROUP BY category`,
+		`SELECT 'rule ' || rule, sum(tier >= 2), sum(tier < 2) FROM watch_hits GROUP BY rule`,
+	} {
+		lanes, err := db.QueryContext(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for lanes.Next() {
+			var name string
+			var above, below int
+			if err := lanes.Scan(&name, &above, &below); err != nil {
+				t.Fatal(err)
+			}
+			n++
+			if above == 0 || below == 0 {
+				t.Errorf("%s: %d scored at or above 2, %d below, want both", name, above, below)
+			}
+		}
+		if err := lanes.Err(); err != nil {
+			t.Fatal(err)
+		}
+		_ = lanes.Close()
+		if n < 2 {
+			t.Errorf("%s: %d lanes", q, n)
+		}
 	}
 }
 

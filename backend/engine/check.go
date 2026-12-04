@@ -349,6 +349,11 @@ WHERE rule NOT IN (SELECT name FROM watch_rules) GROUP BY rule ORDER BY rule`
 	orphanHitsSQL = `SELECT count(*) FROM watch_hits WHERE article_id NOT IN (SELECT id FROM articles)`
 	hitReadSQL    = `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id
 WHERE h.read <> a.read`
+	// A hit mirrors its article's tier as it does its read flag
+	// (D203): the hits' tiered twins are what a thresholded lane
+	// reads.
+	hitTierCheckSQL = `SELECT count(*) FROM watch_hits h JOIN articles a ON a.id = h.article_id
+WHERE h.tier IS NOT a.tier`
 	// sentinelMissingSQL is 1 when the No category row is gone, one
 	// primary-key probe. sentinelRestoreSQL is migration 7's insert.
 	sentinelMissingSQL = `SELECT NOT EXISTS (SELECT 1 FROM categories WHERE id = -1)`
@@ -362,6 +367,8 @@ WHERE category NOT IN (SELECT id FROM categories) GROUP BY category ORDER BY cat
 	orphanCatHitsSQL = `SELECT count(*) FROM category_hits WHERE article_id NOT IN (SELECT id FROM articles)`
 	catHitReadSQL    = `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id
 WHERE h.read <> a.read`
+	catHitTierCheckSQL = `SELECT count(*) FROM category_hits h JOIN articles a ON a.id = h.article_id
+WHERE h.tier IS NOT a.tier`
 	orphanSortsSQL = `SELECT count(*) FROM category_sorts WHERE article_id NOT IN (SELECT id FROM articles)`
 	// orphanSourcesSQL is the category_sources rows (D137) whose holder is
 	// neither the tree (-1, D138) nor a live branch, whose feed source
@@ -476,6 +483,7 @@ func (t *Tx) check(ctx context.Context, r *Report) error {
 	if err := t.countErrors(ctx, r, []countCheck{
 		{orphanHitsSQL, "%d watch hits name an article that does not exist"},
 		{hitReadSQL, "%d watch hits disagree with their article's read flag"},
+		{hitTierCheckSQL, "%d watch hits disagree with their article's tier"},
 	}); err != nil {
 		return err
 	}
@@ -579,6 +587,7 @@ func (t *Tx) checkCategories(ctx context.Context, r *Report) error {
 	if err := t.countErrors(ctx, r, []countCheck{
 		{orphanCatHitsSQL, "%d category hits name an article that does not exist"},
 		{catHitReadSQL, "%d category hits disagree with their article's read flag"},
+		{catHitTierCheckSQL, "%d category hits disagree with their article's tier"},
 		{orphanSortsSQL, "%d category_sorts rows name an article that does not exist"},
 	}); err != nil {
 		return err
@@ -760,6 +769,12 @@ WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		"re-mirrored %d watch hits from their articles' read flags"); err != nil {
 		return nil, err
 	}
+	retieredRules, err := affected(`UPDATE watch_hits SET tier = (SELECT a.tier FROM articles a WHERE a.id = article_id)
+WHERE tier IS NOT (SELECT a.tier FROM articles a WHERE a.id = article_id)`,
+		"re-mirrored %d watch hits from their articles' tiers")
+	if err != nil {
+		return nil, err
+	}
 	rules, err := t.ruleCounts(ctx)
 	if err != nil {
 		return nil, err
@@ -815,6 +830,12 @@ RETURNING article_id`)
 	remirroredCats, err := affected(`UPDATE category_hits SET read = (SELECT a.read FROM articles a WHERE a.id = article_id)
 WHERE read <> (SELECT a.read FROM articles a WHERE a.id = article_id)`,
 		"re-mirrored %d category hits from their articles' read flags")
+	if err != nil {
+		return nil, err
+	}
+	retieredCats, err := affected(`UPDATE category_hits SET tier = (SELECT a.tier FROM articles a WHERE a.id = article_id)
+WHERE tier IS NOT (SELECT a.tier FROM articles a WHERE a.id = article_id)`,
+		"re-mirrored %d category hits from their articles' tiers")
 	if err != nil {
 		return nil, err
 	}
@@ -930,6 +951,14 @@ WHERE batch IS NOT NULL AND batch NOT IN (SELECT id FROM ai_batches)`,
 	}
 	if ghostCats+remirroredCats > 0 {
 		if _, err := t.bump(ctx, "cgen"); err != nil {
+			return nil, err
+		}
+	}
+	// A hit's tier is what a thresholded w: or c: lane reads
+	// (D203): rewriting one changed its members, as a tier write
+	// does (D189).
+	if retieredRules+retieredCats > 0 {
+		if _, err := t.bump(ctx, "tgen"); err != nil {
 			return nil, err
 		}
 	}

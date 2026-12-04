@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -80,19 +81,25 @@ const cardCols = `a.id, a.feed_id, coalesce(a.published, a.fetched_at), coalesce
 // plan: INDEXED BY names the index, NOT INDEXED leaves the rowid, CROSS JOIN
 // fixes the loop order, and the unread variants spell the literal read = 0 a
 // partial index can be proved from. The T variants are their twins under a
-// tier threshold (D189): the same plan, with tierFilter after the
-// lane's filter, so the threshold's argument follows the lane's and precedes
-// the cursor's. plan_lanes_test.go asserts every one.
+// tier threshold (D189): the same loop over the tiered twin of the
+// untiered statement's index (D203), with the threshold's test after
+// the lane's filter, so its argument follows the lane's and precedes the
+// cursor's. plan_lanes_test.go asserts every one.
 type laneSQL struct {
 	below, above, belowU, aboveU, newerUnread      string
 	belowT, aboveT, belowUT, aboveUT, newerUnreadT string
 	exists                                         string // "" for all: it always exists
 }
 
-// tierFilter is a threshold's test on the article row a (D189).
-// It holds no read = 0, so it leaves a statement's partial index provable,
-// and SQL's NULL >= ? is never true, so an unscored article never shows.
+// tierFilter is a threshold's test on the article row a (D189), the
+// search's; a lane's is tierTest of its shape's tier column. It holds no
+// read = 0, so it leaves a statement's partial index provable, and SQL's
+// NULL >= ? is never true, so an unscored article never shows.
 const tierFilter = ` AND a.tier >= ?`
+
+// tierTest is a threshold's test on col, an article's tier or a hit's
+// mirror of it.
+func tierTest(col string) string { return ` AND ` + col + ` >= ?` }
 
 // laneShape is the table design §3.2 generates the statements from.
 type laneShape struct {
@@ -101,32 +108,46 @@ type laneShape struct {
 	// fromU). The watch and category lanes count from their partial unread
 	// index without the join to articles, which reads one article page per
 	// hit; the counts differ only for a hit whose article is gone, corruption
-	// `store check` reports. Under a threshold the tier is the article's, so
-	// newerUnreadT always counts from fromU, the join (D189).
+	// `store check` reports.
 	countFrom string
+	// fromT and fromUT are from and fromU over their indexes' tiered twins
+	// (D203: the same keys then tier, partial on tier IS NOT NULL),
+	// which hold the lane's scored members alone, so a threshold never reads
+	// an unscored one; tier is the column the threshold tests in the twin,
+	// the hit's own mirror of its article's tier in the watch and category
+	// lanes. countFromT is countFrom's twin ("" keeps fromUT): those two
+	// lanes count from the hits' twin alone.
+	fromT, fromUT, tier, countFromT string
 }
 
 var laneShapes = map[LaneKind]laneShape{
 	LaneAll: {
 		from: `articles a NOT INDEXED`, fromU: `articles a INDEXED BY articles_unread_id`,
 		filter: `1`, unread: `a.read = 0`, idcol: `a.id`,
+		fromT: `articles a INDEXED BY articles_tier`, fromUT: `articles a INDEXED BY articles_unread_id_tier`, tier: `a.tier`,
 	},
 	LaneFeed: {
 		from: `articles a INDEXED BY articles_feed`, fromU: `articles a INDEXED BY articles_unread`,
 		filter: `a.feed_id = ?`, unread: `a.read = 0`, idcol: `a.id`,
 		exists: `SELECT 1 FROM feeds WHERE id = ?`,
+		fromT:  `articles a INDEXED BY articles_feed_tier`, fromUT: `articles a INDEXED BY articles_unread_tier`, tier: `a.tier`,
 	},
 	LaneTag: {
 		from: `articles a INDEXED BY articles_feed`, fromU: `articles a INDEXED BY articles_unread`,
 		filter: `a.feed_id IN (SELECT id FROM feeds WHERE tag = ?)`, unread: `a.read = 0`, idcol: `a.id`,
 		exists: `SELECT 1 FROM feeds WHERE tag = ? LIMIT 1`,
+		fromT:  `articles a INDEXED BY articles_feed_tier`, fromUT: `articles a INDEXED BY articles_unread_tier`, tier: `a.tier`,
 	},
 	LaneWatch: {
 		from:   `watch_hits h INDEXED BY watch_rule CROSS JOIN articles a ON a.id = h.article_id`,
 		fromU:  `watch_hits h INDEXED BY watch_unread CROSS JOIN articles a ON a.id = h.article_id`,
 		filter: `h.rule = ?`, unread: `h.read = 0`, idcol: `h.article_id`,
-		countFrom: `watch_hits h INDEXED BY watch_unread`,
-		exists:    `SELECT 1 FROM watch_rules WHERE name = ?`,
+		countFrom:  `watch_hits h INDEXED BY watch_unread`,
+		exists:     `SELECT 1 FROM watch_rules WHERE name = ?`,
+		fromT:      `watch_hits h INDEXED BY watch_rule_tier CROSS JOIN articles a ON a.id = h.article_id`,
+		fromUT:     `watch_hits h INDEXED BY watch_unread_tier CROSS JOIN articles a ON a.id = h.article_id`,
+		tier:       `h.tier`,
+		countFromT: `watch_hits h INDEXED BY watch_unread_tier`,
 	},
 	// A branch's lane is the watch lane over category_hits (D136):
 	// its hits hold the articles sorted into it and into its descendants,
@@ -136,8 +157,12 @@ var laneShapes = map[LaneKind]laneShape{
 		from:   `category_hits h INDEXED BY category_lane CROSS JOIN articles a ON a.id = h.article_id`,
 		fromU:  `category_hits h INDEXED BY category_unread CROSS JOIN articles a ON a.id = h.article_id`,
 		filter: `h.category = ?`, unread: `h.read = 0`, idcol: `h.article_id`,
-		countFrom: `category_hits h INDEXED BY category_unread`,
-		exists:    `SELECT 1 FROM categories WHERE id = ? AND gone = 0`,
+		countFrom:  `category_hits h INDEXED BY category_unread`,
+		exists:     `SELECT 1 FROM categories WHERE id = ? AND gone = 0`,
+		fromT:      `category_hits h INDEXED BY category_lane_tier CROSS JOIN articles a ON a.id = h.article_id`,
+		fromUT:     `category_hits h INDEXED BY category_unread_tier CROSS JOIN articles a ON a.id = h.article_id`,
+		tier:       `h.tier`,
+		countFromT: `category_hits h INDEXED BY category_unread_tier`,
 	},
 }
 
@@ -155,22 +180,19 @@ func buildLaneStmts() map[LaneKind]laneSQL {
 			return `SELECT count(*) FROM (SELECT 1 FROM ` + from + ` WHERE ` + sh.filter + extra + ` AND ` + sh.idcol +
 				` > ? LIMIT ` + fmt.Sprint(NewerUnreadCap) + `)`
 		}
-		u := ` AND ` + sh.unread
-		countFrom := sh.countFrom
-		if countFrom == "" {
-			countFrom = sh.fromU
-		}
+		u, tf := ` AND `+sh.unread, tierTest(sh.tier)
+		countFrom, countFromT := cmp.Or(sh.countFrom, sh.fromU), cmp.Or(sh.countFromT, sh.fromUT)
 		out[k] = laneSQL{
 			below:        sel(sh.from, "", "<", "DESC"),
 			above:        sel(sh.from, "", ">", "ASC"),
 			belowU:       sel(sh.fromU, u, "<", "DESC"),
 			aboveU:       sel(sh.fromU, u, ">", "ASC"),
 			newerUnread:  count(countFrom, u),
-			belowT:       sel(sh.from, tierFilter, "<", "DESC"),
-			aboveT:       sel(sh.from, tierFilter, ">", "ASC"),
-			belowUT:      sel(sh.fromU, tierFilter+u, "<", "DESC"),
-			aboveUT:      sel(sh.fromU, tierFilter+u, ">", "ASC"),
-			newerUnreadT: count(sh.fromU, tierFilter+u),
+			belowT:       sel(sh.fromT, tf, "<", "DESC"),
+			aboveT:       sel(sh.fromT, tf, ">", "ASC"),
+			belowUT:      sel(sh.fromUT, tf+u, "<", "DESC"),
+			aboveUT:      sel(sh.fromUT, tf+u, ">", "ASC"),
+			newerUnreadT: count(countFromT, tf+u),
 			exists:       sh.exists,
 		}
 	}

@@ -366,9 +366,10 @@ func exec(t *testing.T, s *Store, q string, args ...any) {
 // sentinel and gone rows included) against its hits, with no hit naming a
 // missing row or article, every hit mirroring its article's read flag and no
 // sorts row naming a missing article (D136), and no dedup row naming a
-// missing article or disagreeing with its feed or fetched_at (D184), and
+// missing article or disagreeing with its feed or fetched_at (D184),
 // each feed's, rule's and category row's unread buckets against the unread
-// rows or hits of each tier (D189).
+// rows or hits of each tier (D189), and every hit mirroring its article's
+// tier (D203).
 // It returns one line per violation.
 func recountSQL(t *testing.T, s *Store) []string {
 	t.Helper()
@@ -414,6 +415,12 @@ func recountSQL(t *testing.T, s *Store) []string {
 			 FROM category_hits h LEFT JOIN articles a ON a.id = h.article_id WHERE a.id IS NULL OR h.read <> a.read`,
 			`SELECT 'sorts row ' || article_id || ' has no article' FROM category_sorts
 			 WHERE article_id NOT IN (SELECT id FROM articles)`,
+			// A hit mirrors its article's tier as it does its read flag
+			// (D203): the hits' tiered twins read the hit's.
+			`SELECT 'hit ' || h.article_id || '/' || h.rule || ' tier ' || coalesce(h.tier, 'none') || ' vs article ' || coalesce(a.tier, 'none')
+			 FROM watch_hits h JOIN articles a ON a.id = h.article_id WHERE h.tier IS NOT a.tier`,
+			`SELECT 'category hit ' || h.article_id || '/' || h.category || ' tier ' || coalesce(h.tier, 'none') || ' vs article ' || coalesce(a.tier, 'none')
+			 FROM category_hits h JOIN articles a ON a.id = h.article_id WHERE h.tier IS NOT a.tier`,
 			// A dedup row goes with its article and names its feed and
 			// fetched_at (D184).
 			`SELECT 'dedup row ' || k.article_id || ' feed/fetched_at ' || k.feed_id || '/' || k.fetched_at

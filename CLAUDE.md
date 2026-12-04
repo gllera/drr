@@ -107,7 +107,9 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
   7 days. The reader's per-device threshold (`drr-min-tier`, a lane-sheet button and the `t` key,
   hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
-  articles at or above it, and hides the unscored; the saved lane ignores it. The state's `tgen`
+  articles at or above it, and hides the unscored; the saved lane ignores it, and a lane under it
+  reads its index's tiered twin, which holds the scored members alone (D203; schema 15:
+  each hit mirrors its article's tier). The state's `tgen`
   moves with every tier write, and the reader reopens a lane open under a threshold when it does.
   The digest's window lines carry the tier and its edition is stored `must`. Setup: `docs/SELF-HOSTING.md` §9.
 - **AI transforms** (D140; schema 9): a pipe step `#ai name=<transform>` rewrites an article

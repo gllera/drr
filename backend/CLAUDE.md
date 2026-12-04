@@ -152,7 +152,8 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `engine/categories.go` (the tree and its sources) and `engine/sorting.go` (`ApplySorts`,
   `RecordMisses`, the hits and counters, `SortSources`, `ClaimedFeeds`, the release batches).
 - **Relevance tiers** (D189; schema 14, `addRelevance`: `articles.tier`, `categories.tier`,
-  the `ut0..ut4` unread-per-tier counters) — `engine/tier.go` (`NoTier`, `TierSkip..TierMust`,
+  the `ut0..ut4` unread-per-tier counters; schema 15, `addTierIndexes`: the hits' `tier` and the
+  tiered twins, D203) — `engine/tier.go` (`NoTier`, `TierSkip..TierMust`,
   `TierBuckets`, `TierBucket`, `Buckets.AtOrAbove`, `TierName`, `ParseTierName`, `EffectiveTier`,
   `Tx.Profile` and `Tx.SetProfile`), `engine/tier_breakdown.go` (`TierBreakdown`, the 7-day shares
   `/api/overview` carries as `relevance`); the sorter asks for a tier only with a profile
@@ -438,6 +439,13 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   with every write that changes an article's tier, at any id (`writeVerdicts`; never at an
   article's store, the digest edition's tier included), and always with `gen`: a lane shown under
   a threshold changes below its top, and the reader reopens it when `tgen` moves.
+  **A threshold walks the scored members alone** (D203; schema 15): every lane index
+  has a tiered twin (`tierTwinsDDL`: its keys then `tier`, partial on `tier IS NOT NULL`), which
+  the T statements of `pages.go`, the tiered mark lane and the search's tier probe name, so an
+  unscored member is never read. A `watch_hits` or `category_hits` row's `tier` mirrors its
+  article's as its `read` does: written at the hit's insert and by every tier write
+  (`writeTier`, read hits too), reported by `store check` and re-mirrored by `--repair` (moving
+  `tgen`). A new writer of a hit or of `articles.tier` writes both.
 - **Categories** (D136; schema 10): a sorted article holds a `category_hits` row per
   answered branch **and per live ancestor of one**, rolled up at write, so a lane is one range
   scan and counts need no tree walk; an empty answer is one hit on the sentinel `NoCategory` = -1,

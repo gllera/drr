@@ -662,10 +662,10 @@ SELECT id FROM sub`
    WHERE category IN (SELECT value FROM json_each(?1)) LIMIT ?2)
 RETURNING article_id, category, read, ` + hitTierSQL
 	// catOrphansSQL gives each named article that holds no hit any more the
-	// sentinel's, carrying its read flag, and returns the article and the
-	// flag; an article that is gone gets none.
-	catOrphansSQL = `INSERT INTO category_hits(article_id, category, read)
-SELECT a.id, -1, a.read FROM articles a WHERE a.id IN (SELECT value FROM json_each(?))
+	// sentinel's, carrying its read flag and tier (D203), and
+	// returns the article and the flag; an article that is gone gets none.
+	catOrphansSQL = `INSERT INTO category_hits(article_id, category, read, tier)
+SELECT a.id, -1, a.read, a.tier FROM articles a WHERE a.id IN (SELECT value FROM json_each(?))
   AND NOT EXISTS (SELECT 1 FROM category_hits h WHERE h.article_id = a.id)
 RETURNING article_id, read`
 	catHitsLeftSQL      = `SELECT 1 FROM category_hits INDEXED BY category_lane WHERE category IN (SELECT value FROM json_each(?)) LIMIT 1`
