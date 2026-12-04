@@ -321,6 +321,12 @@ func TestPlanResortMirrorsTheEngine(t *testing.T) {
 		}, map[string][]string{"~ category 1": {"resort"}, "~ category 2": {"resort"}}},
 		{"a branch's description", nil, func(d *configDoc) { docBranchOf(d, 2).Description = "Spanish news" },
 			map[string][]string{"~ category 2": {"resort"}}},
+		// The new branch's own change carries the note: a feed it claims
+		// does not, whatever else of the feed changes.
+		{"a new branch claiming a feed whose title changes", nil, func(d *configDoc) {
+			d.Categories = append(d.Categories, categoryConfig{Path: "Tools", Feeds: []string{"https://a.example.com/feed"}})
+			docFeedOf(d, 0).Title = "Alpha 2"
+		}, map[string][]string{"+ category new:3": {"resort"}, "~ feed 0": nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seedConfigFixture(t)

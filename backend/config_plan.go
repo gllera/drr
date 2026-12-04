@@ -157,11 +157,11 @@ func setEffects(cs []configChange, from, to *configDoc) {
 		c := &cs[i]
 		c.Effects = nil
 		switch {
-		case c.Kind == "category" && c.Op != '~', c.Kind == "relevance_profile":
+		case c.Kind == "relevance_profile":
 			c.Effects = []string{"resort"}
 		case c.Kind == "category":
-			listed[c.Key] = true
-			if branchMetaChanges(c, wasName[c.Key], nowName[c.Key]) || !slices.Equal(was[c.Key], now[c.Key]) {
+			listed[c.Key] = true // a new branch's claims re-sort with its addition
+			if c.Op != '~' || branchMetaChanges(c, wasName[c.Key], nowName[c.Key]) || !slices.Equal(was[c.Key], now[c.Key]) {
 				c.Effects = []string{"resort"}
 			}
 		case c.Kind == "category_sources":
