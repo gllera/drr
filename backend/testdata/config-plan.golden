@@ -1,0 +1,47 @@
+drr store edit: 17 changes
+
+  - feed 40 "Old blog"  1,234 articles, 5 saved: deleted for good
+  - category 4 "ai/agents"  0 sub-branches, 1 article filed (the articles stay)   ⟳ re-sorts the last 7 days of articles (paid)
+  ~ dedup_days: 30 → 45
+  ~ transform deals  spec:
+      @@ -1 +1,2 @@
+       prompt: Find the offers.
+      +Keep prices and stock verbatim.
+  + transform news  spec:
+      @@ -0,0 +1,3 @@
+      +use: summary
+      +prompt: |
+      +  Summarize the post.
+  ~ transform short  spec:
+      (only the final line break differs)
+  + watch go  spec:
+      @@ -0,0 +1 @@
+      +title=/go/
+  ~ watch rust  spec:   matches only from now on
+      @@ -1 +1 @@
+      -title=/rust/i
+      +title=/rust|go/i
+  ~ relevance_profile:   ⟳ re-sorts the last 7 days of articles (paid)
+      @@ -1 +1,2 @@
+      -Go and security
+      +Go and security.
+      +Rust, too.
+  ~ category 0 "ai"  tags: news → news, "tech, science"  description:   ⟳ re-sorts the last 7 days of articles (paid)
+      @@ -1 +1 @@
+      -Artificial intelligence
+      +Artificial intelligence: models, research
+  + category "ai/tools"  tier: must   ⟳ re-sorts the last 7 days of articles (paid)
+  ~ category 5 "spain"  closed: true → false   ⟳ re-sorts the last 7 days of articles (paid)
+  ~ feed 0 "Alpha 2"  title: Alpha → Alpha 2  tag: news → (none)
+  ~ feed 12 "Beta"  url: https://b.example.com/feed → https://b2.example.com/feed  pipe: (none) → #readability, #default   (seen history kept)
+  + feed "Example News"  url: https://n.example.com/feed  tag: english  expire_days: 30  dedup_title: true
+  ~ category_sources  tags: english → english, spanish   ⟳ re-sorts the last 7 days of articles (paid)
+  - recipe read
+
+drr store edit: 5 conflicts
+
+  ! dedup_days: yours 45, the store now 60: edit to resolve
+  ! transform deals: yours and the store's differ: edit to resolve
+  ! watch go: yours and the store's differ: edit to resolve
+  ! category 0 "ai"  description: yours "AI:\nmodels", the store now (none): edit to resolve
+  ! feed 12 "Beta"  url: yours https://x.example.com/feed, the store now https://y.example.com/feed: edit to resolve

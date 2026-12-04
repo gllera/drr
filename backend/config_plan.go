@@ -1,0 +1,801 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf16"
+
+	"drr/engine"
+	"drr/internal/jsonx"
+)
+
+// The config editor's plan (D204; the config editor design's "The
+// change list", "Merge" and "Apply"). planConfigEdit merges an edit against
+// the store as one read session finds it, judges the end state, lists the
+// changes in apply order and names each removal's cost and each change's side
+// effects; changesFingerprint is the list's identity, which the apply checks
+// before it writes. renderPlan writes the list for the terminal, and
+// mergedYAML the text an edit with conflicts is resumed on. decodeEditDoc
+// reads the operator's YAML strictly, and lineOfError points an error found
+// in the merged document at the operator's line.
+
+// configEditHeader is the head comment of the document the editor opens
+// (the design's "The document"); docToYAML writes each line after "# ".
+var configEditHeader = []string{
+	"drr configuration. Save and close the editor to see the changes before anything is applied.",
+	"Removing an entry deletes it (a feed with its articles). An entry without an id is new.",
+	"Comments are not kept: this file is rebuilt from the store each time it is opened.",
+}
+
+// configPlan is an edit planned against the store.
+type configPlan struct {
+	Store       configDoc        // the store as this plan read it: the next base
+	Merged      configDoc        // what the store becomes
+	Changes     []configChange   // none while Conflicts holds one
+	Conflicts   []configConflict // fields, or whole items, mine and the store changed differently
+	Fingerprint string           // changesFingerprint(Changes)
+}
+
+// planConfigEdit plans the edit mine makes of base, the document as opened,
+// against the store as one read session finds it: the store's document (with
+// ids), the merge, and with no conflict the end state's validation, the
+// change list, its costs and its side effects. With conflicts the plan has no
+// changes and nothing is validated: the operator resolves them first. An end
+// state that fails validation is the error (configErrors, whose pointers are
+// into Merged), returned with the plan so the caller can point each error at
+// the operator's text (lineOfError); any other error comes alone.
+func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, error) {
+	var p *configPlan
+	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
+		store, err := buildConfigDoc(ctx, db, true)
+		if err != nil {
+			return err
+		}
+		merged, conflicts, err := mergeDocs(base, mine, &store)
+		if err != nil {
+			return err
+		}
+		p = &configPlan{Store: store, Merged: merged, Conflicts: conflicts}
+		if len(conflicts) > 0 {
+			return nil
+		}
+		if err := validateEndState(ctx, db, &p.Store, &p.Merged); err != nil {
+			return err
+		}
+		if p.Changes, err = diffDocs(&p.Store, &p.Merged); err != nil {
+			return err
+		}
+		return annotateChanges(ctx, db, p.Changes)
+	})
+	var ces configErrors
+	if err != nil && (p == nil || !errors.As(err, &ces)) {
+		return nil, err
+	}
+	p.Fingerprint = changesFingerprint(p.Changes)
+	return p, err
+}
+
+// annotateChanges fills each change of cs, a list diffDocs made from the
+// store's document as db's session reads it, with what the plan shows beside
+// it: its side effects and, for a removal, its cost. The plan annotates its
+// list with it, and the apply annotates the list it computes again before
+// comparing the two fingerprints, so the two lists are made alike. A store
+// that lacks a removed feed or branch is an error.
+func annotateChanges(ctx context.Context, db *DB, cs []configChange) error {
+	setEffects(cs)
+	return setCosts(ctx, db, cs)
+}
+
+// setEffects names each change's side effects (the design's "The change
+// list"), as the list shows them on its line: "resort" for any change of the
+// tree (a branch added, changed or removed, or the tree's sources) or of the
+// relevance profile, which moves the tree's version or the profile so the
+// sorter sorts and scores its window again, paid (D136, D137, D189);
+// "watch-restart" for a watch rule whose spec changes, which drops its hits
+// and matches from now on; "seen-kept" for a feed whose URL changes, which
+// keeps its seen history (D92). It depends on the change alone, so a list
+// diffDocs computes again later names the same effects.
+func setEffects(cs []configChange) {
+	for i := range cs {
+		c := &cs[i]
+		c.Effects = nil
+		switch {
+		case c.Kind == "category", c.Kind == "category_sources", c.Kind == "relevance_profile":
+			c.Effects = []string{"resort"}
+		case c.Kind == "watch" && c.Op == '~' && changesField(c, "spec"):
+			c.Effects = []string{"watch-restart"}
+		case c.Kind == "feed" && c.Op == '~' && changesField(c, "url"):
+			c.Effects = []string{"seen-kept"}
+		}
+	}
+}
+
+func changesField(c *configChange, name string) bool {
+	return slices.ContainsFunc(c.Fields, func(f fieldChange) bool { return f.Name == name })
+}
+
+// setCosts fills each removal's cost from the session's store: a feed's
+// stored and ★ Saved articles; a branch's sub-branches, its whole subtree,
+// which its removal takes (diffDocs lists only the root-most removed branch),
+// and its Total, the articles filed in it, its subtree's rolled up (D136).
+func setCosts(ctx context.Context, db *DB, cs []configChange) error {
+	var (
+		feeds map[int]*Feed
+		tree  []engine.Category
+		read  bool
+	)
+	for i := range cs {
+		c := &cs[i]
+		if c.Op != '-' {
+			continue
+		}
+		switch c.Kind {
+		case "feed":
+			if feeds == nil {
+				var err error
+				if feeds, err = db.Feeds(ctx); err != nil {
+					return err
+				}
+			}
+			id, err := strconv.Atoi(c.Key)
+			if err != nil {
+				return fmt.Errorf("config plan: feed key %q: %w", c.Key, err)
+			}
+			f := feeds[id]
+			if f == nil {
+				return fmt.Errorf("config plan: feed %d is not in the store the plan read", id)
+			}
+			c.Cost = &deleteCost{Articles: int64(f.Total), Saved: int64(f.Saved)}
+		case "category":
+			if !read {
+				var err error
+				if tree, err = db.Tx().Categories(ctx); err != nil {
+					return err
+				}
+				read = true
+			}
+			id, err := strconv.ParseInt(c.Key, 10, 64)
+			if err != nil {
+				return fmt.Errorf("config plan: branch key %q: %w", c.Key, err)
+			}
+			if c.Cost = branchCost(tree, id); c.Cost == nil {
+				return fmt.Errorf("config plan: branch %d is not in the store the plan read", id)
+			}
+		}
+	}
+	return nil
+}
+
+// branchCost is what removing branch id of tree loses, nil when tree lacks it.
+func branchCost(tree []engine.Category, id int64) *deleteCost {
+	var cost *deleteCost
+	kids := map[int64][]int64{}
+	for _, b := range tree {
+		kids[b.Parent] = append(kids[b.Parent], b.ID)
+		if b.ID == id {
+			cost = &deleteCost{Filed: b.Total}
+		}
+	}
+	if cost == nil {
+		return nil
+	}
+	var under func(int64) int64
+	under = func(p int64) (n int64) {
+		for _, k := range kids[p] {
+			n += 1 + under(k)
+		}
+		return n
+	}
+	cost.Branches = under(id)
+	return cost
+}
+
+// changesFingerprint is a change list's identity (D204; the
+// design's "Apply"): the hex SHA-256 of its canonical JSON with two counts
+// left out, which move on their own while the operator reads the list: a
+// removed feed's articles, which every fetch cycle adds to, and a removed
+// branch's filed articles, which every sort round moves and which stay
+// anyway. Anything else that differs, a removed feed's ★ Saved count or a
+// removed branch's sub-branches included, makes another list, which the
+// operator confirms again. An empty list is one list, nil or not, and cs is
+// left as it is.
+func changesFingerprint(cs []configChange) string {
+	cs = slices.Clone(cs)
+	if len(cs) == 0 {
+		cs = nil
+	}
+	for i := range cs {
+		c := &cs[i]
+		if c.Op != '-' || c.Cost == nil {
+			continue
+		}
+		cost := *c.Cost
+		switch c.Kind {
+		case "feed":
+			cost.Articles = 0
+		case "category":
+			cost.Filed = 0
+		}
+		c.Cost = &cost
+	}
+	// Strings, integers and lists of them: the encoding cannot fail.
+	b, _ := jsonx.Marshal(cs)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// blockFields are the fields whose text the list shows as a line diff.
+var blockFields = map[string]bool{"spec": true, "relevance_profile": true, "description": true}
+
+// renderPlan writes the change list for the terminal (the design's "The
+// change list"): a header, then one line per change, in apply order, with its
+// fields' values before → after (a line diff under the line for a long
+// text), a removal's cost and the side effects it causes, then one line per
+// conflict. Nothing is summarized away.
+func renderPlan(w io.Writer, p *configPlan) {
+	var b strings.Builder
+	var counts []string
+	if len(p.Changes) > 0 {
+		counts = append(counts, counted(int64(len(p.Changes)), "change", "changes"))
+	}
+	if len(p.Conflicts) > 0 {
+		counts = append(counts, counted(int64(len(p.Conflicts)), "conflict", "conflicts"))
+	}
+	if len(counts) == 0 {
+		counts = []string{"no changes"}
+	}
+	b.WriteString("drr store edit: " + strings.Join(counts, ", ") + "\n")
+	if len(p.Changes)+len(p.Conflicts) > 0 {
+		b.WriteByte('\n')
+	}
+	for i := range p.Changes {
+		writeChange(&b, &p.Changes[i])
+	}
+	for _, c := range p.Conflicts {
+		writeConflict(&b, c)
+	}
+	fmt.Fprint(w, b.String())
+}
+
+// writeChange writes one change: its line (the subject, the fields' values,
+// the name of each long text it changes, the cost, then the side effects),
+// and under it each long text's line diff, indented six spaces.
+func writeChange(b *strings.Builder, c *configChange) {
+	k := kindNamed(c.Kind)
+	var values, texts, diffs []string
+	for _, f := range c.Fields {
+		switch {
+		case c.Op == '+' && f.Name == k.label: // the subject names it
+		case blockFields[f.Name]:
+			texts = append(texts, f.Name+":")
+			diffs = append(diffs, textChange(k, f))
+		default:
+			values = append(values, f.Name+": "+fieldValues(k, f, c.Op))
+		}
+	}
+	parts := slices.Concat(values, texts)
+	head := string(c.Op)
+	if k.shape == shapeValue { // the one field is the item
+		head += " " + strings.Join(parts, "  ")
+		parts = nil
+	} else {
+		head += " " + changeSubject(c.Kind, c.Key, c.Label)
+	}
+	if c.Cost != nil {
+		parts = append(parts, costText(c))
+	}
+	line := "  " + strings.Join(slices.Concat([]string{head}, parts), "  ")
+	if len(c.Effects) > 0 {
+		effects := make([]string, len(c.Effects))
+		for i, e := range c.Effects {
+			effects[i] = effectText(e)
+		}
+		line += "   " + strings.Join(effects, "  ")
+	}
+	b.WriteString(line + "\n")
+	for _, d := range diffs {
+		b.WriteString(d)
+	}
+}
+
+// writeConflict writes one conflict: the field's two values, or for a whole
+// item (removed on one side and changed on the other, or added on both)
+// that the two differ.
+func writeConflict(b *strings.Builder, c configConflict) {
+	k := kindNamed(c.Kind)
+	subject := changeSubject(c.Kind, c.Key, c.Label)
+	if c.Field == "" {
+		fmt.Fprintf(b, "  ! %s: yours and the store's differ: edit to resolve\n", subject)
+		return
+	}
+	values := fmt.Sprintf("yours %s, the store now %s", planValue(k, c.Field, c.Mine), planValue(k, c.Field, c.Store))
+	if k.shape == shapeValue { // the one field is the item
+		fmt.Fprintf(b, "  ! %s: %s: edit to resolve\n", c.Field, values)
+		return
+	}
+	fmt.Fprintf(b, "  ! %s  %s: %s: edit to resolve\n", subject, c.Field, values)
+}
+
+// kindNamed is the docKinds entry named name.
+func kindNamed(name string) docKind {
+	if i := slices.IndexFunc(docKinds, func(k docKind) bool { return k.name == name }); i >= 0 {
+		return docKinds[i]
+	}
+	return docKind{name: name}
+}
+
+// changeSubject names an item in the list: a feed or a branch by its id and
+// its title or path (a new one by the latter alone), another item by its
+// name, a single item by its kind.
+func changeSubject(kind, key, label string) string {
+	switch {
+	case kindNamed(kind).shape == shapeList && strings.HasPrefix(key, "new:"):
+		return kind + " " + strconv.Quote(label)
+	case kindNamed(kind).shape == shapeList:
+		return kind + " " + key + " " + strconv.Quote(label)
+	case key == "":
+		return kind
+	}
+	return kind + " " + displayText(key, false)
+}
+
+// fieldValues is a field's values in a change: after alone for an addition,
+// else before → after.
+func fieldValues(k docKind, f fieldChange, op byte) string {
+	if op == '+' {
+		return planValue(k, f.Name, f.After)
+	}
+	return planValue(k, f.Name, f.Before) + " → " + planValue(k, f.Name, f.After)
+}
+
+// planValue is a field's value, compact JSON or "" when absent, as the list
+// shows it: a text as it is, a list of texts joined by commas, anything else
+// as JSON. An absent value is the kind's default where it has one (closed:
+// false), else (none).
+func planValue(k docKind, name, v string) string {
+	if v == "" {
+		d, ok := k.defaults[name]
+		if !ok {
+			return "(none)"
+		}
+		v = d
+	}
+	var s string
+	if jsonx.Unmarshal([]byte(v), &s) == nil {
+		return displayText(s, false)
+	}
+	var list []string
+	if jsonx.Unmarshal([]byte(v), &list) == nil {
+		for i, item := range list {
+			list[i] = displayText(item, true)
+		}
+		return strings.Join(list, ", ")
+	}
+	return readableJSON(v)
+}
+
+// hidesText reports whether r, printed as it is, can move or hide text on a
+// terminal or in an editor: a control character (a carriage return writes
+// over its line), a format character (U+202E reverses what follows, U+200B
+// is invisible) or a line or paragraph separator. The plan is what the
+// operator confirms, so an operator's text must not rearrange a line of it.
+func hidesText(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// displayText is a text as the list shows it: as it is, or quoted when bare
+// it would read as something else (empty, edged with spaces, (none), in a
+// list holding a comma) or when it holds a character hidesText names. The
+// quote escapes every such character (strconv.Quote escapes all that
+// strconv.IsPrint refuses, which they all are).
+func displayText(s string, inList bool) string {
+	if s == "" || s == "(none)" || strings.TrimSpace(s) != s || strings.ContainsFunc(s, hidesText) ||
+		(inList && strings.Contains(s, ",")) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// visibleLine is a line of an operator's text with every character
+// hidesText names, a tab but, written as its Go escape.
+func visibleLine(s string) string {
+	hides := func(r rune) bool { return r != '\t' && hidesText(r) }
+	if !strings.ContainsFunc(s, hides) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if hides(r) {
+			q := strconv.QuoteRune(r)
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// readableJSON is a compact JSON value with its strings escaped minimally
+// (a less-than sign as itself, where jsonx escapes it), and every character
+// hidesText names escaped, so the value stays one readable line of a
+// terminal or a YAML comment. Compact JSON holds no control character
+// outside its strings, so each one escaped is inside a string, and an escape
+// is valid JSON there.
+func readableJSON(v string) string {
+	raw, err := jsontext.AppendFormat(nil, v)
+	if err != nil {
+		return v
+	}
+	var b strings.Builder
+	for _, r := range string(raw) {
+		if !hidesText(r) {
+			b.WriteRune(r)
+		} else if r1, r2 := utf16.EncodeRune(r); r1 != unicode.ReplacementChar {
+			fmt.Fprintf(&b, "\\u%04x\\u%04x", r1, r2)
+		} else {
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	return b.String()
+}
+
+// textChange is the line diff of a long text's change, its hunks indented
+// six spaces under the change's line, each line visible (visibleLine).
+func textChange(k docKind, f fieldChange) string {
+	d := lineDiff("", "", planText(k, f.Name, f.Before), planText(k, f.Name, f.After))
+	if d == "" {
+		// lineDiff reads a final line break as no line.
+		return "      (only the final line break differs)\n"
+	}
+	// The first two lines name the sides; the hunks follow.
+	_, d, _ = strings.Cut(d, "\n")
+	_, d, _ = strings.Cut(d, "\n")
+	var b strings.Builder
+	for line := range strings.Lines(d) {
+		b.WriteString("      " + visibleLine(strings.TrimSuffix(line, "\n")) + "\n")
+	}
+	return b.String()
+}
+
+// planText is a text field's value as text: "" when absent and the kind has
+// no default for it.
+func planText(k docKind, name, v string) string {
+	if v == "" {
+		if v = k.defaults[name]; v == "" {
+			return ""
+		}
+	}
+	var s string
+	if jsonx.Unmarshal([]byte(v), &s) != nil {
+		return v
+	}
+	return s
+}
+
+// costText is what a removal loses, as the list shows it.
+func costText(c *configChange) string {
+	if c.Kind == "category" {
+		return counted(c.Cost.Branches, "sub-branch", "sub-branches") + ", " +
+			counted(c.Cost.Filed, "article", "articles") + " filed (the articles stay)"
+	}
+	return counted(c.Cost.Articles, "article", "articles") + ", " + groupDigits(c.Cost.Saved) + " saved: deleted for good"
+}
+
+// effectText is a side effect as the list names it.
+func effectText(e string) string {
+	switch e {
+	case "resort":
+		return fmt.Sprintf("⟳ re-sorts the last %d days of articles (paid)", int(sortWindow/(24*time.Hour)))
+	case "watch-restart":
+		return "matches only from now on"
+	case "seen-kept":
+		return "(seen history kept)"
+	}
+	return e
+}
+
+// counted is n with digit groups, then one or many.
+func counted(n int64, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return groupDigits(n) + " " + many
+}
+
+// groupDigits writes n with a comma between groups of three digits.
+func groupDigits(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	sign := ""
+	if n < 0 {
+		sign, s = "-", s[1:]
+	}
+	var b strings.Builder
+	for i := range len(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(s[i])
+	}
+	return sign + b.String()
+}
+
+// mergedYAML is the text an edit with conflicts is resumed on (the design's
+// "Resolving"): Merged as YAML under the header, every conflicting member
+// holding mine's value, with a note above it giving the store's. The parse
+// drops comments, so the notes need no stripping before the next comparison.
+func mergedYAML(p *configPlan) ([]byte, error) {
+	raw, err := jsonx.Marshal(&p.Merged)
+	if err != nil {
+		return nil, fmt.Errorf("config plan: encode the merged document: %w", err)
+	}
+	items, err := itemsOf(&p.Merged)
+	if err != nil {
+		return nil, err
+	}
+	header := slices.Clone(configEditHeader)
+	notes := map[string][]string{}
+	for _, c := range p.Conflicts {
+		ptr, note := items.conflictNote(c)
+		if ptr == "" {
+			header = append(header, note)
+		} else {
+			notes[ptr] = append(notes[ptr], note)
+		}
+	}
+	return docToYAML(raw, header, notes)
+}
+
+// conflictNote places c's note in d, the merged document: above the member
+// that conflicts; above its item when d lacks the member (mine removed it);
+// and in the header (pointer "") when d lacks the item too. The note names
+// what its place does not.
+func (d *docItems) conflictNote(c configConflict) (pointer, note string) {
+	ki := slices.IndexFunc(docKinds, func(k docKind) bool { return k.name == c.Kind })
+	if ki < 0 {
+		return "", fmt.Sprintf("conflict: %s %s: the store now has %s", c.Kind, c.Key, readableJSON(c.Store))
+	}
+	k, set := docKinds[ki], &d.sets[ki]
+	has := "the store now has " + readableJSON(c.Store)
+	switch def, ok := k.defaults[c.Field]; {
+	case c.Store != "":
+	case c.Field == "":
+		has = "the store removed this entry"
+	case ok:
+		has = "the store now has " + def
+	default:
+		has = "the store now has none"
+	}
+	member := "/" + pointerToken(k.member)
+	var item string // the item's pointer, "" when d lacks it
+	key := c.Key
+	switch k.shape {
+	case shapeValue, shapeObject:
+		if key = ""; len(set.items[key].fields) > 0 {
+			item = member
+		}
+	case shapeNamedText, shapeNamedObject:
+		if set.items[key] != nil {
+			item = member + "/" + pointerToken(key)
+		}
+	case shapeList:
+		if i := slices.Index(set.keys, key); i >= 0 {
+			item = member + "/" + strconv.Itoa(i)
+		}
+	}
+	whole := k.shape == shapeValue || k.shape == shapeNamedText // the item is its one field
+	switch {
+	case item != "" && (c.Field == "" || whole):
+		return item, "conflict: " + has
+	case item != "" && mapHas(set.items[key].fields, c.Field):
+		return item + "/" + pointerToken(c.Field), "conflict: " + has
+	case item != "":
+		return item, "conflict: " + c.Field + ": " + has
+	}
+	where := changeSubject(c.Kind, c.Key, c.Label)
+	if c.Field != "" && !whole {
+		where += " " + c.Field
+	}
+	return "", "conflict: " + where + ": " + has
+}
+
+// decodeEditDoc reads the operator's YAML into a document, strictly
+// (D204; D95): a member the document does not know, or a value
+// of the wrong type, is an error at its line, never ignored, as is anything
+// the YAML codec refuses. Every error is a *yamlError, which is
+// errValidation.
+func decodeEditDoc(yamlDoc []byte) (*configDoc, error) {
+	raw, err := docFromYAML(yamlDoc)
+	if err != nil {
+		var ye *yamlError
+		if errors.As(err, &ye) {
+			return nil, ye
+		}
+		return nil, &yamlError{Msg: err.Error()}
+	}
+	var doc configDoc
+	if err := json.Unmarshal(raw, &doc, json.RejectUnknownMembers(true)); err != nil {
+		ye := &yamlError{Msg: strings.TrimPrefix(err.Error(), "json: ")}
+		var se *json.SemanticError
+		if errors.As(err, &se) {
+			ye.Line, ye.Msg = yamlLineOf(yamlDoc, string(se.JSONPointer)), decodeErrorText(se)
+		}
+		return nil, ye
+	}
+	return &doc, nil
+}
+
+// decodeErrorText says what a decode refused, naming the member by its path.
+func decodeErrorText(se *json.SemanticError) string {
+	toks := splitPointer(string(se.JSONPointer))
+	if errors.Is(se.Err, json.ErrUnknownName) && len(toks) > 0 {
+		msg := fmt.Sprintf("unknown member %q", toks[len(toks)-1])
+		if len(toks) > 1 {
+			msg = visibleLine(strings.Join(toks[:len(toks)-1], "/")) + ": " + msg
+		}
+		return msg
+	}
+	where := visibleLine(strings.Join(toks, "/"))
+	if where == "" {
+		where = "the document"
+	}
+	want, got := goTypeText(se.GoType), jsonKindText(se.JSONKind)
+	if se.JSONKind == '0' && len(se.JSONValue) > 0 {
+		got = string(se.JSONValue)
+	}
+	if want == "" || got == "" {
+		return where + ": " + strings.TrimPrefix(se.Error(), "json: ")
+	}
+	return fmt.Sprintf("%s: want %s, not %s", where, want, got)
+}
+
+// goTypeText names what a Go type reads, in the YAML's words.
+func goTypeText(t reflect.Type) string {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil {
+		return ""
+	}
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "an integer"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "true or false"
+	case reflect.Slice, reflect.Array:
+		return "a list"
+	case reflect.Map, reflect.Struct:
+		return "a mapping"
+	}
+	return ""
+}
+
+// jsonKindText names a JSON value's kind in the YAML's words.
+func jsonKindText(k jsontext.Kind) string {
+	switch k {
+	case '"':
+		return "a string"
+	case '0':
+		return "a number"
+	case 't', 'f':
+		return "true or false"
+	case 'n':
+		return "null"
+	case '{':
+		return "a mapping"
+	case '[':
+		return "a list"
+	}
+	return ""
+}
+
+// lineOfError is the line of mineYAML, the operator's text, that an error at
+// pointer, a JSON pointer into merged, concerns (D204); 0 when
+// mine holds no such entry (one the store added) or the pointer is "".
+// merged keeps mine's order but drops an entry the store removed and mine
+// left as it was, and adds the store's additions after mine's (mergeDocs), so
+// a feed or a branch is found in mine by its id, and a new one, merged's k-th
+// entry without an id, is mine's k-th; transforms, recipes, watch rules and
+// the single items are named alike in both. A member mine leaves out (one
+// the store set) is pointed at by its entry.
+func lineOfError(mineYAML []byte, mine, merged *configDoc, pointer string) int {
+	toks := splitPointer(pointer)
+	if len(toks) == 0 {
+		return 0
+	}
+	entry := 1 // how many tokens name the entry
+	if len(toks) > 1 {
+		switch toks[0] {
+		case "feeds", "categories":
+			i, err := strconv.Atoi(toks[1])
+			if err != nil {
+				return 0
+			}
+			j := mineIndex(entryIDs(mine, toks[0]), entryIDs(merged, toks[0]), i)
+			if j < 0 {
+				return 0
+			}
+			toks[1], entry = strconv.Itoa(j), 2
+		case "recipes", "watch", "transforms":
+			entry = 2
+		}
+	}
+	for n := len(toks); n >= entry; n-- {
+		var b strings.Builder
+		for _, t := range toks[:n] {
+			b.WriteString("/" + pointerToken(t))
+		}
+		if line := yamlLineOf(mineYAML, b.String()); line > 0 {
+			return line
+		}
+	}
+	return 0
+}
+
+// entryIDs is the ids of doc's feeds or branches as text, "" for an entry
+// without one.
+func entryIDs(doc *configDoc, member string) []string {
+	var ids []string
+	if member == "feeds" {
+		for _, f := range doc.Feeds {
+			id := ""
+			if f.ID != nil {
+				id = strconv.Itoa(*f.ID)
+			}
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	for _, c := range doc.Categories {
+		id := ""
+		if c.ID != nil {
+			id = strconv.FormatInt(*c.ID, 10)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// mineIndex is the index in mine of merged's entry i, -1 when mine lacks it:
+// the entry with its id, or for one without an id, mine's entry without one
+// that has as many before it.
+func mineIndex(mine, merged []string, i int) int {
+	if i < 0 || i >= len(merged) {
+		return -1
+	}
+	if merged[i] != "" {
+		return slices.Index(mine, merged[i])
+	}
+	k := 0
+	for _, id := range merged[:i] {
+		if id == "" {
+			k++
+		}
+	}
+	for j, id := range mine {
+		if id != "" {
+			continue
+		}
+		if k == 0 {
+			return j
+		}
+		k--
+	}
+	return -1
+}

@@ -27,13 +27,21 @@ import (
 // yamlMaxDepth is the deepest nesting of mappings and sequences docFromYAML accepts.
 const yamlMaxDepth = 64
 
-// yamlError is a refusal of a YAML document, with the 1-based line it concerns.
+// yamlError is a refusal of a YAML document, with the 1-based line it concerns (0 when none
+// is known). It is errValidation: the operator's document is wrong (D204).
 type yamlError struct {
 	Line int
 	Msg  string
 }
 
-func (e *yamlError) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
+func (e *yamlError) Error() string {
+	if e.Line <= 0 {
+		return e.Msg
+	}
+	return fmt.Sprintf("line %d: %s", e.Line, e.Msg)
+}
+
+func (*yamlError) Unwrap() error { return errValidation }
 
 func yamlErrf(n *yaml.Node, format string, args ...any) *yamlError {
 	line := 1
