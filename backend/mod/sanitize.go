@@ -48,7 +48,7 @@ var (
 	reDrrHook      = regexp.MustCompile(`^(card|photo|product|prices|price|old|discount|note|where|buy|sep|summary|lead|points|figures|steps|step|code|links)$`)
 	reLangAttr     = regexp.MustCompile(`[a-zA-Z]{2,20}`)
 	reElementID    = regexp.MustCompile(`^[A-Za-z][\w:.-]{0,63}$`)
-	reMapName      = regexp.MustCompile(`^([\p{L}\p{N}_-]+)$`)
+	reMapName      = regexp.MustCompile(MapNamePattern)
 	reAreaCoords   = regexp.MustCompile(`^([0-9]+,)+[0-9]+$`)
 	reAreaShape    = regexp.MustCompile(`(?i)^(default|circle|rect|poly)$`)
 	reUsemap       = regexp.MustCompile(`(?i)^#[\p{L}\p{N}_-]+$`)
@@ -61,6 +61,12 @@ var (
 // (ANCHOR_ABS_OK, frontend/src/js/sanitize.ts) from that, so the two sides
 // cannot drift (D115).
 var urlSchemes = []string{"mailto", "http", "https", "tel", "geo", "magnet"}
+
+// MapNamePattern is the one value #sanitize keeps on a <map>'s name attribute
+// (reMapName). gen-ts emits it into format.gen.ts as MAP_NAME_RE and the reader
+// compiles its own MAP_NAME from that with the u flag, so the two cannot drift
+// (D199). Keep it to syntax that RE2 and a JS u-flag RegExp read the same.
+const MapNamePattern = `^[\p{L}\p{N}_-]+$`
 
 // URLSchemes returns a copy of the URL schemes #sanitize keeps, for gen-ts.
 func URLSchemes() []string { return slices.Clone(urlSchemes) }

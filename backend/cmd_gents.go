@@ -70,6 +70,7 @@ var tsConsts = []struct {
 	{"SAVED_CAP", "how many saves the saved lane returns (spec §4.2)", engine.SavedCap},
 	{"SEARCH_MIN_RUNES", "the 3-letter rule, in code points of a folded word (spec §4.3)", engine.SearchMinRunes},
 	{"URL_SCHEMES", "the URL schemes #sanitize keeps, space-separated (backend mod.URLSchemes)", strings.Join(mod.URLSchemes(), " ")},
+	{"MAP_NAME_RE", "the one name #sanitize keeps on a <map>, a RegExp source for the u flag (backend mod.MapNamePattern, D199)", mod.MapNamePattern},
 	{"FAIL_STREAK_CRIT", "failed fetches in a row that grade a feed crit (backend healthFailStreak)", healthFailStreak},
 	{"STALE_AFTER_SEC", "seconds without a successful fetch that grade a feed stale, warn (backend healthStaleAfter)", healthStaleAfter},
 	{"STALE_CRIT_SEC", "seconds without a successful fetch that grade a feed stale, crit (backend healthStaleCrit)", healthStaleCrit},

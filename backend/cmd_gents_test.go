@@ -29,7 +29,7 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	want := []string{
 		"export const API_VERSION", "export const MAX_PAGE_LIMIT", "export const NEWER_UNREAD_CAP",
 		"export const SAVED_CAP", "export const SEARCH_MIN_RUNES",
-		"export const URL_SCHEMES", "export const FAIL_STREAK_CRIT", "export const STALE_AFTER_SEC",
+		"export const URL_SCHEMES", "export const MAP_NAME_RE", "export const FAIL_STREAK_CRIT", "export const STALE_AFTER_SEC",
 		"export const STALE_CRIT_SEC",
 		"export interface IArticleWire", "export interface IStateFeedWire", "export interface IWatchStateWire",
 		"export interface ICountsWire", "export interface ICategoryStateWire",
@@ -69,6 +69,7 @@ func TestGenerateTSEmitsTheAPIContract(t *testing.T) {
 	// thresholds — not kept equal by a comment on each side.
 	for _, line := range []string{
 		`export const URL_SCHEMES = "` + strings.Join(mod.URLSchemes(), " ") + `" // `,
+		`export const MAP_NAME_RE = "^[\\p{L}\\p{N}_-]+$" // `,
 		fmt.Sprintf("export const FAIL_STREAK_CRIT = %d // ", healthFailStreak),
 		fmt.Sprintf("export const STALE_AFTER_SEC = %d // ", healthStaleAfter),
 		fmt.Sprintf("export const STALE_CRIT_SEC = %d // ", healthStaleCrit),

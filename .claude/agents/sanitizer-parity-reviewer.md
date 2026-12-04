@@ -17,6 +17,9 @@ generated or tested, not kept equal by a comment (D115):
   it. `make generate-check` fails a stale copy; `TestSanitizeKeepsEveryURLScheme`
   (`backend/mod/sanitize_test.go`) and the `URL_SCHEMES` cases in `frontend/src/js/sanitize.test.ts`
   check that each side keeps every listed scheme.
+- **The `<map>` name pattern (D199).** `mod.MapNamePattern` is `reMapName`'s source; `drr gen-ts`
+  emits it as `MAP_NAME_RE` and `sanitize.ts` compiles `MAP_NAME` from it with the `u` flag, so
+  `make generate-check` fails a stale copy.
 - **The writer's boundary.** `FuzzSanitize` (`backend/mod/fuzz_test.go`): no banned element, event
   handler, dangerous URL scheme or off-list `<video poster>` survives, and a second pass changes
   nothing. `backend/mod/sanitize_test.go` pins the allowlist's cases.

@@ -1,7 +1,7 @@
 import { PACK_BASE } from "./base"
 import { IMG_PROXY_KEY } from "./keys"
 import { ASSET_KEY_SRC } from "./asset-key"
-import { URL_SCHEMES } from "./format.gen"
+import { MAP_NAME_RE, URL_SCHEMES } from "./format.gen"
 import { isPosInt } from "./route"
 import { lsGet, lsSet } from "./storage"
 import { HTTP_RE, URL_DENY } from "./urlish"
@@ -30,6 +30,12 @@ const URL_ATTRS = new Set([
 // (nothing here resolves them the way routeContentUrl routes media), and
 // the writer's allowlist keeps neither, so content carrying one skipped #sanitize.
 const DROP_ATTRS = new Set(["ping", "background"])
+// name (D199): an <img name="getElementById"> in the page shadows
+// that method on document. The writer keeps name only on <map>, where an
+// <img usemap> needs it and document exposes no named property, and only as
+// this pattern (mod.reMapName); everywhere else the reader drops it. The
+// pattern is the writer's own, emitted by gen-ts as MAP_NAME_RE (mod.MapNamePattern).
+const MAP_NAME = new RegExp(MAP_NAME_RE, "u")
 // Absolute <a>/<area> href schemes the backend bluemonday allowlist keeps:
 // URL_SCHEMES, which gen-ts emits from the writer's own list (mod.URLSchemes,
 // D115), so a scheme the writer adds or drops moves here with it; any other
@@ -275,6 +281,7 @@ export function sanitizeFragment(html: string, base: URL = PACK_BASE): DocumentF
             attr.name === "class" ||
             attr.name.startsWith("on") ||
             DROP_ATTRS.has(attr.name) ||
+            (attr.name === "name" && !(node.tagName === "MAP" && MAP_NAME.test(attr.value))) ||
             (attr.name === "id" && !ID_TOKEN.test(attr.value)) ||
             (URL_ATTRS.has(attr.name) && URL_DENY.test(attr.value))
          )

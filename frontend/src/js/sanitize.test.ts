@@ -756,6 +756,24 @@ describe("in-page fragment anchors", () => {
       expect(c.querySelector("span")!.getAttribute("id")).toBe("footnote-12")
    })
 
+   // D199: a name clobbers document methods once the fragment is
+   // appended to the page; only the writer's <map name> survives.
+   it("drops name, which would clobber document methods", () => {
+      const c = frag('<img name="getElementById"><form name="querySelector"><a name="x">y</a></form>')
+      expect(c.querySelector("[name]")).toBeNull()
+      const host = document.createElement("div")
+      host.append(c)
+      document.body.append(host)
+      expect(typeof document.getElementById).toBe("function")
+      host.remove()
+   })
+
+   it("keeps a map's name as the writer allows it, and only that", () => {
+      const c = frag('<img usemap="#m"><map name="m"><area href="https://example.com/"></map>')
+      expect(c.querySelector("map")!.getAttribute("name")).toBe("m")
+      expect(frag('<map name="a b"></map>').querySelector("map")!.hasAttribute("name")).toBe(false)
+   })
+
    it("drops an id that could shadow the reader's own chrome or is not a token", () => {
       // "srr-" is the reader's chrome prefix (the dialogs' aria-labelledby
       // targets); an article must never be able to claim one.
