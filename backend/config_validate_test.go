@@ -22,11 +22,22 @@ import (
 // plan's store and merged). remote marks the caller as an HTTP one.
 func endState(t *testing.T, remote bool, edit func(doc *configDoc)) error {
 	t.Helper()
+	_, err := endStateDoc(t, remote, edit)
+	return err
+}
+
+// endStateDoc is endState with the merged document as validateEndState left
+// it.
+func endStateDoc(t *testing.T, remote bool, edit func(doc *configDoc)) (configDoc, error) {
+	t.Helper()
 	ctx := context.Background()
 	if remote {
 		ctx = withRemoteCaller(ctx)
 	}
-	var verr error
+	var (
+		merged configDoc
+		verr   error
+	)
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		store, err := buildConfigDoc(ctx, db, true)
 		if err != nil {
@@ -36,7 +47,6 @@ func endState(t *testing.T, remote bool, edit func(doc *configDoc)) error {
 		if err != nil {
 			return err
 		}
-		var merged configDoc
 		if err := jsonx.Unmarshal(raw, &merged); err != nil {
 			return err
 		}
@@ -46,7 +56,7 @@ func endState(t *testing.T, remote bool, edit func(doc *configDoc)) error {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return verr
+	return merged, verr
 }
 
 // endErrors is err as a configErrors, which must also be errValidation (the
@@ -87,6 +97,69 @@ func TestValidateEndStateAccepts(t *testing.T) {
 		if err := endState(t, remote, func(*configDoc) {}); err != nil {
 			t.Fatalf("remote %v: the unchanged document = %v", remote, err)
 		}
+	}
+}
+
+// D204: a valid end state comes back as the store's writers will
+// keep it, in the same places (the same indices and ids, by which lineOfError
+// maps a pointer): a recipe as normalizeRecipe leaves it, a feed as
+// normalizeFeed does (a new one too), the profile as validateProfile returns
+// it (a blank one absent), a branch's description trimmed as
+// prepareNewCategory and prepareCategoryPatch trim it, and every source
+// list in the order the store lists a holder's set, ascending. An end state
+// that fails is left as written.
+func TestValidateEndStateNormalizes(t *testing.T) {
+	seedConfigFixture(t)
+	edit := func(d *configDoc) {
+		d.Recipes["read"] = Recipe{Ingest: " #feed ", Pipe: []string{"#readability ", " ", "#default"}, Secrets: []string{" s1 "}}
+		d.RelevanceProfile = new("  Go and Rust\n")
+		ai := docBranchOf(d, 0)
+		ai.Description, ai.Tags = " Artificial intelligence\n", []string{"tech", "news"}
+		docBranchOf(d, 1).Feeds = nil
+		docBranchOf(d, 2).Feeds = []string{"https://b.example.com/feed", "https://a.example.com/feed"}
+		d.CategorySources.Tags = []string{"spanish", "english"}
+		alpha := docFeedOf(d, 0)
+		alpha.Ingest, alpha.Secrets = "#feed\t", []string{"", " s1"}
+		d.Feeds = append(d.Feeds, docFeed{feedConfig: feedConfig{Title: "C", URL: "https://c.example.com/feed", Pipe: []string{"  #default"}}})
+	}
+	want := storeDoc(t)
+	edit(&want)
+	want.Recipes["read"] = Recipe{Ingest: "#feed", Pipe: []string{"#readability", "#default"}, Secrets: []string{"s1"}}
+	want.RelevanceProfile = new("Go and Rust")
+	ai := docBranchOf(&want, 0)
+	ai.Description, ai.Tags = "Artificial intelligence", []string{"news", "tech"}
+	docBranchOf(&want, 2).Feeds = []string{"https://a.example.com/feed", "https://b.example.com/feed"}
+	want.CategorySources.Tags = []string{"english", "spanish"}
+	alpha := docFeedOf(&want, 0)
+	alpha.Ingest, alpha.Secrets = "#feed", []string{"s1"}
+	want.Feeds[2].Pipe = []string{"#default"}
+	for _, remote := range []bool{false, true} {
+		got, err := endStateDoc(t, remote, edit)
+		if err != nil {
+			t.Fatalf("remote %v: validateEndState = %v", remote, err)
+		}
+		if docJSON(t, &got) != docJSON(t, &want) {
+			t.Errorf("remote %v: the end state is\n%s\nwant\n%s", remote, docJSON(t, &got), docJSON(t, &want))
+		}
+	}
+
+	got, err := endStateDoc(t, false, func(d *configDoc) { d.RelevanceProfile = new(" \n") })
+	if err != nil || got.RelevanceProfile != nil {
+		t.Errorf("a blank profile: %v, profile %q; want it absent", err, orZero(got.RelevanceProfile))
+	}
+
+	broken := func(d *configDoc) {
+		edit(d)
+		d.Feeds[1].Title = ""
+	}
+	written := storeDoc(t)
+	broken(&written)
+	got, err = endStateDoc(t, false, broken)
+	if ces := endErrors(t, err); len(ces) != 1 || ces[0].Pointer != "/feeds/1/title" {
+		t.Fatalf("errors:\n%swant one at /feeds/1/title", errorsText(ces))
+	}
+	if docJSON(t, &got) != docJSON(t, &written) {
+		t.Errorf("a failing end state was changed:\n%s\nwant it as written\n%s", docJSON(t, &got), docJSON(t, &written))
 	}
 }
 

@@ -24,7 +24,10 @@ import (
 // the apply's order needs: a URL or a sibling name the store holds on an
 // entry that stays cannot be taken in the same edit (the writes would
 // collide mid-session), a branch keeps its parent, and over HTTP each write
-// is judged as the apply's write session will judge it.
+// is judged as the apply's write session will judge it. A valid end state
+// comes back as the writers will store it (endCheck.end), so the change list
+// shows each value as stored, and the same text planned again once applied
+// lists nothing.
 
 // configError is one error of an edit. Pointer is a JSON pointer (RFC 6901)
 // into the merged document, "" for an error with no place there (an item the
@@ -49,9 +52,14 @@ func (configErrors) Unwrap() error { return errValidation }
 // validateEndState judges merged, the document an edit leaves, against store,
 // the store's document as the caller's read session (db's) read it, and
 // returns nil or every error found as configErrors. A store error is returned
-// as it is.
+// as it is. On nil, merged is the end state as the store's writers will store
+// it (endCheck.end), each entry in its place, so its indices and ids are the
+// ones the operator's text gave; on an error it is left as it was.
 func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) error {
-	c := &endCheck{store: store, merged: merged}
+	c := &endCheck{store: store, merged: merged, end: *merged}
+	c.end.Recipes = maps.Clone(merged.Recipes)
+	c.end.Categories = slices.Clone(merged.Categories)
+	c.end.Feeds = slices.Clone(merged.Feeds)
 	if err := checkDocVersion(merged.Version); err != nil {
 		c.add("/version", "", err)
 	}
@@ -73,6 +81,7 @@ func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) err
 	if len(c.errs) > 0 {
 		return c.errs
 	}
+	*merged = c.end
 	return nil
 }
 
@@ -81,6 +90,15 @@ func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) err
 type endCheck struct {
 	store, merged *configDoc
 	errs          configErrors
+
+	// end is merged as the store's writers will store it (D204),
+	// each member normalized by the check of its kind: a recipe as
+	// normalizeRecipe leaves it, a feed as normalizeFeed does, the profile as
+	// validateProfile returns it, a branch as storedBranch writes it, and the
+	// tree's sources in the store's order. A member that fails its check is
+	// left as merged has it. Its lists and maps are its own; an entry's own
+	// lists are merged's until replaced, and are never changed in place.
+	end configDoc
 
 	transforms map[string]string   // every transform of the end state, name → spec
 	uses       map[string]aitx.Use // the new and changed transforms that parse
@@ -166,6 +184,7 @@ func (c *endCheck) checkRecipes() {
 			r = raw
 		} else {
 			valid[name] = true
+			c.end.Recipes[name] = r
 		}
 		c.recipes[name] = r
 	}
@@ -198,8 +217,14 @@ func (c *endCheck) checkWatchAndProfile() {
 		}
 	}
 	if p := c.merged.RelevanceProfile; p != nil {
-		if _, err := validateProfile(*p); err != nil {
+		stored, err := validateProfile(*p)
+		switch {
+		case err != nil:
 			c.add("/relevance_profile", "relevance_profile", err)
+		case stored == "": // no profile, as buildConfigDoc writes none
+			c.end.RelevanceProfile = nil
+		default:
+			c.end.RelevanceProfile = &stored
 		}
 	}
 }
@@ -285,6 +310,8 @@ func (c *endCheck) checkCategories() {
 		entry, ptr := categoryEntry(b), fmt.Sprintf("/categories/%d", i)
 		if err := checkCategoryEntry(b); err != nil {
 			c.add(ptr, entry, err)
+		} else {
+			c.end.Categories[i] = storedBranch(b)
 		}
 		if byPath[categoryPathKey(b.Path)] != i {
 			c.add(ptr+"/path", entry, errors.New("another branch of its parent has this name (names match ignoring case)"))
@@ -334,6 +361,26 @@ func (c *endCheck) checkCategories() {
 			}
 		}
 	}
+}
+
+// storedBranch is b as the tree's writers store it: its description trimmed
+// (cleanCategory, as prepareNewCategory and prepareCategoryPatch trim it),
+// and its source lists in the store's order (storedSources). Its path and
+// tier are stored as they are: checkCategoryEntry refuses a name with space
+// around it and a tier by any other name.
+func storedBranch(b categoryConfig) categoryConfig {
+	_, name, _ := splitParent(b.Path)
+	_, b.Description = cleanCategory(name, b.Description)
+	b.Tags, b.Feeds = storedSources(b.Tags), storedSources(b.Feeds)
+	return b
+}
+
+// storedSources is a holder's source list as the store lists it: a holder's
+// sources are a set, read back ascending (the engine's tags, buildConfigDoc's
+// feed URLs), so the order the document gives them is not kept. A list named
+// twice is refused by the claim check (checkSources), not folded here.
+func storedSources(list []string) []string {
+	return slices.Sorted(slices.Values(list))
 }
 
 func mapHas[K comparable, V any](m map[K]V, k K) bool {
@@ -407,6 +454,8 @@ func (c *endCheck) checkFeeds() {
 		writeConfig(ch, f.feedConfig)
 		if err := normalizeFeed(ch, refs); err != nil {
 			c.add(ptr, entry, err)
+		} else {
+			c.end.Feeds[i].feedConfig = ch.config()
 		}
 		c.feeds[self] = ch
 		c.feedAt[self] = i
@@ -418,8 +467,13 @@ func (c *endCheck) checkFeeds() {
 
 // checkSources checks every holder's sources with store import's claim
 // check over the end state alone: no live branch and no stored list stands,
-// since merged lists every branch and an absent list is an empty one.
+// since merged lists every branch and an absent list is an empty one. The
+// tree's own lists are kept in the store's order (storedSources), as a
+// branch's are (storedBranch).
 func (c *endCheck) checkSources() {
+	if ts := c.merged.CategorySources; ts != nil {
+		c.end.CategorySources = &treeSourcesConfig{Tags: storedSources(ts.Tags), Feeds: storedSources(ts.Feeds)}
+	}
 	checkSourceClaims(c.merged.Categories, c.merged.CategorySources, nil, c.feeds, nil, nil, nil, func(i int, err error) bool {
 		if i < 0 {
 			c.add("/category_sources", "category_sources", err)
@@ -492,11 +546,13 @@ func (c *endCheck) checkRemovals() {
 
 // checkAuthority judges, for a remote caller, each new or changed recipe and
 // feed as the apply's write session will (storeRecipe, storeFeed: D114,
-// D200, D202), in its order (diffDocs's), against the store as that session
-// finds it: without the feeds the deletions before it remove and, stricter
-// than the session, which removes them after its writes, without the recipes
-// the edit removes; and with each earlier write of the session made. So a
-// write the session would refuse is refused before any deletion runs.
+// D200, D202), in its order (diffDocs's, from the store to the end state as
+// stored, c.end: the list the apply writes), against the store as that
+// session finds it: without the feeds the deletions before it remove and,
+// stricter than the session, which removes them after its writes, without
+// the recipes the edit removes; and with each earlier write of the session
+// made. So a write the session would refuse is refused before any deletion
+// runs.
 func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
@@ -506,7 +562,7 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 	if err != nil {
 		return err
 	}
-	changes, err := diffDocs(c.store, c.merged)
+	changes, err := diffDocs(c.store, &c.end) // the list the apply writes
 	if err != nil {
 		if len(c.errs) > 0 {
 			return nil // an edit already refused (an id listed twice) has no change list

@@ -42,7 +42,7 @@ var configEditHeader = []string{
 // configPlan is an edit planned against the store.
 type configPlan struct {
 	Store       configDoc        // the store as this plan read it: the next base
-	Merged      configDoc        // what the store becomes
+	Merged      configDoc        // what the store becomes; once valid, as the writers store it (validateEndState)
 	Changes     []configChange   // none while Conflicts holds one
 	Conflicts   []configConflict // fields, or whole items, mine and the store changed differently
 	Fingerprint string           // changesFingerprint(Changes)
@@ -52,10 +52,16 @@ type configPlan struct {
 // against the store as one read session finds it: the store's document (with
 // ids), the merge, and with no conflict the end state's validation, the
 // change list, its costs and its side effects. With conflicts the plan has no
-// changes and nothing is validated: the operator resolves them first. An end
-// state that fails validation is the error (configErrors, whose pointers are
-// into Merged), returned with the plan so the caller can point each error at
-// the operator's text (lineOfError); any other error comes alone.
+// changes and nothing is validated: the operator resolves them first. A
+// valid end state is listed as the store's writers will store it
+// (D204): validateEndState leaves Merged normalized (a profile
+// trimmed, a feed's or recipe's pipe without blank steps, a holder's
+// sources in the store's order), so a change is shown as it will be kept,
+// and the same text planned again once applied lists nothing. An end state
+// that fails validation is the error (configErrors, whose pointers are into
+// Merged, then as merged), returned with the plan so the caller can point
+// each error at the operator's text (lineOfError); any other error comes
+// alone.
 func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, error) {
 	var p *configPlan
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {

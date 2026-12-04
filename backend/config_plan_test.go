@@ -464,6 +464,40 @@ func TestPlanRefusesInvalid(t *testing.T) {
 	}
 }
 
+// D204: the list shows each change as the store will keep it. A
+// profile ending in a line break is listed trimmed (validateProfile), and a
+// feed's pipe with a padded step and a blank one as normalizeFeed stores it.
+// Once applied, the same text planned against the new base lists nothing: a
+// value the writers rewrite is not listed again on every plan.
+func TestPlanShowsStoredForm(t *testing.T) {
+	seedConfigFixture(t)
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	mine.RelevanceProfile = new("Rust and Go\n")
+	docFeedOf(&mine, 1).Pipe = []string{" #readability ", "  ", "#default"}
+
+	p := confirm(t, &base, &mine)
+	if c := changeOf(p, "relevance_profile", ""); c == nil || len(c.Fields) != 1 || c.Fields[0].After != `"Rust and Go"` {
+		t.Errorf("the profile's change = %+v, want its After the trimmed profile:\n%s", c, changesText(p.Changes))
+	}
+	if c := changeOf(p, "feed", "1"); c == nil || len(c.Fields) != 1 || c.Fields[0].Name != "pipe" ||
+		c.Fields[0].After != `["#readability","#default"]` {
+		t.Errorf("feed 1's change = %+v, want its pipe's After as stored:\n%s", c, changesText(p.Changes))
+	}
+	if len(p.Changes) != 2 {
+		t.Errorf("the plan lists %d changes, want 2:\n%s", len(p.Changes), changesText(p.Changes))
+	}
+	if _, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint); err != nil {
+		t.Fatalf("applyConfigPlan: %v", err)
+	}
+
+	next := storeDoc(t)
+	again := planOf(t, &next, &mine)
+	if len(again.Changes) != 0 || len(again.Conflicts) != 0 {
+		t.Errorf("the same text against the new base: changes\n%sconflicts %v; want none", changesText(again.Changes), again.Conflicts)
+	}
+}
+
 // renderPlan's layout, against a golden file: every kind of change, each
 // side effect, both deletion costs, the line diffs (one of a final line
 // break alone), and conflicts on a field, on a single item and on whole
