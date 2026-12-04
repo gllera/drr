@@ -445,15 +445,26 @@ Save and close the editor, and drr lists every change before it writes anything:
 description), `-` a deletion. **Removing an entry deletes it**, and a feed goes with its articles,
 ★ Saved ones too. The list gives each deletion's cost (a feed's articles and saved articles, a
 branch's sub-branches and filed articles) and names a change's side effects: a re-sort of the last
-7 days of articles through the Claude API, which is paid (any change to the tree, its sources, a
-tier or the profile), a watch rule that matches only from then on, a URL change that keeps the
-feed's seen history. Answer `y` to apply exactly that list, `e` to edit again or `q` to quit.
+7 days of articles through the Claude API, which is paid (a branch added or removed; a branch's
+name, description, `closed` or tier changed; a change to the set of tags and feeds a branch or the
+tree claims; the profile changed), a watch rule that matches only from then on, a URL change that
+keeps the feed's seen history. A change the sorter does not see is listed without the note: a
+claimed feed's URL written anew in its sources, or a sub-branch's path rewritten for its parent's
+rename. Answer `y` to apply exactly that list, `e` to edit again or `q` to quit.
 
 Feeds and branches carry an `id`: keep it, and a URL change or a rename keeps the feed and its
 articles, or the branch and its filed ones. An entry without an id is new. Transforms, recipes and
 watch rules are keyed by name, so renaming one removes it and adds another. Comments are not kept:
 the document is rebuilt from the store each time it is opened. Saving it unchanged, or with only
 its line endings or a byte-order mark changed, is no change and writes nothing.
+
+Sources name feeds by URL, while the document names a feed by its `id`. So when you change the URL
+of a feed that a branch's `feeds` or the tree's `category_sources` claim, write the new URL there
+too, and when you remove such a feed, remove its URL from them; otherwise drr refuses the document
+and its error says which feed and what to write. A branch's `path` names its whole line, and a
+branch cannot move to another parent: renaming a branch means rewriting the path of every branch
+under it as well (`AI` renamed `ML` makes `AI/Agents` `ML/Agents`), and the error on a path left
+behind gives the path to write.
 
 An error (a YAML mistake, a bad URL, a recipe a feed still names) shows every error found, and
 editing again puts them above your text as comments, `# error (line N): …`, each naming its line.
@@ -465,11 +476,23 @@ again opens the store's current document with your changes, a `# conflict:` comm
 conflicting field giving the store's value. If the store changes between the list and your `y` so
 that the list would differ, drr shows the new list and asks again.
 
+The apply deletes the removed feeds and branches first, each in short sessions of its own, then
+writes everything else at once. A deletion that finished stands even when the apply stops after
+it: when the store changed meanwhile, drr lists the deletions made and shows the list of what is
+left to confirm; when a write fails (the store busy with another drr process, say), it lists what
+was applied before the error and what was not, and the reader names the deletions above the list.
+A branch whose deletion was cut partway no longer shows in the document though some articles are
+still filed in it: drr says so and names the command that finishes it, `drr category rm <id>`. A
+★ Save made on an article of a feed while that feed's deletion runs is deleted with it, as with
+`drr feed rm --force`: the saved count the list showed is checked when the deletion starts.
+
 Quitting, or an editor that exits with an error (vim's `:cq`), writes nothing and keeps your text,
 printing its path (for example `/tmp/drr-config-123.yaml`) with its base beside it as
 `/tmp/drr-config-123.yaml.base`. `drr store edit --resume /tmp/drr-config-123.yaml` reopens it later
-and merges it with the store as it is then. `store edit` needs a terminal: with stdin from a pipe
-it refuses (exit 4).
+and merges it with the store as it is then. The base is beside the file from the moment the editor
+opens, and the path is printed before the first question, so an edit stopped with Ctrl-C at a
+question resumes the same way. `store edit` needs a terminal: with stdin from a pipe it refuses
+(exit 4).
 
 The reader edits the same document. Its settings menu's **Manage feeds…** opens the feed list,
 whose title (Manage feeds) opens the store card, and the card's **Configuration…** shows the
@@ -478,7 +501,9 @@ their cost and the paid re-sorts as notes, and **Apply** applies exactly that li
 above the text, each with its line. A conflict hides Apply, and **Back to editing** opens the
 merged document with its `# conflict:` comments. If the store changes before Apply so that the list
 would differ, the dialog shows the new list for you to confirm again.
-Closing the dialog with edited text asks before discarding it. Over HTTP the edit cannot add a
+Closing the dialog with edited text asks before discarding it, and the browser asks before leaving
+the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
+started runs to its end on the server either way. Over HTTP the edit cannot add a
 shell command, give one a new secret scope or take one to a new host (D114, D200, D202): such a
 document is refused before anything is written, and its error names the CLI command to use. The
 reader keeps no text once the dialog closes, so there is no `--resume`.
