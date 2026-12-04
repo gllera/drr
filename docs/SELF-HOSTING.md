@@ -47,8 +47,8 @@ optional, one feature per section.
   the rule does not rest on the binary alone.
 - **MCP is over SSH (stdio), or over HTTPS at `/mcp` with a bearer token** (D91).
   Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token writes the
-  store and runs the commands the store already holds, with whatever secret scopes a write grants
-  them, so treat it as a secret of the `drr` user.
+  store and runs the commands the store already holds, with only the secret scopes the store
+  already pairs them with (below), so treat it as a secret of the `drr` user.
 - **Only the CLI adds a shell command** (D114). A pipe step or an ingest that does not start
   with `#` runs as `/bin/sh -c` as the `drr` user, which reads `drr.yaml` and its secrets. Over
   HTTP, through the reader's management dialogs, the admin API or `/mcp`, a write or a probe
@@ -56,6 +56,15 @@ optional, one feature per section.
   a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
   (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
   CLI and stdio `drr mcp`, local processes with the operator's trust, may add one.
+- **Secret scopes follow the command** (D200). A command runs with every secret scope its feed or
+  recipe is granted, and over HTTP a write or a probe may use only a command-and-scope pairing the
+  store already holds (some recipe's grant, or a stored feed's); a new grant is refused with a 400
+  naming the CLI command that stores it. Each command-and-scope pair is checked on its own, not the
+  set of scopes a run hands the command: a command stored with scope A on one recipe and with scope
+  B on another can run over HTTP with both. **What remains:** a scope granted to a command
+  can be used by any HTTP or MCP caller on any URL, through a preview or a new feed on that recipe.
+  So a command that sends a secret must pin the host it sends it to, and never take it from its
+  input (the request URL or an item's link).
 - **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that
   drr uploads and then removes. An external ingest's `#`-values, and the new ones an external pipe
   step adds, are that command's claims on such files, and drr adopts them. A command that copies
@@ -246,8 +255,9 @@ request gets a `502` from Caddy, never drr's answer.
     and any unmaintained public binary included, and a
     compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
     `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
-    which rewrites the store and runs the commands the store already holds (since D114 it
-    cannot add a new one, section 1, which lowers the stakes). Choose it only when every sibling
+    which rewrites the store and runs the commands the store already holds (it cannot add a
+    shell command or give one a new secret scope, D114, D200, section 1, which lowers the
+    stakes). Choose it only when every sibling
     is yours and kept patched; section 6 has the check.
 - The **filesystem notifier** is enough for one user.
 

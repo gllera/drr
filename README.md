@@ -125,7 +125,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | `drr_list_watch_rules` | The keyword watch rules: name, match, and when each lane starts. | no | read |
 | `drr_set_watch_rule` | Add or replace a watch rule; a new rule's lane starts now, nothing is backfilled. | no | write |
 | `drr_remove_watch_rule` | Remove a watch rule and its lane. | no | write |
-| `drr_set_recipe` | Add or replace a processing recipe. A step or ingest not starting with `#` is a shell command that runs on every fetch of every feed using it; over `/mcp` it must be one the store already holds (D114). | no | write |
+| `drr_set_recipe` | Add or replace a processing recipe. A step or ingest not starting with `#` is a shell command that runs on every fetch of every feed using it; over `/mcp` it must be one the store already holds, with only the secret scopes the store already pairs it with (D114, D200). | no | write |
 | `drr_remove_recipe` | Remove a recipe; refuses `default` and one a feed still uses. | no | write |
 | `drr_get_checkpoint` | The named checkpoints (an article id each, where a summary left off) and the newest article id. | no | read |
 | `drr_set_checkpoint` | Set or move a named checkpoint to an article id, or -1 for nothing covered yet: a summary sets it last, to the `last_id` it read first. The reader does not show it. | no | write |
@@ -146,7 +146,7 @@ MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **
 answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr
 checks itself ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) §5). Over HTTPS, as in the reader's
 management dialogs, a tool may use a shell command (an ingest or pipe step not starting with `#`)
-only when the store already holds it; stdio, like the CLI, may add a new one (D114).
+only when the store already holds it, and it runs with only the secret scopes the store already pairs it with; stdio, like the CLI, may add a new one (D114, D200).
 
 ```bash
 claude mcp add drr -- drr -o /srv/drr mcp

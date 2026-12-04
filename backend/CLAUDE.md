@@ -84,7 +84,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `check_minutes` gap, D135), `fetch_commit.go` (`commitFeed`, `applyFetched`, `closeCycle`),
   `fetch_cache.go`, `fetch_rusage.go`, `feed.go`, `processing.go`, `assets.go`, `notify.go`,
   `progress.go`, `cmd_fetch.go`, `fetch_hold.go` (serve's hold budget, D186).
-- **HTTP** — `cmd_serve.go` (the mux, `hostGuard`, the admin routes), `command_authority.go` (D114);
+- **HTTP** — `cmd_serve.go` (the mux, `hostGuard`, the admin routes), `command_authority.go` (D114, D200);
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
   `serve_mcp_token.go` (D91); the admin API `serve_feeds.go`, `serve_recipes.go`, `serve_tools.go`,
@@ -295,7 +295,7 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   goes through `drr/internal/jsonx` (D96), which keeps encoding/json's bytes (the API vectors pin
   them). Over HTTP, `/api/*` and `/mcp`, a write or a probe may name a shell command only when the
   store already holds it verbatim on a feed or recipe (`command_authority.go`'s `refuseNewCommands`,
-  D114); a context without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The
+  D114), and a command runs only with the secret scopes the store already pairs it with (D200); a context without the remote mark is local (the CLI, stdio `drr mcp`) and may add one. The
   srr fix's attack corpus in `cmd_serve_test.go` stays byte-identical (3b-d); new reader-route cases
   go in `serve_contract_test.go`.
 - **AI transforms** (D140; schema 9): `#ai` never returns a run-time error and never drops

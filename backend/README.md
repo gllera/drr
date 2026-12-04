@@ -246,7 +246,7 @@ An *ingest strategy* is the I/O + parse step that turns a subscription URL into 
 
 The effective strategy is resolved per feed. Each feed names one recipe (`-r/--recipe` at add/upd/import time; empty or absent ⇒ `default`) and may carry its own feed-level override (`-i/--ingest` on `feed add`/`upd`; `-i ""` clears it). First non-empty wins: the feed's own `ingest`, then its recipe's, then the `default` recipe's; if all are empty, the built-in `#feed` is used. Recipes are managed with `drr recipe`.
 
-Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 12). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114).
+Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 12). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114), and a command runs only with the secret scopes the store already pairs it with (D200).
 
 ```bash
 # Create a recipe that uses an external ingest command

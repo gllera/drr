@@ -721,8 +721,9 @@ func TestStateCarriesNoConfig(t *testing.T) {
 			t.Fatalf("%d (%s)", rec.Code, rec.Body)
 		}
 	}
-	// Over HTTP a recipe may only name a stored command (D114): the CLI's path stores it first.
-	storeCommands(t, "zzrecipe", "echo zzrecipeingest")
+	// Over HTTP a recipe may only name a stored command (D114) with a scope the
+	// store already grants it (D200): the CLI's path stores both first.
+	storeGrant(t, "zzrecipe", []string{"zzrecipescope"}, "echo zzrecipeingest")
 	mustOK(doReq(t, newMux(), "PUT", "/api/recipes/zzrecipe", `{"ingest":"echo zzrecipeingest","pipe":["#sanitize"],"secrets":["zzrecipescope"]}`))
 	mustOK(doReq(t, newMux(), "PUT", "/api/dedup", `{"days":17}`))
 	seedFeed(t, db, &Feed{

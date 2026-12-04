@@ -141,16 +141,21 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	if err := stripOnePerRecipe(name, staged, feeds, nil); err != nil {
 		return err
 	}
-	// Over HTTP, only a command the store already holds (D114).
+	// Over HTTP, only a command the store already holds (D114), run with
+	// only the scopes the store already grants it (D200).
 	return storeRecipe(ctx, db, "drr recipe set", name, r)
 }
 
 // storeRecipe is the tail both recipe writers share (setRecipe,
-// applyConfigDoc), in storeFeed's order: the command check naming cli
-// (D114), the sanitizer-gap warning (D115), then PutRecipe. The caller has
-// normalized r (normalizeRecipe).
+// applyConfigDoc), in storeFeed's order: the command check and the
+// secret-scope check naming cli (D114, D200), the sanitizer-gap
+// warning (D115), then PutRecipe. The caller has normalized r
+// (normalizeRecipe).
 func storeRecipe(ctx context.Context, db *DB, cli, name string, r Recipe) error {
 	if err := refuseNewCommands(ctx, db, cli, r.Ingest, r.Pipe); err != nil {
+		return err
+	}
+	if err := refuseRecipeGrants(ctx, db, cli, name, r); err != nil {
 		return err
 	}
 	warnRecipeSanitizeGap(name, r.Pipe) // accepted, but said (D115)

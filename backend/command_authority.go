@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -26,10 +28,21 @@ import (
 //     feed or a recipe, as an ingest or a pipe step. Anything else is a client
 //     error naming the CLI command that adds it.
 //
+// Secret scopes follow the same authority (D200). A run hands each
+// of its shell commands the secret scopes of its grant (the secrets axis,
+// mod.SubprocessEnv), so the store decides which command sees which secrets.
+// A local caller may pair any command with any scope; a remote caller may
+// use only a pairing the store already makes: some recipe's run (a feed on it
+// with no override of its own, so the recipe's own grant) or some feed's run
+// pairs that command with that scope. An HTTP write therefore never adds a
+// pairing to the store, and an HTTP probe runs a command only with scopes the
+// store already gives it.
+//
 // The two HTTP mounts mark their requests (remoteCallers on /api/,
 // remoteCallerMiddleware on /mcp's server); every surface that writes or runs
-// an ingest or a pipe checks with refuseNewCommands. A context without the
-// mark is a local caller's.
+// an ingest or a pipe checks with refuseNewCommands, and every one that writes
+// them or runs them under a grant checks with refuseNewGrants too (a replay
+// runs under none). A context without the mark is a local caller's.
 
 type remoteCallerKey struct{}
 
@@ -72,8 +85,9 @@ func pipeCommand(step string) bool {
 	return name != "" && !strings.HasPrefix(name, "#")
 }
 
-// newCommandErr marks refuseNewCommands's refusal itself, as opposed to a
-// store error met while reading the commands the store holds.
+// newCommandErr marks a refusal itself, refuseNewCommands's or
+// refuseNewGrants's, as opposed to a store error met while reading what the
+// store holds.
 type newCommandErr struct{ error }
 
 func (e newCommandErr) Unwrap() error { return e.error }
@@ -140,4 +154,108 @@ func storedCommands(ctx context.Context, db *DB) (map[string]bool, error) {
 		add(f.Ingest, f.Pipe)
 	}
 	return set, nil
+}
+
+// pairing is one secret scope a run grants one of its shell commands.
+type pairing struct{ cmd, scope string }
+
+// pairings returns the pairings run makes, in order: each shell command among
+// its ingest and its pipe steps with each scope of its grant.
+func pairings(run Recipe) []pairing {
+	if len(run.Secrets) == 0 {
+		return nil
+	}
+	var cmds []string
+	if ingestCommand(run.Ingest) {
+		cmds = append(cmds, run.Ingest)
+	}
+	for _, s := range run.Pipe {
+		if pipeCommand(s) {
+			cmds = append(cmds, s)
+		}
+	}
+	out := make([]pairing, 0, len(cmds)*len(run.Secrets))
+	for _, c := range cmds {
+		for _, scope := range run.Secrets {
+			out = append(out, pairing{c, scope})
+		}
+	}
+	return out
+}
+
+// storeRuns returns every run a store of recipes and feeds makes, in a fixed
+// order: for each recipe by name, a feed's on it with no override of its own;
+// then each feed's own, by id.
+func storeRuns(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe {
+	runs := make([]Recipe, 0, len(recipes)+len(feeds))
+	for _, name := range slices.Sorted(maps.Keys(recipes)) {
+		runs = append(runs, effectiveRecipe(recipes, name, Recipe{}))
+	}
+	for _, id := range slices.Sorted(maps.Keys(feeds)) {
+		runs = append(runs, feeds[id].effective(recipes))
+	}
+	return runs
+}
+
+// refuseNewGrants refuses, for a remote caller, a write or a probe that would
+// pair a shell command with a secret scope that no run of the store pairs it
+// with (D200). runs maps the store's recipes and feeds, read in
+// db's session, to the runs the store makes once the write lands, or to the
+// run the probe makes; the values are compared as refuseNewCommands compares
+// them. cli names the command that can grant the scope ("drr feed upd"); its
+// --secrets flag follows it in the message. For a local caller it reads
+// nothing.
+func refuseNewGrants(ctx context.Context, db *DB, cli string, runs func(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe) error {
+	if !isRemoteCaller(ctx) {
+		return nil
+	}
+	recipes, err := db.Recipes(ctx)
+	if err != nil {
+		return err
+	}
+	feeds, err := db.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	var want []pairing
+	for _, run := range runs(recipes, feeds) {
+		want = append(want, pairings(run)...)
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	held := map[pairing]bool{}
+	for _, run := range storeRuns(recipes, feeds) {
+		for _, p := range pairings(run) {
+			held[p] = true
+		}
+	}
+	for _, p := range want {
+		if !held[p] {
+			return newCommandErr{fmt.Errorf("secret scope %q is a new grant for the shell command %q: no feed or recipe in this store runs that command with that scope, and over HTTP (the admin API, /mcp) only a stored grant can be used; do it with the CLI (%s)",
+				p.scope, p.cmd, cli)}
+		}
+	}
+	return nil
+}
+
+// refuseFeedGrants is refuseNewGrants for the run of a feed that carries o
+// over recipeName: a feed write (the feed as it will be stored; the store's
+// other runs stay as they are) or a preview, which simulates one.
+func refuseFeedGrants(ctx context.Context, db *DB, cli, recipeName string, o Recipe) error {
+	return refuseNewGrants(ctx, db, cli, func(recipes map[string]Recipe, _ map[int]*Feed) []Recipe {
+		return []Recipe{effectiveRecipe(recipes, recipeName, o)}
+	})
+}
+
+// refuseRecipeGrants is refuseNewGrants for storing r as the recipe name. The
+// write changes the run of every feed on that recipe, and for the default
+// recipe the run of every other recipe and feed too (each axis falls back to
+// it), so every run of the store is checked as it will be.
+func refuseRecipeGrants(ctx context.Context, db *DB, cli, name string, r Recipe) error {
+	return refuseNewGrants(ctx, db, cli, func(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe {
+		staged := maps.Clone(recipes)
+		staged[name] = r
+		return storeRuns(staged, feeds)
+	})
 }

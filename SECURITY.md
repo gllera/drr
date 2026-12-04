@@ -31,7 +31,12 @@ The latest `main`. Fixes land there and nowhere else.
   refuse private addresses itself.
 - **Shell commands are the operator's.** A recipe may name one, and only the CLI and the stdio MCP
   server may add it: over HTTP (`/api/*`, `/mcp`) a write may only reuse a command the store already
-  holds. A way around that is a vulnerability.
+  holds, and a command runs only with the secret scopes the store already pairs it with (D200), each
+  command-and-scope pair checked on its own, not the set of scopes a run hands the command. A way
+  around either is a vulnerability. What remains by design: a scope granted to a command is usable by
+  any HTTP or MCP caller on any URL (a preview, or a new feed on that recipe), so a command that sends
+  a secret must pin the host it sends it to and never take it from its input (the request URL or an
+  item's link).
 - **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that drr
   uploads and then removes, and drr adopts one only from an external ingest, an external pipe step
   (for markers absent from the item it read) or `#selfhost`; a marker in feed content is left alone.

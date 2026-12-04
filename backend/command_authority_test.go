@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -343,5 +344,404 @@ func TestCLIIntroducesCommands(t *testing.T) {
 		if !slices.Contains(stored, want) {
 			t.Errorf("the CLI did not store %q (stored %q)", want, stored)
 		}
+	}
+}
+
+// D200: secret scopes follow the command authority. A run hands
+// each of its shell commands the scopes of its grant, so over HTTP a write or
+// a probe may pair a shell command with a secret scope only when a recipe or a
+// feed in the store already runs that command with that scope; the CLI and
+// stdio `drr mcp` may make any pairing.
+
+// scopeEcho returns an ingest command and a pipe step, each stored by the CLI
+// with no grant, that write the secretScopeEnv value they see to their own
+// file, and those files. The ingest answers an empty item list and the step
+// passes its item through.
+func scopeEcho(t *testing.T) (ingest, step, ingestSaw, stepSaw string) {
+	t.Helper()
+	dir := t.TempDir()
+	ingestSaw, stepSaw = filepath.Join(dir, "ingest-saw"), filepath.Join(dir, "step-saw")
+	ingest = fmt.Sprintf(`printf '%%s' "$%s" > %s; printf '{"items":[]}'`, secretScopeEnv, ingestSaw)
+	step = fmt.Sprintf(`printf '%%s' "$%s" > %s; cat`, secretScopeEnv, stepSaw)
+	return ingest, step, ingestSaw, stepSaw
+}
+
+// storeGrant stores ingest and pipe on the recipe name with the grant scopes
+// through the CLI's own path (`drr recipe set`, a local caller), so every
+// command among them is paired with every scope.
+func storeGrant(t *testing.T, name string, scopes []string, ingest string, pipe ...string) {
+	t.Helper()
+	if err := withDB(true, func(ctx context.Context, db *DB) error {
+		return setRecipe(ctx, db, name, ingest, pipe, scopes)
+	}); err != nil {
+		t.Fatalf("store the grant on recipe %q: %v", name, err)
+	}
+}
+
+// saw is what a scopeEcho command wrote, "" when it did not run.
+func saw(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// grantRefusal checks a remote refusal of a new pairing: it names the scope
+// as a new grant for a shell command and the CLI command that grants it.
+func grantRefusal(t *testing.T, where, msg, cli string) {
+	t.Helper()
+	if !strings.Contains(msg, "is a new grant for the shell command") || !strings.Contains(msg, "do it with the CLI ("+cli+")") {
+		t.Errorf("%s: refusal = %q, want it to name a new grant and %q", where, msg, "do it with the CLI ("+cli+")")
+	}
+}
+
+// Every admin-API route that writes or runs an ingest or a pipe step refuses a
+// stored command paired with a scope no stored run pairs it with (400, naming
+// the CLI command that grants it), runs nothing and writes nothing; once the
+// CLI has stored that pairing, the same request succeeds and the command sees
+// the scope. The pairing may come from the request's secrets, from the
+// recipe it names, or from a recipe write that widens a stored feed's grant.
+func TestAPIRefusesNewGrants(t *testing.T) {
+	type body func(ingest string, pipe []string, rss string) string
+	feed := func(url string, extra map[string]any) body {
+		return func(ingest string, pipe []string, _ string) string {
+			m := map[string]any{"title": "T", "url": url, "ingest": ingest, "pipe": pipe}
+			maps.Copy(m, extra)
+			return probeBody(t, m)
+		}
+	}
+	tg := map[string]any{"secrets": []string{"tg"}}
+	both, ingestOnly := []string{"ingest", "pipe"}, []string{"ingest"}
+	// plain stores the commands with no grant (the store's default grants
+	// none), so the request's pairing is new.
+	plain := func(t *testing.T, _ *testDB, ingest string, pipe []string) {
+		storeCommands(t, "plain", ingest, pipe...)
+	}
+	routes := []struct {
+		name, method, path, cli string
+		seed                    func(t *testing.T, db *testDB, ingest string, pipe []string)
+		body                    body
+		axes                    []string
+		probe                   bool // the route runs the command it is handed
+	}{
+		{"create a feed", "POST", "/api/feeds", "drr feed add", plain, feed("https://n.example/feed", tg), both, false},
+		{"update a feed", "PUT", "/api/feeds/0", "drr feed upd", plain, feed("https://t.example/feed", tg), both, false},
+		{"apply feeds", "POST", "/api/feeds/apply", "drr feed add", plain,
+			func(ingest string, pipe []string, rss string) string {
+				return "[" + feed("https://a.example/feed", tg)(ingest, pipe, rss) + "]"
+			}, both, false},
+		{"set a recipe", "PUT", "/api/recipes/r", "drr recipe set", plain,
+			func(ingest string, pipe []string, _ string) string {
+				return probeBody(t, map[string]any{"ingest": ingest, "pipe": pipe, "secrets": []string{"tg"}})
+			}, both, false},
+		{"preview", "POST", "/api/preview", "drr recipe set", plain,
+			func(ingest string, pipe []string, rss string) string {
+				return probeBody(t, map[string]any{"url": rss, "ingest": ingest, "pipe": pipe, "secrets": []string{"tg"}})
+			}, both, true},
+		{"resolve", "POST", "/api/resolve", "drr feed add", plain,
+			func(ingest string, _ []string, _ string) string {
+				return probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": []string{"tg"}})
+			}, ingestOnly, true},
+		// The pairing comes from the recipe the request names: "granted"
+		// grants tg and runs no command of its own.
+		{"preview through a granting recipe", "POST", "/api/preview", "drr recipe set",
+			func(t *testing.T, db *testDB, ingest string, pipe []string) {
+				plain(t, db, ingest, pipe)
+				storeGrant(t, "granted", []string{"tg"}, "")
+			},
+			func(ingest string, _ []string, _ string) string {
+				return probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": "granted", "ingest": ingest})
+			}, ingestOnly, true},
+		{"update a feed onto a granting recipe", "PUT", "/api/feeds/0", "drr feed upd",
+			func(t *testing.T, db *testDB, ingest string, pipe []string) {
+				plain(t, db, ingest, pipe)
+				storeGrant(t, "granted", []string{"tg"}, "")
+			},
+			feed("https://t.example/feed", map[string]any{"recipe": "granted"}), ingestOnly, false},
+		// A recipe write reaches the feeds on it: "r" grants nothing and a
+		// feed on it runs the command; granting tg to "r" pairs them.
+		{"grant a recipe a stored feed runs on", "PUT", "/api/recipes/r", "drr recipe set",
+			func(t *testing.T, db *testDB, ingest string, _ []string) {
+				storeGrant(t, "r", nil, "")
+				seedFeed(t, db, &Feed{Title: "On r", URL: "https://r.example/feed", Recipe: "r", Ingest: ingest})
+			},
+			func(string, []string, string) string {
+				return probeBody(t, map[string]any{"secrets": []string{"tg"}})
+			}, ingestOnly, false},
+		// Clearing a recipe's grant falls back to the default recipe's: "r"
+		// runs the command with "other", and the default grants tg.
+		{"clear a recipe's grant under a granting default", "PUT", "/api/recipes/r", "drr recipe set",
+			func(t *testing.T, _ *testDB, ingest string, _ []string) {
+				storeGrant(t, defaultRecipeName, []string{"tg"}, "", defaultRootPipe()...)
+				storeGrant(t, "r", []string{"other"}, ingest)
+			},
+			func(ingest string, _ []string, _ string) string {
+				return probeBody(t, map[string]any{"ingest": ingest})
+			}, ingestOnly, false},
+	}
+	for _, rt := range routes {
+		for _, axis := range rt.axes {
+			t.Run(rt.name+"/"+axis, func(t *testing.T) {
+				db, _ := setupTestDB(t)
+				stubPassthroughResolve()
+				allowLoopback(t)
+				setSecretScopeFixture(t)
+				seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
+				ingest, step, ingestSaw, stepSaw := scopeEcho(t)
+				var inIngest, marker string
+				var inPipe []string
+				if axis == "ingest" {
+					inIngest, marker = ingest, ingestSaw
+				} else {
+					inPipe, marker = []string{"#sanitize", step}, stepSaw
+				}
+				rt.seed(t, db, inIngest, inPipe)
+				req := rt.body(inIngest, inPipe, rssServer(t))
+				before := doReq(t, newMux(), "GET", "/api/overview", "").Body.String()
+
+				rec := doReq(t, newMux(), rt.method, rt.path, req)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("a new pairing: %s %s = %d (%s), want 400", rt.method, rt.path, rec.Code, rec.Body)
+				}
+				grantRefusal(t, rt.name, rec.Body.String(), rt.cli)
+				if got := saw(t, marker); got != "" {
+					t.Errorf("the refused command ran (it saw %q)", got)
+				}
+				if after := doReq(t, newMux(), "GET", "/api/overview", "").Body.String(); after != before {
+					t.Errorf("a refused write changed the store:\nbefore %s\nafter  %s", before, after)
+				}
+
+				// The CLI pairs the very same command with the scope; the
+				// request now succeeds, and a probe's command sees the scope.
+				storeGrant(t, "held", []string{"tg"}, inIngest, inPipe...)
+				if rec := doReq(t, newMux(), rt.method, rt.path, req); rec.Code != http.StatusOK {
+					t.Fatalf("a stored pairing: %s %s = %d (%s), want 200", rt.method, rt.path, rec.Code, rec.Body)
+				}
+				if got := saw(t, marker); rt.probe && got != "granted" {
+					t.Errorf("the probe's command saw %q, want the granted scope", got)
+				}
+			})
+		}
+	}
+}
+
+// A feed write refuses a new pairing before its subscribe-time probe, so a
+// refused request costs no outbound fetch.
+func TestAPIRefusesNewGrantsBeforeTheProbe(t *testing.T) {
+	setupTestDB(t)
+	probed := false
+	stubResolve(t, func(_ context.Context, rawURL string) (string, error) {
+		probed = true
+		return rawURL, nil
+	})
+	_, step, _, _ := scopeEcho(t)
+	storeCommands(t, "plain", "", step)
+	rec := doReq(t, newMux(), "POST", "/api/feeds", probeBody(t, map[string]any{
+		"title": "T", "url": "https://n.example/feed", "pipe": []string{step}, "secrets": []string{"tg"},
+	}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("a new pairing = %d (%s), want 400", rec.Code, rec.Body)
+	}
+	grantRefusal(t, "create", rec.Body.String(), "drr feed add")
+	if probed {
+		t.Error("the refused feed write probed its URL first")
+	}
+}
+
+// The reader's dialogs keep working on what is stored: over HTTP the feed
+// editor re-saves, previews and probes a feed with its own grant, a feed on a
+// granting recipe and a new feed on that recipe; a new feed may take a pairing
+// another feed holds; a recipe re-saves as it is; and a probe of a feed's
+// ingest ignores its recipe's pipe, which the probe does not run.
+func TestAPIKeepsStoredGrants(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	allowLoopback(t)
+	setSecretScopeFixture(t)
+	rss := rssServer(t)
+	recipeIngest, _, recipeSaw, _ := scopeEcho(t)
+	ownIngest, ownStep, ownSaw, ownStepSaw := scopeEcho(t)
+	_, recipeStep, _, _ := scopeEcho(t)
+	// "tgr" grants tg to its own ingest; "piped" runs a step and grants
+	// nothing. Feed 0 is on "tgr"; feed 1 grants itself tg on its own ingest
+	// and step; feed 2 is on "piped" with its own pipe, ingest and grant.
+	storeGrant(t, "tgr", []string{"tg"}, recipeIngest)
+	storeGrant(t, "piped", nil, "", "#sanitize", recipeStep)
+	seedFeed(t, db, &Feed{Title: "On tgr", URL: "https://a.example/feed", Recipe: "tgr"})
+	seedFeed(t, db, &Feed{Title: "Own", URL: rss, Ingest: ownIngest, Pipe: []string{"#sanitize", ownStep}, Secrets: []string{"tg"}})
+	seedFeed(t, db, &Feed{Title: "Piped", URL: "https://p.example/feed", Recipe: "piped", Ingest: ownIngest, Pipe: []string{"#minify"}, Secrets: []string{"tg"}})
+
+	for _, rt := range []struct{ name, method, path, body string }{
+		{"re-save a feed on a granting recipe", "PUT", "/api/feeds/0", probeBody(t, map[string]any{"title": "On tgr 2", "url": "https://a.example/feed", "recipe": "tgr"})},
+		{"re-save a feed with its own grant", "PUT", "/api/feeds/1", probeBody(t, map[string]any{"title": "Own 2", "url": rss, "ingest": ownIngest, "pipe": []string{"#sanitize", ownStep}, "secrets": []string{"tg"}})},
+		{"preview a granting recipe", "POST", "/api/preview", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": "tgr"})},
+		{"preview a feed's own pipe with its grant", "POST", "/api/preview", probeBody(t, map[string]any{"url": rss, "recipe": defaultRecipeName, "pipe": []string{"#sanitize", ownStep}, "secrets": []string{"tg"}})},
+		{"resolve a feed with its own grant", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": defaultRecipeName, "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"resolve a feed whose recipe's pipe is not granted", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": "piped", "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"add a feed on a granting recipe", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "New on tgr", "url": "https://c.example/feed", "recipe": "tgr"})},
+		{"add a feed taking another feed's pairing", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "Twin", "url": "https://d.example/feed", "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"re-save a granting recipe", "PUT", "/api/recipes/tgr", probeBody(t, map[string]any{"ingest": recipeIngest, "secrets": []string{"tg"}})},
+	} {
+		if rec := doReq(t, newMux(), rt.method, rt.path, rt.body); rec.Code != http.StatusOK {
+			t.Errorf("%s: %s %s = %d (%s), want 200", rt.name, rt.method, rt.path, rec.Code, rec.Body)
+		}
+	}
+	for what, path := range map[string]string{"the recipe's ingest": recipeSaw, "the feed's ingest": ownSaw, "the feed's step": ownStepSaw} {
+		if got := saw(t, path); got != "granted" {
+			t.Errorf("%s saw %q in its probe, want the granted scope", what, got)
+		}
+	}
+
+	// A partial MCP update keeps the stored pairing.
+	if e := callConfig(t, mcpHTTPSession(t), "drr_update_feed", map[string]any{"id": 1, "tag": "kept"}, nil); e != "" {
+		t.Errorf("drr_update_feed of a feed with its own grant: %s", e)
+	}
+}
+
+// The MCP tools at /mcp are remote callers: drr_set_recipe, drr_add_feed,
+// drr_update_feed, drr_preview_feed and drr_resolve_feed refuse a stored
+// command with a scope no stored run grants it, and accept the same call once
+// the CLI has stored that pairing.
+func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	setSecretScopeFixture(t)
+	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
+	ingest, _, ingestSaw, _ := scopeEcho(t)
+	storeCommands(t, "plain", ingest)
+	tg := []string{"tg"}
+	calls := []struct {
+		tool, cli string
+		args      map[string]any
+	}{
+		{"drr_set_recipe", "drr recipe set", map[string]any{"name": "r", "ingest": ingest, "secrets": tg}},
+		{"drr_add_feed", "drr feed add", map[string]any{"title": "N", "url": "https://n.example/feed", "ingest": ingest, "secrets": tg}},
+		{"drr_update_feed", "drr feed upd", map[string]any{"id": 0, "ingest": ingest, "secrets": tg}},
+		{"drr_preview_feed", "drr recipe set", map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": tg}},
+		{"drr_resolve_feed", "drr feed add", map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": tg}},
+	}
+	cs := mcpHTTPSession(t)
+	for _, c := range calls {
+		e := callConfig(t, cs, c.tool, c.args, nil)
+		if e == "" {
+			t.Errorf("%s %v: a new pairing was accepted over /mcp", c.tool, c.args)
+			continue
+		}
+		grantRefusal(t, c.tool, e, c.cli)
+	}
+	if got := saw(t, ingestSaw); got != "" {
+		t.Fatalf("a refused command ran over /mcp (it saw %q)", got)
+	}
+	got := reopenDB(t)
+	if len(got.Feeds()) != 1 || got.Feeds()[0].Ingest != "" || got.Feeds()[0].Secrets != nil {
+		t.Fatalf("refused calls changed the feeds: %+v", got.Feeds())
+	}
+	if _, ok := got.Recipes()["r"]; ok {
+		t.Fatal("a refused drr_set_recipe stored its recipe")
+	}
+
+	storeGrant(t, "held", tg, ingest)
+	for _, c := range calls {
+		if e := callConfig(t, cs, c.tool, c.args, nil); e != "" {
+			t.Errorf("%s %v with a stored pairing: %s", c.tool, c.args, e)
+		}
+	}
+	if got := saw(t, ingestSaw); got != "granted" {
+		t.Errorf("the probes' command saw %q, want the granted scope", got)
+	}
+}
+
+// The CLI and stdio `drr mcp` are local: they pair a stored command with any
+// scope, each verb with a scope no run of the store pairs it with yet.
+func TestLocalCallersPairNewGrants(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	setSecretScopeFixture(t)
+	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
+	ingest, _, ingestSaw, _ := scopeEcho(t)
+	storeCommands(t, "plain", ingest)
+
+	if _, err := previewPageOf(context.Background(), "", nil, ingest, []string{"tg"}, "https://x.example/f", false, 0); err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if got := saw(t, ingestSaw); got != "granted" {
+		t.Errorf("drr preview's command saw %q, want the granted scope", got)
+	}
+	if err := (&RecipeSetCmd{Name: "r", Ingest: ingest, Secrets: []string{"recipe"}}).Run(); err != nil {
+		t.Fatalf("recipe set: %v", err)
+	}
+	if err := (&AddCmd{Title: "A", URL: "https://a.example/feed", Ingest: ingest, Secrets: []string{"add"}}).Run(); err != nil {
+		t.Fatalf("feed add: %v", err)
+	}
+	upd := []string{"upd"}
+	if err := (&UpdCmd{ID: 0, Ingest: &ingest, Secrets: upd}).Run(); err != nil {
+		t.Fatalf("feed upd: %v", err)
+	}
+	cs := mcpSessionOn(t, newMCPServer())
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"drr_preview_feed", map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": []string{"stdio-preview"}}},
+		{"drr_resolve_feed", map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": []string{"stdio-resolve"}}},
+		{"drr_set_recipe", map[string]any{"name": "s", "ingest": ingest, "secrets": []string{"stdio-recipe"}}},
+		{"drr_add_feed", map[string]any{"title": "N", "url": "https://n.example/feed", "ingest": ingest, "secrets": []string{"stdio-add"}}},
+		{"drr_update_feed", map[string]any{"id": 0, "secrets": []string{"stdio-upd"}}},
+	} {
+		if e := callConfig(t, cs, c.tool, c.args, nil); e != "" {
+			t.Errorf("%s over stdio: %s", c.tool, e)
+		}
+	}
+	got := reopenDB(t)
+	if s := got.Recipes()["r"].Secrets; !slices.Equal(s, []string{"recipe"}) {
+		t.Errorf("recipe set stored the grant %q", s)
+	}
+	if s := got.Feeds()[0].Secrets; !slices.Equal(s, []string{"stdio-upd"}) {
+		t.Errorf("the updates left feed 0 the grant %q", s)
+	}
+}
+
+// A feed with no recipe of its own runs the default recipe, so widening the
+// default recipe's grant reaches every such feed's commands (D200): over HTTP
+// (the admin API and /mcp) the write is refused like any new pairing and
+// changes nothing, and the CLI, a local caller, stores it.
+func TestRemoteRefusesWideningTheDefaultRecipeGrant(t *testing.T) {
+	db, _ := setupTestDB(t)
+	stubPassthroughResolve()
+	setSecretScopeFixture(t)
+	ingest, _, ingestSaw, _ := scopeEcho(t)
+	// The feed names no recipe and runs a stored command; the default recipe
+	// grants nothing, so no stored run pairs that command with "tg".
+	seedFeed(t, db, &Feed{Title: "On default", URL: "https://d.example/feed", Ingest: ingest})
+	storeGrant(t, defaultRecipeName, nil, "", defaultRootPipe()...)
+	before := doReq(t, newMux(), "GET", "/api/overview", "").Body.String()
+
+	rec := doReq(t, newMux(), "PUT", "/api/recipes/"+defaultRecipeName, probeBody(t, map[string]any{"secrets": []string{"tg"}}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("widen the default recipe over the API = %d (%s), want 400", rec.Code, rec.Body)
+	}
+	grantRefusal(t, "PUT default recipe", rec.Body.String(), "drr recipe set")
+
+	cs := mcpHTTPSession(t)
+	e := callConfig(t, cs, "drr_set_recipe", map[string]any{"name": defaultRecipeName, "secrets": []string{"tg"}}, nil)
+	if e == "" {
+		t.Fatal("drr_set_recipe widened the default recipe over /mcp")
+	}
+	grantRefusal(t, "drr_set_recipe default", e, "drr recipe set")
+
+	if got := saw(t, ingestSaw); got != "" {
+		t.Errorf("a refused write ran the command (it saw %q)", got)
+	}
+	if after := doReq(t, newMux(), "GET", "/api/overview", "").Body.String(); after != before {
+		t.Errorf("a refused write changed the store:\nbefore %s\nafter  %s", before, after)
+	}
+
+	if err := (&RecipeSetCmd{Name: defaultRecipeName, Secrets: []string{"tg"}}).Run(); err != nil {
+		t.Fatalf("the CLI widening the default recipe: %v", err)
+	}
+	if s := reopenDB(t).Recipes()[defaultRecipeName].Secrets; !slices.Equal(s, []string{"tg"}) {
+		t.Errorf("the CLI stored the default recipe's grant %q, want [tg]", s)
 	}
 }

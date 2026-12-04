@@ -419,15 +419,16 @@ func setSecretScopeFixture(t *testing.T) {
 	mod.SetSecrets(map[string]map[string]string{"tg": {secretScopeEnv: "granted"}})
 }
 
-// seedSecretEchoRecipe commits a recipe whose INGEST is an external command
-// echoing the scoped var back as the feed's own title. previewFetch — the only
-// thing the two resolve surfaces run — never executes a pipe, so the ingest
-// strategy is the sole place their subprocess environment is observable.
-func seedSecretEchoRecipe(t *testing.T, name string) {
+// seedSecretEchoRecipe commits a recipe that grants scopes and whose INGEST is
+// an external command echoing the scoped var back as the feed's own title.
+// previewFetch — the only thing the two resolve surfaces run — never executes
+// a pipe, so the ingest strategy is the sole place their subprocess
+// environment is observable.
+func seedSecretEchoRecipe(t *testing.T, name string, scopes ...string) {
 	t.Helper()
 	cmd := fmt.Sprintf(`printf '{"title":"%%s","items":[]}' "$%s"`, secretScopeEnv)
 	if err := withDB(true, func(ctx context.Context, db *DB) error {
-		return setRecipe(ctx, db, name, cmd, nil, nil)
+		return setRecipe(ctx, db, name, cmd, nil, scopes)
 	}); err != nil {
 		t.Fatalf("seed %q recipe: %v", name, err)
 	}
@@ -484,9 +485,10 @@ func TestPreviewSecretScopeGrant(t *testing.T) {
 	setSecretScopeFixture(t)
 
 	ingest := fmt.Sprintf(`printf '{"items":[{"title":"%%s","link":"https://e.example/i"}]}' "$%s"`, secretScopeEnv)
-	// A probe over HTTP runs only a stored command (D114): the CLI's path
-	// stores it first, on a recipe the probe does not use.
-	storeCommands(t, "held", ingest)
+	// A probe over HTTP runs only a stored command (D114), with a scope only
+	// where the store pairs that command with it (D200): the CLI's
+	// path stores the pairing first, on a recipe the probe does not use.
+	storeGrant(t, "held", []string{"tg"}, ingest)
 	title := func(secrets []string) string {
 		t.Helper()
 		got := previewTitles(t, probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": secrets}))
@@ -511,6 +513,10 @@ func TestResolveSecretScopeGrant(t *testing.T) {
 	setupTestDB(t)
 	setSecretScopeFixture(t)
 	seedSecretEchoRecipe(t, "probe")
+	// Over HTTP the scope reaches the command only where the store pairs them
+	// (D200): the CLI's path stores the pairing on a recipe the
+	// probe does not use.
+	seedSecretEchoRecipe(t, "held", "tg")
 
 	// The URL is never dereferenced — the external ingest ignores it — but it
 	// still has to clear handleResolve's validFeedURL gate.
