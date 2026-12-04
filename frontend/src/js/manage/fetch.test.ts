@@ -1,5 +1,5 @@
 // manage/fetch.ts: the one "Fetch all" runner the store card and the
-// Maintenance dialog share (Part B plan, call 3). One cycle at a time — a
+// Maintenance dialog share. One cycle at a time — a
 // second call while one runs is refused, not queued — and every stream that
 // OPENED ends by asking the reader for a refresh and dropping the overview
 // snapshot, whatever the cycle's outcome.

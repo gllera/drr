@@ -23,7 +23,7 @@ import (
 	"drr/trace"
 )
 
-// D176: the capture in the fetch. A fake sink stands in for Task 6's
+// D176: the capture in the fetch. A fake sink stands in for the trace
 // writer: it keeps what it is given, and the tests assert on cap.rec.
 
 type fakeSink struct {
@@ -196,7 +196,7 @@ func TestCaptureRecordsAFetch(t *testing.T) {
 		t.Errorf("in-memory content = %q, %v", content, ok)
 	}
 	if it.Why != "" || it.Until != 0 || it.Coverage != nil || it.Report != nil {
-		t.Errorf("Task 6's fields set: %+v", it)
+		t.Errorf("fields the writer owns set: %+v", it)
 	}
 	dumpForReport(t, rec)
 }
@@ -500,7 +500,7 @@ func countKind(rec trace.Recording, kind string) (n int) {
 	return n
 }
 
-// Shell, ingest and selfhost inputs keep the formats Task 7 reads.
+// Shell, ingest and selfhost inputs keep the formats the replay reads.
 func TestCaptureRecorderInputFormats(t *testing.T) {
 	cp := &fetchCapture{rec: trace.Recording{Ingest: "my-ingest"}, items: map[uint32]*capturedItem{}}
 	var h [32]byte

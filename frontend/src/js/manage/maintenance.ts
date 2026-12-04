@@ -1,5 +1,5 @@
 // manage/maintenance.ts — the Maintenance dialog (admin-integration design
-// §4.5; Part B plan, Task 5): admin's Tools tab as one settings-menu dialog
+// §4.5): admin's Tools tab as one settings-menu dialog
 // over the kit. Six panels: Fetch (the per-feed log over the one "Fetch all"
 // runner the store card shares, manage/fetch.ts), OPML (the import review
 // sheet and the two export downloads), Dedup pool (the store-wide horizon),

@@ -1,6 +1,6 @@
 /* manage.css — the management dialogs (feed editor, Recipes, Maintenance,
    confirm, preview), admin.css's component rules re-homed in the reader
-   (admin-integration design §4; Part B plan Task 2). Every rule nests under
+   (admin-integration design §4). Every rule nests under
    the scope `dialog.srr-mdlg`, so nothing in this file matches outside a
    manage dialog, and admin's bare class names (.btn, .row, .chip, .steps, …)
    stay legal only inside it — which is what lets manage/*.ts keep admin's

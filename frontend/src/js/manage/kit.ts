@@ -2,7 +2,7 @@
 // admin/dom.ts's element and icon primitives, admin/ui.ts's modal and form
 // helpers, re-homed in the reader. The dialogs open through the reader's one
 // modal mechanism (dialog.ts, D127): native <dialog>s shown with
-// showModal (Part B plan, call 4) that stack (a confirm over the editor, a
+// showModal that stack (a confirm over the editor, a
 // preview over Recipes), keep the rest of the page inert, and keep their keys
 // — Escape is claimed and closes the top dialog alone, so app.ts's keymap
 // stands down and the picker beneath stays open; every other keydown stops

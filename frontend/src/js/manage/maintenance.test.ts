@@ -1,4 +1,4 @@
-// manage/maintenance.ts: the Maintenance dialog (Part B plan, Task 5) —
+// manage/maintenance.ts: the Maintenance dialog —
 // admin's Tools tab as one settings-menu dialog over the kit. admin/tools.test.ts's
 // cases, rewritten over showMaintenanceDialog: the store check (D25) POSTs
 // /api/store/check with no body and prints the report; the generation readout

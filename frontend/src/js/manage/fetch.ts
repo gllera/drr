@@ -1,4 +1,4 @@
-// manage/fetch.ts — the one "Fetch all" runner (Part B plan, call 3): the
+// manage/fetch.ts — the one "Fetch all" runner: the
 // store card carries the button and a one-line readout, the Maintenance
 // dialog the same button with the per-feed log, and both drive this. POST
 // /api/fetch through the reader's apiStream (the session classification is

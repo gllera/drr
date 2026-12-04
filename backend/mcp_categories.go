@@ -11,7 +11,7 @@ import (
 )
 
 // The category tools (D136, the categories design §6.2): read and
-// edit the topic tree. Each wraps Task 9's validated helpers, so a branch set
+// edit the topic tree. Each wraps the CLI's validated helpers, so a branch set
 // here passes exactly the checks `drr category` applies. Nothing about the
 // Claude API (the model, the effort, the key) is visible or settable through
 // them: the sorting status they return leaves the model out.

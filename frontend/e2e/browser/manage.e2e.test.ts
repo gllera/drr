@@ -1,5 +1,5 @@
 // The management surfaces, driven through the real reader (admin-integration
-// design §4, plan Part B Task 8; D82): the picker's Manage face, entered from
+// design §4; D82): the picker's Manage face, entered from
 // the settings menu, and the one feed card — the editor with its status and
 // Content lines — the Recipes and Maintenance dialogs off the same menu,
 // the session prompt landing above an open dialog, and the reader's refusal

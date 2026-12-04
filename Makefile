@@ -70,8 +70,8 @@ generate-check:
 # End-to-end: the browser layer drives the reader embedded in the real drr
 # binary ($DRR_BIN, built by build-be) in headless Chrome. Each test file runs
 # its own `drr serve` over its own data dir behind a fault-injecting proxy
-# (frontend/e2e/drr-serve.ts, D38). In the local merge gate from step 5e.1 on
-# (RDR-26), and in CI's browser job. DRR_BROWSER_WORKERS sets how many files
+# (frontend/e2e/drr-serve.ts, D38). It runs in the local merge gate
+# (RDR-26) and in CI's browser job. DRR_BROWSER_WORKERS sets how many files
 # run at once (frontend/vitest.browser.config.ts; 4 when unset, CI's size).
 test-browser: build-be frontend/node_modules/.package-lock.json
 	cd frontend && DRR_BIN=../dist/drr npm run $@

@@ -1,6 +1,6 @@
 // manage/kit.ts: the dialog kit the management surfaces are built from.
 // The dialogs open through dialog.ts (D127): native <dialog>s shown with
-// showModal (Part B plan, call 4) that stack, keep the page inert and keep
+// showModal that stack, keep the page inert and keep
 // their keys — Escape closes the dialog alone (claimed, so app.ts's keymap
 // stands down and the picker beneath stays open), every other key never
 // reaches the document. dialog.test.ts covers the mechanism itself.

@@ -1,5 +1,5 @@
 // manage/health.ts — the store's own heartbeat (admin's Feeds-tab pulse,
-// now the store card's alarm: Part B plan, call 2). Pure: the clock is a
+// now the store card's alarm). Pure: the clock is a
 // parameter, so the grade is testable at any age.
 
 import { relTime } from "./kit"

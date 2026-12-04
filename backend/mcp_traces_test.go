@@ -16,7 +16,7 @@ import (
 
 // D176: the flight recorder's MCP tools. Every recording is made the
 // real way (a scheduled cycle, trace_replay_test.go's fixture) and written to
-// the data dir's traces.db by Task 6's writer; the httptest servers are closed
+// the data dir's traces.db by the trace writer; the httptest servers are closed
 // before any replay, so a tool that reached for the network would fail.
 
 // recordTraces writes the fixture's recording into traces.db in the data dir

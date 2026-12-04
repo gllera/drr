@@ -406,7 +406,7 @@ describe("apiStream", () => {
 })
 
 // apiRequest: the management dialogs' transport (admin-integration design
-// §4.2, Part B plan Task 2). Any method, an optional raw body under the
+// §4.2). Any method, an optional raw body under the
 // caller's content type, no `i` unless the caller names one (the management
 // routes are instance-free) — and send()'s classification, so a redirect or a
 // 401 during a save raises the session prompt from this module, nowhere else.

@@ -185,7 +185,7 @@ func byTitle(t *testing.T, rec *trace.Recording, res []replayResult) map[string]
 	return out
 }
 
-// replayWith replays rec as Task 8's callers will: the store's recipes and
+// replayWith replays rec as the CLI and MCP callers do: the store's recipes and
 // transforms read first, in a read session that closes before the replay.
 func replayWith(rec *trace.Recording, cand replayCandidate, ai string, guids []uint32) ([]replayResult, error) {
 	var recipes map[string]Recipe

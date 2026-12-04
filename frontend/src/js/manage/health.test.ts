@@ -1,5 +1,5 @@
 // manage/health.ts: the store-pulse grade admin's Feeds tab raised, now the
-// store card's alarm (Part B plan, call 2). Pure: the clock is a parameter.
+// store card's alarm. Pure: the clock is a parameter.
 
 import { describe, expect, it } from "vitest"
 import { PULSE_AMBER_S, PULSE_RED_S, pulseMessage, storePulse } from "./health"

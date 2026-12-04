@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config"
 
 // Browser e2e layer: the real reader, embedded in the real `drr` binary
 // ($DRR_BIN, built by `make test-browser`'s build-be), driven in headless
-// Chrome (Puppeteer). In the local merge gate from step 5e.1 on (RDR-26).
+// Chrome (Puppeteer). It runs in the local merge gate (RDR-26).
 //
 // Files run in parallel (RDR-16): each one starts its own data dir, `drr serve`
 // and fault proxy (e2e/drr-serve.ts, D38), so each has its own origin, and
