@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"drr/internal/jsonx"
 )
@@ -160,6 +162,57 @@ func TestValidateEndStateNormalizes(t *testing.T) {
 	}
 	if docJSON(t, &got) != docJSON(t, &written) {
 		t.Errorf("a failing end state was changed:\n%s\nwant it as written\n%s", docJSON(t, &got), docJSON(t, &written))
+	}
+}
+
+// D204: one key names a list entry in the change list, its id as
+// text, or new:<index> for an entry without one, so diffDocs's keys, the end
+// check's lookup of a change's entry and the apply's (entryOf) cannot drift.
+// Id 0 is an id (D5, D42).
+func TestEntryKey(t *testing.T) {
+	for _, tc := range []struct {
+		id   *int
+		i    int
+		want string
+	}{{nil, 0, "new:0"}, {nil, 7, "new:7"}, {new(0), 3, "0"}, {new(12), 0, "12"}} {
+		if got := entryKey(tc.id, tc.i); got != tc.want {
+			t.Errorf("entryKey(%v, %d) = %q, want %q", tc.id, tc.i, got, tc.want)
+		}
+	}
+	if got := entryKey(new(int64(0)), 2); got != "0" {
+		t.Errorf("a branch's id 0: entryKey = %q, want \"0\"", got)
+	}
+	if got := entryKey[int64](nil, 2); got != "new:2" {
+		t.Errorf("a new branch: entryKey = %q, want \"new:2\"", got)
+	}
+
+	from, to := mergeBase(), mergeBase()
+	to.Feeds[0].Title = "Alpha 2"
+	to.Feeds = append(to.Feeds, newFeed(nil, "Gamma", "https://c.example.com/feed"))
+	to.Categories[0].Description = "AI"
+	to.Categories = append(to.Categories, categoryConfig{Path: "ai/tools"})
+	cs, err := diffDocs(&from, &to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := &configPlan{Changes: cs}
+	for _, i := range []int{0, 2} { // feed 12 is unchanged
+		key := entryKey(to.Feeds[i].ID, i)
+		if changeOf(listed, "feed", key) == nil {
+			t.Errorf("diffDocs lists no feed %s:\n%s", key, changesText(cs))
+		}
+		if got := entryOf(key, to.Feeds, func(f docFeed) string { return idText(f.ID) }); got != &to.Feeds[i] {
+			t.Errorf("entryOf(%q) = %v, want feed %d of the document", key, got, i)
+		}
+	}
+	for _, i := range []int{0, 3} { // branches 4 and 5 are unchanged
+		key := entryKey(to.Categories[i].ID, i)
+		if changeOf(listed, "category", key) == nil {
+			t.Errorf("diffDocs lists no branch %s:\n%s", key, changesText(cs))
+		}
+		if got := entryOf(key, to.Categories, func(b categoryConfig) string { return idText(b.ID) }); got != &to.Categories[i] {
+			t.Errorf("entryOf(%q) = %v, want branch %d of the document", key, got, i)
+		}
 	}
 }
 
@@ -565,4 +618,81 @@ func TestValidateEndStateRemoteFollowsApplyOrder(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("stored commands: %v", err)
 	}
+}
+
+// D204: the remote check is linear in the edit. It keeps the
+// store's command set up to date as each staged write lands, never building
+// it again per write, which grew with the square of the edit: an end state
+// of 5,000 feeds, each a write naming a stored command, validates over HTTP
+// in under 2 s. A time bound, not a benchmark; the race detector's slowdown
+// voids it.
+func TestValidateEndStateRemoteScales(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector's slowdown voids a time bound")
+	}
+	db, _ := setupTestDB(t)
+	seedFeed(t, db, &Feed{Title: "A", URL: "https://a.example.com/feed", Ingest: "cmd-a", Pipe: []string{"#sanitize", "step-a"}})
+	start := time.Now()
+	err := endState(t, true, func(d *configDoc) {
+		for i := range scaleFeeds {
+			d.Feeds = append(d.Feeds, docFeed{feedConfig: feedConfig{
+				Title: fmt.Sprintf("F%d", i), URL: fmt.Sprintf("https://f%d.example.com/feed", i),
+				Ingest: "cmd-a", Pipe: []string{"#sanitize", "step-a"},
+			}})
+		}
+	})
+	took := time.Since(start)
+	if err != nil {
+		t.Fatalf("validateEndState = %v", err)
+	}
+	t.Logf("%d feeds: %v", scaleFeeds, took)
+	if took > 2*time.Second {
+		t.Errorf("%d new feeds over HTTP validated in %v, want under 2s", scaleFeeds, took)
+	}
+}
+
+const scaleFeeds = 5000
+
+// D204: the staged store's command set is commandsIn's over its
+// recipes and feeds after every staged write, so the remote check's verdicts
+// are the ones a set built again per write gives: a command another value
+// still holds stays, the last holder's replacement drops it, a value named
+// twice in one pipe counts twice, and a new feed or recipe adds its own.
+func TestStagedStoreKeepsCommandsIn(t *testing.T) {
+	recipes := map[string]Recipe{
+		"default": {Pipe: []string{"#sanitize", "#minify"}},
+		"r":       {Ingest: "cmd-r", Pipe: []string{"step-x", "step-x"}},
+	}
+	feeds := map[int]*Feed{
+		0: {Ingest: "cmd-a", Pipe: []string{"step-x"}},
+		1: {Ingest: "cmd-a"},
+		2: {Ingest: "cmd-b", Pipe: []string{"#default", "step-y"}},
+	}
+	s := newStagedStore(maps.Clone(recipes), maps.Clone(feeds))
+	same := func(step string) {
+		t.Helper()
+		if want := commandsIn(s.recipes, s.feeds); !maps.Equal(s.cmds, want) {
+			t.Fatalf("%s: cmds %v, want commandsIn's %v", step, slices.Sorted(maps.Keys(s.cmds)), slices.Sorted(maps.Keys(want)))
+		}
+	}
+	same("built")
+	for _, w := range []struct {
+		step string
+		put  func()
+	}{
+		{"one of cmd-a's two holders replaced", func() { s.putFeed(0, &Feed{Ingest: "cmd-c"}) }},
+		{"cmd-a's last holder replaced", func() { s.putFeed(1, &Feed{Ingest: "cmd-b"}) }},
+		{"step-x's double holder replaced", func() { s.putRecipe("r", Recipe{Ingest: "cmd-r"}) }},
+		{"cmd-b's last holder replaced", func() { s.putFeed(2, &Feed{Pipe: []string{"step-y"}}) }},
+		{"a new feed", func() { s.putFeed(-4, &Feed{Ingest: "cmd-a", Pipe: []string{"step-z"}}) }},
+		{"a new recipe", func() { s.putRecipe("n", Recipe{Pipe: []string{"step-x"}}) }},
+		{"the new feed replaced", func() { s.putFeed(-4, &Feed{}) }},
+		{"an unchanged write", func() { s.putRecipe("n", Recipe{Pipe: []string{"step-x"}}) }},
+	} {
+		w.put()
+		same(w.step)
+	}
+	var none *stagedStore // a store with nothing removed: writes are no-ops
+	none.putFeed(0, &Feed{})
+	none.putRecipe("r", Recipe{})
 }

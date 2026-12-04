@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"drr/aitx"
@@ -111,7 +110,7 @@ type endCheck struct {
 	feedKeys []int           // merged.Feeds[i]'s key in feeds
 	feedAt   map[int]int     // a key of feeds → its index in merged.Feeds
 	keptFeed map[int]int     // a stored feed's id → its index in merged.Feeds
-	byKey    map[string]int  // a feed's change key (diffDocs's) → its index
+	byKey    map[string]int  // a feed's change key (entryKey, diffDocs's) → its index
 	newURLs  map[string]bool // the URLs of the feeds keyed below 0
 }
 
@@ -411,12 +410,12 @@ func (c *endCheck) checkFeeds() {
 	c.newURLs = map[string]bool{}
 	for i, f := range feeds {
 		c.feedKeys[i] = -(i + 1)
+		key := entryKey(f.ID, i)
 		if f.ID == nil {
-			c.byKey["new:"+strconv.Itoa(i)] = i
+			c.byKey[key] = i
 			continue
 		}
 		ptr := fmt.Sprintf("/feeds/%d/id", i)
-		key := strconv.Itoa(*f.ID)
 		if _, dup := c.byKey[key]; dup {
 			c.add(ptr, feedEntry(f), fmt.Errorf("id %d is listed twice", *f.ID))
 			continue
@@ -582,21 +581,27 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 			delete(feeds, id)
 		}
 	}
+	// now is the session's store at each write; all is it with what the
+	// edit removes, nil when the edit removes nothing. A staged write lands
+	// in both: the names and ids it writes are never removed ones.
+	now := newStagedStore(recipes, feeds)
+	var all *stagedStore
+	if len(removedRecipes)+len(removedFeeds) > 0 {
+		rs, fs := maps.Clone(recipes), maps.Clone(feeds)
+		maps.Copy(rs, removedRecipes)
+		maps.Copy(fs, removedFeeds)
+		all = newStagedStore(rs, fs)
+	}
 	// judge records check's refusal against the session's store, and says
 	// when only what the edit removes holds what the write needs.
-	judge := func(ptr, entry string, check func(map[string]Recipe, map[int]*Feed) error) {
-		err := check(recipes, feeds)
+	judge := func(ptr, entry string, check func(*stagedStore) error) {
+		err := check(now)
 		if err == nil {
 			return
 		}
 		msg := err.Error()
-		if len(removedRecipes)+len(removedFeeds) > 0 {
-			rs, fs := maps.Clone(recipes), maps.Clone(feeds)
-			maps.Copy(rs, removedRecipes)
-			maps.Copy(fs, removedFeeds)
-			if check(rs, fs) == nil {
-				msg += "; only what this edit removes holds it: keep that in this edit and remove it in the next"
-			}
+		if all != nil && check(all) == nil {
+			msg += "; only what this edit removes holds it: keep that in this edit and remove it in the next"
 		}
 		c.errs = append(c.errs, configError{Pointer: ptr, Msg: entry + ": " + msg})
 	}
@@ -606,30 +611,119 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 		}
 		switch ch.Kind {
 		case "recipe":
-			name, r, cli := ch.Key, c.recipes[ch.Key], "drr recipe set"
-			judge("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), func(rs map[string]Recipe, fs map[int]*Feed) error {
-				if err := commandRefusal(cli, r.Ingest, r.Pipe, commandsIn(rs, fs)); err != nil {
+			name, cli := ch.Key, "drr recipe set"
+			r, ok := c.recipes[name]
+			if !ok {
+				// Unreachable: diffDocs keys a recipe by its name in c.end,
+				// whose names are merged's, and checkRecipes read each one.
+				// Judged as a zero recipe it could pass where the write
+				// would not, so the check fails closed.
+				return fmt.Errorf("config check: recipe %q of the change list is not in the end state", name)
+			}
+			judge("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), func(s *stagedStore) error {
+				if err := commandRefusal(cli, r.Ingest, r.Pipe, s.cmds); err != nil {
 					return err
 				}
-				with := maps.Clone(rs)
+				with := maps.Clone(s.recipes)
 				with[name] = r
-				return grantRefusal(cli, cli, rs, fs, storeRuns(with, fs))
+				return grantRefusal(cli, cli, s.recipes, s.feeds, storeRuns(with, s.feeds))
 			})
-			recipes[name] = r
+			now.putRecipe(name, r)
+			all.putRecipe(name, r)
 		case "feed":
 			i, ok := c.byKey[ch.Key]
 			if !ok {
-				continue
+				// Unreachable: diffDocs keys each entry of c.end, merged's
+				// entries in their places, by entryKey, as checkFeeds keys
+				// byKey, and a document naming an id twice has no change
+				// list (above). A feed skipped would be a write never
+				// judged, so the check fails closed.
+				return fmt.Errorf("config check: feed %s of the change list is not in the end state", ch.Key)
 			}
-			f, cli := c.feeds[c.feedKeys[i]], feedCLI(ch.Op == '+')
-			judge(fmt.Sprintf("/feeds/%d", i), feedEntry(c.merged.Feeds[i]), func(rs map[string]Recipe, fs map[int]*Feed) error {
-				if err := commandRefusal(cli, f.Ingest, f.Pipe, commandsIn(rs, fs)); err != nil {
+			key, cli := c.feedKeys[i], feedCLI(ch.Op == '+')
+			f := c.feeds[key]
+			judge(fmt.Sprintf("/feeds/%d", i), feedEntry(c.merged.Feeds[i]), func(s *stagedStore) error {
+				if err := commandRefusal(cli, f.Ingest, f.Pipe, s.cmds); err != nil {
 					return err
 				}
-				return grantRefusal(cli, cli, rs, fs, []runUse{{run: f.effective(rs), url: f.URL, fetches: true}})
+				return grantRefusal(cli, cli, s.recipes, s.feeds, []runUse{{run: f.effective(s.recipes), url: f.URL, fetches: true}})
 			})
-			feeds[c.feedKeys[i]] = f
+			now.putFeed(key, f)
+			all.putFeed(key, f)
 		}
 	}
 	return nil
+}
+
+// stagedStore is the store as the apply's write session finds it at one of
+// the remote check's staged writes: its recipes and feeds, and commandsIn's
+// set over them (D204). The set is built once and kept as each
+// write lands, by counting how many ingest and pipe-step values hold each
+// string: a write that replaces a value drops a string only when no other
+// holds it. Building it again per write made the check quadratic in the
+// edit's size. putRecipe and putFeed do nothing on a nil store (the check's
+// store with what the edit removes, when it removes nothing).
+type stagedStore struct {
+	recipes map[string]Recipe
+	feeds   map[int]*Feed
+	held    map[string]int  // an ingest or pipe-step string → the values of recipes and feeds that hold it
+	cmds    map[string]bool // the strings held, commandsIn(recipes, feeds)
+}
+
+// newStagedStore is the staged store of recipes and feeds, which it takes
+// and changes as writes land.
+func newStagedStore(recipes map[string]Recipe, feeds map[int]*Feed) *stagedStore {
+	s := &stagedStore{recipes: recipes, feeds: feeds, held: map[string]int{}, cmds: map[string]bool{}}
+	for _, r := range recipes {
+		s.count(r.Ingest, r.Pipe, 1)
+	}
+	for _, f := range feeds {
+		s.count(f.Ingest, f.Pipe, 1)
+	}
+	return s
+}
+
+// putRecipe stages the write of r as the recipe name.
+func (s *stagedStore) putRecipe(name string, r Recipe) {
+	if s == nil {
+		return
+	}
+	if old, ok := s.recipes[name]; ok {
+		s.count(old.Ingest, old.Pipe, -1)
+	}
+	s.recipes[name] = r
+	s.count(r.Ingest, r.Pipe, 1)
+}
+
+// putFeed stages the write of f as the feed key (a stored feed's id, or the
+// end check's key of a new one).
+func (s *stagedStore) putFeed(key int, f *Feed) {
+	if s == nil {
+		return
+	}
+	if old, ok := s.feeds[key]; ok {
+		s.count(old.Ingest, old.Pipe, -1)
+	}
+	s.feeds[key] = f
+	s.count(f.Ingest, f.Pipe, 1)
+}
+
+// count adds n to the count of ingest and of each step of pipe, as
+// commandsIn adds them to its set (an empty ingest included).
+func (s *stagedStore) count(ingest string, pipe []string, n int) {
+	s.hold(ingest, n)
+	for _, step := range pipe {
+		s.hold(step, n)
+	}
+}
+
+// hold adds n to v's count, and keeps v in cmds while the count is above 0.
+func (s *stagedStore) hold(v string, n int) {
+	s.held[v] += n
+	if s.held[v] > 0 {
+		s.cmds[v] = true
+		return
+	}
+	delete(s.held, v)
+	delete(s.cmds, v)
 }

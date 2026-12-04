@@ -227,17 +227,17 @@ func (k docKind) cut(raw jsontext.Value, set *itemSet, fresh *string) error {
 		}
 		for i, obj := range list {
 			it := &docItem{}
-			key := "new:" + strconv.Itoa(i)
+			var id *int64
 			if v, ok := obj["id"]; ok && !k.absent("id", string(v)) {
-				var id int64
-				if err := json.Unmarshal(v, &id); err != nil {
+				id = new(int64)
+				if err := json.Unmarshal(v, id); err != nil {
 					return fmt.Errorf("config merge: %s %d: id: %w", k.name, i, err)
 				}
-				it.id = strconv.FormatInt(id, 10)
-				key = it.id
+				it.id = idText(id)
 			} else if *fresh == "" {
 				*fresh = fmt.Sprintf("%s %d has no id", k.name, i)
 			}
+			key := entryKey(id, i)
 			if _, dup := set.items[key]; dup {
 				return refuse("%s id %s is listed twice", k.name, it.id)
 			}
@@ -251,6 +251,18 @@ func (k docKind) cut(raw jsontext.Value, set *itemSet, fresh *string) error {
 		}
 	}
 	return nil
+}
+
+// entryKey is a list entry's key in the change list (D204): its
+// id as text (idText), or new:<i> for the i-th entry of its list when it has
+// no id, a new one. diffDocs keys a feed or a branch by it and the end check
+// (endCheck.byKey) finds a change's entry by it, the one helper, so the two
+// cannot drift apart; the apply's entryOf reads its keys back.
+func entryKey[T int | int64](id *T, i int) string {
+	if id == nil {
+		return "new:" + strconv.Itoa(i)
+	}
+	return idText(id)
 }
 
 // fieldsOf is an object's members as an item's fields, an absent value left
