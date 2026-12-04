@@ -1049,6 +1049,49 @@ dialog.srr-mdlg {
       overflow: auto;
       tab-size: 2;
    }
+   /* The outline view (manage/config-outline-view.ts, D205):
+      one collapsible block per section, entries indented under their section,
+      each box as tall as its text so the page scrolls, never a box. */
+   & .srr-config-outline {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+   }
+   & .srr-config-outline summary {
+      padding: 0.25em 0;
+      cursor: pointer;
+      font-family: var(--font-mono);
+   }
+   & .srr-config-outline .detail {
+      margin-left: 0.8em;
+      color: var(--muted);
+   }
+   & .srr-config-entry {
+      margin-left: 1.2em;
+   }
+   & pre.srr-config-head {
+      margin: 0 0 0.2em 1.2em;
+      color: var(--muted);
+      font: inherit;
+      white-space: pre;
+      overflow-x: auto;
+   }
+   & textarea.srr-config-box {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      margin: 0 0 0.4em;
+      font-family: var(--font-mono);
+      font-size: inherit;
+      line-height: inherit;
+      white-space: pre;
+      overflow: auto;
+      resize: none;
+      tab-size: 2;
+   }
    & .srr-config-top {
       display: flex;
       flex-wrap: wrap;
