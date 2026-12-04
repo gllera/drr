@@ -324,11 +324,11 @@ func (s *editSession) rebase(p *configPlan) error {
 	return nil
 }
 
-// refused handles a plan's error: the end state's errors (configErrors,
-// whose pointers are into p.Merged) at the operator's lines; another refusal
-// of the operator's document (errValidation: an id listed twice, a member
-// drr keeps nothing in), with no line; and anything else, a store error,
-// which keeps the file and stops.
+// refused handles a plan's error: the end state's errors, or the merge's (an
+// id listed twice), configErrors whose pointers are into p.Merged, at the
+// operator's lines; another refusal of the operator's document
+// (errValidation: a member drr keeps nothing in), with no line; and anything
+// else, a store error, which keeps the file and stops.
 func (s *editSession) refused(mine *configDoc, p *configPlan, err error) (bool, error) {
 	var ces configErrors
 	switch {

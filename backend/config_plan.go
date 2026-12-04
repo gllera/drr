@@ -60,8 +60,9 @@ type configPlan struct {
 // and the same text planned again once applied lists nothing. An end state
 // that fails validation is the error (configErrors, whose pointers are into
 // Merged, then as merged), returned with the plan so the caller can point
-// each error at the operator's text (lineOfError); any other error comes
-// alone.
+// each error at the operator's text (lineOfError); so is an id mine lists
+// twice, which the merge refuses, with Merged mine itself. Any other error
+// comes alone.
 func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, error) {
 	var p *configPlan
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
@@ -70,6 +71,11 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 			return err
 		}
 		merged, conflicts, err := mergeDocs(base, mine, &store)
+		if errors.As(err, new(configErrors)) {
+			// An id mine lists twice: the pointers are into mine.
+			p = &configPlan{Store: store, Merged: *mine}
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -901,23 +907,22 @@ func entryIDs(doc *configDoc, member string) []string {
 }
 
 // mineIndex is the index in mine of merged's entry i, -1 when mine lacks it:
-// the entry with its id, or for one without an id, mine's entry without one
-// that has as many before it.
+// mine's entry with the same id (or with none, for a new one) that has as
+// many such before it. An id is once in each but where mine lists one twice,
+// which the merge refuses, pointing into mine as merged (planConfigEdit): its
+// second entry is then mine's second.
 func mineIndex(mine, merged []string, i int) int {
 	if i < 0 || i >= len(merged) {
 		return -1
 	}
-	if merged[i] != "" {
-		return slices.Index(mine, merged[i])
-	}
 	k := 0
 	for _, id := range merged[:i] {
-		if id == "" {
+		if id == merged[i] {
 			k++
 		}
 	}
 	for j, id := range mine {
-		if id != "" {
+		if id != merged[i] {
 			continue
 		}
 		if k == 0 {

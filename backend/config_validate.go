@@ -291,6 +291,9 @@ func (c *endCheck) checkCategories() {
 			continue
 		}
 		ptr := fmt.Sprintf("/categories/%d/id", i)
+		// mergeDocs refuses an id listed twice, at its line, before
+		// planConfigEdit validates; kept here so the maps below never
+		// hold two entries under one id, whoever calls.
 		if _, dup := kept[*b.ID]; dup {
 			c.add(ptr, categoryEntry(b), fmt.Errorf("id %d is listed twice", *b.ID))
 		} else if _, ok := stored[*b.ID]; !ok {
@@ -427,7 +430,7 @@ func (c *endCheck) checkFeeds() {
 			continue
 		}
 		ptr := fmt.Sprintf("/feeds/%d/id", i)
-		if _, dup := c.byKey[key]; dup {
+		if _, dup := c.byKey[key]; dup { // as checkCategories: mergeDocs refuses it first
 			c.add(ptr, feedEntry(f), fmt.Errorf("id %d is listed twice", *f.ID))
 			continue
 		}
@@ -602,7 +605,10 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 	changes, err := diffDocs(c.store, &c.end) // the list the apply writes
 	if err != nil {
 		if len(c.errs) > 0 {
-			return nil // an edit already refused (an id listed twice) has no change list
+			// An end state already refused has no change list: an id
+			// listed twice, which mergeDocs refuses before validation, so
+			// only a caller judging a document of its own brings one here.
+			return nil
 		}
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -146,8 +147,12 @@ type docItems struct {
 }
 
 // itemsOf cuts doc into items. A list naming one id twice is the operator's
-// mistake (errValidation), as is a member the edit does not know, srr's "out"
-// for one: it would otherwise be dropped in silence.
+// mistake: every entry that repeats an earlier one's id is an error of its
+// own, configErrors with its pointer into doc (/<member>/<i>/id), so a
+// caller that cut the operator's document points each at its line
+// (D204, fix wave F7). A member the edit does not know, srr's
+// "out" for one, is the operator's mistake too (errValidation): it would
+// otherwise be dropped in silence.
 //
 // The decodes here and in cut are encoding/json/v2's strict defaults, not
 // jsonx's leniency, on purpose: they read drr's own canonical encoding of a
@@ -164,23 +169,28 @@ func itemsOf(doc *configDoc) (*docItems, error) {
 	}
 	d := &docItems{version: top["version"], sets: make([]itemSet, len(docKinds))}
 	delete(top, "version")
+	var twice configErrors
 	for i, k := range docKinds {
 		raw := top[k.member]
 		delete(top, k.member)
-		if err := k.cut(raw, &d.sets[i], &d.fresh); err != nil {
+		if err := k.cut(raw, &d.sets[i], &d.fresh, &twice); err != nil {
 			return nil, err
 		}
 	}
 	if len(top) > 0 {
 		return nil, refuse("member %q: drr keeps no such configuration; remove it", slices.Sorted(maps.Keys(top))[0])
 	}
+	if len(twice) > 0 {
+		return nil, twice
+	}
 	return d, nil
 }
 
 // cut fills set with the kind's items from raw, its member's value (nil when
 // absent). A single item is there even when its member is absent: it is the
-// default, never removed.
-func (k docKind) cut(raw jsontext.Value, set *itemSet, fresh *string) error {
+// default, never removed. A list entry whose id an earlier one has is left
+// out and added to twice, named by its own label.
+func (k docKind) cut(raw jsontext.Value, set *itemSet, fresh *string, twice *configErrors) error {
 	set.items = map[string]*docItem{}
 	present := len(raw) > 0
 	var members map[string]jsontext.Value
@@ -238,15 +248,19 @@ func (k docKind) cut(raw jsontext.Value, set *itemSet, fresh *string) error {
 				*fresh = fmt.Sprintf("%s %d has no id", k.name, i)
 			}
 			key := entryKey(id, i)
-			if _, dup := set.items[key]; dup {
-				return refuse("%s id %s is listed twice", k.name, it.id)
-			}
 			delete(obj, "id")
 			var err error
 			if it.fields, err = k.fieldsOf(obj); err != nil {
 				return err
 			}
 			it.label = k.labelOf(it.fields)
+			if _, dup := set.items[key]; dup {
+				*twice = append(*twice, configError{
+					Pointer: fmt.Sprintf("/%s/%d/id", k.member, i),
+					Msg:     fmt.Sprintf("%s: id %s is listed twice", changeSubject(k.name, key, it.label), it.id),
+				})
+				continue
+			}
 			set.add(key, it)
 		}
 	}
@@ -395,17 +409,26 @@ func (d *docItems) doc() (configDoc, error) {
 // holds at that index and an error found in merged points at the operator's
 // line. The one exception is an entry the store removed and mine left as it
 // was: merged drops it, and mine's later entries move up one.
+//
+// An id mine lists twice is configErrors whose pointers are into mine (no
+// merged document exists yet); one the base lists twice is a refusal that
+// names the base, at no line of the operator's text.
 func mergeDocs(base, mine, store *configDoc) (merged configDoc, conflicts []configConflict, err error) {
 	b, err := itemsOf(base)
-	if err != nil {
+	if ces, ok := errors.AsType[configErrors](err); ok {
+		// Its pointers are into the base, not the operator's text: no line.
+		return configDoc{}, nil, refuse("the base document: %s", ces.Error())
+	} else if err != nil {
 		return configDoc{}, nil, err
 	}
-	m, err := itemsOf(mine)
+	m, err := itemsOf(mine) // an id listed twice: configErrors into mine
 	if err != nil {
 		return configDoc{}, nil, err
 	}
 	s, err := itemsOf(store)
-	if err != nil {
+	if ces, ok := errors.AsType[configErrors](err); ok {
+		return configDoc{}, nil, fmt.Errorf("config merge: the store's document: %s", ces.Error())
+	} else if err != nil {
 		return configDoc{}, nil, err
 	}
 	for _, d := range []struct {

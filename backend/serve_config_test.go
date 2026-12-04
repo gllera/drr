@@ -583,7 +583,6 @@ func TestConfigRoutesErrorsCarryLines(t *testing.T) {
 			return 0
 		}
 	}
-	none := func(string) int { return 0 }
 	type wantErr struct {
 		line func(text string) int // nil: any line
 		msg  string
@@ -598,9 +597,9 @@ func TestConfigRoutesErrorsCarryLines(t *testing.T) {
 		{"wrong type", replaceOnce(t, y, "dedup_days: 45", "dedup_days: many"), []wantErr{{at("dedup_days: many"), "want an integer"}}},
 		{"every validation error", replaceOnce(t, replaceOnce(t, y, "recipe: read", "recipe: nope"), "dedup_days: 45", "dedup_days: -5"),
 			[]wantErr{{at("dedup_days: -5"), "dedup_days -5 is invalid"}, {feedAt("0"), `feed 0 "Alpha & Co": recipe "nope" does not exist`}}},
-		// The merge refuses it before any pointer exists: no line, and the
-		// message says what.
-		{"an id twice", routeEdit(t, y, func(d *configDoc) { docFeedOf(d, 1).ID = new(0) }), []wantErr{{none, "feed id 0 is listed twice"}}},
+		// The merge refuses it before the end state is judged, at the
+		// second entry's line (fix wave F7).
+		{"an id twice", routeEdit(t, y, func(d *configDoc) { docFeedOf(d, 1).ID = new(0) }), []wantErr{{func(text string) int { return at("title: Beta")(text) - 1 }, `feed 0 "Beta": id 0 is listed twice`}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, route := range []string{"plan", "apply"} {
@@ -653,6 +652,12 @@ func TestConfigRoutesErrorsCarryLines(t *testing.T) {
 	got = wireOf[wireErrors](t, routePlan(t, "version: [", y), http.StatusBadRequest)
 	if len(got.Errors) != 1 || got.Errors[0].Line != 0 || !strings.HasPrefix(got.Errors[0].Message, "the base document: ") {
 		t.Errorf("a broken base: %+v, want one error naming the base, with no line", got)
+	}
+	// An id twice in the base: named as the base's, at no line of the text.
+	twice := routeEdit(t, y, func(d *configDoc) { docFeedOf(d, 1).ID = new(0) })
+	got = wireOf[wireErrors](t, routePlan(t, twice, y), http.StatusBadRequest)
+	if len(got.Errors) != 1 || got.Errors[0].Line != 0 || got.Errors[0].Message != `the base document: feed 0 "Beta": id 0 is listed twice` {
+		t.Errorf("a base with an id twice: %+v, want one error naming the base, with no line", got)
 	}
 }
 

@@ -317,8 +317,7 @@ func TestMergeDocsRefuses(t *testing.T) {
 		validation bool // the operator's mistake, not the caller's
 		want       string
 	}{
-		{"an id twice in mine", func(_, m, _ *configDoc) { m.Feeds[1].ID = new(0) }, true, "feed id 0 is listed twice"},
-		{"a branch id twice in mine", func(_, m, _ *configDoc) { m.Categories[2].ID = new(int64(4)) }, true, "category id 4 is listed twice"},
+		{"an id twice in the base", func(b, _, _ *configDoc) { b.Feeds[1].ID = new(0) }, true, `the base document: feed 0 "Beta": id 0 is listed twice`},
 		{"srr's out in mine", func(_, m, _ *configDoc) { m.Out = []byte(`[{"name":"x"}]`) }, true, `"out"`},
 		{"a new entry in the store", func(_, _, s *configDoc) { s.Feeds[1].ID = nil }, false, "no id"},
 		{"a new entry in the base", func(b, _, _ *configDoc) { b.Categories[1].ID = nil }, false, "no id"},
@@ -331,6 +330,30 @@ func TestMergeDocsRefuses(t *testing.T) {
 				t.Fatalf("mergeDocs = %v, want an error naming %q (a validation error: %v)", err, tc.want, tc.validation)
 			}
 		})
+	}
+}
+
+// D204 (fix wave F7): an id mine lists twice is refused before
+// the merge, each later entry as an error of its own whose pointer is into
+// mine (configErrors, errValidation), so the caller points it at the
+// operator's line: the second entry's, named by its own title.
+func TestMergeDocsRefusesAnIDTwice(t *testing.T) {
+	base, mine, store := mergeBase(), mergeBase(), mergeBase()
+	mine.Feeds[1].ID = new(0)
+	mine.Categories[2].ID = new(int64(4))
+	mine.Feeds = append(mine.Feeds, newFeed(new(0), "Gamma", "https://c.example.com/feed"))
+	_, _, err := mergeDocs(&base, &mine, &store)
+	var ces configErrors
+	if !errors.As(err, &ces) || !errors.Is(err, errValidation) {
+		t.Fatalf("mergeDocs = %v, want configErrors", err)
+	}
+	want := configErrors{
+		{Pointer: "/categories/2/id", Msg: `category 4 "spain": id 4 is listed twice`},
+		{Pointer: "/feeds/1/id", Msg: `feed 0 "Beta": id 0 is listed twice`},
+		{Pointer: "/feeds/2/id", Msg: `feed 0 "Gamma": id 0 is listed twice`},
+	}
+	if !slices.Equal(ces, want) {
+		t.Errorf("errors %+v, want %+v", ces, want)
 	}
 }
 

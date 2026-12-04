@@ -397,6 +397,11 @@ func TestStoreEditErrorReopens(t *testing.T) {
 			{"path: AI/Agents", 1, `category 1 "AI/Agents": feed 1 "Beta" now has URL not-a-url: write it in this branch's feeds too (sources name feeds by URL)`},
 			{"url: not-a-url", 0, `feed 1 "Beta": invalid url "not-a-url"`},
 		}},
+		// Fix wave F7: the merge refuses an id listed twice, at the second
+		// entry's line.
+		{"an id twice", sedIn(`/^feeds:$/,$ s/^  - id: 1$/  - id: 0/`), []wantErr{
+			{"title: Beta", 1, `feed 0 "Beta": id 0 is listed twice`},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seedConfigFixture(t)

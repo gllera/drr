@@ -335,11 +335,12 @@ func yamlErrorsView(err error, in string) configErrorsView {
 const errorLinesBudget = 16 << 20
 
 // editErrorsView is the 400 for err when the operator must fix the edit: the
-// end state's configErrors, each at the line of mineYAML (mine as decoded)
-// that its pointer into p's merged document concerns (lineOfError; 0 when
-// mine holds no such entry, or past errorLinesBudget), or another validation
-// error (an id listed twice, a write's own check refusing), with no line. ok
-// is false for any other error.
+// end state's configErrors (or the merge's, an id listed twice), each at the
+// line of mineYAML (mine as decoded) that its pointer into p's merged
+// document concerns (lineOfError; 0 when mine holds no such entry, or past
+// errorLinesBudget), or another validation error (a member drr keeps nothing
+// in, a base that names an id twice, a write's own check refusing), with no
+// line. ok is false for any other error.
 func editErrorsView(err error, mineYAML []byte, mine *configDoc, p *configPlan) (configErrorsView, bool) {
 	var es []configErrorView
 	if ces, ok := errors.AsType[configErrors](err); ok && len(ces) > 0 {
