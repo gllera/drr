@@ -42,6 +42,10 @@
 // gone (the page tore it down) goes through the notice, deletions named.
 // While a Review is in flight the text is read-only, so the list shown is the
 // text's.
+//
+// The dialog fills the page (srr-mdlg-full, D205): its title row
+// on top, the active pane taking the rest with its buttons at the bottom, and
+// each error's `line N` a link that selects that line in the text.
 
 import { ApiError } from "../api"
 import * as dialog from "../dialog"
@@ -135,9 +139,11 @@ function openConfigDialog(opened: string): void {
          if (!applying) askDiscard()
       },
    }
+   // The title row; the view switch and the expand buttons join it later.
+   const top = h("div", { class: "srr-config-top" }, h("h3", {}, "Configuration"))
    const dlg = dialog.openDialog(
-      "srr-mdlg config srr-mdlg-lg",
-      [h("h3", {}, "Configuration"), discardBar, deletedLine, editPane, reviewPane],
+      "srr-mdlg config srr-mdlg-full",
+      [top, discardBar, deletedLine, editPane, reviewPane],
       opts,
    )
    window.addEventListener("beforeunload", onBeforeUnload)
@@ -190,8 +196,29 @@ function openConfigDialog(opened: string): void {
       closeDialog(dlg)
    }
 
-   function showErrors(lines: string[]): void {
-      errList.replaceChildren(...lines.map((l) => h("li", {}, l)))
+   // goToLine focuses the whole text and selects line n, without its newline,
+   // then scrolls it into view.
+   function goToLine(n: number): void {
+      const rows = text.value.split("\n")
+      if (n < 1 || n > rows.length) return
+      let start = 0
+      for (let i = 0; i < n - 1; i++) start += rows[i].length + 1
+      text.focus()
+      text.setSelectionRange(start, start + rows[n - 1].length)
+      const lh = parseFloat(getComputedStyle(text).lineHeight)
+      const px = Number.isFinite(lh) ? lh : 16
+      text.scrollTop = Math.max(0, (n - 1) * px - text.clientHeight / 2)
+   }
+
+   function showErrors(lines: ErrLine[]): void {
+      errList.replaceChildren(
+         ...lines.map((l) => {
+            if (l.line <= 0) return h("li", {}, l.message)
+            const link = h("button", { class: "srr-config-line", type: "button" }, `line ${l.line}`)
+            link.addEventListener("click", () => goToLine(l.line))
+            return h("li", {}, link, `: ${l.message}`)
+         }),
+      )
    }
 
    function showDeleted(labels: string[]): void {
@@ -315,7 +342,7 @@ function openConfigDialog(opened: string): void {
             status === 409 && isPlanView(body)
                ? "it changed while you were editing"
                : status === 400 && isErrorsView(body)
-                 ? errorLines(e).join("; ")
+                 ? errorLines(e).map(errorText).join("; ")
                  : errText(e)
          notice.show(
             deleted.length > 0
@@ -529,13 +556,24 @@ function deletedText(labels: string[]): string {
    return labels.map((l) => displayText(l, true)).join(", ")
 }
 
-// errorLines is a failed plan's or apply's errors, each as `line N: message`
-// (a message alone at line 0), or the failure's one sentence.
-function errorLines(e: unknown): string[] {
+// One error: its line (0: none) and message.
+interface ErrLine {
+   line: number
+   message: string
+}
+
+// errorLines is a failed plan's or apply's errors, each with its line (a
+// message alone at line 0), or the failure's one sentence.
+function errorLines(e: unknown): ErrLine[] {
    const body = errorBody(e)
    if (isErrorsView(body) && body.errors.length > 0)
-      return body.errors.map((x) => (x.line > 0 ? `line ${x.line}: ${x.message}` : x.message))
-   return [errText(e)]
+      return body.errors.map((x) => ({ line: x.line, message: x.message }))
+   return [{ line: 0, message: errText(e) }]
+}
+
+// errorText is an error as one sentence: `line N: message`, or the message.
+function errorText(l: ErrLine): string {
+   return l.line > 0 ? `line ${l.line}: ${l.message}` : l.message
 }
 
 // A non-2xx answer's JSON body (api.ts keeps it on the error), else undefined.

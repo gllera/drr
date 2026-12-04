@@ -171,13 +171,40 @@ describe("opening", () => {
       const calls = stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
       await showConfigDialog()
       expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/config"])
-      expect(dialog()!.className).toBe("srr-mdlg config srr-mdlg-lg")
+      expect(dialog()!.className).toBe("srr-mdlg config srr-mdlg-full")
       expect(dialog()!.open).toBe(true)
       expect(dialog()!.querySelector("h3")!.textContent).toBe("Configuration")
       expect(text().value).toBe(OPENED)
       expect(text().getAttribute("spellcheck")).toBe("false")
       expect(buttons()).toEqual(["Close", "Review changes"])
       expect(errors()).toEqual([])
+   })
+
+   it("an error's line link selects that line in the text (D205)", async () => {
+      await review(
+         json(400, {
+            error: "x",
+            errors: [
+               { line: 3, message: "m" },
+               { line: 0, message: "base" },
+            ],
+         }),
+      )
+      const lis = [...dialog()!.querySelectorAll<HTMLElement>(".srr-config-errors > li")]
+      expect(lis).toHaveLength(2)
+      const link = lis[0].querySelector<HTMLButtonElement>("button.srr-config-line")!
+      expect(link.textContent).toBe("line 3")
+      expect(lis[0].textContent).toBe("line 3: m")
+      expect(lis[1].textContent).toBe("base")
+      expect(lis[1].querySelector("button")).toBeNull()
+      link.click()
+      const t = text()
+      const rows = t.value.split("\n")
+      const start = rows[0].length + 1 + rows[1].length + 1
+      expect(document.activeElement).toBe(t)
+      expect(t.selectionStart).toBe(start)
+      expect(t.selectionEnd).toBe(start + rows[2].length)
+      expect(t.value.slice(t.selectionStart, t.selectionEnd)).toBe(rows[2])
    })
 
    it("a failed read opens nothing and notices the error", async () => {

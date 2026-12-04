@@ -538,6 +538,20 @@ describe("browser: the management dialogs", () => {
          await page.click("dialog.srr-info-dialog[open] .srr-info-config")
          await waitDialog(page, "config", "Configuration")
          expect(await page.$("dialog.srr-info-dialog")).toBeNull() // the card closed first
+         // The whole page (D205): the dialog is the viewport, its buttons on screen.
+         const fit = await page.$eval("dialog.srr-mdlg.config", (e) => {
+            const r = e.getBoundingClientRect()
+            const b = [...e.querySelectorAll("button")].find((x) => x.textContent === "Review changes")!
+            return {
+               dw: r.width - window.innerWidth,
+               dh: r.height - window.innerHeight,
+               bottom: b.getBoundingClientRect().bottom,
+               ih: window.innerHeight,
+            }
+         })
+         expect(Math.abs(fit.dw)).toBeLessThanOrEqual(1)
+         expect(Math.abs(fit.dh)).toBeLessThanOrEqual(1)
+         expect(fit.bottom).toBeLessThanOrEqual(fit.ih)
          const yaml = await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")
          expect(yaml).toMatch(/^# drr configuration\. /)
          expect(yaml).toContain("    title: Alpha Prime\n")

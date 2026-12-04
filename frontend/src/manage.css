@@ -60,6 +60,19 @@ dialog.srr-mdlg {
    &.srr-mdlg-xl {
       width: min(70em, 92vw);
    }
+   /* The whole page (the Configuration dialog). Scoped to [open]: a display on
+      a closed <dialog> shows it. */
+   &.srr-mdlg-full[open] {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      width: 100vw;
+      max-width: 100vw;
+      height: 100dvh;
+      max-height: 100dvh;
+      margin: 0;
+      border-radius: 0;
+   }
 
    & h3 {
       margin: 0 0 0.4em;
@@ -1026,8 +1039,9 @@ dialog.srr-mdlg {
    & textarea.srr-config-text {
       display: block;
       box-sizing: border-box;
-      height: calc(100dvh - 14em);
-      min-height: 16em;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
       font-family: var(--font-mono);
       font-size: 0.82rem;
       line-height: 1.45;
@@ -1035,7 +1049,36 @@ dialog.srr-mdlg {
       overflow: auto;
       tab-size: 2;
    }
+   & .srr-config-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4em 1em;
+   }
+   & .srr-config-edit,
+   & .srr-config-review {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+   }
+   & .srr-config-edit[hidden],
+   & .srr-config-review[hidden] {
+      display: none;
+   }
+   & button.srr-config-line {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--signal);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+   }
    & .srr-config-errors {
+      flex: none;
+      max-height: 33dvh;
+      overflow: auto;
       margin: 0 0 0.6em;
       padding: 0;
       list-style: none;
@@ -1094,7 +1137,8 @@ dialog.srr-mdlg {
       list-style: none;
       margin: 0.5em 0 0;
       padding: 0;
-      max-height: max(12em, calc(100dvh - 17em));
+      flex: 1;
+      min-height: 0;
       overflow: auto;
       font-family: var(--font-mono);
       font-size: 0.8rem;
