@@ -130,8 +130,9 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, id *int, build fun
 		}
 		// Offline field checks before the probe, so bad input never triggers a
 		// fetch: the command and secret-scope checks too (D114,
-		// D200), on the values as they will be stored. The write
-		// scope checks again, against the rows it reads.
+		// D200), on the values as they will be stored and the URL as given
+		// (D202). The write scope checks again, against the rows it
+		// reads and on the URL the probe resolved.
 		if err := validateFeedFields(v.ExpireDays, v.DedupDays, v.CheckMinutes, v.Ingest, v.Pipe, v.Tag); err != nil {
 			return err
 		}
@@ -139,7 +140,7 @@ func saveFeedTwoPhase(ctx context.Context, requireTitle bool, id *int, build fun
 		if err := refuseNewCommands(ctx, db, cli, asStored.Ingest, asStored.Pipe); err != nil {
 			return err
 		}
-		if err := refuseFeedGrants(ctx, db, cli, v.Recipe, asStored); err != nil {
+		if err := refuseFeedGrants(ctx, db, cli, v.Recipe, asStored, v.URL); err != nil {
 			return err
 		}
 		v1 = v

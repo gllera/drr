@@ -121,7 +121,7 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 	if !validFeedURL(rawURL) {
 		return resolveFeedOut{}, fmt.Errorf("invalid url %q", rawURL)
 	}
-	recipes, err := probeRecipes(ctx, "drr feed add", recipeName, ingestOverride, secretsOverride)
+	recipes, err := probeRecipes(ctx, "drr feed add", recipeName, ingestOverride, secretsOverride, rawURL)
 	if err != nil {
 		return resolveFeedOut{}, err
 	}
@@ -158,7 +158,9 @@ type previewPage struct {
 // closes before the network preview starts. A remote preview's refusal, of a
 // new command or of a new pairing of a command with a secret scope
 // (D200), names `drr recipe set`, which stores it (a preview
-// stores nothing, so `drr preview` would leave the remote one refused). A
+// stores nothing, so `drr preview` would leave the remote one refused); of a
+// pairing on a host no stored feed fetches with it (D202), `drr
+// feed add`, which stores the first feed there. A
 // pipe with #ai steps reads the transforms in the same scope: one the store
 // does not hold (or cannot parse) is refused as a fetch refuses it, key or no
 // key. With the process's usable AI engine the steps call it; without one
@@ -186,7 +188,10 @@ func previewPageOf(ctx context.Context, recipeName string, pipeOverride []string
 		if recipes, err = probeRead(ctx, db, "drr recipe set", ingestOverride, pipeOverride); err != nil {
 			return err
 		}
-		if err = refuseFeedGrants(ctx, db, "drr recipe set", recipeName, Recipe{Ingest: ingestOverride, Pipe: pipeOverride, Secrets: secretsOverride}); err != nil {
+		if err = refuseNewGrants(ctx, db, "drr recipe set", "drr feed add", func(recipes map[string]Recipe, _ map[int]*Feed) []runUse {
+			run := effectiveRecipe(recipes, recipeName, Recipe{Ingest: ingestOverride, Pipe: pipeOverride, Secrets: secretsOverride})
+			return []runUse{{run: run, url: rawURL, fetches: true}}
+		}); err != nil {
 			return err
 		}
 		names = mod.AITransforms(effectiveRecipe(recipes, recipeName, Recipe{Pipe: pipeOverride}).Pipe)
@@ -255,20 +260,21 @@ func previewText(page previewPage) string {
 // probeRecipes reads the store's recipes for a resolve probe, in a short
 // read-only scope that closes before the probe's network I/O (probeRead).
 // For a remote caller it also refuses a new pairing of the ingest with a
-// secret scope (D200): the run a feed carrying the overrides on
+// secret scope (D200), or one on a host no stored feed fetches with it
+// (D202, rawURL's): the run a feed carrying the overrides on
 // recipeName makes, without its pipe, which a resolve does not run (the feed
 // editor probes a stored feed's ingest without its own pipe, which may differ
 // from its recipe's).
-func probeRecipes(ctx context.Context, cli, recipeName, ingestOverride string, secretsOverride []string) (map[string]Recipe, error) {
+func probeRecipes(ctx context.Context, cli, recipeName, ingestOverride string, secretsOverride []string, rawURL string) (map[string]Recipe, error) {
 	var recipes map[string]Recipe
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
 		var err error
 		if recipes, err = probeRead(ctx, db, cli, ingestOverride, nil); err != nil {
 			return err
 		}
-		return refuseNewGrants(ctx, db, cli, func(recipes map[string]Recipe, _ map[int]*Feed) []Recipe {
+		return refuseNewGrants(ctx, db, cli, cli, func(recipes map[string]Recipe, _ map[int]*Feed) []runUse {
 			run := effectiveRecipe(recipes, recipeName, Recipe{Ingest: ingestOverride, Secrets: secretsOverride})
-			return []Recipe{{Ingest: run.Ingest, Secrets: run.Secrets}}
+			return []runUse{{run: Recipe{Ingest: run.Ingest, Secrets: run.Secrets}, url: rawURL, fetches: true}}
 		})
 	})
 	return recipes, err

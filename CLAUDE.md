@@ -156,8 +156,9 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   no side effect on a GET, strict CSPs and headers set by drr itself, `/assets/*` sandboxed with a
   fixed type table, and the reader's rule for article URLs that resolve to its own origin. Over
   HTTP (`/api/*`, `/mcp`) a write or a probe may only name a shell command the store already holds,
-  and a command runs only with the secret scopes the store already pairs it with;
-  only the CLI and stdio `drr mcp` add one (D114, D200).
+  and a command runs only with the secret scopes the store already pairs it with, on a host a
+  stored feed already fetches with them; only the CLI and stdio `drr mcp` add one (D114, D200,
+  D202).
   Authentication is the reverse proxy's ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)).
 
 ## Conventions

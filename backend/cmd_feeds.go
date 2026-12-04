@@ -696,7 +696,8 @@ func upsertView(ctx context.Context, db *DB, ch *Feed, v *feedView) (*Feed, erro
 
 // storeFeed is the tail every feed writer shares (upsertView,
 // commitImportedFeeds, applyConfigDoc), in its one order: the command check
-// and the secret-scope check naming cli (D114, D200), then the
+// and the secret-scope check naming cli, the latter on the feed's URL (D114,
+// D200, D202), then the
 // sanitizer-gap warning, after every check the write makes so a refused write
 // says nothing (D115), then AddFeed for a new feed (base nil) or SaveFeed of
 // the fields ch changed from base. The caller has normalized ch.
@@ -704,7 +705,7 @@ func storeFeed(ctx context.Context, db *DB, cli string, base, ch *Feed) error {
 	if err := refuseNewCommands(ctx, db, cli, ch.Ingest, ch.Pipe); err != nil {
 		return err
 	}
-	if err := refuseFeedGrants(ctx, db, cli, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets}); err != nil {
+	if err := refuseFeedGrants(ctx, db, cli, ch.Recipe, Recipe{Ingest: ch.Ingest, Pipe: ch.Pipe, Secrets: ch.Secrets}, ch.URL); err != nil {
 		return err
 	}
 	warnFeedSanitizeGap(ch) // accepted, but said (D115)

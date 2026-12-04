@@ -48,7 +48,8 @@ optional, one feature per section.
 - **MCP is over SSH (stdio), or over HTTPS at `/mcp` with a bearer token** (D91).
   Without `--mcp-token-file` there is no `/mcp` and nothing new is exposed. The token writes the
   store and runs the commands the store already holds, with only the secret scopes the store
-  already pairs them with (below), so treat it as a secret of the `drr` user.
+  already pairs them with, on the hosts its feeds already fetch with them (below), so treat it as a
+  secret of the `drr` user.
 - **Only the CLI adds a shell command** (D114). A pipe step or an ingest that does not start
   with `#` runs as `/bin/sh -c` as the `drr` user, which reads `drr.yaml` and its secrets. Over
   HTTP, through the reader's management dialogs, the admin API or `/mcp`, a write or a probe
@@ -56,15 +57,20 @@ optional, one feature per section.
   a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
   (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
   CLI and stdio `drr mcp`, local processes with the operator's trust, may add one.
-- **Secret scopes follow the command** (D200). A command runs with every secret scope its feed or
-  recipe is granted, and over HTTP a write or a probe may use only a command-and-scope pairing the
-  store already holds (some recipe's grant, or a stored feed's); a new grant is refused with a 400
-  naming the CLI command that stores it. Each command-and-scope pair is checked on its own, not the
-  set of scopes a run hands the command: a command stored with scope A on one recipe and with scope
-  B on another can run over HTTP with both. **What remains:** a scope granted to a command
-  can be used by any HTTP or MCP caller on any URL, through a preview or a new feed on that recipe.
-  So a command that sends a secret must pin the host it sends it to, and never take it from its
-  input (the request URL or an item's link).
+- **Secret scopes follow the command** (D200), **and stay on their hosts** (D202). A
+  command runs with every secret scope its feed or recipe is granted, and over HTTP a write or a
+  probe may use only a command-and-scope pairing the store already holds (some recipe's grant, or a
+  stored feed's), and only on a host a stored feed already fetches with that same command and scope
+  (the URL's scheme and hostname, whatever their case, the port or a trailing dot; a URL with no
+  host, or with a space or a control character, only as itself).
+  A new grant, or a feed, preview or resolve on a new host, is refused with a 400 naming the CLI
+  command that does it: the first feed on a new host goes through the CLI. Each command, scope and
+  host is checked on its own, not the set of scopes a run hands the command: a command stored with
+  scope A on one recipe and with scope B on another can run over HTTP with both, on a host feeds
+  fetch it with each. A command that sends a secret should still hard-code the host it sends it to
+  rather than take it from its input (the feed URL or an item's link): the check reads the URL as
+  drr parses it, and a `#feed` feed's fetch may repoint it, with no write, to the URL its own page
+  advertises, so a pipe step can reach that host.
 - **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that
   drr uploads and then removes. An external ingest's `#`-values, and the new ones an external pipe
   step adds, are that command's claims on such files, and drr adopts them. A command that copies
@@ -256,7 +262,8 @@ request gets a `502` from Caddy, never drr's answer.
     compromise or a log path on any of them can carry a session. The cookie is `HttpOnly` and
     `Secure`, so exposure needs such a sibling first, but what it unlocks is the admin API,
     which rewrites the store and runs the commands the store already holds (it cannot add a
-    shell command or give one a new secret scope, D114, D200, section 1, which lowers the
+    shell command, give one a new secret scope or take one to a new host, D114, D200,
+    D202, section 1, which lowers the
     stakes). Choose it only when every sibling
     is yours and kept patched; section 6 has the check.
 - The **filesystem notifier** is enough for one user.

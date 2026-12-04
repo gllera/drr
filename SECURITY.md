@@ -31,12 +31,16 @@ The latest `main`. Fixes land there and nowhere else.
   refuse private addresses itself.
 - **Shell commands are the operator's.** A recipe may name one, and only the CLI and the stdio MCP
   server may add it: over HTTP (`/api/*`, `/mcp`) a write may only reuse a command the store already
-  holds, and a command runs only with the secret scopes the store already pairs it with (D200), each
-  command-and-scope pair checked on its own, not the set of scopes a run hands the command. A way
-  around either is a vulnerability. What remains by design: a scope granted to a command is usable by
-  any HTTP or MCP caller on any URL (a preview, or a new feed on that recipe), so a command that sends
-  a secret must pin the host it sends it to and never take it from its input (the request URL or an
-  item's link).
+  holds, and a command runs only with the secret scopes the store already pairs it with (D200), and
+  only on a scheme and host a stored feed already fetches with that same command and scope
+  (D202), each command, scope and host checked on its own, not the set of scopes a run
+  hands the command. The first feed on a new host goes through the CLI. A way around any of these
+  is a vulnerability. A command that sends a secret should still hard-code the host it sends it to
+  rather than take it from its input (the feed URL or an item's link): the host check reads the URL
+  as drr parses it, and a `#feed` feed's fetch may repoint it, with no write, to the URL its own
+  page advertises, so a pipe step can reach that host. The notify hook runs with every secret scope
+  and gets the failing feed's URL (`SRR_NOTIFY_URL`), and any HTTP caller can add a feed with no
+  grant on any host, so a hook must never send a secret to that URL's host.
 - **Asset markers belong to their producers** (D201). A `#<path>` value names a cache file that drr
   uploads and then removes, and drr adopts one only from an external ingest, an external pipe step
   (for markers absent from the item it read) or `#selfhost`; a marker in feed content is left alone.

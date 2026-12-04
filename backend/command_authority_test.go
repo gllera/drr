@@ -400,9 +400,10 @@ func grantRefusal(t *testing.T, where, msg, cli string) {
 // Every admin-API route that writes or runs an ingest or a pipe step refuses a
 // stored command paired with a scope no stored run pairs it with (400, naming
 // the CLI command that grants it), runs nothing and writes nothing; once the
-// CLI has stored that pairing, the same request succeeds and the command sees
-// the scope. The pairing may come from the request's secrets, from the
-// recipe it names, or from a recipe write that widens a stored feed's grant.
+// CLI has stored that pairing, on feeds fetching the request's hosts
+// (D202), the same request succeeds and the command sees the
+// scope. The pairing may come from the request's secrets, from the recipe it
+// names, or from a recipe write that widens a stored feed's grant.
 func TestAPIRefusesNewGrants(t *testing.T) {
 	type body func(ingest string, pipe []string, rss string) string
 	feed := func(url string, extra map[string]any) body {
@@ -498,7 +499,8 @@ func TestAPIRefusesNewGrants(t *testing.T) {
 					inPipe, marker = []string{"#sanitize", step}, stepSaw
 				}
 				rt.seed(t, db, inIngest, inPipe)
-				req := rt.body(inIngest, inPipe, rssServer(t))
+				rss := rssServer(t)
+				req := rt.body(inIngest, inPipe, rss)
 				before := doReq(t, newMux(), "GET", "/api/overview", "").Body.String()
 
 				rec := doReq(t, newMux(), rt.method, rt.path, req)
@@ -516,6 +518,7 @@ func TestAPIRefusesNewGrants(t *testing.T) {
 				// The CLI pairs the very same command with the scope; the
 				// request now succeeds, and a probe's command sees the scope.
 				storeGrant(t, "held", []string{"tg"}, inIngest, inPipe...)
+				storeFeedsOn(t, db, "held", "https://n.example", "https://t.example", "https://a.example", "https://x.example", "https://r.example", rss)
 				if rec := doReq(t, newMux(), rt.method, rt.path, req); rec.Code != http.StatusOK {
 					t.Fatalf("a stored pairing: %s %s = %d (%s), want 200", rt.method, rt.path, rec.Code, rec.Body)
 				}
@@ -554,7 +557,9 @@ func TestAPIRefusesNewGrantsBeforeTheProbe(t *testing.T) {
 // editor re-saves, previews and probes a feed with its own grant, a feed on a
 // granting recipe and a new feed on that recipe; a new feed may take a pairing
 // another feed holds; a recipe re-saves as it is; and a probe of a feed's
-// ingest ignores its recipe's pipe, which the probe does not run.
+// ingest ignores its recipe's pipe, which the probe does not run. Each probe
+// and new feed is on a host a stored feed fetches with its pairings
+// (D202).
 func TestAPIKeepsStoredGrants(t *testing.T) {
 	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
@@ -576,12 +581,12 @@ func TestAPIKeepsStoredGrants(t *testing.T) {
 	for _, rt := range []struct{ name, method, path, body string }{
 		{"re-save a feed on a granting recipe", "PUT", "/api/feeds/0", probeBody(t, map[string]any{"title": "On tgr 2", "url": "https://a.example/feed", "recipe": "tgr"})},
 		{"re-save a feed with its own grant", "PUT", "/api/feeds/1", probeBody(t, map[string]any{"title": "Own 2", "url": rss, "ingest": ownIngest, "pipe": []string{"#sanitize", ownStep}, "secrets": []string{"tg"}})},
-		{"preview a granting recipe", "POST", "/api/preview", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": "tgr"})},
+		{"preview a granting recipe", "POST", "/api/preview", probeBody(t, map[string]any{"url": "https://a.example/f", "recipe": "tgr"})},
 		{"preview a feed's own pipe with its grant", "POST", "/api/preview", probeBody(t, map[string]any{"url": rss, "recipe": defaultRecipeName, "pipe": []string{"#sanitize", ownStep}, "secrets": []string{"tg"}})},
-		{"resolve a feed with its own grant", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": defaultRecipeName, "ingest": ownIngest, "secrets": []string{"tg"}})},
-		{"resolve a feed whose recipe's pipe is not granted", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://x.example/f", "recipe": "piped", "ingest": ownIngest, "secrets": []string{"tg"}})},
-		{"add a feed on a granting recipe", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "New on tgr", "url": "https://c.example/feed", "recipe": "tgr"})},
-		{"add a feed taking another feed's pairing", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "Twin", "url": "https://d.example/feed", "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"resolve a feed with its own grant", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://p.example/f", "recipe": defaultRecipeName, "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"resolve a feed whose recipe's pipe is not granted", "POST", "/api/resolve", probeBody(t, map[string]any{"url": "https://p.example/f", "recipe": "piped", "ingest": ownIngest, "secrets": []string{"tg"}})},
+		{"add a feed on a granting recipe", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "New on tgr", "url": "https://a.example/c", "recipe": "tgr"})},
+		{"add a feed taking another feed's pairing", "POST", "/api/feeds", probeBody(t, map[string]any{"title": "Twin", "url": "https://p.example/d", "ingest": ownIngest, "secrets": []string{"tg"}})},
 		{"re-save a granting recipe", "PUT", "/api/recipes/tgr", probeBody(t, map[string]any{"ingest": recipeIngest, "secrets": []string{"tg"}})},
 	} {
 		if rec := doReq(t, newMux(), rt.method, rt.path, rt.body); rec.Code != http.StatusOK {
@@ -603,7 +608,8 @@ func TestAPIKeepsStoredGrants(t *testing.T) {
 // The MCP tools at /mcp are remote callers: drr_set_recipe, drr_add_feed,
 // drr_update_feed, drr_preview_feed and drr_resolve_feed refuse a stored
 // command with a scope no stored run grants it, and accept the same call once
-// the CLI has stored that pairing.
+// the CLI has stored that pairing, on feeds fetching the calls' hosts
+// (D202).
 func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
 	db, _ := setupTestDB(t)
 	stubPassthroughResolve()
@@ -643,6 +649,7 @@ func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
 	}
 
 	storeGrant(t, "held", tg, ingest)
+	storeFeedsOn(t, db, "held", "https://n.example", "https://t.example", "https://x.example")
 	for _, c := range calls {
 		if e := callConfig(t, cs, c.tool, c.args, nil); e != "" {
 			t.Errorf("%s %v with a stored pairing: %s", c.tool, c.args, e)

@@ -481,14 +481,16 @@ func TestRenderPreviewSecretScopeGrant(t *testing.T) {
 // axis, so a feed whose ingest needs a scope it grants itself previews with it.
 // The recipe grants nothing, so whatever the ingest sees came from the body.
 func TestPreviewSecretScopeGrant(t *testing.T) {
-	setupTestDB(t)
+	db, _ := setupTestDB(t)
 	setSecretScopeFixture(t)
 
 	ingest := fmt.Sprintf(`printf '{"items":[{"title":"%%s","link":"https://e.example/i"}]}' "$%s"`, secretScopeEnv)
 	// A probe over HTTP runs only a stored command (D114), with a scope only
-	// where the store pairs that command with it (D200): the CLI's
-	// path stores the pairing first, on a recipe the probe does not use.
+	// where the store pairs that command with it (D200), on a host a stored
+	// feed fetches with that pairing (D202): the CLI's path stores
+	// the pairing first, on a recipe the probe does not use, and a feed on it.
 	storeGrant(t, "held", []string{"tg"}, ingest)
+	storeFeedsOn(t, db, "held", "https://x.example")
 	title := func(secrets []string) string {
 		t.Helper()
 		got := previewTitles(t, probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": ingest, "secrets": secrets}))
@@ -510,13 +512,15 @@ func TestPreviewSecretScopeGrant(t *testing.T) {
 // same grant the real fetch would: an external ingest needing its credentials
 // has to get them here too, and only the scopes the request names.
 func TestResolveSecretScopeGrant(t *testing.T) {
-	setupTestDB(t)
+	db, _ := setupTestDB(t)
 	setSecretScopeFixture(t)
 	seedSecretEchoRecipe(t, "probe")
 	// Over HTTP the scope reaches the command only where the store pairs them
-	// (D200): the CLI's path stores the pairing on a recipe the
-	// probe does not use.
+	// (D200), on a host a stored feed fetches with that pairing
+	// (D202): the CLI's path stores the pairing on a recipe the
+	// probe does not use, and a feed on it.
 	seedSecretEchoRecipe(t, "held", "tg")
+	storeFeedsOn(t, db, "held", "https://x.example")
 
 	// The URL is never dereferenced — the external ingest ignores it — but it
 	// still has to clear handleResolve's validFeedURL gate.

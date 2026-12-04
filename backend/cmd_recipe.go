@@ -142,14 +142,15 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 		return err
 	}
 	// Over HTTP, only a command the store already holds (D114), run with
-	// only the scopes the store already grants it (D200).
+	// only the scopes the store already grants it (D200), on the hosts its
+	// feeds already fetch with them (D202).
 	return storeRecipe(ctx, db, "drr recipe set", name, r)
 }
 
 // storeRecipe is the tail both recipe writers share (setRecipe,
 // applyConfigDoc), in storeFeed's order: the command check and the
-// secret-scope check naming cli (D114, D200), the sanitizer-gap
-// warning (D115), then PutRecipe. The caller has normalized r
+// secret-scope check naming cli (D114, D200, D202), the
+// sanitizer-gap warning (D115), then PutRecipe. The caller has normalized r
 // (normalizeRecipe).
 func storeRecipe(ctx context.Context, db *DB, cli, name string, r Recipe) error {
 	if err := refuseNewCommands(ctx, db, cli, r.Ingest, r.Pipe); err != nil {

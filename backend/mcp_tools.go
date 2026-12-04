@@ -64,8 +64,9 @@ func truncateRunes(s string, maxRunes int) (string, bool) {
 
 // mcpCommandRule closes the description of every tool that takes an ingest or
 // a pipe (D114): over /mcp such a shell command must already be stored, and
-// run with only the secret scopes the store already grants it (D200).
-const mcpCommandRule = " Over HTTP (/mcp), an ingest or a pipe step that does not start with # must be a shell command this store already holds on a feed or a recipe: a new one is refused, and only the CLI can add it. Likewise a shell command may run with a secret scope only when a feed or a recipe in this store already runs it with that scope, whether the scope comes from secrets or from the recipe: a new pairing is refused, and only the CLI can grant it."
+// run with only the secret scopes the store already grants it (D200), on a
+// host a stored feed already fetches with them (D202).
+const mcpCommandRule = " Over HTTP (/mcp), an ingest or a pipe step that does not start with # must be a shell command this store already holds on a feed or a recipe: a new one is refused, and only the CLI can add it. Likewise a shell command may run with a secret scope only when a feed or a recipe in this store already runs it with that scope, whether the scope comes from secrets or from the recipe: a new pairing is refused, and only the CLI can grant it. And it gets that scope only on a host a stored feed already fetches with that command and scope: a write or a probe that would take it to another host is refused, and only the CLI can add the first feed there."
 
 // mcpFetchWarning is mcpTraceWarning for a tool that fetches live instead of
 // reading recordings (D176).

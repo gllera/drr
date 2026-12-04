@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -37,6 +39,17 @@ import (
 // pairs that command with that scope. An HTTP write therefore never adds a
 // pairing to the store, and an HTTP probe runs a command only with scopes the
 // store already gives it.
+//
+// A pairing is also tied to the hosts it already reaches (D202,
+// amending D200): a command that sends its secret to the host of the URL it
+// is handed would hand it to any host a remote caller names. The store's
+// secret hosts are, for every stored feed, each pairing of its run with the
+// scheme and host of its URL (hostOf); a recipe's own run fetches no URL and
+// adds none.
+// A remote write may leave no feed whose run and host make a triple the store
+// did not hold before it, and a remote probe runs a pairing only on a host the
+// store holds it for, so the first feed on a new host goes through the CLI.
+// Each triple is checked on its own, as each pairing is.
 //
 // The two HTTP mounts mark their requests (remoteCallers on /api/,
 // remoteCallerMiddleware on /mcp's server); every surface that writes or runs
@@ -183,29 +196,95 @@ func pairings(run Recipe) []pairing {
 	return out
 }
 
+// hostOf is a URL's part of a secret host (D202): its scheme and
+// its hostname without the port, ASCII letters lowercased and one trailing dot
+// dropped, when the URL parses with a hostname; otherwise the whole URL as
+// stored (whole), which matches only itself and never a hostname it happens
+// to spell. The scheme counts, so a secret sent over https is not sent over
+// http. Only ASCII is folded, as DNS compares names: another name matches
+// only as written. A URL holding a space, a control character or any Unicode
+// space is whole too: net/url reads "https://a.example/x https://b.example/"
+// as a.example's, while a command that splits it on the space (xargs, an
+// unquoted expansion) fetches both.
+func hostOf(raw string) urlHost {
+	if strings.IndexFunc(raw, func(r rune) bool { return r <= ' ' || r == 0x7f || unicode.IsSpace(r) }) < 0 {
+		if u, err := url.Parse(raw); err == nil {
+			if h := strings.TrimSuffix(asciiLower(u.Hostname()), "."); h != "" {
+				return urlHost{scheme: asciiLower(u.Scheme), name: h}
+			}
+		}
+	}
+	return urlHost{name: raw, whole: true}
+}
+
+// asciiLower lowercases s's ASCII letters only, byte by byte, so no other
+// byte, valid UTF-8 or not, changes.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// urlHost is what hostOf keys a URL by.
+type urlHost struct {
+	scheme, name string
+	whole        bool // name is a whole URL, which no hostname keys
+}
+
+func (h urlHost) String() string {
+	switch {
+	case h.whole:
+		return fmt.Sprintf("the URL %q, which matches only itself", h.name)
+	case h.scheme == "":
+		return fmt.Sprintf("the host %q with no scheme", h.name)
+	}
+	return fmt.Sprintf("the host %q over %s", h.name, h.scheme)
+}
+
+// secretHost is a pairing on the host a feed's run fetches (D202).
+type secretHost struct {
+	pairing
+	host urlHost
+}
+
+// runUse is one run a store makes, or a probe: its grant's pairings and, when
+// it fetches (a feed's run, a probe's), the URL. A recipe's own run fetches
+// nothing: it pairs, and ties no pairing to a host.
+type runUse struct {
+	run     Recipe
+	url     string
+	fetches bool
+}
+
 // storeRuns returns every run a store of recipes and feeds makes, in a fixed
-// order: for each recipe by name, a feed's on it with no override of its own;
-// then each feed's own, by id.
-func storeRuns(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe {
-	runs := make([]Recipe, 0, len(recipes)+len(feeds))
+// order: for each recipe by name, a feed's on it with no override of its own
+// (fetching nothing); then each feed's own, by id, on its URL.
+func storeRuns(recipes map[string]Recipe, feeds map[int]*Feed) []runUse {
+	runs := make([]runUse, 0, len(recipes)+len(feeds))
 	for _, name := range slices.Sorted(maps.Keys(recipes)) {
-		runs = append(runs, effectiveRecipe(recipes, name, Recipe{}))
+		runs = append(runs, runUse{run: effectiveRecipe(recipes, name, Recipe{})})
 	}
 	for _, id := range slices.Sorted(maps.Keys(feeds)) {
-		runs = append(runs, feeds[id].effective(recipes))
+		runs = append(runs, runUse{run: feeds[id].effective(recipes), url: feeds[id].URL, fetches: true})
 	}
 	return runs
 }
 
 // refuseNewGrants refuses, for a remote caller, a write or a probe that would
 // pair a shell command with a secret scope that no run of the store pairs it
-// with (D200). runs maps the store's recipes and feeds, read in
+// with (D200), or that would run a pairing on a host no stored feed fetches
+// with it (D202). uses maps the store's recipes and feeds, read in
 // db's session, to the runs the store makes once the write lands, or to the
 // run the probe makes; the values are compared as refuseNewCommands compares
-// them. cli names the command that can grant the scope ("drr feed upd"); its
-// --secrets flag follows it in the message. For a local caller it reads
+// them. cli names the command that can grant the scope ("drr feed upd"),
+// hostCLI the one that can take it to a new host (a feed write's own, "drr
+// feed add" for a probe, which stores nothing). For a local caller it reads
 // nothing.
-func refuseNewGrants(ctx context.Context, db *DB, cli string, runs func(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe) error {
+func refuseNewGrants(ctx context.Context, db *DB, cli, hostCLI string, uses func(recipes map[string]Recipe, feeds map[int]*Feed) []runUse) error {
 	if !isRemoteCaller(ctx) {
 		return nil
 	}
@@ -217,43 +296,63 @@ func refuseNewGrants(ctx context.Context, db *DB, cli string, runs func(recipes 
 	if err != nil {
 		return err
 	}
-	var want []pairing
-	for _, run := range runs(recipes, feeds) {
-		want = append(want, pairings(run)...)
-	}
-	if len(want) == 0 {
+	want := uses(recipes, feeds)
+	if !slices.ContainsFunc(want, func(u runUse) bool { return len(pairings(u.run)) > 0 }) {
 		return nil
 	}
-	held := map[pairing]bool{}
-	for _, run := range storeRuns(recipes, feeds) {
-		for _, p := range pairings(run) {
+	held, hosts := map[pairing]bool{}, map[secretHost]bool{}
+	for _, u := range storeRuns(recipes, feeds) {
+		ps := pairings(u.run)
+		for _, p := range ps {
 			held[p] = true
 		}
+		if u.fetches && len(ps) > 0 {
+			host := hostOf(u.url)
+			for _, p := range ps {
+				hosts[secretHost{p, host}] = true
+			}
+		}
 	}
-	for _, p := range want {
-		if !held[p] {
-			return newCommandErr{fmt.Errorf("secret scope %q is a new grant for the shell command %q: no feed or recipe in this store runs that command with that scope, and over HTTP (the admin API, /mcp) only a stored grant can be used; do it with the CLI (%s)",
-				p.scope, p.cmd, cli)}
+	// Every new pairing first: it is the refusal that names the grant.
+	for _, u := range want {
+		for _, p := range pairings(u.run) {
+			if !held[p] {
+				return newCommandErr{fmt.Errorf("secret scope %q is a new grant for the shell command %q: no feed or recipe in this store runs that command with that scope, and over HTTP (the admin API, /mcp) only a stored grant can be used; do it with the CLI (%s)",
+					p.scope, p.cmd, cli)}
+			}
+		}
+	}
+	for _, u := range want {
+		if !u.fetches {
+			continue
+		}
+		host := hostOf(u.url)
+		for _, p := range pairings(u.run) {
+			if !hosts[secretHost{p, host}] {
+				return newCommandErr{fmt.Errorf("secret scope %q of the shell command %q is new for %s: no feed in this store fetches it with that command and scope, and over HTTP (the admin API, /mcp) a command gets a secret scope only on a host a stored feed already fetches with both; do it with the CLI (%s)",
+					p.scope, p.cmd, host, hostCLI)}
+			}
 		}
 	}
 	return nil
 }
 
-// refuseFeedGrants is refuseNewGrants for the run of a feed that carries o
-// over recipeName: a feed write (the feed as it will be stored; the store's
-// other runs stay as they are) or a preview, which simulates one.
-func refuseFeedGrants(ctx context.Context, db *DB, cli, recipeName string, o Recipe) error {
-	return refuseNewGrants(ctx, db, cli, func(recipes map[string]Recipe, _ map[int]*Feed) []Recipe {
-		return []Recipe{effectiveRecipe(recipes, recipeName, o)}
+// refuseFeedGrants is refuseNewGrants for a feed write: the run of the feed
+// that carries o over recipeName, on feedURL, as it will be stored (the store's
+// other runs stay as they are). cli names the write's CLI command.
+func refuseFeedGrants(ctx context.Context, db *DB, cli, recipeName string, o Recipe, feedURL string) error {
+	return refuseNewGrants(ctx, db, cli, cli, func(recipes map[string]Recipe, _ map[int]*Feed) []runUse {
+		return []runUse{{run: effectiveRecipe(recipes, recipeName, o), url: feedURL, fetches: true}}
 	})
 }
 
 // refuseRecipeGrants is refuseNewGrants for storing r as the recipe name. The
 // write changes the run of every feed on that recipe, and for the default
 // recipe the run of every other recipe and feed too (each axis falls back to
-// it), so every run of the store is checked as it will be.
+// it), so every run of the store is checked as it will be, each feed's on its
+// URL.
 func refuseRecipeGrants(ctx context.Context, db *DB, cli, name string, r Recipe) error {
-	return refuseNewGrants(ctx, db, cli, func(recipes map[string]Recipe, feeds map[int]*Feed) []Recipe {
+	return refuseNewGrants(ctx, db, cli, cli, func(recipes map[string]Recipe, feeds map[int]*Feed) []runUse {
 		staged := maps.Clone(recipes)
 		staged[name] = r
 		return storeRuns(staged, feeds)
