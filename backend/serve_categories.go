@@ -148,7 +148,7 @@ func deleteCategory(w http.ResponseWriter, r *http.Request) {
 	// removeCategory runs its own budgeted sessions, so none is open around
 	// it, as for the feed DELETE; a started deletion finishes even if the
 	// client goes away (D50).
-	hits, err := removeCategory(context.WithoutCancel(r.Context()), id)
+	hits, err := removeCategory(context.WithoutCancel(r.Context()), id, nil)
 	if err != nil {
 		writeErr(w, r, err)
 		return

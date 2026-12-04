@@ -363,8 +363,11 @@ var betweenCategoryBatches func()
 // fs.ErrNotExist; a deletion interrupted between sessions (a cancelled ctx,
 // ErrBusy) leaves the branch gone from the tree and is finished by deleting it
 // again. A finished deletion asks the sorter for a round, as editTree does.
-// A negative id is refused before any session (checkCategoryID).
-func removeCategory(ctx context.Context, id int64) (hits int, err error) {
+// A negative id is refused before any session (checkCategoryID). guard, when
+// not nil, is handed the tree (Categories) in the first session, before
+// anything is deleted, and its error ends the deletion with nothing done, as
+// removeFeed's guard does (D204).
+func removeCategory(ctx context.Context, id int64, guard func([]engine.Category) error) (hits int, err error) {
 	if err := checkCategoryID(id); err != nil {
 		return 0, err
 	}
@@ -376,6 +379,15 @@ func removeCategory(ctx context.Context, id int64) (hits int, err error) {
 	for first := true; ; first = false {
 		var b engine.CategoryBatch
 		err := withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+			if first && guard != nil {
+				tree, err := db.tx.Categories(ctx)
+				if err != nil {
+					return err
+				}
+				if err := guard(tree); err != nil {
+					return err
+				}
+			}
 			b, err = db.tx.DeleteCategoryBatch(ctx, id, categoryBatchBudget)
 			return err
 		})

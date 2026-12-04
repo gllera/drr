@@ -1951,7 +1951,7 @@ func TestSortScopeWithoutChildrenMakesNoCall(t *testing.T) {
 	}
 	check("the first round")
 	kid := addTree(t, branchSpec{path: "shop/deals/shoes"})["shop/deals/shoes"]
-	if _, err := removeCategory(ctx, kid); err != nil {
+	if _, err := removeCategory(ctx, kid, nil); err != nil {
 		t.Fatal(err)
 	}
 	check("after a sub-branch came and went")

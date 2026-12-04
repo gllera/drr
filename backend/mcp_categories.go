@@ -245,7 +245,7 @@ type removeCategoryOut struct {
 
 func mcpRemoveCategory(ctx context.Context, _ *mcp.CallToolRequest, in removeCategoryIn) (*mcp.CallToolResult, removeCategoryOut, error) {
 	// removeCategory manages its own budgeted write sessions.
-	hits, err := removeCategory(ctx, in.ID)
+	hits, err := removeCategory(ctx, in.ID, nil)
 	if err != nil {
 		return nil, removeCategoryOut{}, err
 	}

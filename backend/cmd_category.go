@@ -308,7 +308,7 @@ type CategoryRmCmd struct {
 func (o *CategoryRmCmd) Run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	hits, err := removeCategory(ctx, o.ID)
+	hits, err := removeCategory(ctx, o.ID, nil)
 	if err != nil {
 		return err
 	}
