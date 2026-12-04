@@ -121,7 +121,7 @@ func TestWatchConfigExportRoundTrip(t *testing.T) {
 
 	var doc configDoc
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
-		d, err := buildConfigDoc(ctx, db)
+		d, err := buildConfigDoc(ctx, db, false)
 		doc = d
 		return err
 	}); err != nil {

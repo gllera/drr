@@ -1055,7 +1055,7 @@ func TestTagCannotSpellAWatchToken(t *testing.T) {
 		t.Error("commitImportedFeeds accepted a watch-token tag")
 	}
 	// Config import.
-	doc := &configDoc{Version: configExportVersion, Feeds: []feedConfig{{Title: "A", URL: "https://example.com/i.xml", Tag: "w:hot"}}}
+	doc := &configDoc{Version: configExportVersion, Feeds: []docFeed{{feedConfig: feedConfig{Title: "A", URL: "https://example.com/i.xml", Tag: "w:hot"}}}}
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
 		t.Error("applyConfigDoc accepted a watch-token tag")
 	}

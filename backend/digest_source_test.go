@@ -419,7 +419,7 @@ func TestImportRefusesDigestMismatch(t *testing.T) {
 	// A document feed names a transform the document sets to rewrite.
 	doc := &configDoc{
 		Transforms: map[string]string{"digest": testTransformSpec},
-		Feeds:      []feedConfig{{Title: "D", URL: "digest:spanish?lang=Spanish", Ingest: ingest.Digest}},
+		Feeds:      []docFeed{{feedConfig: feedConfig{Title: "D", URL: "digest:spanish?lang=Spanish", Ingest: ingest.Digest}}},
 	}
 	if err := apply(doc); err == nil || !strings.Contains(err.Error(), `has use "rewrite"`) {
 		t.Fatalf("staged digest feed on a rewrite transform: err = %v", err)

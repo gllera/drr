@@ -143,7 +143,7 @@ func TestRefusedWriteWarnsNothing(t *testing.T) {
 	doc := &configDoc{
 		Version: configExportVersion,
 		Recipes: map[string]Recipe{"tail": {Pipe: []string{"#default", "jq ."}}},
-		Feeds:   []feedConfig{{Title: "Bad", URL: "not-a-url"}},
+		Feeds:   []docFeed{{feedConfig: feedConfig{Title: "Bad", URL: "not-a-url"}}},
 	}
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) }); err == nil {
 		t.Fatal("an import with an invalid feed applied")

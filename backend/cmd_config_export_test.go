@@ -444,7 +444,7 @@ func TestTransformConfigExportRoundTrip(t *testing.T) {
 	}
 	var doc configDoc
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
-		d, err := buildConfigDoc(ctx, db)
+		d, err := buildConfigDoc(ctx, db, false)
 		doc = d
 		return err
 	}); err != nil {
@@ -483,7 +483,7 @@ func TestTransformConfigExportRoundTrip(t *testing.T) {
 	setupTestDB(t)
 	doc.Transforms["broken"] = "prompt: x\n"
 	doc.Recipes = map[string]Recipe{"r": {Pipe: []string{"#sanitize"}}}
-	doc.Feeds = []feedConfig{{Title: "F", URL: "https://f.example/x"}}
+	doc.Feeds = []docFeed{{feedConfig: feedConfig{Title: "F", URL: "https://f.example/x"}}}
 	err := apply()
 	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), "broken") {
 		t.Fatalf("import with an unparsable transform = %v, want errValidation naming it", err)
@@ -532,7 +532,7 @@ func TestImportRefusesSummaryUseForAStoredPipeRef(t *testing.T) {
 	}
 
 	// A document that replaces both (the feed by URL, the recipe by name) is fine.
-	doc.Feeds = []feedConfig{{Title: "A", URL: "https://a.example/x"}}
+	doc.Feeds = []docFeed{{feedConfig: feedConfig{Title: "A", URL: "https://a.example/x"}}}
 	doc.Recipes = map[string]Recipe{"offers": {Pipe: []string{"#sanitize"}}}
 	if err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) }); err != nil {
 		t.Fatalf("import replacing every reference: %v", err)
@@ -587,5 +587,202 @@ func TestRelevanceConfigRoundTrip(t *testing.T) {
 		if err := importDoc(`{"version":1,` + bad + `,"feeds":[]}`); err == nil {
 			t.Errorf("import of %.40s... succeeded", bad)
 		}
+	}
+}
+
+// seedConfigFixture fills a fresh store with one item of every kind the
+// configuration document carries: the dedup default, a recipe, two feeds
+// (the first is id 0, its title one that HTML escaping changes), a watch
+// rule, a transform, three branches (id 0 with a tier and tag sources, a
+// child claiming a feed, a closed one), the profile and the tree's sources.
+func seedConfigFixture(t *testing.T) {
+	t.Helper()
+	setupEmptyDB(t)
+	captureCmdStdout(t)
+	for _, c := range []interface{ Run() error }{
+		&RecipeSetCmd{Name: "read", Pipe: []string{"#readability", "#default"}},
+		&DedupCmd{Days: new(45)},
+		&AddCmd{Title: "Alpha & Co", URL: "https://a.example.com/feed", Tag: "news", Recipe: "read", Expire: 30, DedupTitle: true},
+		&AddCmd{Title: "Beta", URL: "https://b.example.com/feed"},
+		&WatchSetCmd{Name: "rust", Match: []string{"title=/rust/i"}},
+	} {
+		if err := c.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := transformSet(t, "deals", testTransformSpec); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "AI", "Artificial intelligence", "--tags", "news", "--tier", "read"},
+		{"add", "--parent", "0", "Agents", "--feeds", "1"},
+		{"add", "Spain"},
+		{"set", "2", "--closed"},
+		{"profile", "set", "Go and security"},
+		{"sources", "--tags", "english"},
+	} {
+		if _, err := runCategory(t, args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+}
+
+// exportBeforeIDs is what `drr store export` printed for seedConfigFixture's
+// store before the document could carry ids, captured from that code.
+const exportBeforeIDs = `{
+  "version": 1,
+  "dedup_days": 45,
+  "recipes": {
+    "default": {
+      "pipe": [
+        "#sanitize",
+        "#minify"
+      ]
+    },
+    "read": {
+      "pipe": [
+        "#readability",
+        "#default"
+      ]
+    }
+  },
+  "watch": {
+    "rust": "title=/rust/i"
+  },
+  "transforms": {
+    "deals": "prompt: |\n  Find the offers in the post.\nfields:\n  offers:\n    list:\n      product: text\n      price: verbatim\ntemplate: |\n  {{range .offers}}\u003csection data-drr=\"card\"\u003e\u003cp data-drr=\"product\"\u003e{{.product}}\u003c/p\u003e\u003c/section\u003e{{end}}\n"
+  },
+  "categories": [
+    {
+      "path": "AI",
+      "description": "Artificial intelligence",
+      "tags": [
+        "news"
+      ],
+      "tier": "read"
+    },
+    {
+      "path": "AI/Agents",
+      "feeds": [
+        "https://b.example.com/feed"
+      ]
+    },
+    {
+      "path": "Spain",
+      "closed": true
+    }
+  ],
+  "relevance_profile": "Go and security",
+  "category_sources": {
+    "tags": [
+      "english"
+    ]
+  },
+  "feeds": [
+    {
+      "title": "Alpha \u0026 Co",
+      "url": "https://a.example.com/feed",
+      "tag": "news",
+      "recipe": "read",
+      "expire_days": 30,
+      "dedup_title": true
+    },
+    {
+      "title": "Beta",
+      "url": "https://b.example.com/feed"
+    }
+  ]
+}
+`
+
+// D204: the document the config editor opens carries every feed's
+// and branch's id, so a URL change or a rename is an update; an export, for
+// restoring into another store, carries none, and its bytes (`drr store
+// export` and GET /api/export alike) are the ones it wrote before ids existed.
+func TestExportOmitsIDsEditCarriesThem(t *testing.T) {
+	seedConfigFixture(t)
+	if _, raw := exportDoc(t); raw != exportBeforeIDs {
+		t.Fatalf("store export moved:\n%s\nwant\n%s", raw, exportBeforeIDs)
+	}
+	if rec := doReq(t, newMux(), "GET", "/api/export?format=json", ""); rec.Code != 200 || rec.Body.String() != exportBeforeIDs {
+		t.Fatalf("GET /api/export?format=json = %d\n%s\nwant\n%s", rec.Code, rec.Body, exportBeforeIDs)
+	}
+	var doc configDoc
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		doc, err = buildConfigDoc(ctx, db, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	feedIDs := map[string]int{"https://a.example.com/feed": 0, "https://b.example.com/feed": 1}
+	for _, f := range doc.Feeds {
+		if want, ok := feedIDs[f.URL]; !ok || f.ID == nil || *f.ID != want {
+			t.Errorf("feed %s carries id %v, want %d", f.URL, f.ID, want)
+		}
+	}
+	branchIDs := map[string]int64{"AI": 0, "AI/Agents": 1, "Spain": 2}
+	for _, c := range doc.Categories {
+		if want, ok := branchIDs[c.Path]; !ok || c.ID == nil || *c.ID != want {
+			t.Errorf("branch %s carries id %v, want %d", c.Path, c.ID, want)
+		}
+	}
+	withIDs, err := jsonx.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Id 0 is an id (D5, D42): feed 0's and branch 0's are written.
+	if n := strings.Count(string(withIDs), `"id": 0,`); n != 2 {
+		t.Errorf(`the document carries "id": 0 %d times, want 2 (feed 0, branch 0):`+"\n%s", n, withIDs)
+	}
+	// The ids are the only difference.
+	for i := range doc.Feeds {
+		doc.Feeds[i].ID = nil
+	}
+	for i := range doc.Categories {
+		doc.Categories[i].ID = nil
+	}
+	if without, err := jsonx.MarshalIndent(doc, "", "  "); err != nil || string(without)+"\n" != exportBeforeIDs {
+		t.Fatalf("the document without its ids differs from the export (%v):\n%s", err, without)
+	}
+}
+
+// D204: `drr store import` ignores the ids a document carries.
+// Feeds still match by URL and branches by path, so an id the store does
+// not hold, or one that names another feed or branch, changes nothing.
+func TestImportIgnoresIDs(t *testing.T) {
+	setupEmptyDB(t)
+	if err := (&AddCmd{Title: "A", URL: "https://a.example.com/feed"}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCategory(t, "add", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	captureCmdStdout(t)
+	err := importDoc(`{"version":1,` +
+		`"categories":[{"id":0,"path":"other"},{"id":9,"path":"keep","description":"Kept"}],` +
+		`"feeds":[{"id":7,"title":"A2","url":"https://a.example.com/feed"},{"id":0,"title":"B","url":"https://b.example.com/feed"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc configDoc
+	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		var err error
+		doc, err = buildConfigDoc(ctx, db, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := jsonx.Marshal(struct {
+		C []categoryConfig `json:"categories"`
+		F []docFeed        `json:"feeds"`
+	}{doc.Categories, doc.Feeds})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"categories":[{"id":0,"path":"keep","description":"Kept"},{"id":1,"path":"other"}],` +
+		`"feeds":[{"id":0,"title":"A2","url":"https://a.example.com/feed"},{"id":1,"title":"B","url":"https://b.example.com/feed"}]}`
+	if string(got) != want {
+		t.Fatalf("after the import:\n%s\nwant\n%s", got, want)
 	}
 }

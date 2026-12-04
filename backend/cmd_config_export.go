@@ -55,9 +55,9 @@ type configDoc struct {
 	// before the recipes and feeds whose pipes name them.
 	Transforms map[string]string `json:"transforms,omitempty"`
 	// Categories is the category tree, depth first (every branch follows its
-	// parent, siblings keep their order), each by its a/b/c path. No ids and no
-	// counters travel: an id is store-local and import matches branches by path
-	// (D136, the categories design §6.2).
+	// parent, siblings keep their order), each by its a/b/c path. No counters
+	// travel, and an export carries no ids: an id is store-local and import
+	// matches branches by path (D136, the categories design §6.2).
 	Categories []categoryConfig `json:"categories,omitempty"`
 	// RelevanceProfile is the relevance profile (D189): omitted
 	// when empty. On import an absent member leaves the profile, "" clears it.
@@ -69,10 +69,21 @@ type configDoc struct {
 	// Feeds carries every writable per-feed field, keyed by URL on import:
 	// feedConfig, the one declaration of the set (D107), so a knob cannot
 	// be left out of the document and restore as its zero value, which would
-	// look like a successful restore. No ids and no server-owned counters: an
-	// id is store-local (a restore into a fresh store assigns its own, and
-	// matching on URL is what makes import idempotent).
-	Feeds []feedConfig `json:"feeds"`
+	// look like a successful restore. No server-owned counters, and an export
+	// carries no ids: an id is store-local (a restore into a fresh store
+	// assigns its own, and matching on URL is what makes import idempotent).
+	Feeds []docFeed `json:"feeds"`
+}
+
+// docFeed is one feed of the document: feedConfig inlined, so it stays the
+// one declaration of the feed fields (D107), and the feed's id before them.
+// The config editor's document carries the id, so a URL change is an update
+// and not a removal plus an addition; nil is a feed the edit adds, and id 0
+// is a feed (D204). An export leaves it out and an import ignores
+// it.
+type docFeed struct {
+	ID *int `json:"id,omitzero"`
+	feedConfig
 }
 
 // treeSourcesConfig is the tree's own sources in the export document.
@@ -83,6 +94,10 @@ type treeSourcesConfig struct {
 
 // categoryConfig is one branch of the exported tree.
 type categoryConfig struct {
+	// ID is the branch's id in the config editor's document, so a rename is
+	// an update; nil is a branch the edit adds (D204). An export
+	// leaves it out and an import, which matches by path, ignores it.
+	ID          *int64 `json:"id,omitzero"`
 	Path        string `json:"path"`
 	Description string `json:"description,omitempty"`
 	// Tags and Feeds are the sources the branch claims (D137), the
@@ -118,7 +133,7 @@ func (o *ExportAllCmd) Run() error {
 // trailing newline). Shared by `drr store export` and serve's
 // GET /api/export?format=json so the lossless backup can't drift between them.
 func configDocBytes(ctx context.Context, db *DB) ([]byte, error) {
-	doc, err := buildConfigDoc(ctx, db)
+	doc, err := buildConfigDoc(ctx, db, false)
 	if err != nil {
 		return nil, err
 	}
@@ -132,8 +147,10 @@ func configDocBytes(ctx context.Context, db *DB) ([]byte, error) {
 // buildConfigDoc projects the live store into the export document. Feeds are
 // sorted by URL so successive exports of an unchanged store are byte-stable
 // (map iteration order is not) — a diffable backup. Watch rules travel as
-// name → spec; their `since` belongs to the store they land in.
-func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
+// name → spec; their `since` belongs to the store they land in. With ids,
+// every feed and branch carries its id: the config editor's document
+// (D204). Without, the export's bytes are what they always were.
+func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	rules, err := db.WatchRules(ctx)
 	if err != nil {
 		return configDoc{}, err
@@ -168,6 +185,9 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	paths := engine.CategoryPaths(cats)
 	for _, c := range cats {
 		cc := categoryConfig{Path: paths[c.ID], Description: c.Description, Tags: slices.Clone(c.Tags)}
+		if ids {
+			cc.ID = new(c.ID)
+		}
 		if c.Closed {
 			cc.Closed = new(true)
 		}
@@ -203,11 +223,15 @@ func buildConfigDoc(ctx context.Context, db *DB) (configDoc, error) {
 	if err != nil {
 		return configDoc{}, err
 	}
-	feeds := make([]feedConfig, 0, len(all))
-	for _, ch := range all {
-		feeds = append(feeds, ch.config())
+	feeds := make([]docFeed, 0, len(all))
+	for id, ch := range all {
+		f := docFeed{feedConfig: ch.config()}
+		if ids {
+			f.ID = new(id)
+		}
+		feeds = append(feeds, f)
 	}
-	slices.SortFunc(feeds, func(a, b feedConfig) int {
+	slices.SortFunc(feeds, func(a, b docFeed) int {
 		return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Title, b.Title))
 	})
 	profile, err := db.Tx().Profile(ctx)
@@ -243,6 +267,8 @@ func (o *ImportAllCmd) Run() error {
 	if err != nil {
 		return err
 	}
+	// Ids decode and go unused: applyConfigDoc matches feeds by URL and
+	// branches by path, as an id is store-local (D204).
 	var doc configDoc
 	if err := jsonx.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("decode config: %w", err)
@@ -267,7 +293,8 @@ const storeImportCLI = "drr store import"
 // applyConfigDoc validates the WHOLE document before mutating anything, then
 // applies it: store default → transforms → recipes → watch rules → feeds. Like applyViews, a late
 // failure returns its error, which rolls the write session back, so the store
-// stays exactly at its pre-import state.
+// stays exactly at its pre-import state. It reads no id: a feed is matched
+// by URL and a branch by path (D204).
 func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	if doc.DedupDays < 0 {
 		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", doc.DedupDays)
@@ -297,7 +324,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	staged := make([]*Feed, 0, len(doc.Feeds))
 	seen := map[string]bool{}
 	for i := range doc.Feeds {
-		f := &doc.Feeds[i]
+		f := &doc.Feeds[i].feedConfig
 		if f.Title == "" {
 			return fmt.Errorf("feed %d: title is required", i)
 		}
