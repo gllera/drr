@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -18,8 +19,20 @@ import (
 // a test's stdin a terminal.
 
 // runStoreEdit runs cmd with stdin taken for a terminal and answers as the
-// operator's, one line each, and returns what it printed.
+// operator's, one line each, and returns what it printed less the line
+// naming the edit's file, which it checks is there at most once
+// (pathLine; TestStoreEditBaseBesideTheFile pins where).
 func runStoreEdit(t *testing.T, cmd *StoreEditCmd, answers io.Reader) (string, error) {
+	t.Helper()
+	out, err := runStoreEditRaw(t, cmd, answers)
+	if n := len(pathLine.FindAllString(out, -1)); n > 1 {
+		t.Errorf("the edit's file is named %d times:\n%s", n, out)
+	}
+	return pathLine.ReplaceAllString(out, ""), err
+}
+
+// runStoreEditRaw is runStoreEdit with all it printed.
+func runStoreEditRaw(t *testing.T, cmd *StoreEditCmd, answers io.Reader) (string, error) {
 	t.Helper()
 	setStdinTerminal(t, true)
 	prev := editAnswers
@@ -29,6 +42,9 @@ func runStoreEdit(t *testing.T, cmd *StoreEditCmd, answers io.Reader) (string, e
 	err := cmd.Run()
 	return out.String(), err
 }
+
+// pathLine is the line naming the edit's file before the first question.
+var pathLine = regexp.MustCompile(`drr store edit: editing (.+) \(resume with drr store edit --resume (.+)\)\n`)
 
 func setStdinTerminal(t *testing.T, is bool) {
 	t.Helper()
@@ -219,6 +235,35 @@ func TestStoreEditAppliesOnYes(t *testing.T) {
 	wantNoEditFiles(t, tmp)
 }
 
+// D204 (fix wave F6): the base is beside the file, 0600, from the
+// moment the editor opens it, and the file's path is printed once, before
+// the first question: an edit killed at a prompt (Ctrl-C), which runs no
+// quit, leaves a pair --resume merges, at a path the operator was shown.
+func TestStoreEditBaseBesideTheFile(t *testing.T) {
+	seedConfigFixture(t)
+	base := storeDoc(t)
+	tmp, dir := roundEditor(t, `ls -l "$1.base" | cut -c1-10 > "$d/mode1"; cp "$1.base" "$d/base1"; `+retagAlpha)
+	out, err := runStoreEditRaw(t, &StoreEditCmd{}, strings.NewReader("e\nq\n"))
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out)
+	}
+	if mode := strings.TrimSpace(readFile(t, filepath.Join(dir, "mode1"))); mode != "-rw-------" {
+		t.Errorf("the base while the editor ran: %q, want a file of mode -rw-------", mode)
+	}
+	kept, err := decodeEditDoc([]byte(readFile(t, filepath.Join(dir, "base1"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if docJSON(t, kept) != docJSON(t, &base) {
+		t.Errorf("the base while the editor ran:\n%s\nwant the document as opened:\n%s", docJSON(t, kept), docJSON(t, &base))
+	}
+	path := keptFile(t, tmp)
+	line := "drr store edit: editing " + path + " (resume with drr store edit --resume " + path + ")\n"
+	if strings.Count(out, line) != 1 || !strings.Contains(out, line+applyOne) || strings.Index(out, line) > strings.Index(out, applyOne) {
+		t.Errorf("output:\n%s\nwant once, just before the first question:\n%s", out, line)
+	}
+}
+
 // q writes nothing and keeps the operator's text and its base, both 0600,
 // and says where.
 func TestStoreEditQuitKeepsFileAndBase(t *testing.T) {
@@ -352,7 +397,7 @@ func TestStoreEditResumeWithoutBase(t *testing.T) {
 	}
 }
 
-// A file done cannot remove is a warning naming it, since it may hold a
+// A file done cannot remove, or its base, is a warning naming it, since it may hold a
 // token: here its directory lost write permission during the edit.
 func TestStoreEditWarnsWhenRemovalFails(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -367,9 +412,13 @@ func TestStoreEditWarnsWhenRemovalFails(t *testing.T) {
 		t.Fatalf("Run = %v, output:\n%s\nwant no changes", err, out)
 	}
 	path := keptFile(t, tmp)
-	want := "drr store edit: warning: " + path + " was not removed and may hold tokens: "
-	if got := errOut.String(); !strings.HasPrefix(got, want) || strings.Count(got, "\n") != 1 {
-		t.Errorf("stderr = %q, want one line starting %q", got, want)
+	// The base, beside the file since it was opened (fix wave F6), too.
+	lines := strings.Split(strings.TrimSuffix(errOut.String(), "\n"), "\n")
+	for i, p := range []string{path, path + ".base"} {
+		want := "drr store edit: warning: " + p + " was not removed and may hold tokens: "
+		if len(lines) != 2 || !strings.HasPrefix(lines[i], want) {
+			t.Errorf("stderr = %q, want two lines, line %d starting %q", errOut.String(), i+1, want)
+		}
 	}
 }
 
@@ -475,7 +524,8 @@ func TestStoreEditConflictNoYes(t *testing.T) {
 	path := keptFile(t, tmp)
 	editFeed(t, 0, func(f *Feed) { f.Tag = "sports" })
 
-	_, dir := roundEditor(t, ":")
+	store := storeDoc(t)
+	_, dir := roundEditor(t, ":", `cp "$1.base" "$d/base2"`)
 	out, err := runStoreEdit(t, &StoreEditCmd{Resume: path}, strings.NewReader("y\ne\ny\n"))
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out)
@@ -492,6 +542,11 @@ func TestStoreEditConflictNoYes(t *testing.T) {
 	merged := []byte(readFile(t, filepath.Join(dir, "in2")))
 	if above := lineAbove(t, merged, "tag: world"); above != `    # conflict: the store now has "sports"` {
 		t.Errorf("above the conflicting tag: %q", above)
+	}
+	// The base beside the merged text, while the editor ran, is the store
+	// as read for the merge (fix wave F6): the two are a pair on disk.
+	if b, err := decodeEditDoc([]byte(readFile(t, filepath.Join(dir, "base2")))); err != nil || docJSON(t, b) != docJSON(t, &store) {
+		t.Errorf("the base beside the merged text (%v):\n%s\nwant the store's:\n%s", err, readFile(t, filepath.Join(dir, "base2")), docJSON(t, &store))
 	}
 	after := storeDoc(t)
 	if f := docFeedOf(&after, 0); f == nil || f.Tag != "world" {
@@ -528,6 +583,7 @@ func TestStoreEditEditorFails(t *testing.T) {
 				if len(files) != 0 || !strings.Contains(err.Error(), filepath.Join(tmp, "drr-config-")) {
 					t.Errorf("files %v, error %v; want none and the path named", files, err)
 				}
+				wantNoEditFiles(t, tmp) // the base, written at open, goes too
 				return
 			}
 			path := keptFile(t, tmp)

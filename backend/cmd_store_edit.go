@@ -26,9 +26,9 @@ import (
 // deletion with its cost) and applied only when the operator confirms that
 // list (applyConfigPlan). The loop:
 //
-//  1. Write the document to a temp file (drr-config-*.yaml, 0600) and run the
-//     editor on it, as `drr feed edit` does. The base, the document as
-//     opened, stays in memory.
+//  1. Write the document to a temp file (drr-config-*.yaml, 0600), and the
+//     base, the document as opened, beside it (<file>.base, 0600), and run
+//     the editor on the file, as `drr feed edit` does.
 //  2. Read the text back. A text that parses to the base, whatever its bytes
 //     (CRLF, a byte-order mark, a lost final line break), is no change: say
 //     so, remove the file, exit 0.
@@ -43,10 +43,13 @@ import (
 //     shown and asked again.
 //
 // Quitting, or an editor that fails, keeps the file with its base beside it
-// (<file>.base, 0600) and prints its path; --resume reopens it and merges it
-// with the store as it is then, so an edit interrupted for a day loses nothing
-// and undoes nothing. With no terminal on stdin it refuses: a person confirms
-// the list.
+// and prints its path; --resume reopens it and merges it with the store as
+// it is then, so an edit interrupted for a day loses nothing and undoes
+// nothing. The base is beside the file from the start and follows every
+// rebase, and the path is printed once before the first question, so an
+// edit killed at a prompt (Ctrl-C), which runs no quit, can be resumed too
+// (D204, fix wave F6). With no terminal on stdin it refuses: a
+// person confirms the list.
 
 // StoreEditCmd edits the store's whole configuration as one YAML document.
 type StoreEditCmd struct {
@@ -83,6 +86,7 @@ type editSession struct {
 	base    *configDoc
 	text    []byte
 	answers *bufio.Reader
+	named   bool // the path was printed (ask)
 }
 
 func (o *StoreEditCmd) Run() error {
@@ -116,7 +120,7 @@ func (o *StoreEditCmd) Run() error {
 }
 
 // open writes the store's document, with its ids, to a new temp file and
-// takes it as the base.
+// takes it as the base, written beside it.
 func (s *editSession) open(ctx context.Context) error {
 	var base configDoc
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {
@@ -140,7 +144,21 @@ func (s *editSession) open(ctx context.Context) error {
 		return fmt.Errorf("write the edit file: %w", err)
 	}
 	s.path, s.base, s.text = f.Name(), &base, text
+	if err := s.writeBase(); err != nil {
+		os.Remove(s.path)
+		return err
+	}
 	return nil
+}
+
+// writeBase writes s.base beside the file as <file>.base, 0600 (CreateTemp's
+// mode, which writeEditFile keeps).
+func (s *editSession) writeBase() error {
+	base, err := editText(s.base, editBaseHeader)
+	if err == nil {
+		err = writeEditFile(s.path+".base", base)
+	}
+	return err
 }
 
 // resume takes up a file a quit edit kept, and its base. A file or a base
@@ -167,7 +185,7 @@ func (s *editSession) resume(path string) error {
 
 // edit runs the editor on the file (Review Focus 5): an editor that fails
 // writes nothing and keeps the operator's text with its base; a file the
-// editor removed leaves nothing to keep.
+// editor removed leaves nothing to keep, and its base goes too.
 func (s *editSession) edit() error {
 	// Not CommandContext, for the reason EditCmd.Run gives: the editor holds
 	// the operator's terminal, which already delivers Ctrl-C to it, and a
@@ -178,6 +196,7 @@ func (s *editSession) edit() error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := cmd.Run()
 	if _, serr := os.Stat(s.path); errors.Is(serr, fs.ErrNotExist) {
+		removeEditFile(s.path + ".base")
 		return fmt.Errorf("the editor removed %s: nothing was applied", s.path)
 	}
 	if err != nil {
@@ -329,6 +348,13 @@ func (s *editSession) rebase(p *configPlan) error {
 		return s.keep(err)
 	}
 	s.base, s.text = &p.Store, text
+	// The base on disk follows the file, never before it: cut between the
+	// two, the merged text against the base it was opened on merges as
+	// the same edit, while the old text against the new base would undo
+	// what the store changed.
+	if err := s.writeBase(); err != nil {
+		return s.keep(err)
+	}
 	return nil
 }
 
@@ -407,8 +433,13 @@ func (s *editSession) fix(errs []editError) (bool, error) {
 
 // ask prints prompt and reads answers, a line each, until one's first letter,
 // in either case, is among offered. With no answer left (stdin at its end)
-// it quits.
+// it quits. The first question is preceded by the file's path: a session
+// killed at a prompt prints nothing more.
 func (s *editSession) ask(prompt, offered string) byte {
+	if !s.named {
+		s.named = true
+		fmt.Fprintf(stdout, "drr store edit: editing %s (resume with drr store edit --resume %s)\n", s.path, s.path)
+	}
 	for {
 		fmt.Fprint(stdout, prompt)
 		line, err := s.answers.ReadString('\n')
@@ -427,10 +458,7 @@ func (s *editSession) ask(prompt, offered string) byte {
 // keep leaves the file for --resume, 0600, with its base beside it as
 // <file>.base, 0600, prints where, and returns err.
 func (s *editSession) keep(err error) error {
-	base, kerr := editText(s.base, editBaseHeader)
-	if kerr == nil {
-		kerr = writeEditFile(s.path+".base", base)
-	}
+	kerr := s.writeBase()
 	if kerr == nil {
 		kerr = os.Chmod(s.path, 0o600)
 	}
@@ -442,19 +470,23 @@ func (s *editSession) keep(err error) error {
 }
 
 // done ends an edit that needs no keeping: msg, then the file and its base
-// (a resumed edit's) removed. A removal that fails is a warning naming the
-// file, which may hold a token a pipe's arguments carry, so the operator
-// removes it by hand.
+// removed (removeEditFile).
 func (s *editSession) done(msg string) error {
 	if msg != "" {
 		fmt.Fprintln(stdout, msg)
 	}
-	for _, p := range []string{s.path, s.path + ".base"} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintf(stderr, "drr store edit: warning: %s was not removed and may hold tokens: %v\n", p, err)
-		}
-	}
+	removeEditFile(s.path)
+	removeEditFile(s.path + ".base")
 	return nil
+}
+
+// removeEditFile removes p, an edit's file or base; one that fails is a
+// warning naming it, since it may hold a token a pipe's arguments carry, so
+// the operator removes it by hand.
+func removeEditFile(p string) {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "drr store edit: warning: %s was not removed and may hold tokens: %v\n", p, err)
+	}
 }
 
 // applyPrompt asks to apply n changes, counted as renderPlan counts them.
