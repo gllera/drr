@@ -12,8 +12,10 @@
 //         span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
 // data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
 // under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight; a
-// hint after its line's text, at padLeft + (columns + 1) × charWidth, the width measured on a hidden
-// 64-character span. Only the rows in view and 50 around them are drawn (all of them while the box
+// hint after its line's text, at padLeft + (columns + 1) × charWidth. Both are measured on a hidden
+// 64-character span in the box's font: the line height as the layout snaps it (Chrome: 1.45 × the
+// font size to 1/64 px), since the computed line-height would put the rows 7 px off the box's lines
+// by its 1,000th (the computed value is the fallback, as in jsdom). Only the rows in view and 50 around them are drawn (all of them while the box
 // has no height, as in jsdom). The overlay covers the box's client area only, so the scrollbars
 // stay reachable, and only the hints in it take the pointer. Every position is set through CSSOM
 // (CSP style-src 'self').
@@ -145,10 +147,20 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const cs = getComputedStyle(box)
       const raw = cs.lineHeight
       const fs = parseFloat(cs.fontSize)
-      lh = raw.endsWith("px") && parseFloat(raw) > 0 ? parseFloat(raw) : fs > 0 ? fs * 1.45 : 16
+      const at = probe.getBoundingClientRect()
+      // The probe's laid-out height before the computed line-height: the layout snaps the line
+      // height (Chrome to 1/64 px), and rows placed at the computed one drift off the box's lines.
+      lh =
+         at.height > 0
+            ? at.height
+            : raw.endsWith("px") && parseFloat(raw) > 0
+              ? parseFloat(raw)
+              : fs > 0
+                ? fs * 1.45
+                : 16
       padTop = parseFloat(cs.paddingTop) || 0
       padLeft = parseFloat(cs.paddingLeft) || 0
-      cw = probe.getBoundingClientRect().width / PROBE
+      cw = at.width / PROBE
    }
 
    // The rows in view, first and last.

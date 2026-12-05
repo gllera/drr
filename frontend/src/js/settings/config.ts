@@ -1,8 +1,8 @@
 // settings/config.ts — the Configuration section (D206): the
 // store's whole configuration as one YAML document, the editor the store
 // card's Configuration dialog was (manage/config.ts, D204, D205), moved into
-// the page: the Outline | Whole text switch, Expand all and Collapse all, the
-// outline or the text, Review changes, the change list and Apply, the error
+// the page: the folding editor (config-editor.ts, D209), Expand all and Collapse all, the
+// folded text, Review changes, the change list and Apply, the error
 // links and the conflict notes. The page draws the heading and the way out,
 // so the editor comes without its title and its Close. The host carries the
 // dialog's class `config`, so manage.css's rules match, and settings.css's

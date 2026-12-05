@@ -13,16 +13,16 @@
 // One data dir for the file (D38), so the cases build on each other in order:
 // feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, Fetch
 // all runs over what is left, and the Configuration section renames feed 0
-// twice more: in the whole text, then in the outline (and a third, discarded
-// edit renames nothing).
-import type { Browser, Page } from "puppeteer"
+// twice more: in the whole text, then in the folding editor (a third,
+// discarded edit, and a fourth, undone after its error link, rename nothing).
+import type { Browser, KeyInput, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList, withPage } from "./helpers"
-import { api, mark, openLaneSheet, openPage, openSettings, quiet, since, sleep, waitLogged } from "./kit"
+import { api, frames, mark, openLaneSheet, openPage, openSettings, quiet, since, sleep, waitLogged } from "./kit"
 
 // The auth proxy's sign-in page, served where a session-expired redirect lands.
 const LOGIN = {
@@ -181,6 +181,72 @@ const clickConfigButton = (p: Page, label: string) =>
       CONFIG,
       label,
    )
+// The folding editor (D209): its one box, which shows the document
+// minus its folded lines; the box row whose line is `text` (-1 when none);
+// box row `row`'s margin arrow ("▸" folded, "▾" open, "" none) and its fold
+// hint ("⋯ <title>"), null when the row draws none.
+const BOX = `${CONFIG} textarea.srr-config-text`
+const rowOf = (p: Page, text: string) =>
+   p.$eval(BOX, (e, t) => (e as HTMLTextAreaElement).value.split("\n").indexOf(t), text)
+const arrowAt = (p: Page, row: number) =>
+   p.evaluate(
+      (s, r) => document.querySelector(`${s} .srr-config-row[data-row="${r}"] .srr-config-arrow`)?.textContent ?? null,
+      CONFIG,
+      row,
+   )
+const hintAt = (p: Page, row: number) =>
+   p.evaluate(
+      (s, r) => document.querySelector(`${s} .srr-config-fold-hint[data-row="${r}"]`)?.textContent ?? null,
+      CONFIG,
+      row,
+   )
+// The focus in the box, and `len` characters selected from `from` past the
+// start of the box's first `find`.
+const selectIn = (p: Page, find: string, from: number, len: number) =>
+   p.$eval(
+      BOX,
+      (e, f, a, n) => {
+         const t = e as HTMLTextAreaElement
+         const i = t.value.indexOf(f)
+         if (i < 0) throw new Error(`the box has no "${f}"`)
+         t.focus()
+         t.setSelectionRange(i + a, i + a + n)
+      },
+      find,
+      from,
+      len,
+   )
+// A mouse click on box row `row`'s arrow. The editor draws its rows anew on
+// every redraw (its first ResizeObserver callback included, just after it
+// mounts), so the click goes to where the arrow is once the frames settle,
+// not to an element handle a redraw may have replaced.
+const clickArrow = async (p: Page, row: number) => {
+   await frames(p)
+   const at = await p.$eval(`${CONFIG} .srr-config-row[data-row="${row}"] .srr-config-arrow`, (e) => {
+      const r = e.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+   })
+   await p.mouse.click(at.x, at.y)
+}
+// The height of the box's lines (its scrollHeight less its padding, measured
+// with the box shorter than its text: a box taller than its text has its own
+// height as its scrollHeight), its rows, and its computed line height.
+const linesHeight = (p: Page) =>
+   p.$eval(BOX, (e) => {
+      const t = e as HTMLTextAreaElement
+      const cs = getComputedStyle(t)
+      const was = t.style.height
+      t.style.height = "3em"
+      const tall = t.scrollHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+      t.style.height = was
+      return { tall, rows: t.value.split("\n").length, lh: parseFloat(cs.lineHeight) }
+   })
+// `key` pressed on the real keyboard with `mods` held.
+const chord = async (p: Page, mods: KeyInput[], key: KeyInput) => {
+   for (const m of mods) await p.keyboard.down(m)
+   await p.keyboard.press(key)
+   for (const m of [...mods].reverse()) await p.keyboard.up(m)
+}
 // The editor fills the section, and the section the page's main below its
 // heading, to its padding (D206): as wide as the main (no 60rem
 // cap), down to its foot, the main not scrolling, Review changes on screen.
@@ -515,33 +581,34 @@ describe("browser: the management dialogs", () => {
    // configuration as YAML (GET /api/config); a title changed in the text is
    // reviewed as one change (POST /api/config/plan) and applied
    // (POST /api/config/apply), the refresh follows (GET /api/state), and the
-   // section shows the applied document, read again. Escape with the text
-   // edited asks first (ruling R26), in the real browser's key handling. The
-   // default viewport is under the split breakpoint: the phone's layout.
+   // section shows the applied document, read again and folded again
+   // (D209). Escape with the text edited asks first (ruling R26),
+   // in the real browser's key handling. The default viewport is under the
+   // split breakpoint: the phone's layout.
    it("Configuration edits a feed's title in the YAML, reviews it and applies it", async () => {
       const [page, close] = await open()
       try {
          await openSettings(page, "config")
-         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
          // The editor fills the section, and the section the page below its heading.
          await expectFills(page)
-         // The outline is the default view (D205): this case edits the whole text.
-         await clickConfigButton(page, "Whole text")
-         await page.waitForSelector(`${CONFIG} textarea.srr-config-text:not([hidden])`)
-         const yaml = await $value(page, `${CONFIG} textarea.srr-config-text`)
+         // Nothing folded, the box is the whole document, and an input event
+         // over the whole value maps one to one.
+         await clickConfigButton(page, "Expand all")
+         const yaml = await $value(page, BOX)
          expect(yaml).toMatch(/^# drr configuration\. /)
          expect(yaml).toContain("    title: Alpha Prime\n")
 
-         await page.$eval(`${CONFIG} textarea.srr-config-text`, (e) => {
+         await page.$eval(BOX, (e) => {
             const t = e as HTMLTextAreaElement
             t.value = t.value.replace("    title: Alpha Prime\n", "    title: Alpha Configured\n")
             t.dispatchEvent(new Event("input", { bubbles: true }))
          })
-         await page.focus(`${CONFIG} textarea.srr-config-text`)
+         await page.focus(BOX)
          await page.keyboard.press("Escape")
          await page.waitForSelector(`${CONFIG} .srr-config-discard:not([hidden])`)
          await clickConfigButton(page, "Keep editing")
-         expect(await $value(page, `${CONFIG} textarea.srr-config-text`)).toContain("    title: Alpha Configured\n")
+         expect(await $value(page, BOX)).toContain("    title: Alpha Configured\n")
          expect(await page.$(`${CONFIG} .srr-config-discard:not([hidden])`)).toBeNull()
 
          const at = mark(d)
@@ -551,15 +618,17 @@ describe("browser: the management dialogs", () => {
             await page.$$eval(`${CONFIG} .srr-config-list > li > .line`, (ls) => ls.map((l) => l.textContent)),
          ).toEqual(['~ feed 0 "Alpha Configured"  title: Alpha Prime → Alpha Configured'])
          await clickConfigButton(page, "Apply")
-         // The applied document, read again, in the text the device chose.
+         // The applied document, read again: it opens folded, the feed's
+         // entry one line with its title in the hint.
          await page.waitForFunction(
             (s) => {
                const t = document.querySelector<HTMLTextAreaElement>(`${s} textarea.srr-config-text`)
+               if (t === null || document.querySelector(`${s} .srr-config-review`)?.closest("[hidden]") === null)
+                  return false
+               const r = t.value.split("\n").indexOf("  - id: 0")
                return (
-                  t !== null &&
-                  t.closest("[hidden]") === null &&
-                  t.value.includes("    title: Alpha Configured\n") &&
-                  document.querySelector(`${s} .srr-config-review`)?.closest("[hidden]") !== null
+                  document.querySelector(`${s} .srr-config-fold-hint[data-row="${r}"]`)?.textContent ===
+                  "⋯ Alpha Configured"
                )
             },
             { timeout: 20_000 },
@@ -580,63 +649,95 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // D205: a device with no view chosen (each case is a fresh
-   // browser context) opens the section in the outline, a column of
-   // collapsible blocks: the feed's entry, opened, holds its own box, and a
-   // title typed there is the one change Review lists and Apply applies.
-   it("the outline: open a feed, edit its title in its box, Review shows that one change (D205)", async () => {
+   // D209: the section opens the document with every entry
+   // folded, each one line in the one box; the feed's line says which feed it
+   // is. Its arrow unfolds it in place and folds it back, the focus staying in
+   // the box. Typing over a selection that holds a folded entry takes its
+   // lines, and Ctrl+Z gives every one back, on Chrome's own keyboard events.
+   // A line with an emoji and CJK glyphs keeps the box's line height (Review
+   // Focus 4), and a title typed in the unfolded entry is the one change
+   // Review lists and Apply applies.
+   it("folding: entries open folded; a feed unfolded by its arrow and edited is the one change Review lists (D209)", async () => {
       const [page, close] = await open()
-      const feedEntry = `${CONFIG} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
       try {
          await openSettings(page, "config")
-         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
-         expect(await page.$(`${CONFIG} textarea.srr-config-text:not([hidden])`)).toBeNull()
-         expect(await page.$eval(`${CONFIG} .srr-config-view [aria-pressed="true"]`, (e) => e.textContent)).toBe(
-            "Outline",
-         )
-         // Every block starts closed, and a closed block has no box yet.
-         expect(await page.$$eval(`${CONFIG} .srr-config-outline details[open]`, (ds) => ds.length)).toBe(0)
-         expect(await page.$(`${feedEntry} > textarea.srr-config-box`)).toBeNull()
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         const folded = await $value(page, BOX)
+         expect(folded).toContain("  - id: 0\n")
+         expect(folded).not.toContain("    title: ")
+         const id0 = await rowOf(page, "  - id: 0")
+         expect(id0).toBeGreaterThan(0)
+         expect(await arrowAt(page, id0)).toBe("▸")
+         expect(await hintAt(page, id0)).toBe("⋯ Alpha Configured")
 
-         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
-         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
-         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Configured")
-         await page.click(`${feedEntry} > summary`)
-         const box = `${feedEntry}[open] > textarea.srr-config-box`
-         await page.waitForSelector(box, { visible: true })
-         expect(await $value(page, box)).toContain("    title: Alpha Configured\n")
+         // The arrow, pressed with the focus in the box, unfolds the entry and
+         // leaves the focus there.
+         await page.focus(BOX)
+         await clickArrow(page, id0)
+         const unfolded = await $value(page, BOX)
+         expect(unfolded).toContain("  - id: 0\n    title: Alpha Configured\n")
+         expect(await arrowAt(page, id0)).toBe("▾")
+         expect(await hintAt(page, id0)).toBeNull()
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), BOX)).toBe(true)
+
+         // Type across a fold and undo, all on the real keyboard. The arrow
+         // folds the entry again, so the selection from the start of the
+         // feeds: row to the box's end holds the entry's hidden lines.
+         await clickArrow(page, id0)
+         expect(await $value(page, BOX)).toBe(folded)
+         expect(await arrowAt(page, id0)).toBe("▸")
+         const feedsAt = folded.indexOf("\nfeeds:\n") + 1
+         expect(feedsAt).toBeGreaterThan(0)
+         await selectIn(page, "\nfeeds:\n", 1, 0)
+         await chord(page, ["Control", "Shift"], "End")
+         expect(
+            await page.$eval(BOX, (e) => [
+               (e as HTMLTextAreaElement).selectionStart,
+               (e as HTMLTextAreaElement).selectionEnd,
+            ]),
+         ).toEqual([feedsAt, folded.length])
+         await page.keyboard.type("x")
+         expect(await $value(page, BOX)).toBe(folded.slice(0, feedsAt) + "x")
+         // Undone: the entry and every line under it are back, shown, since
+         // the undo touched them.
+         await chord(page, ["Control"], "KeyZ")
+         expect(await $value(page, BOX)).toBe(unfolded)
+
+         // Review Focus 4: a comment with an emoji and CJK glyphs (fallback
+         // fonts) typed on a line of its own at the box's start. Every line
+         // keeps the computed line height, that one included: it adds one line
+         // height to the box's lines. Comments are not configuration: Review
+         // below lists no change for it.
+         const plain = await linesHeight(page)
+         await chord(page, ["Control"], "Home")
+         await page.keyboard.type("# ✨ 漢字 🎉")
+         await page.keyboard.press("Enter")
+         expect(await $value(page, BOX)).toBe("# ✨ 漢字 🎉\n" + unfolded)
+         const mixed = await linesHeight(page)
+         expect(mixed.rows).toBe(plain.rows + 1)
+         expect(Math.abs(mixed.tall / mixed.rows - mixed.lh)).toBeLessThanOrEqual(0.5)
+         expect(Math.abs(mixed.tall - plain.tall - mixed.lh)).toBeLessThanOrEqual(1)
+
          // Typed for real: select the word, then the keyboard replaces it.
-         await page.$eval(box, (e) => {
-            const t = e as HTMLTextAreaElement
-            const at = t.value.indexOf("Alpha Configured") + "Alpha ".length
-            t.focus()
-            t.setSelectionRange(at, at + "Configured".length)
-         })
-         await page.keyboard.type("Outlined")
-         expect(await $value(page, box)).toContain("    title: Alpha Outlined\n")
-         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
+         await selectIn(page, "Alpha Configured", "Alpha ".length, "Configured".length)
+         await page.keyboard.type("Folded")
+         expect(await $value(page, BOX)).toContain("    title: Alpha Folded\n")
 
          const at = mark(d)
          await clickConfigButton(page, "Review changes")
          await page.waitForSelector(`${CONFIG} .srr-config-review:not([hidden]) .srr-config-count`)
          expect(
             await page.$$eval(`${CONFIG} .srr-config-list > li > .line`, (ls) => ls.map((l) => l.textContent)),
-         ).toEqual(['~ feed 0 "Alpha Outlined"  title: Alpha Configured → Alpha Outlined'])
+         ).toEqual(['~ feed 0 "Alpha Folded"  title: Alpha Configured → Alpha Folded'])
          await clickConfigButton(page, "Apply")
-         // The applied document, read again: the outline, every block closed.
          await page.waitForFunction(
-            (s) =>
-               document.querySelector(`${s} .srr-config-review`)?.closest("[hidden]") !== null &&
-               document.querySelector(`${s} .srr-config-outline:not([hidden]) details[open]`) === null,
+            (s) => document.querySelector(`${s} > .srr-mdlg-notice`)?.textContent === "Applied 1 change",
             { timeout: 20_000 },
-            CONFIG,
+            PAGE,
          )
          expect(since(d, at, /^POST \/api\/config\/plan$/)).toHaveLength(1)
          expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(1)
-         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
-         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
-         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
-         expect((await api(d).state()).feeds["0"].title).toBe("Alpha Outlined")
+         expect((await api(d).state()).feeds["0"].title).toBe("Alpha Folded")
       } finally {
          await close()
       }
@@ -647,31 +748,24 @@ describe("browser: the management dialogs", () => {
    // another section, and Escape (which closes Settings there), ask "Discard
    // your changes?" first. Keep editing (or Escape on the question) keeps the
    // text and the box the operator was in; Discard goes, and the section,
-   // opened again, shows the document as the store has it.
-   it("an edited outline asks before going to another section", async () => {
+   // opened again, shows the document as the store has it, folded again.
+   it("an edited configuration asks before going to another section", async () => {
       const [page, close] = await openPage(browser, d.baseUrl, {
          viewport: { width: 1280, height: 800 },
          wait: waitList,
       })
-      const feedEntry = `${CONFIG} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
-      const box = `${feedEntry}[open] > textarea.srr-config-box`
       const at = mark(d)
       try {
          await openSettings(page, "config")
-         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
          await expectFills(page) // the desktop's section too, wider than the page's 60rem
-         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
-         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
-         await page.click(`${feedEntry} > summary`)
-         await page.waitForSelector(box, { visible: true })
-         await page.$eval(box, (e) => {
-            const t = e as HTMLTextAreaElement
-            const at = t.value.indexOf("Alpha Outlined") + "Alpha ".length
-            t.focus()
-            t.setSelectionRange(at, at + "Outlined".length)
-         })
+         // Ctrl+Shift+] on the feed's row unfolds it.
+         await selectIn(page, "\n  - id: 0\n", 1, 0)
+         await chord(page, ["Control", "Shift"], "BracketRight")
+         expect(await $value(page, BOX)).toContain("  - id: 0\n    title: Alpha Folded\n")
+         await selectIn(page, "Alpha Folded", "Alpha ".length, "Folded".length)
          await page.keyboard.type("Unsaved")
-         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+         expect(await $value(page, BOX)).toContain("    title: Alpha Unsaved\n")
 
          // Another section's row: the question, and the section stays.
          await page.click(`${PAGE} .srr-settings-row[data-section="reading"]`)
@@ -680,8 +774,8 @@ describe("browser: the management dialogs", () => {
          expect(await page.$(`${PAGE} .srr-settings-section[data-section="reading"]`)).toBeNull()
          await clickConfigButton(page, "Keep editing")
          await page.waitForSelector(`${CONFIG} .srr-config-discard`, { hidden: true })
-         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), box)).toBe(true)
-         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), BOX)).toBe(true)
+         expect(await $value(page, BOX)).toContain("    title: Alpha Unsaved\n")
          expect(await page.$eval(`${PAGE} .srr-settings-heading`, (e) => e.textContent)).toBe("Configuration")
 
          // Escape (Settings closing, on a desktop) asks too; Escape on the
@@ -692,7 +786,7 @@ describe("browser: the management dialogs", () => {
          await page.waitForSelector(`${CONFIG} .srr-config-discard`, { hidden: true })
          await sleep(100)
          expect(await page.$eval(PAGE, (e) => (e as HTMLDialogElement).open)).toBe(true)
-         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+         expect(await $value(page, BOX)).toContain("    title: Alpha Unsaved\n")
 
          // Discard: the move goes on.
          await page.click(`${PAGE} .srr-settings-row[data-section="reading"]`)
@@ -701,13 +795,122 @@ describe("browser: the management dialogs", () => {
          await page.waitForSelector(`${PAGE} .srr-settings-section[data-section="reading"]`)
          expect(await page.$(CONFIG)).toBeNull()
 
-         // Back at Configuration: the document as the store has it.
+         // Back at Configuration: the document as the store has it, folded.
          await page.click(`${PAGE} .srr-settings-row[data-section="config"]`)
-         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
-         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
-         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
-         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         expect(await hintAt(page, await rowOf(page, "  - id: 0"))).toBe("⋯ Alpha Folded")
          expect(since(d, at, /^POST \/api\/config\//)).toHaveLength(0)
+      } finally {
+         await close()
+      }
+   })
+
+   // D209 (spec §7): an error's `line N` link unfolds every fold
+   // hiding the line and selects it, while the text is still the one the
+   // Review posted.
+   it("an error link unfolds down to its line and selects it", async () => {
+      const [page, close] = await open()
+      const at = mark(d)
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         const id0 = await rowOf(page, "  - id: 0")
+         await clickArrow(page, id0)
+         // The feed's url line, typed over with a field drr does not know.
+         await page.$eval(BOX, (e) => {
+            const t = e as HTMLTextAreaElement
+            const from = t.value.indexOf("\n    url: ") + 1
+            if (from === 0) throw new Error("the box has no url line")
+            t.focus()
+            t.setSelectionRange(from, t.value.indexOf("\n", from))
+         })
+         await page.keyboard.type("    bogus: 1")
+         const bogus = await rowOf(page, "    bogus: 1")
+         expect(bogus).toBeGreaterThan(id0)
+         const line = await page.$eval(`${CONFIG} .srr-config-row[data-row="${bogus}"]`, (e) =>
+            Number(e.getAttribute("data-line")),
+         )
+         // Ctrl+Shift+[ with the caret on that line folds the entry again.
+         await chord(page, ["Control", "Shift"], "BracketLeft")
+         expect(await $value(page, BOX)).not.toContain("bogus")
+         expect(await arrowAt(page, id0)).toBe("▸")
+
+         await clickConfigButton(page, "Review changes")
+         // One error, at that line: its link unfolds the entry and selects
+         // the line.
+         await page.waitForSelector(`${CONFIG} .srr-config-errors button.srr-config-line`)
+         const links = await page.$$(`${CONFIG} .srr-config-errors button.srr-config-line`)
+         expect(await Promise.all(links.map((l) => l.evaluate((b) => b.textContent)))).toEqual([`line ${line}`])
+         await links[0].click()
+         expect(await arrowAt(page, id0)).toBe("▾")
+         expect(
+            await page.$eval(BOX, (e) => {
+               const t = e as HTMLTextAreaElement
+               return document.activeElement === t ? t.value.slice(t.selectionStart, t.selectionEnd) : null
+            }),
+         ).toBe("    bogus: 1")
+
+         // Undone back to the url, then gone, through Discard if it asks.
+         for (let i = 0; i < 20 && !(await $value(page, BOX)).includes("\n    url: "); i++)
+            await chord(page, ["Control"], "KeyZ")
+         expect(await $value(page, BOX)).toContain("\n    url: ")
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(
+            (s, p) =>
+               document.querySelector(`${s} .srr-config-discard:not([hidden])`) !== null ||
+               document.querySelector(`${p} .srr-settings-nav:not([hidden])`) !== null,
+            { timeout: 20_000 },
+            CONFIG,
+            PAGE,
+         )
+         if ((await page.$(`${CONFIG} .srr-config-discard:not([hidden])`)) !== null)
+            await clickConfigButton(page, "Discard")
+         await page.waitForSelector(`${PAGE} .srr-settings-nav:not([hidden])`)
+         expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(0)
+      } finally {
+         await close()
+      }
+   })
+
+   // D209 (spec §6): the margin's rows stay on the box's lines down
+   // a long document. The layout snaps the box's line height (Chrome: 1.45 ×
+   // the font size to 1/64 px), so rows placed at the computed line-height
+   // would drift about 7 px every 1,000 lines; the editor places them at the
+   // height its probe line is laid out at. Scrolled to its end, the box's last
+   // line and the margin's last row end together.
+   it("the margin's rows stay on the box's lines down a long document", async () => {
+      const [page, close] = await open()
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await clickConfigButton(page, "Expand all")
+         // 1,500 comment lines at the end (no change for Review), and the box
+         // scrolled to its end.
+         await page.$eval(BOX, (e) => {
+            const t = e as HTMLTextAreaElement
+            t.value += "#\n".repeat(1500)
+            t.dispatchEvent(new Event("input", { bubbles: true }))
+            t.scrollTop = t.scrollHeight
+         })
+         await frames(page)
+         const ends = await page.$eval(
+            BOX,
+            (e, s) => {
+               const t = e as HTMLTextAreaElement
+               const last = t.value.split("\n").length - 1
+               const row = document.querySelector(`${s} .srr-config-row[data-row="${last}"]`)
+               const r = t.getBoundingClientRect()
+               return {
+                  rows: last + 1,
+                  row: row?.getBoundingClientRect().bottom ?? null,
+                  line: r.top + t.clientTop + t.clientHeight - parseFloat(getComputedStyle(t).paddingBottom),
+               }
+            },
+            CONFIG,
+         )
+         expect(ends.rows).toBeGreaterThan(1500)
+         expect(ends.row).not.toBeNull()
+         expect(Math.abs(ends.row! - ends.line)).toBeLessThanOrEqual(1.5)
       } finally {
          await close()
       }

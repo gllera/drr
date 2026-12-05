@@ -208,7 +208,7 @@ describe("columns", () => {
    })
 })
 
-// mulberry32: a seeded PRNG, so a failing seed replays (as config-outline.test.ts's).
+// mulberry32: a seeded PRNG, so a failing seed replays.
 function mulberry32(seed: number): () => number {
    return () => {
       seed = (seed + 0x6d2b79f5) | 0

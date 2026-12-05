@@ -3,7 +3,7 @@
 // page's Configuration section (settings/config.ts, D206). The
 // store's whole configuration (the dedup default, transforms, recipes, watch rules,
 // the relevance profile, the category tree, feeds and the tree's sources) as
-// the one YAML document `drr store edit` opens, in monospaced text boxes
+// the one YAML document `drr store edit` opens, in a folding text box
 // (below), desktop-first. Review changes posts {base, yaml} to
 // POST /api/config/plan and shows the full change list in the same host,
 // worded as the terminal's (backend config_plan.go renderPlan), so both
@@ -43,36 +43,33 @@
 // tore it down) goes through the notice, deletions named. While a Review is in
 // flight the text is read-only, so the list shown is the text's.
 //
-// The editor fills its host (the section's height, settings.css): its title
-// row on top, the active pane taking the
-// rest with its buttons at the bottom, and
-// each error's `line N` a link to that line in the active view. N is counted
-// in the text the Review posted, so in the outline the link holds on to the
-// entry it fell in (the view's anchor) and a line typed in another entry does
-// not move it; and once the active view's text differs from the posted one
-// the link puts the caret at the line's start instead of selecting it, so
-// typing a fix never replaces a line the edits moved there.
+// The editor fills its host (the section's height, settings.css; the full-page
+// layout is D205's): its title row on top (Expand all and Collapse all, hidden
+// while the list shows), the edit pane taking the rest with its buttons at the
+// bottom, and each error's `line N` a link to that line.
 //
-// The text has two views (D205). The outline, the default, is
-// the document as collapsible sections and entries, each entry its own box
-// (config-outline-view.ts over config-outline.ts's line partition, which
-// joins back byte for byte); Whole text is the one textarea. The title row's
-// switch, "Outline | Whole text", joins the boxes into the whole text or
-// splits it again (open blocks kept by key), and the device keeps the choice
-// (CONFIG_VIEW_KEY); Expand all and Collapse all sit beside it while the
-// outline is on show. The active view's text, current(), is what Review posts
-// and what the leave check compares with GET's; a replaced text (GET's, a
-// merged one) goes into both views. While a Review or an Apply is in flight
-// the switch and the expand buttons are disabled, and during a Review every
-// box is read-only too. Back to editing after a conflict opens every outline
-// block holding one of the merged text's conflict notes (the header's
-// included), so no note waits in a closed block.
+// The text is one folding editor (config-editor.ts, D209): a
+// textarea showing the document minus its folded lines, with line numbers,
+// fold arrows and its own undo history. The document opens with every entry
+// folded; Expand all and Collapse all open or fold every block. Folding hides
+// lines and changes no byte: the editor's text(), the whole document, is what
+// Review posts and what the leave check compares with what the editor held
+// after its first load (GET's text, its line breaks normalized). While a
+// Review or an Apply is in flight Expand all and Collapse all are disabled,
+// and during a Review the box is read-only too (it still folds).
+//
+// An error's `line N` is counted in the text the Review posted. Its link
+// unfolds down to that line and selects it (the editor's anchor(line), taken
+// when the errors arrive, which follows the line through later edits); once
+// the text differs from the posted one the link puts the caret at the line's
+// start instead of selecting it, so typing a fix never replaces a line the
+// edits moved there. Back to editing after a conflict loads the merged text
+// and opens every fold hiding one of its conflict notes (the header's
+// included), so no note waits in a folded block.
 
 import { ApiError } from "../api"
-import { CONFIG_VIEW_KEY } from "../keys"
-import { lsGet, lsSet } from "../storage"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
-import { outlineView } from "./config-outline-view"
+import { foldEditor } from "./config-editor"
 import { h, notice, settle } from "./kit"
 import { mutated } from "./overview"
 import type {
@@ -98,8 +95,7 @@ export interface ConfigEditor {
    // place kept; Discard: true); false at once while an Apply is in flight.
    // Asked again while its question is up, it is the same answer.
    leaveCheck(): Promise<boolean>
-   // The focus to the text: the whole text, or the outline box the operator
-   // was last in.
+   // The focus to the editor.
    focus(): void
    // The host is going: the beforeunload guard goes, a question still up is
    // Keep editing, and an outcome that lands later goes through the notice.
@@ -127,29 +123,15 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    let applying = false
    // The leave check's question, while it is up.
    let asked: { answer: Promise<boolean>; resolve: (ok: boolean) => void } | null = null
-   // The active view: the outline, unless the device chose Whole text.
-   let outlineShown = lsGet(CONFIG_VIEW_KEY) !== "text"
-   // The outline box the operator was last in, which the focus goes back to.
-   let lastBox: HTMLTextAreaElement | null = null
 
    const errList = h("ul", { class: "formerr srr-config-errors", role: "alert" })
-   const text = h("textarea", {
-      class: "srr-config-text",
-      spellcheck: "false",
-      autocapitalize: "off",
-      autocomplete: "off",
-      "aria-label": "Configuration document (YAML)",
-   })
-   // No input hook: the leave check and beforeunload read current() when
-   // they ask (edited()), and nothing else follows the typing.
-   const outline = outlineView(() => {})
-   outline.el.addEventListener("focusin", (e) => {
-      if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("srr-config-box")) lastBox = e.target
-   })
-   replaceText(opened)
+   const ed = foldEditor()
+   ed.load(opened)
+   // The editor's text after its first load: GET's, its line breaks normalized.
+   const loaded = ed.text()
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
    const editRow = h("div", { class: "row" }, reviewBtn)
-   const editPane = h("div", { class: "srr-config-edit" }, errList, outline.el, text, editRow)
+   const editPane = h("div", { class: "srr-config-edit" }, errList, ed.el, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
    // until the next review or apply.
@@ -163,19 +145,11 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       h("p", { role: "alert" }, "Discard your changes?"),
       h("div", { class: "row" }, keepBtn, discardBtn),
    )
-   // The title row: the view switch, and Expand all and Collapse all for the
-   // outline.
-   const outlineBtn = h("button", { class: "btn" }, "Outline")
-   const textBtn = h("button", { class: "btn" }, "Whole text")
+   // The title row: Expand all and Collapse all, while the editor is on show.
    const expandBtn = h("button", { class: "btn" }, "Expand all")
    const collapseBtn = h("button", { class: "btn" }, "Collapse all")
    const fold = h("div", { class: "srr-config-fold" }, expandBtn, collapseBtn)
-   const top = h(
-      "div",
-      { class: "srr-config-top" },
-      h("div", { class: "srr-config-view", role: "group", "aria-label": "View" }, outlineBtn, textBtn),
-      fold,
-   )
+   const top = h("div", { class: "srr-config-top" }, fold)
    showView()
    host.replaceChildren(top, discardBar, deletedLine, editPane, reviewPane)
    // Escape on the question is Keep editing, and goes no further: the page
@@ -197,10 +171,8 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    keepBtn.addEventListener("click", keepEditing)
    discardBtn.addEventListener("click", () => answer(true))
    reviewBtn.addEventListener("click", () => void review())
-   outlineBtn.addEventListener("click", () => setView(true))
-   textBtn.addEventListener("click", () => setView(false))
-   expandBtn.addEventListener("click", () => outline.expandAll())
-   collapseBtn.addEventListener("click", () => outline.collapseAll())
+   expandBtn.addEventListener("click", () => ed.expandAll())
+   collapseBtn.addEventListener("click", () => ed.collapseAll())
 
    return {
       leaveCheck,
@@ -208,73 +180,43 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       dispose: () => {
          disposed = true
          keys.abort()
+         ed.dispose()
          if (asked !== null) answer(false)
          release()
       },
    }
 
-   // The active view's text: what Review posts.
+   // The document: what Review posts.
    function current(): string {
-      return outlineShown ? outline.text() : text.value
+      return ed.text()
    }
 
-   // replaceText puts a text in place of the one being edited, in both views.
+   // replaceText puts a text in place of the one being edited.
    function replaceText(t: string): void {
-      text.value = t
-      outline.load(t)
+      ed.load(t)
    }
 
-   // setView switches to the outline or the whole text, carrying the edits
-   // over: the boxes joined into the whole text, or the whole text split again
-   // (the open blocks kept), and remembers the choice on this device.
-   function setView(toOutline: boolean): void {
-      if (toOutline === outlineShown) return
-      if (toOutline) outline.load(text.value)
-      else text.value = outline.text()
-      outlineShown = toOutline
-      lsSet(CONFIG_VIEW_KEY, toOutline ? "outline" : "text")
-      showView()
-   }
-
-   // showView shows the active view, presses its half of the switch, and shows
-   // Expand all and Collapse all while the outline is on show (not the list).
+   // showView hides Expand all and Collapse all while the list shows.
    function showView(): void {
-      outline.el.hidden = !outlineShown
-      text.hidden = outlineShown
-      outlineBtn.setAttribute("aria-pressed", String(outlineShown))
-      textBtn.setAttribute("aria-pressed", String(!outlineShown))
-      fold.hidden = !outlineShown || editPane.hidden
+      fold.hidden = editPane.hidden
    }
 
-   // While a Review or an Apply is in flight the view stays as it is.
+   // While a Review or an Apply is in flight the buttons stay as they are.
    function lockView(on: boolean): void {
-      outlineBtn.disabled = textBtn.disabled = expandBtn.disabled = collapseBtn.disabled = on
+      expandBtn.disabled = collapseBtn.disabled = on
    }
 
-   // focusText gives the focus back to the text (Keep editing, Back to
-   // editing, the owner's focus()): the whole text, or in the outline the box
-   // the operator was last in, its selection as the browser kept it, while it
-   // is on show; else (a re-split replaced it, its block was closed) the
-   // outline's own pick: its first open box, or its first summary.
+   // focusText gives the focus back to the editor (Keep editing, Back to
+   // editing, the owner's focus()), its selection as it was.
    function focusText(): void {
-      if (!outlineShown) text.focus()
-      else if (lastBox !== null && boxShown(lastBox)) lastBox.focus()
-      else outline.focus()
+      ed.focus()
    }
 
-   // boxShown: the box is still the outline's, and every block holding it is open.
-   function boxShown(b: HTMLTextAreaElement): boolean {
-      if (!outline.el.contains(b)) return false
-      for (let p = b.parentElement; p !== null && p !== outline.el; p = p.parentElement)
-         if (p instanceof HTMLDetailsElement && !p.open) return false
-      return true
-   }
-
-   // Whether going now would lose text: the active view's differs from what
-   // GET loaded (a merged text loaded after a conflict holds the operator's
+   // Whether going now would lose text: the document differs from what the
+   // editor first loaded (a merged text loaded after a conflict holds the operator's
    // changes, so it counts).
    function edited(): boolean {
-      return current() !== opened
+      return current() !== loaded
    }
 
    function holds(): boolean {
@@ -339,37 +281,15 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       window.removeEventListener("beforeunload", onBeforeUnload)
    }
 
-   // goToLine selects line n, without its newline, or with select false puts
-   // the caret at its start, and scrolls it into view: in the outline,
-   // opening the section and the entry that hold it (go, the line's anchor
-   // when the outline was on show with the errors, else line n of its text
-   // now); in the whole text, focusing it.
-   function goToLine(n: number, go: ((select: boolean) => void) | null, select: boolean): void {
-      if (outlineShown) {
-         if (go !== null) go(select)
-         else outline.reveal(n, select)
-         return
-      }
-      const rows = text.value.split("\n")
-      if (n < 1 || n > rows.length) return
-      let start = 0
-      for (let i = 0; i < n - 1; i++) start += rows[i].length + 1
-      text.focus()
-      text.setSelectionRange(start, select ? start + rows[n - 1].length : start)
-      const lh = parseFloat(getComputedStyle(text).lineHeight)
-      const px = Number.isFinite(lh) ? lh : 16
-      text.scrollTop = Math.max(0, (n - 1) * px - text.clientHeight / 2)
-   }
-
    // showErrors lists the errors of posted, the text a Review or an Apply
-   // sent, which is the active view's text as they arrive.
+   // sent, which is the document as they arrive.
    function showErrors(lines: ErrLine[], posted = ""): void {
       errList.replaceChildren(
          ...lines.map((l) => {
             if (l.line <= 0) return h("li", {}, l.message)
             const link = h("button", { class: "srr-config-line", type: "button" }, `line ${l.line}`)
-            const go = outlineShown ? outline.anchor(l.line) : null
-            link.addEventListener("click", () => goToLine(l.line, go, current() === posted))
+            const go = ed.anchor(l.line)
+            link.addEventListener("click", () => go(ed.text() === posted))
             return h("li", {}, link, `: ${l.message}`)
          }),
       )
@@ -390,8 +310,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    async function review(): Promise<void> {
       const req = { base, yaml: current() }
       reviewBtn.disabled = true
-      text.readOnly = true // the list shown is this text's
-      outline.setReadOnly(true)
+      ed.setReadOnly(true) // the list shown is this text's
       lockView(true)
       answer(false)
       showErrors([])
@@ -404,8 +323,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          showErrors(errorLines(e), req.yaml)
       } finally {
          reviewBtn.disabled = false
-         text.readOnly = false
-         outline.setReadOnly(false)
+         ed.setReadOnly(false)
          lockView(false)
       }
    }
@@ -434,7 +352,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          if (conflicts.length > 0 && p.merged !== undefined) {
             replaceText(p.merged)
             base = p.base
-            outline.openWhere((t) => CONFLICT_NOTE.test(t))
+            ed.openNotes((t) => CONFLICT_NOTE.test(t))
          }
          editing()
       })

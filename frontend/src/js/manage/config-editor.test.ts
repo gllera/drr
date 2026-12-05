@@ -600,6 +600,19 @@ describe("layout", () => {
       expect(ed.el.querySelector<HTMLElement>(".srr-config-hints")!.style.transform).toBe("translate(-5px, -30px)")
    })
 
+   it("places rows at the height the probe line is laid out at, before the computed line-height", () => {
+      sized(200)
+      // The layout snaps the line height (Chrome: to 1/64 px); the probe's box reports it.
+      const probe = ed.el.querySelector<HTMLElement>(".srr-config-probe")!
+      probe.getBoundingClientRect = () => ({ width: 64 * 8, height: 20.125 }) as DOMRect
+      ed.expandAll()
+      ed.collapseAll()
+      const row = ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!
+      expect(row.dataset.row).toBe("9")
+      expect(row.style.top).toBe(`${4 + 9 * 20.125}px`)
+      expect(hint(30)!.style.top).toBe(`${4 + 9 * 20.125}px`)
+   })
+
    it("draws only the rows in view and 50 around them", () => {
       ed.load(bigDoc(200))
       ed.expandAll()

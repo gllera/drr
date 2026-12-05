@@ -1,17 +1,19 @@
 // settings/config.ts: the Configuration section (D206) — the
-// Configuration editor (manage/config.ts's drawConfig: the Outline | Whole
-// text switch, Expand all, Collapse all, the outline or the text, Review
-// changes, the change list and Apply) drawn into the section's host, filling
+// Configuration editor (manage/config.ts's drawConfig: the folding editor,
+// D209, Expand all, Collapse all, Review changes, the change list
+// and Apply) drawn into the section's host, filling
 // it, with no title and no Close of its own (the page has both). Its leave
 // check is the editor's "Discard your changes?"; the beforeunload guard stays
 // while the text is edited and goes with the section; an Apply ends in
 // mutated() and the section shows the applied document, read again. The
-// editor's own behaviour (review, apply, conflicts, errors, the outline) is
-// manage/config.test.ts's. The routes are stubbed; the last case runs the
+// editor's own behaviour (review, apply, conflicts, errors, the folding) is
+// manage/config.test.ts's. The box shows the folded projection, so a test
+// reads the whole document through doc() (select all, copy). The routes are stubbed; the last case runs the
 // real page (settings/page.ts) over this section and a stand-in Reading.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
+import { clip, paste, selectAll } from "../testkit/textarea"
 import type { ConfigPlanView, OverviewView } from "../manage/types"
 import type { SectionCtx, SectionView } from "./types"
 
@@ -35,7 +37,6 @@ vi.mock("./sections", async () => {
 })
 
 import { closeDialog } from "../dialog"
-import { CONFIG_VIEW_KEY } from "../keys"
 import { setNotice } from "../manage/kit"
 import { invalidate } from "../manage/overview"
 import * as refresh from "../refresh"
@@ -62,6 +63,8 @@ feeds:
     title: Foo
     url: https://example.com/foo.xml
 `
+// OPENED as the editor first shows it: every entry folded.
+const FOLDED = "# drr configuration.\nfeeds:\n  - id: 12\n"
 const EDITED = OPENED.replace("    title: Foo\n", "    title: Foo Two\n")
 // The store's document after the apply, as GET exports it again.
 const APPLIED = EDITED.replace("# drr configuration.\n", "# drr configuration. Exported again.\n")
@@ -135,9 +138,15 @@ const button = (label: string): HTMLButtonElement => {
    return b
 }
 const buttons = (): string[] => [...host.querySelectorAll("button")].filter(visible).map((b) => b.textContent ?? "")
+// The whole document, folded lines included: the box shows only its projection.
+const doc = (): string => {
+   selectAll(text())
+   return clip(text(), "copy") ?? ""
+}
+// A select-all paste replaces the whole document, folded lines too.
 const edit = (value: string): void => {
-   text().value = value
-   text().dispatchEvent(new Event("input", { bubbles: true }))
+   selectAll(text())
+   paste(text(), value)
 }
 const escape = (at: Element): void => {
    at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
@@ -168,7 +177,6 @@ beforeAll(shimDialog)
 beforeEach(() => {
    document.body.replaceChildren()
    invalidate()
-   localStorage.setItem(CONFIG_VIEW_KEY, "text")
    shown = []
    setNotice((t) => shown.push(t))
    vi.mocked(refresh.requestRefresh).mockClear()
@@ -180,8 +188,7 @@ afterEach(() => {
 })
 
 describe("the Configuration section", () => {
-   it("the section shows the switch, Expand all, Collapse all, the outline and Review changes, the editor filling the section", async () => {
-      localStorage.removeItem(CONFIG_VIEW_KEY)
+   it("the section shows Expand all, Collapse all, the folded document and Review changes, the editor filling the section", async () => {
       const calls = await open({ "GET /api/config": [json(200, { yaml: OPENED })] })
       expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/config"])
       // manage.css's config rules match: the host carries the dialog's class.
@@ -197,11 +204,10 @@ describe("the Configuration section", () => {
       ])
       // The page's heading names the section: no title of its own.
       expect(host.querySelector("h3, h2, h1")).toBeNull()
-      expect(buttons()).toEqual(["Outline", "Whole text", "Expand all", "Collapse all", "Review changes"])
-      expect(button("Outline").getAttribute("aria-pressed")).toBe("true")
-      expect(visible(q(".srr-config-outline"))).toBe(true)
-      expect(visible(text())).toBe(false)
-      expect(q(".srr-config-sec[data-key='feeds'] > summary").textContent).toBe("feeds (1)")
+      expect(buttons()).toEqual(["Expand all", "Collapse all", "Review changes"])
+      expect(visible(q(".srr-config-editor"))).toBe(true)
+      expect(host.querySelector(".srr-config-outline")).toBeNull()
+      expect(text().value).toBe(FOLDED)
       expect(visible(q(".srr-config-review"))).toBe(false)
       expect(visible(discard())).toBe(false)
    })
@@ -212,7 +218,7 @@ describe("the Configuration section", () => {
       expect(await now(view.leaveCheck!())).toBe(true) // nothing drawn yet: nothing to lose
       held.settle(json(200, { yaml: OPENED }))
       await settle()
-      expect(text().value).toBe(OPENED)
+      expect(doc()).toBe(OPENED)
       expect(await now(view.leaveCheck!())).toBe(true)
       expect(visible(discard())).toBe(false)
       edit(EDITED)
@@ -232,7 +238,7 @@ describe("the Configuration section", () => {
       button("Keep editing").click()
       expect(await first).toBe(false)
       expect(visible(discard())).toBe(false)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       expect(document.activeElement).toBe(text())
 
       // Escape on the question is Keep editing, and goes no further than the host.
@@ -245,7 +251,7 @@ describe("the Configuration section", () => {
       expect(await second).toBe(false)
       expect(esc.defaultPrevented).toBe(true)
       expect(past).not.toHaveBeenCalled()
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
 
       const third = view.leaveCheck!()
       button("Discard").click()
@@ -318,9 +324,9 @@ describe("the Configuration section", () => {
       expect(shown).toEqual(["Applied 1 change"])
       // The applied document, in the editor again, unedited.
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(APPLIED)
+      expect(doc()).toBe(APPLIED)
       expect(visible(q(".srr-config-review"))).toBe(false)
-      expect(buttons()).toEqual(["Outline", "Whole text", "Review changes"])
+      expect(buttons()).toEqual(["Expand all", "Collapse all", "Review changes"])
       expect(await now(view.leaveCheck!())).toBe(true)
       expect(document.activeElement).toBe(text())
    })
@@ -331,7 +337,7 @@ describe("the Configuration section", () => {
       expect(await now(view.leaveCheck!())).toBe(true)
       button("Try again").click()
       await settle()
-      expect(text().value).toBe(OPENED)
+      expect(doc()).toBe(OPENED)
       expect(host.querySelector(".srr-settings-config-failed")).toBeNull()
    })
 })
@@ -364,7 +370,7 @@ describe("the Configuration section in the Settings page", () => {
       button("Keep editing").click()
       await settle()
       expect(section()).toBe(host)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
 
       escape(text()) // up: on a desktop, closing Settings
       await settle()

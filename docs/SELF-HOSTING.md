@@ -495,18 +495,7 @@ question resumes the same way. `store edit` needs a terminal: with stdin from a 
 (exit 4).
 
 The reader edits the same document. Its **Settings…** menu item opens the full-page Settings view, and
-Settings › Configuration (`#settings/config`) opens the document there, as an outline of collapsible sections and entries: each top-level
-section, and each feed, branch, transform, recipe or watch rule in it, is one line (a feed's id and
-title, say) that opens on a click, and an open entry is edited in its own text box. Every block
-starts closed; **Expand all** and **Collapse all** open or close them all. **Whole text** shows the
-document in one text box instead, and **Outline** goes back with your edits; the browser remembers
-the choice. **Review changes** lists every change in the same words, deletions with their cost and
-the paid re-sorts as notes, and **Apply** applies exactly that list. Errors show above the text,
-each with its line as a link that opens the entry holding that line and selects it (once you have
-edited the text, it puts the cursor at the line's start instead). A conflict hides Apply, and **Back
-to editing** opens the merged document with its `# conflict:` comments, each block holding one open.
-If the store changes before Apply so that the list would differ, the dialog shows the new list for
-you to confirm again.
+Settings › Configuration (`#settings/config`) opens the document there in one text box, with its line numbers beside it. The box folds the document as a code editor folds YAML: an arrow beside a line that opens a block (a section, an entry, a long text) hides or shows the lines under it, and **Ctrl+Shift+[** and **Ctrl+Shift+]** (**Cmd+Alt+[** and **Cmd+Alt+]** on a Mac) fold and unfold the block at the cursor. The document opens with every entry folded, a feed or branch on one line followed by `⋯` and its title or path; **Expand all** and **Collapse all** open or fold every block. Folding only hides lines: a selection over a folded line takes its block with it (copy, cut, paste, delete), Backspace or Delete beside a fold opens it rather than deleting across it, undo and redo (Ctrl+Z, Ctrl+Shift+Z) reach across folds, and Review sends the whole document. The browser's find (Ctrl+F) sees only the lines on show. **Review changes** lists every change in the same words, deletions with their cost and the paid re-sorts as notes, and **Apply** applies exactly that list. Errors show above the text, each with its line as a link that unfolds down to that line and selects it (once you have edited the text, it puts the cursor at the line's start instead). A conflict hides Apply, and **Back to editing** opens the merged document with its `# conflict:` comments, every fold hiding one opened. If the store changes before Apply so that the list would differ, the dialog shows the new list for you to confirm again.
 Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
 started runs to its end on the server either way. Over HTTP the edit cannot add a

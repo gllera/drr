@@ -2,7 +2,7 @@
 // design's "Part 2"), drawn into a host (drawConfig), as the Settings page's
 // Configuration section draws it (D206; settings/config.test.ts
 // has the section). The store's whole configuration as one YAML document in
-// a monospaced textarea; Review changes plans the edit and shows the full
+// a folding text box; Review changes plans the edit and shows the full
 // change list in the same host (deletions with their cost, the side effects
 // as notes, a long text's line diff), Apply applies exactly that list, calls
 // its owner's applied() and ends in mutated(). A conflict hides Apply, and
@@ -12,21 +12,20 @@
 // routes are stubbed (their own tests are Go's): the bodies are
 // serve_config.go's views.
 //
-// The editor opens as an outline of collapsible blocks (D205)
-// unless the device chose Whole text. The describes before the outline's own
-// test the whole-text path, the device's choice stored as "text" before each
-// opens; the outline's describe clears it.
+// The text is the folding editor (config-editor.ts, D209): the box
+// shows the document minus its folded lines, so a test reads the whole
+// document through doc() (select all, copy) and replaces it by a select-all
+// paste. The last describe is the folding's own.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
+import { backspace, clip, key, paste, selectAll, typeText } from "../testkit/textarea"
 import type { ConfigChangeView, ConfigPlanView, OverviewView } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
-import { CONFIG_VIEW_KEY } from "../keys"
 import * as refresh from "../refresh"
 import { drawConfig, type ConfigEditor } from "./config"
-import { sectionSummary, splitDoc } from "./config-outline"
 import { setNotice } from "./kit"
 import { invalidate } from "./overview"
 
@@ -119,8 +118,7 @@ const applied = vi.fn()
 const root = (): HTMLElement => host
 const text = (): HTMLTextAreaElement => root().querySelector<HTMLTextAreaElement>("textarea.srr-config-text")!
 const visible = (el: Element): boolean => el.closest("[hidden]") === null
-// The buttons a user can see below the title row, by label (the title row's
-// view switch, Expand all and Collapse all are the outline describe's).
+// The buttons a user can see below the title row, by label.
 const buttons = (): string[] =>
    [...root().querySelectorAll("button")]
       .filter((b) => visible(b) && b.closest(".srr-config-top") === null)
@@ -130,6 +128,12 @@ const button = (label: string): HTMLButtonElement => {
    if (!b) throw new Error(`no visible button "${label}"`)
    return b
 }
+// The title row's buttons a user can see.
+const topButtons = (): string[] =>
+   [...root().querySelectorAll(".srr-config-top button")].filter(visible).map((b) => b.textContent ?? "")
+const selected = (t: HTMLTextAreaElement): string => t.value.slice(t.selectionStart, t.selectionEnd)
+const arrow = (line: number): HTMLElement =>
+   root().querySelector<HTMLElement>(`.srr-config-arrow[data-line="${line}"]`)!
 const list = (): HTMLElement => root().querySelector<HTMLElement>(".srr-config-list")!
 // Each change's or conflict's line, as the terminal's list writes it.
 const lines = (): string[] => [...list().querySelectorAll(":scope > li > .line")].map((l) => l.textContent ?? "")
@@ -140,9 +144,15 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 const settle = async () => {
    for (let i = 0; i < 10; i++) await tick()
 }
+// The whole document, folded lines included: the box shows only its projection.
+const doc = (): string => {
+   selectAll(text())
+   return clip(text(), "copy") ?? ""
+}
+// A select-all paste replaces the whole document, folded lines too.
 const edit = (value: string): void => {
-   text().value = value
-   text().dispatchEvent(new Event("input", { bubbles: true }))
+   selectAll(text())
+   paste(text(), value)
 }
 // The leave check's answer if it came at once, else "pending" (its question up).
 const now = async (p: Promise<boolean>): Promise<boolean | "pending"> =>
@@ -186,7 +196,6 @@ beforeEach(() => {
    for (const d of document.querySelectorAll("dialog")) d.dispatchEvent(new Event("close"))
    document.body.replaceChildren()
    invalidate()
-   localStorage.setItem(CONFIG_VIEW_KEY, "text")
    shown = []
    setNotice((t) => shown.push(t))
    vi.mocked(refresh.requestRefresh).mockClear()
@@ -199,7 +208,7 @@ afterEach(() => {
 })
 
 describe("drawing", () => {
-   it("draws the document in a full-height monospaced textarea, reading nothing", async () => {
+   it("draws the document folded in the editor, reading nothing", async () => {
       const calls = stubFetch({})
       draw()
       await settle()
@@ -212,18 +221,20 @@ describe("drawing", () => {
          "srr-config-review",
       ])
       expect(root().querySelector("h3")).toBeNull() // the page heads the section
-      expect(text().value).toBe(OPENED)
+      expect(text().value).toBe("# drr configuration.\nfeeds:\n  - id: 12\n  - id: 40\n")
+      expect(doc()).toBe(OPENED)
       expect(text().getAttribute("spellcheck")).toBe("false")
+      expect(topButtons()).toEqual(["Expand all", "Collapse all"])
       expect(buttons()).toEqual(["Review changes"]) // no Close: the page has its own way out
       expect(errors()).toEqual([])
    })
 
-   it("an error's line link selects that line in the text (D205)", async () => {
+   it("an error's link unfolds down to its line and selects it", async () => {
       await review(
          json(400, {
             error: "x",
             errors: [
-               { line: 3, message: "m" },
+               { line: 5, message: "m" },
                { line: 0, message: "base" },
             ],
          }),
@@ -231,34 +242,61 @@ describe("drawing", () => {
       const lis = [...root().querySelectorAll<HTMLElement>(".srr-config-errors > li")]
       expect(lis).toHaveLength(2)
       const link = lis[0].querySelector<HTMLButtonElement>("button.srr-config-line")!
-      expect(link.textContent).toBe("line 3")
-      expect(lis[0].textContent).toBe("line 3: m")
+      button("Collapse all").click() // the pasted document is open: fold it again
+      expect(text().value).toBe("# drr configuration.\nfeeds:\n")
+      expect(link.textContent).toBe("line 5")
+      expect(lis[0].textContent).toBe("line 5: m")
       expect(lis[1].textContent).toBe("base")
       expect(lis[1].querySelector("button")).toBeNull()
       link.click()
-      const t = text()
-      const rows = t.value.split("\n")
-      const start = rows[0].length + 1 + rows[1].length + 1
-      expect(document.activeElement).toBe(t)
-      expect(t.selectionStart).toBe(start)
-      expect(t.selectionEnd).toBe(start + rows[2].length)
-      expect(t.value.slice(t.selectionStart, t.selectionEnd)).toBe(rows[2])
+      expect(document.activeElement).toBe(text())
+      expect(selected(text())).toBe("    url: https://example.com/foo.xml")
    })
 
-   it("after an edit, an error's line link puts the caret at that line's start, selecting nothing (D205)", async () => {
-      await review(json(400, { error: "x", errors: [{ line: 3, message: "m" }] }))
+   it("after an edit, an error's link puts the caret at its line's start; undone, it selects the line again", async () => {
+      await review(json(400, { error: "x", errors: [{ line: 5, message: "m" }] }))
       const link = root().querySelector<HTMLButtonElement>("button.srr-config-line")!
-      edit("# a line on top\n" + text().value)
-      link.click()
       const t = text()
-      const rows = t.value.split("\n")
-      const start = rows[0].length + 1 + rows[1].length + 1
+      button("Collapse all").click()
+      const URL_LINE = "    url: https://example.com/foo.xml"
+      t.setSelectionRange(0, 0)
+      typeText(t, "# a line on top")
+      typeText(t, "\n")
+      link.click() // the url line is line 6 now
+      const start = t.value.indexOf(URL_LINE)
       expect(document.activeElement).toBe(t)
-      expect(t.selectionStart).toBe(start)
-      expect(t.selectionEnd).toBe(start)
-      edit(EDITED) // the text as posted again: the link selects the line
+      expect([t.selectionStart, t.selectionEnd]).toEqual([start, start])
+      for (let i = 0; i < 5 && doc() !== EDITED; i++) key(t, { key: "z", code: "KeyZ", ctrlKey: true })
+      expect(doc()).toBe(EDITED)
       link.click()
-      expect(t.value.slice(t.selectionStart, t.selectionEnd)).toBe(EDITED.split("\n")[2])
+      expect(selected(t)).toBe(URL_LINE)
+   })
+
+   it("an error whose line was deleted goes to where it was; one past the end goes to the last line", async () => {
+      await review(
+         json(400, {
+            error: "x",
+            errors: [
+               { line: 4, message: "m" },
+               { line: 99, message: "n" },
+            ],
+         }),
+      )
+      const [l4, l99] = [...root().querySelectorAll<HTMLButtonElement>("button.srr-config-line")]
+      const t = text()
+      button("Collapse all").click()
+      arrow(2).click()
+      arrow(3).click() // unfold feed 12
+      const from = t.value.indexOf("    title: Foo\n")
+      t.setSelectionRange(from, from + "    title: Foo\n".length)
+      backspace(t)
+      expect(doc()).not.toContain("title: Foo")
+      l4.click()
+      const url = t.value.indexOf("    url: https://example.com/foo.xml")
+      expect([t.selectionStart, t.selectionEnd]).toEqual([url, url])
+      l99.click()
+      expect(t.selectionStart).toBe(t.selectionEnd)
+      expect(t.selectionStart).toBe(t.value.length)
    })
 })
 
@@ -282,7 +320,7 @@ describe("the leave check (R26)", () => {
       draw()
       edit(EDITED)
       expect(await now(ed.leaveCheck())).toBe("pending")
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       expect(visible(discard())).toBe(true)
       expect(discard().querySelector("p")!.textContent).toBe("Discard your changes?")
       expect(document.activeElement).toBe(button("Keep editing"))
@@ -302,7 +340,7 @@ describe("the leave check (R26)", () => {
       escape(button("Keep editing"))
       expect(await second).toBe(false)
       expect(visible(discard())).toBe(false)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       // With no question up, Escape is not the editor's: it goes on to the page.
       const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
       text().dispatchEvent(esc)
@@ -505,7 +543,7 @@ describe("requests in flight", () => {
       await settle()
       button("Back to editing").click()
       expect(text().readOnly).toBe(false)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
    })
 
    it("a failed Review gives the text back to typing", async () => {
@@ -676,7 +714,7 @@ describe("Review changes", () => {
       const calls = await review(json(200, PLAN), { "POST /api/config/plan": [json(200, PLAN)] })
       button("Back to editing").click()
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       button("Review changes").click()
       await settle()
       const plans = writes(calls).filter((c) => c.path === "/api/config/plan")
@@ -779,7 +817,7 @@ describe("Apply", () => {
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
       expect(lines()).toHaveLength(2)
       button("Back to editing").click()
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
    })
 
    // A 409 is also the store busy (msgLockContention): no `changes`, so it is
@@ -824,7 +862,7 @@ describe("Apply", () => {
       button("Apply").click()
       await settle()
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       expect(errors()).toEqual(["line 4: feed 12: url: not a URL"])
    })
 })
@@ -863,7 +901,7 @@ describe("conflicts", () => {
       expect(buttons()).toEqual(["Back to editing"])
       button("Back to editing").click()
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(MERGED)
+      expect(doc()).toBe(MERGED)
       button("Review changes").click()
       await settle()
       expect(writes(calls).at(-1)!.body).toEqual({ base: STORE, yaml: MERGED })
@@ -879,7 +917,7 @@ describe("conflicts", () => {
       expect(root().querySelector(".srr-config-moved")).not.toBeNull()
       expect(buttons()).toEqual(["Back to editing"])
       button("Back to editing").click()
-      expect(text().value).toBe(MERGED)
+      expect(doc()).toBe(MERGED)
       button("Review changes").click()
       await settle()
       expect(writes(calls).at(-1)!.body).toEqual({ base: STORE, yaml: MERGED })
@@ -901,7 +939,7 @@ describe("errors", () => {
       const box = root().querySelector(".srr-config-errors")!
       expect(box.compareDocumentPosition(text()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       expect(button("Review changes").disabled).toBe(false)
    })
 
@@ -924,7 +962,7 @@ describe("errors", () => {
          }),
       )
       expect(errors()).toEqual(["the base document: yaml: did not find expected key"])
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
    })
 
    it("a busy 409 on Review shows its error above the text, which stays", async () => {
@@ -933,495 +971,159 @@ describe("errors", () => {
       })
       expect(errors()).toEqual(["store is locked by another drr process"])
       expect(visible(text())).toBe(true)
-      expect(text().value).toBe(EDITED)
+      expect(doc()).toBe(EDITED)
       button("Review changes").click()
       await settle()
       expect(lines()).toHaveLength(2)
    })
 })
 
-// D205: the editor opens as an outline of collapsible sections
-// and entries over the line partition (config-outline.ts): Review posts the
-// joined boxes, the switch joins them into the whole text and splits it again,
-// an error's line opens the entry holding it, and a merged text replaces both
-// views. The view is the device's choice, remembered.
-describe("outline (D205)", () => {
-   // Shaped like the real export (config-outline.test.ts's DOC, feed 12 with a url).
-   const DOC = [
-      "# drr configuration",
-      "# edited with `drr store edit`",
-      "# one document",
-      "",
-      "version: 1",
-      "recipes:",
-      "  default:",
-      "    ingest: rss",
-      '    pipe: ""',
-      "  X:",
-      "    ingest: rss",
-      "transforms:",
-      "  deals: |",
-      "    # Output",
-      "    - one",
-      "    key: value",
-      "categories:",
-      "  - id: 3",
-      "    path: AI/Agents",
-      "  - path: Science",
-      "# was: 'old profile'",
-      "relevance_profile: 'It''s me'",
-      "category_sources:",
-      "  tags:",
-      "    - ai",
-      "  feeds:",
-      "    - 1",
-      "feeds:",
-      "  - id: 0",
-      "    title: Alpha",
-      "    url: https://a.example.com/feed",
-      "  # was: Beta old",
-      "  - id: 12",
-      '    title: "Beta \\"B\\""',
-      "    url: https://b.example.com/feed",
-      "  - title: Gamma",
-      "    url: https://g.example.com/rss",
-      "",
-   ].join("\n")
-   const ALPHA_TWO = DOC.replace("    title: Alpha\n", "    title: Alpha Two\n")
-   const NO_CHANGES: ConfigPlanView = { changes: [], base: DOC, plan: "fp-0" }
-
-   const outline = (): HTMLElement => root().querySelector<HTMLElement>(".srr-config-outline")!
-   const section = (key: string): HTMLDetailsElement =>
-      outline().querySelector<HTMLDetailsElement>(`details.srr-config-sec[data-key="${key}"]`)!
-   const entry = (sec: string, key: string): HTMLDetailsElement =>
-      section(sec).querySelector<HTMLDetailsElement>(`details.srr-config-entry[data-key="${key}"]`)!
-   const summary = (d: HTMLDetailsElement): string => d.querySelector(":scope > summary")!.textContent ?? ""
-   const box = (d: HTMLDetailsElement): HTMLTextAreaElement =>
-      d.querySelector<HTMLTextAreaElement>(":scope > textarea.srr-config-box")!
-   // Opens a block as a click on its summary does.
-   const toggle = (d: HTMLDetailsElement): void => {
-      d.open = true
-      d.dispatchEvent(new Event("toggle"))
-   }
-   // Opens the feeds section and one feed's entry, and gives its box.
-   const feedBox = (key: string): HTMLTextAreaElement => {
-      toggle(section("feeds"))
-      toggle(entry("feeds", key))
-      return box(entry("feeds", key))
-   }
-   const type = (b: HTMLTextAreaElement, value: string): void => {
-      b.value = value
-      b.dispatchEvent(new Event("input", { bubbles: true }))
-   }
-   const pressed = (label: string): string | null => button(label).getAttribute("aria-pressed")
-   // The title row's buttons a user can see.
-   const topButtons = (): string[] =>
-      [...root().querySelectorAll(".srr-config-top button")].filter(visible).map((b) => b.textContent ?? "")
-   // The yaml of each Review, in order.
-   const posted = (calls: Call[]): string[] =>
+// D209: the document folds inside its text box. Folding hides lines
+// and changes no byte: Review posts the whole document, and every edit through
+// a fold is the editor's (config-editor.test.ts has its events).
+describe("folding (D209)", () => {
+   const NO_CHANGES: ConfigPlanView = { changes: [], base: OPENED, plan: "fp-0" }
+   const posted = (calls: Call[]): { base: string; yaml: string }[] =>
       writes(calls)
          .filter((c) => c.path === "/api/config/plan")
-         .map((c) => (c.body as { yaml: string }).yaml)
-   const selected = (t: HTMLTextAreaElement): string => t.value.slice(t.selectionStart, t.selectionEnd)
+         .map((c) => c.body as { base: string; yaml: string })
 
-   // Draws the editor on DOC and gives it the focus, as the section does.
-   function open(answers: Record<string, Answer[]> = {}): Call[] {
-      const calls = stubFetch(answers)
-      draw(DOC).focus()
-      return calls
-   }
-
-   beforeEach(() => {
-      localStorage.removeItem(CONFIG_VIEW_KEY)
-   })
-
-   it("opens in the outline, every section closed, the summaries in order", () => {
-      open()
-      expect(visible(text())).toBe(false)
-      expect(visible(outline())).toBe(true)
-      const sums = [...outline().querySelectorAll(".srr-config-sec > summary")].map((s) => s.textContent)
-      expect(sums).toEqual(splitDoc(DOC).sections.map(sectionSummary))
-      expect(sums.at(-1)).toBe("feeds (3)")
-      expect([...outline().querySelectorAll("details")].filter((d) => d.open)).toEqual([])
-      expect(outline().querySelector("textarea")).toBeNull() // a box waits for its block to open
-      expect(topButtons()).toEqual(["Outline", "Whole text", "Expand all", "Collapse all"])
-      expect(pressed("Outline")).toBe("true")
-      expect(pressed("Whole text")).toBe("false")
-      expect(buttons()).toEqual(["Review changes"])
-      expect(document.activeElement).toBe(outline().querySelector("summary"))
-   })
-
-   it("a stored view other than text opens the outline; text opens the whole text, focused", () => {
-      localStorage.setItem(CONFIG_VIEW_KEY, "Text")
-      open()
-      expect(visible(outline())).toBe(true)
-      ed.dispose()
-      localStorage.setItem(CONFIG_VIEW_KEY, "text")
-      open()
-      expect(visible(outline())).toBe(false)
-      expect(visible(text())).toBe(true)
-      expect(text().value).toBe(DOC)
-      expect(document.activeElement).toBe(text())
-      expect(topButtons()).toEqual(["Outline", "Whole text"])
-      expect(pressed("Whole text")).toBe("true")
-   })
-
-   it("Expand all opens every block and Collapse all closes them", async () => {
-      open()
-      const all = [...outline().querySelectorAll("details")]
+   it("Review with nothing edited posts GET's text byte for byte, after Expand all and Collapse all", async () => {
+      const calls = stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES), json(200, NO_CHANGES)] })
+      draw()
       button("Expand all").click()
-      expect(all.every((d) => d.open)).toBe(true)
-      expect(box(entry("feeds", "id:12")).value).toBe(
-         '  # was: Beta old\n  - id: 12\n    title: "Beta \\"B\\""\n    url: https://b.example.com/feed\n',
-      )
+      expect(text().value).toBe(OPENED)
       button("Collapse all").click()
-      expect(all.some((d) => d.open)).toBe(false)
-   })
-
-   it("Review with nothing edited posts the GET's text byte for byte", async () => {
-      const calls = open({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
-      button("Expand all").click() // every box made, none typed in
+      expect(text().value).toBe("# drr configuration.\nfeeds:\n")
       button("Review changes").click()
       await settle()
-      expect(writes(calls)).toEqual([{ method: "POST", path: "/api/config/plan", body: { base: DOC, yaml: DOC } }])
-   })
-
-   it("an edit inside a feed's box is what Review posts, and the leave check then asks", async () => {
-      const calls = open({ "POST /api/config/plan": [json(200, { ...PLAN, base: DOC })] })
-      const b = feedBox("id:0")
-      expect(b.value).toBe("  - id: 0\n    title: Alpha\n    url: https://a.example.com/feed\n")
-      type(b, b.value.replace("title: Alpha\n", "title: Alpha Two\n"))
-      expect(entry("feeds", "id:0").querySelector(":scope > summary .label")!.textContent).toBe("0 Alpha Two")
-      button("Review changes").click()
-      await settle()
-      expect(posted(calls)).toEqual([ALPHA_TWO])
       button("Back to editing").click()
-      expect(document.activeElement).toBe(b) // the outline's open box, not the hidden whole text
-      void ed.leaveCheck()
-      expect(visible(discard())).toBe(true)
-      button("Keep editing").click()
-      expect(document.activeElement).toBe(b)
-      expect(b.value).toContain("title: Alpha Two\n")
-   })
-
-   // R26 in the outline: the leave check's Keep editing, and Back to editing,
-   // give the focus back to the box the operator was in, its selection kept,
-   // never to the first open one.
-   it("Keep editing and Back to editing return to the box the operator was in, among several open", async () => {
-      open({ "POST /api/config/plan": [json(200, { ...PLAN, base: DOC })] })
       button("Expand all").click()
-      const second = box(entry("feeds", "id:12"))
-      second.focus()
-      type(
-         second,
-         second.value.replace("    url: https://b.example.com/feed\n", "    url: https://c.example.com/feed\n"),
-      )
-      const at = second.value.indexOf("c.example.com")
-      second.setSelectionRange(at, at + 1)
-      void ed.leaveCheck()
-      expect(visible(discard())).toBe(true)
-      expect(document.activeElement).toBe(button("Keep editing"))
-      button("Keep editing").click()
-      expect(document.activeElement).toBe(second)
-      expect([second.selectionStart, second.selectionEnd]).toEqual([at, at + 1])
-
-      button("Review changes").click()
-      await settle()
-      button("Back to editing").click()
-      expect(document.activeElement).toBe(second)
-      expect([second.selectionStart, second.selectionEnd]).toEqual([at, at + 1])
-
-      // A box whose block was closed is not on show: the outline's first open box takes the focus.
-      entry("feeds", "id:12").open = false
-      void ed.leaveCheck()
-      button("Keep editing").click()
-      expect(document.activeElement).not.toBe(second)
-      expect(document.activeElement).toBe(box(outline().querySelector<HTMLDetailsElement>("details[open]")!))
-   })
-
-   // Review Focus 3: the joined text is what is posted, and the partition
-   // moves only at the next re-split.
-   it("a feed typed at the end of the last box is posted, and gets its own block at the next re-split", async () => {
-      const DELTA = "  - title: Delta\n    url: https://d.example.com/feed\n"
-      const calls = open({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
-      const b = feedBox("#1")
-      type(b, b.value + DELTA)
-      const before = [...outline().querySelectorAll("details")]
-      button("Review changes").click()
-      await settle()
-      expect(posted(calls)).toEqual([DOC + DELTA])
-      expect(posted(calls)[0].endsWith("  - title: Gamma\n    url: https://g.example.com/rss\n" + DELTA)).toBe(true)
-      button("Back to editing").click()
-      const after = [...outline().querySelectorAll("details")]
-      expect(after).toHaveLength(before.length)
-      after.forEach((d, i) => expect(d).toBe(before[i]))
-      expect(box(entry("feeds", "#1"))).toBe(b)
-      expect(summary(section("feeds"))).toBe("feeds (3)")
-      button("Whole text").click()
-      button("Outline").click()
-      expect(summary(section("feeds"))).toBe("feeds (4)")
-      expect(
-         [...section("feeds").querySelectorAll(".srr-config-entry > summary .label")].map((l) => l.textContent),
-      ).toEqual(["0 Alpha", '12 Beta "B"', "new Gamma", "new Delta"])
-   })
-
-   it("an emptied box is posted without its lines", async () => {
-      const calls = open({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
-      type(feedBox("id:12"), "")
       button("Review changes").click()
       await settle()
       expect(posted(calls)).toEqual([
-         DOC.replace(
-            '  # was: Beta old\n  - id: 12\n    title: "Beta \\"B\\""\n    url: https://b.example.com/feed\n',
-            "",
-         ),
+         { base: OPENED, yaml: OPENED },
+         { base: OPENED, yaml: OPENED },
       ])
-      button("Back to editing").click()
-      button("Whole text").click()
-      button("Outline").click()
-      expect(summary(section("feeds"))).toBe("feeds (2)")
    })
 
-   it("Whole text joins the edits; back to the outline keeps them and the open entries; the choice is remembered", async () => {
-      open()
-      const b = feedBox("id:0")
-      type(b, b.value.replace("title: Alpha\n", "title: Alpha Two\n"))
-      button("Whole text").click()
-      expect(localStorage.getItem(CONFIG_VIEW_KEY)).toBe("text")
-      expect(visible(text())).toBe(true)
-      expect(visible(outline())).toBe(false)
-      expect(pressed("Whole text")).toBe("true")
-      expect(pressed("Outline")).toBe("false")
-      expect(topButtons()).toEqual(["Outline", "Whole text"])
-      expect(text().value).toBe(ALPHA_TWO)
-      const both = ALPHA_TWO.replace("    - one\n", "    - one\n    - two\n")
-      edit(both)
-
-      button("Outline").click()
-      expect(localStorage.getItem(CONFIG_VIEW_KEY)).toBe("outline")
-      expect(visible(outline())).toBe(true)
-      expect(visible(text())).toBe(false)
-      expect(section("feeds").open).toBe(true)
-      expect(entry("feeds", "id:0").open).toBe(true)
-      expect(box(entry("feeds", "id:0")).value).toContain("    title: Alpha Two\n")
-      expect(section("transforms").open).toBe(false)
-      toggle(section("transforms"))
-      toggle(entry("transforms", "deals"))
-      expect(box(entry("transforms", "deals")).value).toBe(
-         "  deals: |\n    # Output\n    - one\n    - two\n    key: value\n",
-      )
-
-      // The next editor opens in the view last chosen.
-      button("Whole text").click()
-      expect(text().value).toBe(both)
-      ed.dispose()
-      open()
-      expect(visible(text())).toBe(true)
-      expect(visible(outline())).toBe(false)
-      expect(pressed("Whole text")).toBe("true")
-      expect(text().value).toBe(DOC)
+   it("an edit made after unfolding a feed is what Review posts, and the leave check asks", async () => {
+      const calls = stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
+      draw()
+      expect(await now(ed.leaveCheck())).toBe(true)
+      arrow(3).click()
+      const t = text()
+      const at = t.value.indexOf("Foo")
+      t.setSelectionRange(at, at + 3)
+      typeText(t, "Food")
+      expect(doc()).toBe(OPENED.replace("title: Foo", "title: Food"))
+      expect(await now(ed.leaveCheck())).toBe("pending")
+      button("Keep editing").click()
+      button("Review changes").click()
+      await settle()
+      expect(posted(calls)).toEqual([{ base: OPENED, yaml: OPENED.replace("title: Foo", "title: Food") }])
    })
 
-   it("an error's line link opens the entry holding it and selects that line", async () => {
-      const url12 = "    url: https://b.example.com/feed"
-      const n = DOC.split("\n").indexOf(url12) + 1
-      open({
+   it("select all then Delete over the folded document empties it; select all then copy carries every hidden line", async () => {
+      const calls = stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
+      draw()
+      expect(doc()).toBe(OPENED)
+      selectAll(text())
+      backspace(text())
+      expect(text().value).toBe("")
+      button("Review changes").click()
+      await settle()
+      expect(posted(calls)).toEqual([{ base: OPENED, yaml: "" }])
+   })
+
+   it("Back to editing after a conflict opens every fold hiding a note, and the entry under a note above it", async () => {
+      const MERGED = [
+         "# drr configuration.",
+         "feeds:",
+         "  - id: 12",
+         "    title: Foo",
+         '    # conflict: the store has "https://example.com/other.xml"',
+         "    url: https://example.com/foo.xml",
+         "  # conflict: the store removed it",
+         "  - id: 40",
+         "    title: Old blog",
+         "  - id: 41",
+         "    title: New",
+         "",
+      ].join("\n")
+      stubFetch({
          "POST /api/config/plan": [
-            json(400, { error: "x", errors: [{ line: n, message: "feed 12: url: not a URL" }] }),
+            json(200, {
+               changes: [],
+               conflicts: [{ kind: "feed", key: "12", label: "Foo", field: "url", mine: '"a"', store: '"b"' }],
+               merged: MERGED,
+               base: "store",
+               plan: "fp-c",
+            }),
          ],
       })
+      draw()
+      edit(EDITED)
       button("Review changes").click()
       await settle()
-      expect(errors()).toEqual([`line ${n}: feed 12: url: not a URL`])
-      const link = root().querySelector<HTMLButtonElement>("button.srr-config-line")!
-      expect(section("feeds").open).toBe(false)
-      link.click()
-      expect(section("feeds").open).toBe(true)
-      expect(entry("feeds", "id:12").open).toBe(true)
-      expect(entry("feeds", "id:0").open).toBe(false)
-      const b = box(entry("feeds", "id:12"))
-      expect(document.activeElement).toBe(b)
-      expect(b.selectionStart).toBe(b.value.indexOf(url12))
-      expect(selected(b)).toBe(url12)
-      // Review Focus 5: the same link works in the whole text.
-      button("Whole text").click()
-      link.click()
-      expect(document.activeElement).toBe(text())
-      expect(text().selectionStart).toBe(DOC.indexOf(url12))
-      expect(selected(text())).toBe(url12)
+      button("Back to editing").click()
+      expect(doc()).toBe(MERGED)
+      expect(text().value).toContain("# conflict: the store has")
+      expect(text().value).toContain("# conflict: the store removed it")
+      expect(text().value).toContain("    title: Old blog")
+      expect(text().value).not.toContain("    title: New")
+      expect(text().value).toContain("  - id: 41")
    })
 
-   // A box that lost its final newline (a paste without one) never takes
-   // the next block's first line: Review posts that block on its own line.
-   it("a middle box set to text without a final newline posts the next entry on its own line", async () => {
-      const calls = open({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
-      type(feedBox("id:0"), "  - id: 0\n    title: Alpha from the clipboard")
-      toggle(section("transforms"))
-      toggle(entry("transforms", "deals"))
-      type(box(entry("transforms", "deals")), "  deals: |\n    New prompt from clipboard")
-      button("Review changes").click()
-      await settle()
-      expect(posted(calls)).toEqual([
-         DOC.replace(
-            "    title: Alpha\n    url: https://a.example.com/feed\n",
-            "    title: Alpha from the clipboard\n",
-         ).replace(
-            "  deals: |\n    # Output\n    - one\n    key: value\n",
-            "  deals: |\n    New prompt from clipboard\n",
-         ),
-      ])
-      expect(posted(calls)[0]).toContain("    title: Alpha from the clipboard\n  # was: Beta old\n  - id: 12\n")
-      expect(posted(calls)[0]).toContain("    New prompt from clipboard\ncategories:\n")
-   })
-
-   // An error's link holds on to the entry it named: a line added in another
-   // entry does not move it; and once the text differs from what Review
-   // posted, it puts the caret at the line's start, so typing replaces nothing.
-   it("after an edit in another entry, an error's link lands on its line in its entry, the caret collapsed", async () => {
-      const url12 = "    url: https://b.example.com/feed"
-      const n = DOC.split("\n").indexOf(url12) + 1
-      open({
-         "POST /api/config/plan": [
-            json(400, { error: "x", errors: [{ line: n, message: "feed 12: url: not a URL" }] }),
-         ],
+   it("the box is read-only during a Review yet still folds; Expand all and Collapse all are disabled then, and during an Apply; the list hides them", async () => {
+      const heldPlan = pending()
+      const heldApply = pending()
+      stubFetch({
+         "POST /api/config/plan": [heldPlan.answer],
+         "POST /api/config/apply": [heldApply.answer],
       })
+      draw()
       button("Review changes").click()
       await settle()
-      const link = root().querySelector<HTMLButtonElement>("button.srr-config-line")!
-      const a = feedBox("id:0")
-      type(a, a.value.replace("    title: Alpha\n", "    title: Alpha\n    tags: [x]\n"))
-      link.click()
-      expect(entry("feeds", "id:12").open).toBe(true)
-      const b = box(entry("feeds", "id:12"))
-      expect(document.activeElement).toBe(b)
-      expect(b.selectionStart).toBe(b.value.indexOf(url12))
-      expect(b.selectionEnd).toBe(b.selectionStart)
-      // The text as posted again: the link selects the line.
-      type(a, a.value.replace("    tags: [x]\n", ""))
-      link.click()
-      expect(selected(b)).toBe(url12)
-   })
-
-   // A conflict note can sit in any block, the header's included: Back to
-   // editing opens each block holding one, so none waits in a closed block.
-   it("Back to editing after a conflict opens every block holding a conflict note, and leaves the others", async () => {
-      const url12 = "    url: https://b.example.com/feed\n"
-      const MERGED = DOC.replace(
-         url12,
-         '    # conflict: the store now has "https://c.example.com/feed"\n    url: https://d.example.com/feed\n',
-      ).replace("\nversion: 1\n", '\n# conflict: transform old: the store now has "x"\nversion: 1\n')
-      const conflicted: ConfigPlanView = {
-         changes: [],
-         conflicts: [
-            {
-               kind: "feed",
-               key: "12",
-               label: 'Beta "B"',
-               field: "url",
-               mine: '"https://d.example.com/feed"',
-               store: '"https://c.example.com/feed"',
-            },
-            { kind: "transform", key: "old", label: "", field: "", mine: "", store: '"x"' },
-         ],
-         merged: MERGED,
-         base: DOC,
-         plan: "fp-c",
-      }
-      open({ "POST /api/config/plan": [json(200, conflicted)] })
-      const b = feedBox("id:12")
-      type(b, b.value.replace(url12, "    url: https://d.example.com/feed\n"))
-      button("Collapse all").click()
-      toggle(section("recipes"))
-      button("Review changes").click()
-      await settle()
-      button("Back to editing").click()
-      expect(box(entry("feeds", "id:12")).value).toContain("# conflict: ")
-      const open_ = [...outline().querySelectorAll<HTMLDetailsElement>("details[open]")].map(
-         (d) =>
-            (d.closest(".srr-config-sec") as HTMLElement).dataset.key +
-            (d.matches(".srr-config-entry") ? "/" + d.dataset.key : ""),
-      )
-      expect(open_.sort()).toEqual(["#about", "feeds", "feeds/id:12", "recipes"])
-      expect(box(section("#about")).value).toContain('# conflict: transform old: the store now has "x"\n')
-   })
-
-   it("the merged text after a conflict loads into the outline, open entries kept open", async () => {
-      const STORE = DOC.replace("    title: Alpha\n", "    title: Alpha Store\n")
-      const MERGED = DOC.replace(
-         "    title: Alpha\n",
-         '    # conflict: the store now has "Alpha Store"\n    title: Alpha Two\n',
-      )
-      const conflicted: ConfigPlanView = {
-         changes: [],
-         conflicts: [
-            { kind: "feed", key: "0", label: "Alpha Two", field: "title", mine: '"Alpha Two"', store: '"Alpha Store"' },
-         ],
-         merged: MERGED,
-         base: STORE,
-         plan: "fp-c",
-      }
-      const calls = open({ "POST /api/config/plan": [json(200, conflicted), json(200, NO_CHANGES)] })
-      const b = feedBox("id:0")
-      type(b, b.value.replace("title: Alpha\n", "title: Alpha Two\n"))
-      button("Review changes").click()
-      await settle()
-      button("Back to editing").click()
-      expect(section("feeds").open).toBe(true)
-      expect(entry("feeds", "id:0").open).toBe(true)
-      expect(entry("feeds", "id:12").open).toBe(false)
-      const merged = box(entry("feeds", "id:0"))
-      expect(merged.value).toBe(
-         '  - id: 0\n    # conflict: the store now has "Alpha Store"\n    title: Alpha Two\n    url: https://a.example.com/feed\n',
-      )
-      expect(document.activeElement).toBe(merged)
-      expect(text().value).toBe(MERGED) // both views take a replaced text
-      button("Review changes").click()
-      await settle()
-      expect(writes(calls).at(-1)!.body).toEqual({ base: STORE, yaml: MERGED })
-   })
-
-   // Review Focus 5: nothing switches the view or types into it while a
-   // request is out.
-   it("the switch and every box are disabled or read-only while a Review is in flight", async () => {
-      const held = pending()
-      open({ "POST /api/config/plan": [held.answer] })
-      const b = feedBox("id:0")
-      button("Review changes").click()
-      await settle()
-      for (const l of ["Outline", "Whole text", "Expand all", "Collapse all"]) expect(button(l).disabled, l).toBe(true)
-      expect(b.readOnly).toBe(true)
       expect(text().readOnly).toBe(true)
-      toggle(entry("feeds", "id:12")) // a box opened meanwhile is read-only too
-      expect(box(entry("feeds", "id:12")).readOnly).toBe(true)
-      button("Whole text").click()
-      expect(visible(outline())).toBe(true)
-      held.settle(json(200, { ...PLAN, base: DOC }))
+      expect(button("Expand all").disabled).toBe(true)
+      expect(button("Collapse all").disabled).toBe(true)
+      arrow(3).click() // still folds
+      expect(text().value).toContain("    title: Foo")
+      expect(doc()).toBe(OPENED)
+      heldPlan.settle(json(200, PLAN))
       await settle()
-      button("Back to editing").click()
-      for (const l of ["Outline", "Whole text", "Expand all", "Collapse all"]) expect(button(l).disabled, l).toBe(false)
-      expect(b.readOnly).toBe(false)
-      expect(box(entry("feeds", "id:12")).readOnly).toBe(false)
-      expect(text().readOnly).toBe(false)
-   })
-
-   it("the switch is disabled while an Apply is in flight, and back when it fails; the list hides Expand all", async () => {
-      const held = pending()
-      open({
-         "POST /api/config/plan": [json(200, { ...PLAN, base: DOC })],
-         "POST /api/config/apply": [held.answer],
-      })
-      button("Review changes").click()
-      await settle()
-      expect(topButtons()).toEqual(["Outline", "Whole text"])
+      expect(topButtons()).toEqual([])
       button("Apply").click()
       await settle()
-      expect(button("Outline").disabled).toBe(true)
-      expect(button("Whole text").disabled).toBe(true)
-      held.settle(json(500, { error: "disk full" }))
+      expect(button("Back to editing").disabled).toBe(true)
+      heldApply.settle(json(500, { error: "disk full" }))
       await settle()
-      expect(button("Outline").disabled).toBe(false)
-      expect(button("Whole text").disabled).toBe(false)
       button("Back to editing").click()
-      expect(topButtons()).toEqual(["Outline", "Whole text", "Expand all", "Collapse all"])
+      expect(text().readOnly).toBe(false)
+      expect(topButtons()).toEqual(["Expand all", "Collapse all"])
+      expect(button("Expand all").disabled).toBe(false)
+      expect(button("Collapse all").disabled).toBe(false)
+   })
+
+   it("Keep editing and Back to editing give the focus back to the box with its selection", async () => {
+      stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
+      draw()
+      edit(EDITED)
+      const t = text()
+      const a = t.value.indexOf("Foo")
+      t.setSelectionRange(a, a + 3)
+      t.focus()
+      const asked = ed.leaveCheck()
+      expect(await now(asked)).toBe("pending")
+      button("Keep editing").click()
+      expect(await asked).toBe(false)
+      expect(document.activeElement).toBe(t)
+      expect(selected(t)).toBe("Foo")
+      button("Review changes").click()
+      await settle()
+      button("Back to editing").click()
+      expect(document.activeElement).toBe(t)
+      expect(selected(t)).toBe("Foo")
    })
 })

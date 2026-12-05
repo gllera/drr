@@ -717,7 +717,7 @@ dialog.srr-mdlg.srr-settings .srr-settings-section[data-section="recipes"] {
    editor; manage.css's .srr-config-* rules match through the host's `config`
    class). The editor fills the section, and the section the page below its
    heading, unbounded in width (a YAML line is long): a column whose active
-   pane (the outline, the whole text, the change list) takes what the title
+   pane (the folding editor, the change list) takes what the title
    row and the bars leave, and scrolls itself. Below its least height the
    page's main scrolls instead. */
 dialog.srr-mdlg.srr-settings {

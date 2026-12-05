@@ -23,8 +23,6 @@ export const CATEGORY_MODE_KEY = "drr-category-mode"
 // The device's relevance threshold (nav.ts, D189): "0".."3", the
 // lowest tier the lanes show; 0 shows every article.
 export const MIN_TIER_KEY = "drr-min-tier"
-// The Configuration dialog's view (manage/config.ts, D205): "text", else the outline.
-export const CONFIG_VIEW_KEY = "drr-config-view"
 // The device's one reading cursor (the surface hash). Moved here — ENG5.
 export const HASH_KEY = "srr-hash"
 // RDR16 podcast mini-player: the device's preferred playback rate.
