@@ -4,7 +4,7 @@ import type { Browser, Page } from "puppeteer"
 import { startDrr, type DrrServe } from "../drr-serve"
 import type { FeedServer } from "../harness"
 import { launchBrowser, waitList, waitReader } from "./helpers"
-import { api, drain, frames, settled, sleep, waitFlag } from "./kit"
+import { api, drain, frames, openLaneSheet, settled, sleep, waitFlag, waitSheetClosed } from "./kit"
 import { clickRow, hitTest, seedSplit, splitFeeds, visible, waitOpened, withPage } from "./split-kit"
 
 // The split view (body.srr-split, ≥1000px), continued: split.e2e.test.ts's later
@@ -198,12 +198,16 @@ describe("browser: split view (two-pane desktop), the panes kept in step", () =>
       it("after a Show-read flip", async () => {
          await withPage(browser, async (p) => {
             const id = await openRead(p, "news title 3")
-            // The lane sheet's Show read (D207), then the sheet closed.
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
-            await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
-            await sleep(400)
+            // The lane sheet's Show read (D207): a real open and click, the
+            // eye pressed as the proof the flip landed, then the sheet closed.
+            await openLaneSheet(p)
+            await p.click(".srr-picker-showread")
+            await p.waitForFunction(
+               () => document.querySelector(".srr-picker-showread")?.getAttribute("aria-pressed") === "true",
+               { timeout: 20_000 },
+            )
             await p.keyboard.press("Escape")
+            await waitSheetClosed(p)
             await settled(p)
             // Show read on: the pane lists the read article it shows.
             await p.waitForFunction(

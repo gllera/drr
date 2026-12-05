@@ -4,7 +4,7 @@ import type { Browser, Page } from "puppeteer"
 import { startDrr, type DrrServe } from "../drr-serve"
 import type { FeedServer } from "../harness"
 import { launchBrowser, waitFilled, waitList, waitReader } from "./helpers"
-import { api, drain, settled, sleep } from "./kit"
+import { api, drain, openLaneSheet, settled, sleep, waitSheetClosed } from "./kit"
 import { clickRow, seedSplit, splitFeeds, visible, waitOpened, withPage } from "./split-kit"
 
 // The two-pane split view (body.srr-split, ≥1000px), driven through the real
@@ -527,13 +527,30 @@ describe("browser: split view (two-pane desktop)", () => {
          // Show read ON, then OFF, from the lane sheet (D207): the
          // second flip re-anchors the list at the lane's oldest unread — a
          // different article from the one on screen.
+         // A real open (the sheet up and still) and a real click on the eye,
+         // whose pressed state is the proof the flip landed; the sheet is still
+         // up after it (it stays open on a flip), and Escape closes it.
          const flipShowRead = async () => {
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
-            await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
-            await sleep(400)
+            await openLaneSheet(p)
+            const was = await p.$eval(".srr-picker-showread", (e) => e.getAttribute("aria-pressed"))
+            await p.click(".srr-picker-showread")
+            await p.waitForFunction(
+               (w) => document.querySelector(".srr-picker-showread")?.getAttribute("aria-pressed") !== w,
+               { timeout: 20_000 },
+               was,
+            )
+            expect(await p.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
             await p.keyboard.press("Escape")
-            await p.waitForFunction(() => !document.body.classList.contains("srr-loading"), { timeout: 20_000 })
+            await waitSheetClosed(p)
+            // The flip's list rebuild has landed: rows are back and Next is live
+            // again (it is disabled while the list it steps through rebuilds).
+            await p.waitForFunction(
+               () =>
+                  !document.body.classList.contains("srr-loading") &&
+                  document.querySelectorAll(".srr-list a.srr-row").length > 0 &&
+                  document.querySelector<HTMLButtonElement>(".srr-next")?.disabled === false,
+               { timeout: 20_000 },
+            )
          }
          await flipShowRead()
          await flipShowRead()

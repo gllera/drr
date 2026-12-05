@@ -147,8 +147,6 @@ const nav = vi.hoisted(() => {
       // The effective relevance threshold and its cycle (D189).
       minTier: vi.fn(() => 0),
       cycleMinTier: vi.fn(),
-      setMinTier: vi.fn(),
-      setCategoryMode: vi.fn(),
       cardTier: vi.fn<(id: number) => number | null>(() => null),
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
       // answers readstate's handle, or null when nothing is offered.

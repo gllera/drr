@@ -1275,27 +1275,44 @@ describe("show-read toggle (picker header)", () => {
       hooks.onToggleShowRead.mockReset()
    })
 
-   // The open is placed by its lane (D97): a Show-read flip between two opens
-   // changes the rows, and the next open still lands where its lane says (All:
-   // the top), never where the last one was scrolled to.
-   it("lands at the top when the view mode moved between two opens", async () => {
-      data.groupFeedsByTag.mockReturnValue({
-         tagged: new Map(),
-         sortedTags: [],
-         untagged: [feed({ id: 1, title: "A" }), feed({ id: 2, title: "B" })],
-      })
-      nav.isUnreadOnly.mockReturnValue(false)
-      hooks.onToggleShowRead.mockImplementation(() => nav.isUnreadOnly.mockReturnValue(true))
-      const picker = await mount()
-      const el = $(".srr-picker-scroll")
-      picker.open()
-      el.scrollTop = 120
-      $(".srr-picker-showread").click()
-      expect(hooks.onToggleShowRead).toHaveBeenCalledTimes(1)
-      picker.close()
-      picker.open()
-      expect(el.scrollTop).toBe(0)
-      hooks.onToggleShowRead.mockReset()
+   // The open is placed by its lane (D97), from the rows of the moment: a
+   // Show-read flip between two opens changes which rows stand above the
+   // lane's (unread-only drops the caught-up feeds), so the next open puts the
+   // lane's row at the scroller's bottom where it now sits, never where the
+   // last open's rows had it. jsdom has no layout: the active row's offset is
+   // faked from the mode, 900 with read articles shown, 500 without.
+   it("after a Show-read flip, the next open places the lane's row by the rows the flip left", async () => {
+      const spies = [
+         vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+            return this.classList.contains("srr-active") ? (nav.isUnreadOnly() ? 500 : 900) : 0
+         }),
+         vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+            return this.classList.contains("srr-active") ? 40 : 0
+         }),
+      ]
+      try {
+         data.groupFeedsByTag.mockReturnValue({
+            tagged: new Map(),
+            sortedTags: [],
+            untagged: [feed({ id: 1, title: "A" }), feed({ id: 5, title: "Five" })],
+         })
+         nav.getCurrentFilterKey.mockReturnValue("5")
+         nav.isUnreadOnly.mockReturnValue(false)
+         hooks.onToggleShowRead.mockImplementation(() => nav.isUnreadOnly.mockReturnValue(true))
+         const picker = await mount()
+         const el = $(".srr-picker-scroll")
+         Object.defineProperty(el, "clientHeight", { value: 400, configurable: true })
+         picker.open()
+         expect(el.scrollTop).toBe(900 + 40 - 400) // read shown: the row sits low
+         $(".srr-picker-showread").click()
+         expect(hooks.onToggleShowRead).toHaveBeenCalledTimes(1)
+         picker.close()
+         picker.open()
+         expect(el.scrollTop).toBe(500 + 40 - 400) // unread only: placed where the row now is
+      } finally {
+         for (const sp of spies) sp.mockRestore()
+         hooks.onToggleShowRead.mockReset()
+      }
    })
 })
 
