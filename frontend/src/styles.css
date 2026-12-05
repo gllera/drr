@@ -2781,9 +2781,10 @@ body.srr-view-list.srr-searching .srr-searchbar {
       display: none;
    }
 }
-/* The strip's pills — ★ (the saved lane as a toggle, D83), the unread-only
-   view toggle ("Show read", an eye since D153) and the relevance threshold
-   (D189), the list filters the lane sheet alone holds (D207).
+/* The strip's pills — ★ (the saved lane as a toggle, D83, a lane modifier),
+   and two of the three list filters the lane sheet alone holds (D207): the
+   unread-only view toggle ("Show read", an eye since D153) and the relevance
+   threshold (D189); the third, the list switch, is the split pill below.
    picker.ts shows each through the hidden property (the base [hidden] rule). A
    compact wire-voice pill: muted outline when off, accent-tinted when pressed —
    the same vocabulary as a selected picker row. */
@@ -2949,6 +2950,46 @@ body.srr-view-list.srr-searching .srr-searchbar {
       height: 2.75rem;
       margin-top: -16px;
       padding-top: 16px;
+   }
+}
+/* A narrow phone (under 375px: a 360px Android, a 320px one) fits the strip's
+   five controls on one row by closing the air between and inside them: a
+   smaller gap and side padding, a tighter All pill and list switch. Under 340px
+   the three round pills also come down to 40px, still a comfortable thumb
+   target; without this the list switch wrapped onto the search row (D207). */
+@media (max-width: 374px) {
+   .srr-picker-head {
+      gap: 0.3rem;
+      padding-inline: 0.75rem;
+   }
+   .srr-picker-all {
+      padding-inline: 0.6rem;
+   }
+   .srr-picker-all-count {
+      margin-left: 0.3rem;
+   }
+   .srr-picker-mode button {
+      padding-inline: 0.45rem;
+   }
+}
+@media (max-width: 339px) {
+   .srr-picker-head {
+      padding-inline: 0.6rem;
+   }
+   .srr-picker-all {
+      padding-inline: 0.5rem;
+   }
+   .srr-picker-saved,
+   .srr-picker-showread,
+   .srr-picker-tier {
+      min-width: 2.5rem;
+   }
+   .srr-picker-all,
+   .srr-picker-saved,
+   .srr-picker-mode,
+   .srr-picker-showread,
+   .srr-picker-tier {
+      min-height: 2.5rem;
    }
 }
 /* Split view: the sheet follows its opener (D97 addendum): the lane capsule

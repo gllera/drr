@@ -338,45 +338,52 @@ describe("browser: the relevance threshold", () => {
    // D207: the three list filters are back beside All and ★, so a
    // phone's strip carries five controls. With a profile (the threshold), a
    // tree (the switch) and a saved article (★), all five show on the strip's
-   // first row, at the coarse pointer's 44px, and nothing runs past the
-   // screen's edge.
-   it("on a phone the sheet's strip holds All, Show read, the threshold, ★ and the switch on one row, with no overflow", async () => {
-      const id = await api(d).idOf("Mars landing")
-      await api(d).save(id, true)
-      const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
-         viewport: { width: 390, height: 844, hasTouch: true },
-         wait: waitList,
-      })
-      try {
-         expect(await p.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true)
-         await openLaneSheet(p)
-         const strip = await p.evaluate(() => {
-            const sels = [
-               ".srr-picker-all",
-               ".srr-picker-showread",
-               ".srr-picker-tier",
-               ".srr-picker-saved",
-               ".srr-picker-mode",
-            ]
-            const boxes = sels.map((s) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect())
-            return {
-               shown: boxes.map((b) => b.width > 0 && b.height > 0),
-               leftToRight: boxes.every((b, i) => i === 0 || b.left >= boxes[i - 1].right),
-               oneRow: Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom)),
-               inside: boxes.every((b) => b.left >= 0 && b.right <= innerWidth),
-               noOverflow: document.documentElement.scrollWidth <= innerWidth,
-            }
+   // first row, at the coarse pointer's targets, and nothing runs past the
+   // screen's edge: on a 390px phone, a 360px one (a common Android width) and
+   // a 320px one, with All wearing the widest count its cap writes (×999+).
+   it.each([390, 360, 320])(
+      "on a %ipx phone the sheet's strip holds All, Show read, the threshold, ★ and the switch on one row, with no overflow",
+      async (width) => {
+         const id = await api(d).idOf("Mars landing")
+         await api(d).save(id, true)
+         const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
+            viewport: { width, height: 844, hasTouch: true },
+            wait: waitList,
          })
-         expect(strip).toEqual({
-            shown: [true, true, true, true, true],
-            leftToRight: true,
-            oneRow: true,
-            inside: true,
-            noOverflow: true,
-         })
-      } finally {
-         await close()
-         await api(d).save(id, false)
-      }
-   })
+         try {
+            expect(await p.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true)
+            await openLaneSheet(p)
+            await p.evaluate(() => {
+               document.querySelector(".srr-picker-all-count")!.textContent = "×999+"
+            })
+            const strip = await p.evaluate(() => {
+               const sels = [
+                  ".srr-picker-all",
+                  ".srr-picker-showread",
+                  ".srr-picker-tier",
+                  ".srr-picker-saved",
+                  ".srr-picker-mode",
+               ]
+               const boxes = sels.map((s) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect())
+               return {
+                  shown: boxes.map((b) => b.width > 0 && b.height > 0),
+                  leftToRight: boxes.every((b, i) => i === 0 || b.left >= boxes[i - 1].right),
+                  oneRow: Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom)),
+                  inside: boxes.every((b) => b.left >= 0 && b.right <= innerWidth),
+                  noOverflow: document.documentElement.scrollWidth <= innerWidth,
+               }
+            })
+            expect(strip).toEqual({
+               shown: [true, true, true, true, true],
+               leftToRight: true,
+               oneRow: true,
+               inside: true,
+               noOverflow: true,
+            })
+         } finally {
+            await close()
+            await api(d).save(id, false)
+         }
+      },
+   )
 })
