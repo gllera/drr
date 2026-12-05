@@ -13,7 +13,7 @@
 // One data dir for the file (D38), so the cases build on each other in order:
 // feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, a
 // recipe is created, Fetch all runs over what is left, and the Configuration
-// dialog renames feed 0 again.
+// dialog renames feed 0 twice more: in the whole text, then in the outline.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -552,6 +552,10 @@ describe("browser: the management dialogs", () => {
          expect(Math.abs(fit.dw)).toBeLessThanOrEqual(1)
          expect(Math.abs(fit.dh)).toBeLessThanOrEqual(1)
          expect(fit.bottom).toBeLessThanOrEqual(fit.ih)
+         // The outline is the default view (D205): this case edits the whole text.
+         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-outline:not([hidden])")
+         await clickDialogButton(page, "config", "Whole text")
+         await page.waitForSelector("dialog.srr-mdlg.config[open] textarea.srr-config-text:not([hidden])")
          const yaml = await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")
          expect(yaml).toMatch(/^# drr configuration\. /)
          expect(yaml).toContain("    title: Alpha Prime\n")
@@ -587,6 +591,68 @@ describe("browser: the management dialogs", () => {
          await waitDialog(page, "feed-editor", "Edit feed #0")
          expect(await $value(page, "#f_title")).toBe("Alpha Configured")
          expect((await api(d).state()).feeds["0"].title).toBe("Alpha Configured")
+      } finally {
+         await close()
+      }
+   })
+
+   // D205: a device with no view chosen (each case is a fresh
+   // browser context) opens the dialog in the outline, a column of collapsible
+   // blocks: the feed's entry, opened, holds its own box, and a title typed
+   // there is the one change Review lists and Apply applies.
+   it("the outline: open a feed, edit its title in its box, Review shows that one change (D205)", async () => {
+      const [page, close] = await open()
+      const cfg = "dialog.srr-mdlg.config[open]"
+      const feedEntry = `${cfg} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
+      try {
+         await openManage(page)
+         await page.click(".srr-picker .srr-picker-title-manage")
+         await page.waitForSelector("dialog.srr-info-dialog[open] .srr-info-config")
+         await page.click("dialog.srr-info-dialog[open] .srr-info-config")
+         await waitDialog(page, "config", "Configuration")
+         await page.waitForSelector(`${cfg} .srr-config-outline:not([hidden])`)
+         expect(await page.$(`${cfg} textarea.srr-config-text:not([hidden])`)).toBeNull()
+         expect(await page.$eval(`${cfg} .srr-config-view [aria-pressed="true"]`, (e) => e.textContent)).toBe("Outline")
+         // Every block starts closed, and a closed block has no box yet.
+         expect(await page.$$eval(`${cfg} .srr-config-outline details[open]`, (ds) => ds.length)).toBe(0)
+         expect(await page.$(`${feedEntry} > textarea.srr-config-box`)).toBeNull()
+
+         await page.click(`${cfg} details.srr-config-sec[data-key="feeds"] > summary`)
+         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
+         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Configured")
+         await page.click(`${feedEntry} > summary`)
+         const box = `${feedEntry}[open] > textarea.srr-config-box`
+         await page.waitForSelector(box, { visible: true })
+         expect(await $value(page, box)).toContain("    title: Alpha Configured\n")
+         // Typed for real: select the word, then the keyboard replaces it.
+         await page.$eval(box, (e) => {
+            const t = e as HTMLTextAreaElement
+            const at = t.value.indexOf("Alpha Configured") + "Alpha ".length
+            t.focus()
+            t.setSelectionRange(at, at + "Configured".length)
+         })
+         await page.keyboard.type("Outlined")
+         expect(await $value(page, box)).toContain("    title: Alpha Outlined\n")
+         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
+
+         const at = mark(d)
+         await clickDialogButton(page, "config", "Review changes")
+         await page.waitForSelector(`${cfg} .srr-config-review:not([hidden]) .srr-config-count`)
+         expect(
+            await page.$$eval("dialog.srr-mdlg.config .srr-config-list > li > .line", (ls) =>
+               ls.map((l) => l.textContent),
+            ),
+         ).toEqual(['~ feed 0 "Alpha Outlined"  title: Alpha Configured → Alpha Outlined'])
+         await clickDialogButton(page, "config", "Apply")
+         await waitGone(page, "config")
+         expect(since(d, at, /^POST \/api\/config\/plan$/)).toHaveLength(1)
+         expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(1)
+
+         await waitRowTitle(page, 0, "Alpha Outlined")
+         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
+         await waitDialog(page, "feed-editor", "Edit feed #0")
+         expect(await $value(page, "#f_title")).toBe("Alpha Outlined")
+         expect((await api(d).state()).feeds["0"].title).toBe("Alpha Outlined")
       } finally {
          await close()
       }

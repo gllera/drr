@@ -2,8 +2,8 @@
 // editor design's "Part 2"), the store card's "Configuration…": the store's
 // whole configuration (the dedup default, transforms, recipes, watch rules,
 // the relevance profile, the category tree, feeds and the tree's sources) as
-// the one YAML document `drr store edit` opens, in a plain monospaced
-// textarea, desktop-first. Review changes posts {base, yaml} to
+// the one YAML document `drr store edit` opens, in monospaced text boxes
+// (below), desktop-first. Review changes posts {base, yaml} to
 // POST /api/config/plan and shows the full change list in the same dialog,
 // worded as the terminal's (backend config_plan.go renderPlan), so both
 // surfaces say the same: every field before → after, a long text's line diff
@@ -45,11 +45,27 @@
 //
 // The dialog fills the page (srr-mdlg-full, D205): its title row
 // on top, the active pane taking the rest with its buttons at the bottom, and
-// each error's `line N` a link that selects that line in the text.
+// each error's `line N` a link that selects that line in the active view.
+//
+// The text has two views (D205). The outline, the default, is
+// the document as collapsible sections and entries, each entry its own box
+// (config-outline-view.ts over config-outline.ts's line partition, which
+// joins back byte for byte); Whole text is the one textarea. The title row's
+// switch, "Outline | Whole text", joins the boxes into the whole text or
+// splits it again (open blocks kept by key), and the device keeps the choice
+// (CONFIG_VIEW_KEY); Expand all and Collapse all sit beside it while the
+// outline is on show. The active view's text, current(), is what Review posts
+// and what the close guard compares with GET's; a replaced text (GET's, a
+// merged one) goes into both views. While a Review or an Apply is in flight
+// the switch and the expand buttons are disabled, and during a Review every
+// box is read-only too.
 
 import { ApiError } from "../api"
 import * as dialog from "../dialog"
+import { CONFIG_VIEW_KEY } from "../keys"
+import { lsGet, lsSet } from "../storage"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
+import { outlineView } from "./config-outline-view"
 import { closeDialog, h, notice, settle } from "./kit"
 import { mutated } from "./overview"
 import type {
@@ -89,6 +105,10 @@ function openConfigDialog(opened: string): void {
    let leaving = false
    // An Apply in flight: no close until it answers.
    let applying = false
+   // The active view: the outline, unless the device chose Whole text.
+   let outlineShown = lsGet(CONFIG_VIEW_KEY) !== "text"
+   // The outline box the operator was last in, which the focus goes back to.
+   let lastBox: HTMLTextAreaElement | null = null
 
    const errList = h("ul", { class: "formerr srr-config-errors", role: "alert" })
    const text = h("textarea", {
@@ -98,13 +118,18 @@ function openConfigDialog(opened: string): void {
       autocomplete: "off",
       "aria-label": "Configuration document (YAML)",
    })
-   text.value = opened
+   const outline = outlineView(() => {})
+   outline.el.addEventListener("focusin", (e) => {
+      if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("srr-config-box")) lastBox = e.target
+   })
+   replaceText(opened)
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
    const closeBtn = h("button", { class: "btn" }, "Close")
    const editPane = h(
       "div",
       { class: "srr-config-edit" },
       errList,
+      outline.el,
       text,
       h("div", { class: "row" }, closeBtn, reviewBtn),
    )
@@ -139,24 +164,99 @@ function openConfigDialog(opened: string): void {
          if (!applying) askDiscard()
       },
    }
-   // The title row; the view switch and the expand buttons join it later.
-   const top = h("div", { class: "srr-config-top" }, h("h3", {}, "Configuration"))
+   // The title row: the title, the view switch, and Expand all and Collapse
+   // all for the outline.
+   const outlineBtn = h("button", { class: "btn" }, "Outline")
+   const textBtn = h("button", { class: "btn" }, "Whole text")
+   const expandBtn = h("button", { class: "btn" }, "Expand all")
+   const collapseBtn = h("button", { class: "btn" }, "Collapse all")
+   const fold = h("div", { class: "srr-config-fold" }, expandBtn, collapseBtn)
+   const top = h(
+      "div",
+      { class: "srr-config-top" },
+      h("h3", {}, "Configuration"),
+      h("div", { class: "srr-config-view", role: "group", "aria-label": "View" }, outlineBtn, textBtn),
+      fold,
+   )
+   showView()
    const dlg = dialog.openDialog(
       "srr-mdlg config srr-mdlg-full",
       [top, discardBar, deletedLine, editPane, reviewPane],
       opts,
    )
+   focusText()
    window.addEventListener("beforeunload", onBeforeUnload)
    closeBtn.addEventListener("click", requestClose)
    keepBtn.addEventListener("click", keepEditing)
    discardBtn.addEventListener("click", leave)
    reviewBtn.addEventListener("click", () => void review())
+   outlineBtn.addEventListener("click", () => setView(true))
+   textBtn.addEventListener("click", () => setView(false))
+   expandBtn.addEventListener("click", () => outline.expandAll())
+   collapseBtn.addEventListener("click", () => outline.collapseAll())
 
-   // Whether closing now would lose text: the box differs from what GET
-   // loaded (a merged text loaded after a conflict holds the operator's
+   // The active view's text: what Review posts.
+   function current(): string {
+      return outlineShown ? outline.text() : text.value
+   }
+
+   // replaceText puts a text in place of the one being edited, in both views.
+   function replaceText(t: string): void {
+      text.value = t
+      outline.load(t)
+   }
+
+   // setView switches to the outline or the whole text, carrying the edits
+   // over: the boxes joined into the whole text, or the whole text split again
+   // (the open blocks kept), and remembers the choice on this device.
+   function setView(toOutline: boolean): void {
+      if (toOutline === outlineShown) return
+      if (toOutline) outline.load(text.value)
+      else text.value = outline.text()
+      outlineShown = toOutline
+      lsSet(CONFIG_VIEW_KEY, toOutline ? "outline" : "text")
+      showView()
+   }
+
+   // showView shows the active view, presses its half of the switch, and shows
+   // Expand all and Collapse all while the outline is on show (not the list).
+   function showView(): void {
+      outline.el.hidden = !outlineShown
+      text.hidden = outlineShown
+      outlineBtn.setAttribute("aria-pressed", String(outlineShown))
+      textBtn.setAttribute("aria-pressed", String(!outlineShown))
+      fold.hidden = !outlineShown || editPane.hidden
+   }
+
+   // While a Review or an Apply is in flight the view stays as it is.
+   function lockView(on: boolean): void {
+      outlineBtn.disabled = textBtn.disabled = expandBtn.disabled = collapseBtn.disabled = on
+   }
+
+   // focusText gives the focus back to the text (Keep editing, Back to
+   // editing, the dialog opening): the whole text, or in the outline the box
+   // the operator was last in, its selection as the browser kept it, while it
+   // is on show; else (a re-split replaced it, its block was closed) the
+   // outline's own pick: its first open box, or its first summary.
+   function focusText(): void {
+      if (!outlineShown) text.focus()
+      else if (lastBox !== null && boxShown(lastBox)) lastBox.focus()
+      else outline.focus()
+   }
+
+   // boxShown: the box is still the outline's, and every block holding it is open.
+   function boxShown(b: HTMLTextAreaElement): boolean {
+      if (!outline.el.contains(b)) return false
+      for (let p = b.parentElement; p !== null && p !== outline.el; p = p.parentElement)
+         if (p instanceof HTMLDetailsElement && !p.open) return false
+      return true
+   }
+
+   // Whether closing now would lose text: the active view's differs from what
+   // GET loaded (a merged text loaded after a conflict holds the operator's
    // changes, so it counts).
    function edited(): boolean {
-      return text.value !== opened
+      return current() !== opened
    }
 
    // A reload, a closed tab or a navigation away would lose the edited text,
@@ -187,7 +287,7 @@ function openConfigDialog(opened: string): void {
 
    function keepEditing(): void {
       discardBar.hidden = true
-      if (reviewPane.hidden) text.focus()
+      if (reviewPane.hidden) focusText()
       else reviewPane.querySelector<HTMLButtonElement>(".row .btn")?.focus()
    }
 
@@ -196,9 +296,14 @@ function openConfigDialog(opened: string): void {
       closeDialog(dlg)
    }
 
-   // goToLine focuses the whole text and selects line n, without its newline,
-   // then scrolls it into view.
+   // goToLine selects line n, without its newline, and scrolls it into view:
+   // in the outline, opening the section and the entry that hold it; in the
+   // whole text, focusing it.
    function goToLine(n: number): void {
+      if (outlineShown) {
+         outline.reveal(n)
+         return
+      }
       const rows = text.value.split("\n")
       if (n < 1 || n > rows.length) return
       let start = 0
@@ -229,13 +334,16 @@ function openConfigDialog(opened: string): void {
    function editing(): void {
       reviewPane.hidden = true
       editPane.hidden = false
-      text.focus()
+      showView()
+      focusText()
    }
 
    async function review(): Promise<void> {
-      const req = { base, yaml: text.value }
+      const req = { base, yaml: current() }
       reviewBtn.disabled = true
       text.readOnly = true // the list shown is this text's
+      outline.setReadOnly(true)
+      lockView(true)
       discardBar.hidden = true
       showErrors([])
       showDeleted([])
@@ -248,6 +356,8 @@ function openConfigDialog(opened: string): void {
       } finally {
          reviewBtn.disabled = false
          text.readOnly = false
+         outline.setReadOnly(false)
+         lockView(false)
       }
    }
 
@@ -273,7 +383,7 @@ function openConfigDialog(opened: string): void {
       back.addEventListener("click", () => {
          // The merged text pairs with the plan's base: the two move together.
          if (conflicts.length > 0 && p.merged !== undefined) {
-            text.value = p.merged
+            replaceText(p.merged)
             base = p.base
          }
          editing()
@@ -288,6 +398,7 @@ function openConfigDialog(opened: string): void {
       reviewPane.replaceChildren(...kids)
       editPane.hidden = true
       reviewPane.hidden = false
+      showView()
       // Not Apply: an Enter must never confirm a list nobody read.
       back.focus()
    }
@@ -297,6 +408,7 @@ function openConfigDialog(opened: string): void {
       applyBtn.disabled = back.disabled = true
       applyBtn.textContent = "Applying…"
       applying = true
+      lockView(true)
       discardBar.hidden = true
       err.textContent = ""
       showDeleted([])
@@ -314,6 +426,7 @@ function openConfigDialog(opened: string): void {
          applying = false
          applyBtn.textContent = "Apply"
          applyBtn.disabled = back.disabled = false
+         lockView(false)
          refused(e, err)
          return
       }

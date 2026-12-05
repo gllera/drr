@@ -84,7 +84,7 @@ kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `lay
 
 The management dialogs are `manage/` (D81): `feed-editor.ts` (the feed card, with
 `feed-health.ts`'s readouts), `group-card.ts` (the store and tag cards), `recipes.ts`,
-`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, `config.ts` (the store card's Configuration…: the whole configuration as one YAML document, its change list and apply over `/api/config`, D204; a 400's errors and a 409's new list ride `ApiError.body`), over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
+`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, `config.ts` (the store card's Configuration…: the whole configuration as one YAML document, its change list and apply over `/api/config`, D204; a 400's errors and a 409's new list ride `ApiError.body`; it opens as an outline, with a Whole text switch, `drr-config-view`, D205) with `config-outline.ts` (the document cut into sections and entries, a pure line partition: `joinDoc(splitDoc(t)) === t`, no YAML parse) and `config-outline-view.ts` (the outline's collapsible blocks, a box per entry, made when it first opens), over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
 snapshot), `api.ts` (`mapi`, `errText`), `fetch.ts` (the one "Fetch all" runner), `health.ts`,
 `preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg`.
 

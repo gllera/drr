@@ -1051,7 +1051,8 @@ dialog.srr-mdlg {
    }
    /* The outline view (manage/config-outline-view.ts, D205):
       one collapsible block per section, entries indented under their section,
-      each box as tall as its text so the page scrolls, never a box. */
+      each box as tall as its text so the outline scrolls, a box only sideways.
+      The edit pane shows the outline or the whole text, never both. */
    & .srr-config-outline {
       flex: 1;
       min-height: 0;
@@ -1092,11 +1093,47 @@ dialog.srr-mdlg {
       resize: none;
       tab-size: 2;
    }
+   & textarea.srr-config-text[hidden],
+   & .srr-config-outline[hidden] {
+      display: none;
+   }
    & .srr-config-top {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 0.4em 1em;
+      margin: 0 0 0.6em;
+   }
+   & .srr-config-top h3 {
+      margin: 0;
+   }
+   /* The view switch, "Outline | Whole text": two joined buttons, the active
+      view's pressed in the signal colour as a picked chip is; Expand all and
+      Collapse all after it, while the outline is on show. */
+   & .srr-config-view {
+      display: inline-flex;
+   }
+   & .srr-config-view button.btn:first-child {
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
+   }
+   & .srr-config-view button.btn:last-child {
+      margin-inline-start: -1px;
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
+   }
+   & .srr-config-view button.btn[aria-pressed="true"] {
+      position: relative; /* its signal border over its neighbour's */
+      border-color: var(--signal);
+      color: var(--signal);
+      font-weight: 600;
+   }
+   & .srr-config-fold {
+      display: flex;
+      gap: 0.4em;
+   }
+   & .srr-config-fold[hidden] {
+      display: none;
    }
    & .srr-config-edit,
    & .srr-config-review {
