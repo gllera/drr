@@ -387,8 +387,9 @@ dialog.srr-mdlg.srr-settings .srr-settings-section[data-section="shortcuts"] {
    feed…), the find box, and the lane sheet's Manage-face rows as they were
    drawn there (styles.css's .srr-picker-filter rules, copied: every feed
    under its tag's caption, the chip, the title, the host, the grade tint).
-   The editor in place is manage.css's, under this page's dialog.srr-mdlg; the
-   tag rollup is styles.css's .srr-info-* grids. */
+   The editor in place takes its parts from manage.css (under this page's
+   dialog.srr-mdlg) and its layout from the rules below; the tag rollup is
+   styles.css's .srr-info-* grids. */
 dialog.srr-settings .srr-settings-section[data-section="feeds"] {
    & .srr-feeds-head {
       display: flex;
@@ -482,20 +483,165 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
       font-size: var(--text-sm);
       text-align: center;
    }
-   /* The tag's rollup: its title and the way back on one row, then the grids.
-      The title is the tag's name, so it reads as one (capitalized by CSS,
-      D155), not in the kit's upper-case label voice. */
+   /* A sub-view's title (the tag's rollup, the feed editor) is a heading in
+      the page's sans voice, not the kit's upper-case label. The tag's name
+      reads as one (capitalized by CSS, D155). */
+   & :is(.srr-feeds-tag, .feed-editor) > .card-head h3 {
+      font-family: var(--font-sans);
+      font-size: var(--text-lg);
+      font-weight: 600;
+      letter-spacing: normal;
+      text-transform: none;
+   }
    & .srr-feeds-tag .card-head {
       align-items: center;
       margin-bottom: 1rem;
       & h3 {
-         font-family: var(--font-sans);
-         font-size: var(--text-lg);
-         font-weight: 600;
-         letter-spacing: normal;
          text-transform: capitalize;
       }
    }
+
+   /* The feed editor at the page's size (D208): one field per
+      row with room between them. Narrow (a phone), a field's name sits over
+      its control; from 42rem of editor width (a container query, so the
+      section's width decides, not the window's) the names take a column of
+      their own and each control, its status line and its hint the column
+      beside it, the name on the control's first baseline. A field's name is
+      the page's sans in the secondary ink; the kit's small mono capitals stay
+      the voice of the structure (Advanced and its four stages). The text
+      inputs share one width, a pipe step keeps the whole column, a day count
+      the kit's short box. */
+   & .feed-editor {
+      container-type: inline-size;
+   }
+   & .feed-editor .card-head {
+      margin-bottom: 0.5rem;
+   }
+   & .feed-editor .field {
+      margin-top: 1.4rem;
+   }
+   & .feed-editor .field > label:not(.check) {
+      margin: 0 0 0.45rem;
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      letter-spacing: normal;
+      text-transform: none;
+      color: var(--fg-2);
+   }
+   & .feed-editor .field > .tag-chips {
+      margin-top: 0;
+   }
+   & .feed-editor .field > .tag-chips + input#f_tag {
+      max-width: 20rem;
+   }
+   & .feed-editor :is(#f_title, #f_url, #f_ingest, #f_secrets) {
+      max-width: 44rem;
+   }
+   /* The URL probe's line takes room only while it says something. */
+   & .feed-editor .resolve-status:empty {
+      display: none;
+   }
+   & .feed-editor .field p.hint {
+      margin-top: 0.4rem;
+      max-width: 62ch;
+   }
+   /* A checkbox's field: the box and its sentence, then the hint under the
+      sentence. */
+   & .feed-editor .field > label.check {
+      gap: 0.6rem;
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
+      letter-spacing: normal;
+      text-transform: none;
+      color: var(--fg);
+      & input[type="checkbox"] {
+         flex: none;
+         width: 1.05rem;
+         height: 1.05rem;
+      }
+   }
+   & .feed-editor .field > label.check + p.hint {
+      padding-left: 1.65rem;
+   }
+
+   /* The Advanced fold: a rule and a roomy summary, then its stages, each a
+      caption in the kit's voice over its fields. */
+   & .feed-editor details.adv {
+      margin-top: 2.25rem;
+      padding-top: 0.4rem;
+   }
+   & .feed-editor details.adv > summary {
+      min-height: 2.5rem;
+   }
+   & .feed-editor .adv-stage {
+      margin-top: 1.5rem;
+      & > h4 {
+         margin: 0;
+         padding-bottom: 0.4rem;
+         border-bottom: 1px solid var(--faint);
+         font-family: var(--font-mono);
+         font-size: 0.68rem;
+         font-weight: 700;
+         letter-spacing: 0.12em;
+         text-transform: uppercase;
+         color: var(--muted);
+      }
+      & > .field:first-of-type {
+         margin-top: 1rem;
+      }
+   }
+
+   /* The footer stays on screen while the fields scroll under it: Save is
+      never a scroll away. The page's own ground, a rule above. A scroller's
+      bottom padding (a desktop's main) insets where a sticky box stops, so
+      the shadow lays the same ground over that strip, and nothing scrolls
+      into view below the buttons. */
+   & .feed-editor > .row {
+      position: sticky;
+      bottom: 0;
+      margin-top: 2rem;
+      padding: 0.85rem 0 max(0.85rem, env(safe-area-inset-bottom));
+      background: var(--bg);
+      border-top: 1px solid var(--faint);
+      box-shadow: 0 2rem 0 var(--bg);
+   }
+   & .feed-editor > .formerr:not(:empty) {
+      margin-top: 1.25rem;
+   }
+
+   @container (min-width: 42rem) {
+      & .feed-editor .field {
+         display: grid;
+         grid-template-columns: 10.5rem minmax(0, 1fr);
+         column-gap: 2rem;
+         align-items: baseline;
+         margin-top: 1.6rem;
+         & > * {
+            grid-column: 2;
+         }
+         & > label:not(.check):first-child {
+            grid-column: 1;
+            grid-row: 1;
+            margin: 0;
+         }
+      }
+      & .feed-editor .adv-stage > .field:first-of-type {
+         margin-top: 1.1rem;
+      }
+      /* The feed's own actions (Preview, Fetch now) stand apart from the
+         form's (Cancel, Save), and every button has a desktop's size. */
+      & .feed-editor > .row {
+         gap: 0.6rem;
+         & button.btn {
+            padding: 0.55em 1em;
+         }
+         & .delete-left ~ button.btn:nth-last-child(2) {
+            margin-left: 1rem;
+         }
+      }
+   }
+
    /* The editor's five footer buttons fit a phone's width on one line with a
       little less air each; the row's wrap stays as the fallback. */
    @media (max-width: 480px) {
@@ -514,6 +660,14 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
          min-height: 2.75rem;
       }
    }
+}
+
+/* While the feed editor's footer sticks to the scroller's bottom, whatever is
+   scrolled into view (a focused field, a tapped chip) stops above it, never
+   under it: the main scrolls on a desktop, the body on a phone. The desktop's
+   footer also stands its main's bottom padding (2rem) off the edge. */
+dialog.srr-mdlg.srr-settings :is(.srr-settings-main, .srr-settings-body):has(.feed-editor) {
+   scroll-padding-bottom: 7rem;
 }
 
 /* ── categories ── */

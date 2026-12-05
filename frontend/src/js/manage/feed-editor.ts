@@ -102,6 +102,15 @@ function choiceChips<T>(
    return () => cur
 }
 
+// A field is one setting: its label first, then its control and any status
+// line or hint, in one div.field. settings.css lays it out: the label in a
+// column of its own beside the rest when the editor is wide, above it when
+// narrow (D208). A checkbox's field starts with its label.check, which
+// wraps the box and sits in the control column.
+function field(...kids: Node[]): HTMLElement {
+   return h("div", { class: "field" }, ...kids)
+}
+
 // checkChip is the same gap as the Advanced fold's summary chip.
 export function checkChip(min: number): string {
    return min % 60 === 0 ? `every ${min / 60}h` : `every ${min}m`
@@ -190,7 +199,7 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
    })
    // Recipes are a closed set, so the picker is chips alone — one chip per
    // recipe, `default` first, exactly one always active. Picking one re-probes.
-   const recipeChips = h("div", { class: "tag-chips" })
+   const recipeChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Recipe" })
    const recipeVal = choiceChips(
       recipeChips,
       "recipe choice",
@@ -377,15 +386,15 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
 
    // The advanced fold: overrides, retention and display flags live behind a
    // native <details>. It opens itself when anything inside is non-default; while
-   // closed the summary wears one chip per value set.
+   // closed the summary wears one chip per value set, in the fold's order.
    const advValues = (): string[] => {
       const days = expireVal()
       const dd = dedupVal()
       return [
-         ingestIn.value.trim() && "ingest",
-         pipeSteps.some((s) => s.trim()) && "pipe",
-         splitScopes(secretsIn.value).length > 0 && "secrets",
          checkVal() > 0 && checkChip(checkVal()),
+         ingestIn.value.trim() && "ingest",
+         splitScopes(secretsIn.value).length > 0 && "secrets",
+         pipeSteps.some((s) => s.trim()) && "pipe",
          summarize.checked && "summarize",
          days > 0 && `expire ${days}d`,
          dd === -1 ? "dedup off" : dd > 0 && `dedup ${dd}d`,
@@ -396,56 +405,55 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
    const advChips = h("span", { class: "adv-chips" })
    const drawAdvChips = () => advChips.replaceChildren(...advValues().map((t) => h("span", { class: "chip" }, t)))
    drawAdvChips()
-   const checkField = (input: HTMLInputElement, label: string, hint: string) =>
-      h("div", { class: "field" }, h("label", { class: "check" }, input, label), h("p", { class: "hint" }, hint))
+   const hint = (text: string) => h("p", { class: "hint" }, text)
+   const checkField = (input: HTMLInputElement, label: string, text: string) =>
+      field(h("label", { class: "check" }, input, label), hint(text))
+   const daysField = (input: HTMLInputElement, label: string, text: string) =>
+      field(
+         h("label", { for: input.id }, label),
+         h("div", { class: "inline-field" }, input, h("span", { class: "unit" }, "days")),
+         hint(text),
+      )
+   // The fold's settings in the order an article meets them (D208):
+   // fetched (how often, by what, with which secrets), processed (the pipe,
+   // the summary), kept (expiry, the dedup pool) and shown. Each stage is a
+   // titled group of fields.
+   const stage = (title: string, ...fields: HTMLElement[]) =>
+      h("div", { class: "adv-stage" }, h("h4", {}, title), ...fields)
    const adv = h(
       "details",
       { class: "adv", ontoggle: drawAdvChips },
       h("summary", {}, "Advanced", advChips),
-      h("label", { for: "f_ingest" }, "Ingest"),
-      ingestIn,
-      h("p", { class: "hint" }, "Only this feed. #feed or a shell command."),
-      h("label", {}, "Pipe"),
-      pipeBox,
-      h("label", { for: "f_secrets" }, "Secret scopes"),
-      secretsIn,
-      h("p", { class: "hint" }, "Only this feed. drr.yaml scopes its external commands may see."),
-      h(
-         "div",
-         { class: "field" },
-         h("label", {}, "Check at most every"),
-         checkChips,
-         h("p", { class: "hint" }, "drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
-      ),
-      checkField(
-         summarize,
-         "Summarize new articles",
-         "Each new article gets an AI summary, shown first in the reader.",
-      ),
-      h(
-         "div",
-         { class: "field-duo" },
-         h(
-            "div",
-            { class: "field" },
-            h("label", { for: "f_expire" }, "Expire after"),
-            h("div", { class: "inline-field" }, expire, h("span", { class: "unit" }, "days")),
-            h("p", { class: "hint" }, "0 keeps articles forever."),
+      stage(
+         "Fetching",
+         field(
+            h("label", {}, "Check at most every"),
+            checkChips,
+            hint("drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
          ),
-         h(
-            "div",
-            { class: "field" },
-            h("label", { for: "f_dedup" }, "Dedup pool"),
-            h("div", { class: "inline-field" }, dedupDays, h("span", { class: "unit" }, "days")),
-            h("p", { class: "hint" }, "0 = store default; -1 disables it here."),
+         field(h("label", { for: "f_ingest" }, "Ingest"), ingestIn, hint("Only this feed. #feed or a shell command.")),
+         field(
+            h("label", { for: "f_secrets" }, "Secret scopes"),
+            secretsIn,
+            hint("Only this feed. drr.yaml scopes its external commands may see."),
          ),
       ),
-      h(
-         "div",
-         { class: "field-duo" },
-         checkField(noTitle, "Hide article titles", "For microblog feeds without real titles."),
+      stage(
+         "Processing",
+         field(h("label", {}, "Pipe"), pipeBox),
+         checkField(
+            summarize,
+            "Summarize new articles",
+            "Each new article gets an AI summary, shown first in the reader.",
+         ),
+      ),
+      stage(
+         "Keeping",
+         daysField(expire, "Expire after", "0 keeps articles forever."),
+         daysField(dedupDays, "Dedup pool", "0 = store default; -1 disables it here."),
          checkField(dedupTitle, "Also dedup by title", "A re-post with a new guid but the same headline."),
       ),
+      stage("Showing", checkField(noTitle, "Hide article titles", "For microblog feeds without real titles.")),
    )
    if (advValues().length) adv.open = true
 
@@ -466,24 +474,18 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
       readouts.push(buildFeedContent(ch, f?.past_week), health.notes)
    }
 
-   const urlField = [h("label", { for: "f_url" }, "URL"), url, status]
-   const titleField = [h("label", { for: "f_title" }, "Title"), title]
-   // Tag and Recipe share one row (two columns, one under 480px, like the
-   // Advanced fold's pairs): the tag field with its chips on the left, the
-   // recipe chips on the right.
-   const tagRecipe = h(
-      "div",
-      { class: "field-duo" },
-      h("div", { class: "field" }, h("label", { for: "f_tag" }, "Tag"), tagChips, tag),
-      h("div", { class: "field" }, h("label", {}, "Recipe"), recipeChips),
-   )
+   // One field per setting, Tag and Recipe included: the page is wide enough
+   // for each to have its own row (D208).
+   const urlField = field(h("label", { for: "f_url" }, "URL"), url, status)
+   const titleField = field(h("label", { for: "f_title" }, "Title"), title)
    const el = h(
       "div",
       { class: "feed-editor" },
       head,
       ...readouts,
-      ...(isEdit ? [...titleField, ...urlField] : [...urlField, ...titleField]),
-      tagRecipe,
+      ...(isEdit ? [titleField, urlField] : [urlField, titleField]),
+      field(h("label", { for: "f_tag" }, "Tag"), tagChips, tag),
+      field(h("label", {}, "Recipe"), recipeChips),
       adv,
       err,
    )

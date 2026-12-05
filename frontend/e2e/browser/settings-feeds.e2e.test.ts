@@ -232,4 +232,63 @@ describe("browser: Settings › Feeds", () => {
          await close()
       }
    })
+
+   // The editor at the page's size (D208): from 42rem of editor
+   // width a field's name stands in a column beside its control, on the
+   // control's first line; the footer stays at the window's bottom while the
+   // fields scroll under it; and a field scrolled into view from below stops
+   // above the footer, never under it (the scroller's scroll-padding).
+   it("the editor's fields sit beside their names, and its footer stays in view without hiding a field scrolled to", async () => {
+      const [page, close] = await open()
+      try {
+         await openSettings(page, "feeds")
+         await page.click(`${HOST} a.srr-manage-row[data-value="0"]`)
+         await waitEditor(page, "Edit feed #0")
+         await page.click(`${EDITOR} details.adv > summary`)
+         const row = await page.$eval(EDITOR, (ed) => {
+            const label = ed.querySelector("label[for=f_title]")!.getBoundingClientRect()
+            const box = ed.querySelector("#f_title")!.getBoundingClientRect()
+            return { beside: label.right < box.left, level: label.top > box.top && label.bottom < box.bottom }
+         })
+         expect(row).toEqual({ beside: true, level: true })
+         // Scrolled to the top, the footer is already on screen, Save hit-testable.
+         const save = () =>
+            page.$eval(EDITOR, (ed) => {
+               const btn = [...ed.querySelectorAll<HTMLButtonElement>(":scope > .row > button")].find(
+                  (b) => b.textContent === "Save",
+               )!
+               const r = btn.getBoundingClientRect()
+               return {
+                  inView: r.top >= 0 && r.bottom <= window.innerHeight,
+                  hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === btn,
+               }
+            })
+         expect(await save()).toEqual({ inView: true, hit: true })
+         // A field in the middle of the fold, scrolled into view from below to
+         // the nearest edge (how Safari and Firefox bring a focused field into
+         // view, and how a click's scroll lands: Chrome's focus() centres
+         // instead), stops clear of the footer.
+         for (const id of ["f_summarize", "f_expire"]) {
+            const clear = await page.$eval(
+               EDITOR,
+               (ed, i) => {
+                  ed.closest(".srr-settings-main")!.scrollTop = 0
+                  const el = ed.querySelector(`#${i}`)!
+                  el.scrollIntoView({ block: "nearest" })
+                  const r = el.getBoundingClientRect()
+                  const foot = ed.querySelector(":scope > .row")!.getBoundingClientRect()
+                  return {
+                     above: r.bottom <= foot.top,
+                     hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el,
+                  }
+               },
+               id,
+            )
+            expect(clear, id).toEqual({ above: true, hit: true })
+         }
+         expect(await save()).toEqual({ inView: true, hit: true })
+      } finally {
+         await close()
+      }
+   })
 })

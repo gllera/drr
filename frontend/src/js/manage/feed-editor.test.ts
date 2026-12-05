@@ -6,7 +6,8 @@
 // re-probes when the grant is edited (admin/preview.test.ts's cases, over
 // mapi); a 409 on Save stays in the editor (Review Focus 2); a landed Save
 // and a confirmed Delete leave it once, and an add hears its new id (feed 0
-// included, D5, D42). Tag and Recipe share one .field-duo row. In edit mode
+// included, D5, D42). Each setting is one div.field, and the Advanced
+// fold's are grouped in four stages, Fetching to Showing (D208). In edit mode
 // the card's head carries the title and the status block, the content line
 // and the fetch notes follow it before the fields, "Fetch now" sits in the
 // footer after Preview — all read from the resident state's feed — and
@@ -379,29 +380,88 @@ describe("the editor", () => {
       expect(chips.map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
    })
 
-   it("Tag and Recipe sit side by side in one field-duo, the label/for pairing kept", async () => {
+   // D208: one div.field per setting, its label first.
+   const fields = (root: Element) => [...root.querySelectorAll<HTMLElement>(":scope > .field")]
+   const names = (fs: HTMLElement[]) => fs.map((f) => f.firstElementChild!.textContent)
+
+   it("one field per setting: Title, URL, Tag, Recipe in edit mode (URL first to add), the label/for pairing kept", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
       mountEditor(FEED)
-      const duo = editor()!.querySelector<HTMLElement>(":scope > .field-duo")!
-      expect(duo).not.toBeNull()
-      const fields = [...duo.querySelectorAll<HTMLElement>(":scope > .field")]
-      expect(fields).toHaveLength(2)
-      const [left, right] = fields
-      // Left: the Tag label, the tag chips and the (hidden) name box, in that order.
-      const tagLabel = left.querySelector<HTMLLabelElement>("label[for=f_tag]")!
-      expect(tagLabel.textContent).toBe("Tag")
-      expect(tagLabel.nextElementSibling).toBe(left.querySelector(".tag-chips"))
-      expect(left.querySelector(".tag-chips")!.nextElementSibling).toBe(input("f_tag"))
-      expect(left.querySelector(".tag-chips .chip.choice:not(.none):not(.new)")?.textContent).toBe("news")
-      // Right: the Recipe label and the recipe chips (default first, the feed's active).
-      expect(right.querySelector("label")?.textContent).toBe("Recipe")
-      const recipes = [...right.querySelectorAll<HTMLButtonElement>(".tag-chips .chip.recipe")]
+      const top = fields(editor()!)
+      expect(names(top)).toEqual(["Title", "URL", "Tag", "Recipe"])
+      const [title, url, tag, recipe] = top
+      expect(title.querySelector("label[for=f_title]")?.nextElementSibling).toBe(input("f_title"))
+      // The URL's probe line follows its box, inside the field.
+      expect(input("f_url").nextElementSibling).toBe(url.querySelector(".resolve-status"))
+      // Tag: the label, the chips and the (hidden) name box, in that order.
+      const tagLabel = tag.querySelector<HTMLLabelElement>(":scope > label[for=f_tag]")!
+      expect(tagLabel.nextElementSibling).toBe(tag.querySelector(".tag-chips[aria-label=Tag]"))
+      expect(tagLabel.nextElementSibling!.nextElementSibling).toBe(input("f_tag"))
+      expect(tag.querySelector(".tag-chips .chip.choice:not(.none):not(.new)")?.textContent).toBe("news")
+      // Recipe: the label and the recipe chips, a named group (default first, the feed's active).
+      const recipes = [...recipe.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Recipe] .chip.recipe")]
       expect(recipes.map((b) => b.textContent)).toEqual(["default", "tg"])
       expect(recipes.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"])
-      expect(right.querySelector("input")).toBeNull()
-      // The duo precedes the Advanced fold.
-      expect(duo.nextElementSibling).toBe($(".feed-editor details.adv"))
+      expect(recipe.querySelector("input")).toBeNull()
+      // Recipe is the last field before the Advanced fold.
+      expect(recipe.nextElementSibling).toBe($(".feed-editor details.adv"))
+
+      document.body.replaceChildren()
+      mountEditor(null)
+      expect(names(fields(editor()!))).toEqual(["URL", "Title", "Tag", "Recipe"])
+   })
+
+   it("the Advanced fold groups its fields in the order an article meets them, its chips in the same order", async () => {
+      stubFetch(snapshot([]))
+      await loadOverview()
+      const all = feed({
+         id: 3,
+         check_minutes: 60,
+         ingest: "srr-telegram",
+         secrets: ["tg"],
+         pipe: ["#default"],
+         summarize: true,
+         expire_days: 30,
+         dedup_days: -1,
+         dedup_title: true,
+         no_title: true,
+      })
+      mountEditor(all)
+      const adv = $<HTMLDetailsElement>(".feed-editor details.adv")!
+      const stages = [...adv.querySelectorAll<HTMLElement>(":scope > .adv-stage")]
+      expect(stages.map((s) => s.firstElementChild!.matches("h4") && s.firstElementChild!.textContent)).toEqual([
+         "Fetching",
+         "Processing",
+         "Keeping",
+         "Showing",
+      ])
+      expect(stages.map((s) => names(fields(s)))).toEqual([
+         ["Check at most every", "Ingest", "Secret scopes"],
+         ["Pipe", "Summarize new articles"],
+         ["Expire after", "Dedup pool", "Also dedup by title"],
+         ["Hide article titles"],
+      ])
+      // Every control of the fold is in a stage; nothing hangs loose under the summary.
+      expect([...adv.children].map((c) => c.tagName)).toEqual(["SUMMARY", "DIV", "DIV", "DIV", "DIV"])
+      // A checkbox's field starts with its label.check, the box inside it.
+      expect(input("f_summarize").closest(".field")!.firstElementChild).toBe(input("f_summarize").parentElement)
+      expect(input("f_expire").closest(".field")!.querySelector("label[for=f_expire]")).not.toBeNull()
+      expect(input("f_dedup").closest(".field")!.querySelector("label[for=f_dedup]")).not.toBeNull()
+      // Closed, the summary's chips name the values set in the fold's order.
+      adv.open = false
+      adv.dispatchEvent(new Event("toggle"))
+      expect([...adv.querySelectorAll("summary .chip")].map((c) => c.textContent)).toEqual([
+         "every 1h",
+         "ingest",
+         "secrets",
+         "pipe",
+         "summarize",
+         "expire 30d",
+         "dedup off",
+         "dedup title",
+         "no titles",
+      ])
    })
 })
 
@@ -497,7 +557,7 @@ describe("the status block, the content line and the notes", () => {
       expect(head()!.children[1]).toBe(status)
       expect(content.previousElementSibling).toBe(head())
       expect(fetchNotes.previousElementSibling).toBe(content)
-      expect(fetchNotes.nextElementSibling).toBe($(".feed-editor label[for=f_title]"))
+      expect(fetchNotes.nextElementSibling).toBe($(".feed-editor label[for=f_title]")!.parentElement)
       expect($(".feed-editor .formerr")?.nextElementSibling).toBe(footer())
       expect(dlg.lastElementChild).toBe(footer())
       // The status line: the grade button (its word, its streak badge, the

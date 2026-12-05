@@ -182,27 +182,6 @@ dialog.srr-mdlg {
       color: var(--fg-2);
       font-size: 0.9em;
    }
-   & .field-duo {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      column-gap: 1.4em;
-      align-items: start;
-   }
-   & .field-duo > .field {
-      min-width: 0;
-   }
-   /* Chips right under a bare label (the Recipe column of the Tag/Recipe duo,
-      D85) take the gap an input would have left, so the two columns' chips
-      sit level; stacked to one column the pairs keep a row's breathing room. */
-   & .field-duo > .field > label + .tag-chips {
-      margin-top: 0.6em;
-   }
-   @media (max-width: 480px) {
-      & .field-duo {
-         grid-template-columns: 1fr;
-         row-gap: 0.8em;
-      }
-   }
    & .muted {
       color: var(--muted);
       font-size: 0.85em;
