@@ -1,11 +1,9 @@
 // menus.ts — the two anchored menus and the marks behind one of them.
 //
 // The SETTINGS menu is the ··· button's card (.srr-settings, the phone list's
-// left edge and the split list pane's controls), in four groups by scope: this
-// lane (search, mark all read), this device (the reading and image-proxy
-// dialogs, the category-mode toggle), the server (the three management surfaces — the picker's Manage
-// mode, Recipes, Maintenance; admin-integration design §4) and help (the
-// shortcuts card), then Settings…, the full-page Settings view, over the
+// left edge and the split list pane's controls): this lane's two acts (search,
+// mark all read), then a rule and Settings…, the full-page Settings view
+// (settings/page.ts, D206), which holds every setting, over the
 // freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
@@ -16,18 +14,8 @@
 // an effect over model.readRev / model.stateRev. Imports search-ui (the
 // settings menu's search row points at it) but never reader.ts or app.ts:
 // everything app-level arrives through MenuDeps.
-import {
-   bindPressMenu,
-   showContextMenu,
-   showImgProxyDialog,
-   showReadingDialog,
-   showShortcutsDialog,
-   type MenuItem,
-} from "./dropdown"
+import { bindPressMenu, showContextMenu, type MenuItem } from "./dropdown"
 import { el } from "./els"
-import { showCategoriesDialog } from "./manage/categories"
-import { showMaintenanceDialog } from "./manage/maintenance"
-import { showRecipesDialog } from "./manage/recipes"
 import * as nav from "./nav"
 import * as picker from "./picker"
 import { enterSearch } from "./search-ui"
@@ -88,30 +76,14 @@ export function bindMarkMenu(anchor: HTMLElement): void {
    bindPressMenu(anchor, markMenuItems)
 }
 
-// ── Management dialogs ────────────────────────────────────────────────────────
+// ── The settings menu ─────────────────────────────────────────────────────────
 
-// Recipes and Maintenance are native <dialog>s (manage/kit.ts) opened from
-// this menu; there is no admin page. Each reads the overview snapshot when it
-// opens and notices a failed read itself, so the items fire and forget. The
-// third management surface, the feed editor, is the picker's (Manage mode):
-// "Manage feeds…" opens the picker with that mode already pressed.
-
-// ── Filter picker & settings menu ─────────────────────────────────────────────
-
-// The ··· button's anchored settings menu — everything the retired config
-// surface owned minus the filter picker (its own overlay now, opened from the
-// lane capsule's name), the Show-read toggle (moved to the picker's header) and
-// the category mode (the picker's list switch, D152).
-// Four groups and Settings…, separated by rules and ordered by how often each
-// is reached for:
+// The ··· button's anchored settings menu: this lane's two acts, then a rule
+// and Settings…, the one way to every setting (D206):
 //
 //   this lane     Search articles… · [Mark all as read]
-//   this device   Reading… · Image proxy…  (device preferences)
-//   the server    Manage feeds… · Recipes… · Maintenance…  (operator surfaces,
-//                 writes shared config — set apart from the device rows above)
-//   help          Shortcuts and gestures…, next to the status footer (freshness,
-//                 version), so the tail reads as "about"
-//   Settings…     the full-page Settings view (settings/page.ts)
+//   Settings…     the full-page Settings view (settings/page.ts), over the
+//                 status footer (freshness, version)
 //
 // Items derive fresh on every open (the mark gate), so nothing needs
 // re-rendering in place.
@@ -126,25 +98,11 @@ function settingsMenuItems(): MenuItem[] {
    // this menu isn't even on. Same function, same undo, same gate and scope (the
    // lane the list is showing); absent where it would do nothing.
    if (nav.canMarkLaneRead()) items.push({ label: "Mark all as read", action: markAllRead })
-   items.push(
-      { separator: true },
-      { label: "Reading…", action: showReadingDialog },
-      { label: "Image proxy…", action: showImgProxyDialog },
-      { separator: true },
-      { label: "Manage feeds…", action: () => picker.openManage() },
-      { label: "Recipes…", action: () => void showRecipesDialog() },
-      { label: "Categories…", action: () => void showCategoriesDialog() },
-      { label: "Maintenance…", action: () => void showMaintenanceDialog() },
-      { separator: true },
-      // The shortcuts card's pointer home (RDR10). `?` opens the same card, but a
-      // shortcut is the one place a keymap must not be the ONLY way in. It also
-      // lists the touch gestures, each of which is otherwise invisible.
-      { label: "Shortcuts and gestures…", action: showShortcutsDialog },
-      // The full-page Settings view (D206), last, after its own
-      // rule: every setting above moves into it, section by section.
-      { separator: true },
-      { label: "Settings…", action: () => openSettings() },
-   )
+   // Settings, after its own rule. Its Shortcuts section is also the
+   // shortcuts listing's pointer home (RDR10): `?` opens it, but a shortcut is
+   // the one place a keymap must not be the ONLY way in, and it lists the
+   // touch gestures, each of which is otherwise invisible.
+   items.push({ separator: true }, { label: "Settings…", action: () => openSettings() })
    return items
 }
 

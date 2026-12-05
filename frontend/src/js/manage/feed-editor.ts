@@ -1,10 +1,8 @@
 // manage/feed-editor.ts — the feed editor, which is the one feed card (D82):
 // admin's add / edit feed modal (admin/feeds.ts's openFeedModal) over the
 // kit. buildFeedEditor builds it as an element its host shows: Settings ›
-// Feeds draws it in place of its list (settings/feeds.ts, D206),
-// and openFeedEditor, with its editFeed / addFeed doors from the picker's
-// Manage face, opens it as a native <dialog> above the picker
-// (admin-integration design §4.1, §4.6) until those doors go. The tag chips
+// Feeds draws it in place of its list (settings/feeds.ts, D206).
+// The tag chips
 // ("untagged", the vocabulary, a bare "+" chip named "New tag" opening the
 // name box) and the recipe chips come from the overview snapshot, which the
 // host reads first; the save is a full-replace PUT / POST through saveDialog,
@@ -13,28 +11,15 @@
 // Delete leave the editor through the host's `leave`. In edit mode the card's
 // head carries the status block and the content line built by feed-health.ts
 // from the resident state's feed, and "Fetch now" sits in the footer; the
-// host's dispose (the dialog's close, the section moving on) aborts a fetch
-// in flight. Nothing here writes a model atom: a saved mutation ends in
+// host's dispose (the section moving on) aborts a fetch in flight. Nothing here writes a model atom: a saved mutation ends in
 // overview.mutated(), which asks the reader for a refresh — how the picker
 // and the Feeds section learn of a renamed or added feed.
 
 import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
 import { buildFeedContent, buildFeedHealth } from "./feed-health"
-import {
-   closeDialog,
-   confirmDelete,
-   dialogRow,
-   h,
-   loadOverviewOrNotice,
-   notice,
-   openDialog,
-   recipeNames,
-   saveDialog,
-   splitScopes,
-   stepsEditor,
-} from "./kit"
-import { feedView, overview } from "./overview"
+import { confirmDelete, dialogRow, h, recipeNames, saveDialog, splitScopes, stepsEditor } from "./kit"
+import { overview } from "./overview"
 import { openPreviewDialog } from "./preview"
 import type { FeedListView, ResolveResult } from "./types"
 
@@ -136,8 +121,8 @@ export interface FeedEditor {
 // probe runs on a repointed URL. Tags and recipes come from overview(), so
 // the host loads the snapshot first. Field ids are admin's (f_title, f_url,
 // f_tag, …). `leave` is the kit's Closer the form leaves by: Cancel, a landed
-// Save and a confirmed Delete call it, once each (a Settings section's
-// ctx.closer(), the dialog wrapper's close). `onSaved`, when given, hears the
+// Save and a confirmed Delete call it, once each (the Feeds section's
+// ctx.closer()). `onSaved`, when given, hears the
 // saved feed's id just before a Save leaves: an add learns its new id from
 // the answer, so its host can find the new row (D206).
 export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSaved?: (id: number) => void): FeedEditor {
@@ -518,39 +503,4 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
       // A "Fetch now" stream dies with the editor, however it goes.
       dispose: () => health?.abort(),
    }
-}
-
-// openFeedEditor opens the editor as a dialog (the Manage face's door, until
-// Settings › Feeds replaces it): the editor's parts are the dialog's own
-// children, its leave closes the dialog, and the dialog's close, however it
-// comes, disposes it.
-export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
-   let dlg: HTMLDialogElement | null = null
-   const ed = buildFeedEditor(f, () => {
-      if (dlg !== null) closeDialog(dlg)
-   })
-   dlg = openDialog("feed-editor srr-mdlg-md", ...ed.el.childNodes)
-   dlg.addEventListener("close", ed.dispose)
-   ed.focus()
-   return dlg
-}
-
-// editFeed opens the editor for a feed id (feed 0 included, D5) over a fresh
-// snapshot. A missing id and a failed read are noticed, not thrown: the
-// callers are click handlers.
-export async function editFeed(id: number): Promise<void> {
-   if ((await loadOverviewOrNotice()) === null) return
-   const f = feedView(id)
-   if (f === null) {
-      notice.show(`No feed with id ${id}`)
-      return
-   }
-   openFeedEditor(f)
-}
-
-// addFeed opens the empty editor over a fresh snapshot (its tag and recipe
-// chips come from there).
-export async function addFeed(): Promise<void> {
-   if ((await loadOverviewOrNotice()) === null) return
-   openFeedEditor(null)
 }

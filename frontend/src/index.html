@@ -175,23 +175,18 @@
               dialog assistive tech sees. Touches on the scrim land on the section,
               so they never reach the list underneath, which keeps its scroll
               position untouched. .srr-picker-sheet is the panel, rising from the
-              bottom at half height (data-detent="half" on the section; "full" for
-              the Manage face, or after a drag up). Top to bottom: the grip row
+              bottom at half height (data-detent="half" on the section; "full"
+              after a drag up). Top to bottom: the grip row
               (the drag handle between the detents, and ⌄, the focusable dismiss),
               the list's own scroller, then the controls strip on the sheet's
               bottom edge, under the thumb: after the list in the DOM as on
-              screen, so Tab walks the rows, then the controls. Two faces (D82)
-              share this skeleton: the FILTER face, opened by a tap on the lane
-              capsule (.srr-lane-name), into whose .srr-picker-filter picker.ts
-              renders the tag groups, the watch rules and the feed rows (chips,
-              health tints, inline ×N unread counts), scrolled so the current
-              lane's row sits just above the controls; picking one closes the
-              sheet and re-filters the list. The MANAGE face, opened only by the
-              settings menu's "Manage feeds…" (picker.openManage), has "Manage
-              feeds" (the store card) and "Add feed…" in the strip, then every
-              feed once under plain tag captions, a feed row opening the feed
-              card (the editor). picker.ts swaps the title, the strip's controls
-              and the search placeholder with the face. -->
+              screen, so Tab walks the rows, then the controls. A tap on the lane
+              capsule (.srr-lane-name) opens it, and picker.ts renders into its
+              .srr-picker-filter the tag groups (or the category tree), the watch
+              rules and the feed rows (chips, health tints, inline ×N unread
+              counts), scrolled so the current lane's row sits just above the
+              controls; picking one closes the sheet and re-filters the list. It
+              holds lanes only: the settings live in Settings (D206). -->
          <section class="srr-picker" role="dialog" aria-modal="true" aria-label="Feeds" hidden>
             <div class="srr-picker-sheet">
                <!-- The grip row: the handle says the sheet drags (picker.ts drags
@@ -205,87 +200,34 @@
                   </button>
                </div>
                <!-- The list's scroller: it owns the panel's scrollTop (the lane
-                    placement, the Manage face's remembered offset, the query's park
-                    at the top), and a coarse pointer's open focuses it, so it is a
-                    named group (picker.ts renames it "Manage feeds" on that face). -->
+                    placement, the query's park at the top), and a coarse pointer's
+                    open focuses it, so it is a named group (picker.ts renames it
+                    "Categories" in category mode). -->
                <div class="srr-picker-scroll" role="group" aria-label="Feeds and tags">
                   <div class="srr-picker-filter" aria-label="Filter"></div>
                </div>
-               <!-- The controls strip, in visual order: the title, then "Add feed…",
-                    or "Show read", ★ and the list switch (D154), at the
+               <!-- The controls strip, in visual order: the title, then ★ at the
                     row's far end; the search on its own row below. -->
                <header class="srr-picker-head">
-                  <!-- The title is the All control on the Filter face (D83): "All"
-                       with the store-wide unread count, a tap picking the All lane;
-                       the Manage face's title is the store card's control instead:
-                       "Manage feeds", a tap opening "All feeds" (the pulse, Fetch all,
-                       Maintenance…). picker.ts swaps them with the face (the hidden
-                       property). -->
+                  <!-- The title is the All control (D83): "All" with the store-wide
+                       unread count, a tap picking the All lane. -->
                   <h2 class="srr-picker-title">
                      <button class="srr-picker-all" type="button" title="Show all feeds">All<span class="srr-picker-all-count"></span></button>
-                     <button class="srr-picker-title-manage" type="button" hidden title="All feeds">Manage feeds</button>
                   </h2>
-                  <!-- The Manage face's one extra control (admin-integration design §4.6,
-                       D82): "Add feed…" opens the empty feed editor. picker.ts shows it
-                       with that face alone (the hidden property). -->
-                  <button class="srr-picker-add" hidden>Add feed…</button>
-                  <!-- The unread-only view toggle (was in the settings menu): an eye,
-                       icon-only like ★ and the list switch (D153), its name
-                       in aria-label and title. aria-pressed tracks the mode — pressed =
-                       read articles shown; picker.ts syncs it, and hides it on the Manage
-                       face, which lists every feed. -->
-                  <button class="srr-picker-showread" aria-pressed="false" aria-label="Show read articles" title="Show read articles">
-                     <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
-                        <circle cx="12" cy="12" r="3" />
-                     </svg>
-                  </button>
-                  <!-- The relevance threshold (D189): three dots, the first N
-                       filled for "N and above" (tier.ts tierDots, which picker.ts puts in
-                       on every render()), hollow and unpressed at All. A press steps All →
-                       Must read → Worth reading → Maybe → All with the sheet staying open
-                       (like Show read). Hidden on the Manage and saved faces, and while
-                       the state has no relevance profile. -->
-                  <button class="srr-picker-tier" aria-pressed="false" aria-label="Relevance: all articles" title="Relevance" hidden></button>
                   <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
                        is a saved lane; a press is a modifier on the lane shown (All ⇄ the
                        plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
-                       it) with the sheet staying open (like Show read). While pressed the
-                       Filter face is its saved face: the feeds with saved articles and
-                       their saved counts, Show read hidden. Absent while nothing is saved
-                       and on the Manage face; picker.ts syncs it on every render(). It sits
-                       in the end group between Show read and the list switch
-                       (D154; it sat by the title before). -->
+                       it) with the sheet staying open. While pressed the list is the
+                       saved face: the feeds with saved articles and their saved counts.
+                       Absent while nothing is saved; picker.ts syncs it on every
+                       render(). -->
                   <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
                      <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
                   </button>
-                  <!-- The list switch (D152): what the Filter face lists, its
-                       feeds and tags or the category tree, i.e. the device's category
-                       mode (was the settings menu's "Categories instead of tags" row).
-                       Two halves of one pill, each pressed while its face is the list's;
-                       a press on the other half flips the mode with the sheet staying
-                       open. picker.ts syncs them on every render() and hides the pair on
-                       the Manage face, and while there is no tree with the mode off. -->
-                  <div class="srr-picker-mode" role="group" aria-label="List by">
-                     <button class="srr-picker-mode-tags" type="button" aria-pressed="true" aria-label="Feeds and tags" title="Feeds and tags">
-                        <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
-                           <path d="M3 12V4h8l10 10-8 8z" />
-                           <circle cx="7.5" cy="8.5" r="1.4" />
-                        </svg>
-                     </button>
-                     <button class="srr-picker-mode-cats" type="button" aria-pressed="false" aria-label="Categories" title="Categories">
-                        <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
-                           <path d="M5 4v14M5 9h8M5 18h8" />
-                           <circle cx="16" cy="9" r="2.2" />
-                           <circle cx="16" cy="18" r="2.2" />
-                           <circle cx="5" cy="4" r="1.6" />
-                        </svg>
-                     </button>
-                  </div>
                   <!-- Type-to-filter (RDR9), the strip's second row, full width.
                        picker.ts narrows the ALREADY-RENDERED rows by folded substring (a
                        visibility pass, never a rebuild — the unread badges on them
-                       survive); on the Manage face it reads "Find a feed…". -->
+                       survive). -->
                   <div class="srr-picker-search">
                      <span class="srr-search-icon" aria-hidden="true"></span>
                      <input type="search" class="srr-picker-search-input" aria-label="Filter feeds and tags" placeholder="Filter feeds…" autocomplete="off" enterkeyhint="done" />
@@ -416,7 +358,6 @@
                <button class="srr-player-close" aria-label="Hide player" title="Hide player">
                   <svg class="srr-dismiss-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>
                </button>
-               <button class="srr-player-rate" aria-label="Playback speed">1×</button>
             </div>
             <div class="srr-player-now">
                <div class="srr-player-media"></div>

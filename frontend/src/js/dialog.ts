@@ -2,11 +2,11 @@
 // native <dialog> shown with showModal: it sits in the browser's top layer,
 // above the lane sheet, the floating controls and every dialog opened before
 // it, and the rest of the page is inert (the browser keeps focus inside it, so
-// there is no Tab trap here). The management dialogs (manage/kit.ts), the
-// reader's cards (dropdown.ts's shortcuts, reading and image-proxy dialogs,
-// manage/group-card.ts's store and tag cards) and the error popup (app.ts) all
-// open through it, and they stack: the last one shown is on top, so an error
-// raised over a feed editor lands above it, reachable.
+// there is no Tab trap here). The Settings page (settings/page.ts), the
+// management dialogs over it (manage/kit.ts: the confirmations, the previews,
+// the OPML import review) and the error popup (app.ts) all open through it,
+// and they stack: the last one shown is on top, so an error raised over a
+// feed editor lands above it, reachable.
 //
 // Keys. While a dialog is open its keys stop at it: Escape is claimed
 // (preventDefault, so app.ts's keymap stands down and the browser runs no

@@ -10,9 +10,7 @@
 // the card's head carries the title and the status block, the content line
 // and the fetch notes follow it before the fields, "Fetch now" sits in the
 // footer after Preview — all read from the resident state's feed — and
-// dispose() aborts a "Fetch now" in flight. Two cases keep the dialog wrapper
-// (editFeed / openFeedEditor, the Manage face's door until it goes): feed 0
-// opens as a dialog, and the dialog's Escape aborts the fetch.
+// dispose() aborts a "Fetch now" in flight.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Feed } from "../data"
@@ -28,7 +26,7 @@ const nav = vi.hoisted(() => ({ feedUnread: vi.fn<(feed: number) => number>(() =
 vi.mock("../nav", () => nav)
 
 import { setNotice } from "./kit"
-import { buildFeedEditor, checkChip, checkLabel, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
+import { buildFeedEditor, checkChip, checkLabel, deleteConfirmQuestion } from "./feed-editor"
 import { loadOverview } from "./overview"
 
 const feed = (over: Partial<FeedListView>): FeedListView => ({
@@ -303,23 +301,6 @@ describe("save", () => {
       await vi.waitFor(() => expect(leave).toHaveBeenCalled())
       await new Promise((r) => setTimeout(r, 0))
       expect(leave).toHaveBeenCalledTimes(1)
-   })
-})
-
-describe("the dialog wrapper (the Manage face's door)", () => {
-   it("editFeed(0) opens feed 0's editor as a dialog whose children are the editor's parts; Cancel closes it", async () => {
-      stubFetch(snapshot([feed({ id: 0, title: "Zero", url: "https://zero.example/rss" })]))
-      await editFeed(0)
-      const dlg = $<HTMLDialogElement>("dialog.srr-mdlg.feed-editor")!
-      expect(dlg.open).toBe(true)
-      expect(dlg.querySelector(":scope > .card-head > h3")?.textContent).toBe("Edit feed #0")
-      expect(dlg.lastElementChild!.matches(".row")).toBe(true)
-      expect(dlg.querySelector("div.feed-editor")).toBeNull()
-      expect(input("f_url").value).toBe("https://zero.example/rss")
-      expect(input("f_title").value).toBe("Zero")
-      expect(document.activeElement).toBe(input("f_title"))
-      buttonByText("Cancel").click()
-      expect($("dialog.srr-mdlg.feed-editor")).toBeNull()
    })
 })
 
@@ -642,26 +623,6 @@ describe("the status block, the content line and the notes", () => {
       expect(btn.disabled).toBe(true)
       const refresh = await import("../refresh")
       expect(refresh.requestRefresh).not.toHaveBeenCalled() // the stream never reached its end
-   })
-
-   it("the dialog wrapper: Escape closes it and aborts a Fetch now the same way", async () => {
-      data.db.feeds = { 7: stateFeed({ id: 7 }) }
-      let signal: AbortSignal | null | undefined
-      stubFetch(snapshot([FEED]), {
-         "/api/fetch": (_p, init) => {
-            signal = init?.signal
-            return heldSSE([], signal)
-         },
-      })
-      await loadOverview()
-      openFeedEditor(FEED)
-      const dlg = $<HTMLDialogElement>("dialog.srr-mdlg.feed-editor")!
-      dlg.querySelector<HTMLButtonElement>(":scope > .row > .srr-info-fetch")!.click()
-      await settle()
-      expect(signal!.aborted).toBe(false)
-      dlg.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      expect($("dialog.srr-mdlg.feed-editor")).toBeNull()
-      expect(signal!.aborted).toBe(true)
    })
 })
 

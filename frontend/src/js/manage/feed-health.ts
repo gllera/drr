@@ -1,12 +1,12 @@
 // manage/feed-health.ts — a feed's health and content readouts, as the feed
 // card shows them (admin-integration design §4.1, D82): the grade a feed's
-// vitals earn (feedGrade, which the picker's row tint and the tag cards'
-// census share), the status line — the graded word as a button that opens a
+// vitals earn (feedGrade, which the picker's and Settings › Feeds' row tints
+// and the group rollups' census share), the status line — the graded word as a button that opens a
 // detail panel of timestamps, the age of the last fetch, "Fetch now" — whose
 // rows the fetch stream rewrites live, and the Content line (footprint,
 // articles, the past week's, unread) in one muted sentence. The info-grid primitives
-// (infoSection, addRow, fmtTime) are exported too: the store and
-// tag cards in picker.ts build the titled grids the feed card no longer has.
+// (infoSection, addRow, fmtTime) are exported too: the group rollups
+// (group-card.ts) build the titled grids the feed card no longer has.
 //
 // Everything here reads the resident /api/state's feed (data.Feed): the
 // vitals the reader already holds. Nothing writes a model atom — a fetch that
@@ -227,9 +227,9 @@ export interface FeedHealth {
 
 // buildFeedHealth builds the status section for a feed as the resident state
 // lists it. One line: the status button (feedGrade's word, the streak as
-// "×N"), the age of the last fetch, and the actions row with "Fetch now"
-// (`.srr-info-actions > .srr-info-fetch`, pushed to the far end), which
-// streams POST /api/fetch?id= into the rows. Under it, hidden until the
+// "×N"), the age of the last fetch, and "Fetch now" (`.srr-info-fetch`,
+// which the editor puts in its footer), which streams POST /api/fetch?id=
+// into the rows. Under it, hidden until the
 // button is tapped, the detail panel: Last fetched, Last new article, Latest
 // published, Failed attempts (when the streak is nonzero). Then the error box
 // (when the feed carries an error). The panel toggles on the button, which

@@ -24,14 +24,12 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
    host.classList.add("maintenance")
    let disposed = false
 
-   // The store card's body without its actions row: Fetch all is the panel
-   // below, and Maintenance… and Configuration… are sections of this page.
+   // The store's rollup (group-card.ts); Fetch all is the panel below it.
    const rollup = h(
       "div",
       { class: "srr-store-rollup" },
       buildGroupInfo(Object.values(data.db.feeds), true, nav.allUnread()),
    )
-   rollup.querySelector(".srr-info-actions")?.remove()
 
    const fetchP = fetchPanel()
    const check = storeCheckPanel()

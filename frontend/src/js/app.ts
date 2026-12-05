@@ -14,6 +14,7 @@
 import * as data from "./data"
 import * as digestRead from "./digest-read"
 import { closeDialog, showDialog, topDialog, type DialogOpts } from "./dialog"
+import { closeMenu } from "./dropdown"
 import { el } from "./els"
 import { registerEffects } from "./effects"
 import { countBadge } from "./fmt"
@@ -144,12 +145,11 @@ function holdRendering<T>(fn: () => T): T {
 }
 let retryFn: (() => void) | null = null
 
-// The picker's ★ toggle (D83, D84) moves the lane, and its Show read and
-// relevance threshold (D189) buttons re-enter it, with the overlay staying
-// open — the lane changes that are not picks. showList and showReader close
-// the picker on every other path (a reader landing renders through showReader
-// too); this flag, set only around those navigations (keepingSheet), keeps it
-// on both surfaces.
+// The picker's ★ toggle (D83, D84) moves the lane with the overlay staying
+// open — the one lane change from the sheet that is not a pick. showList and
+// showReader close the picker on every other path (a reader landing renders
+// through showReader too); this flag, set only around that navigation
+// (keepingSheet), keeps it on both surfaces.
 let pickerStays = false
 
 async function keepingSheet(fn: () => Promise<void>): Promise<void> {
@@ -827,30 +827,18 @@ function savedToggleTokens(): string[] {
    return [nav.SAVED_TOKEN]
 }
 
-// The unread (catch-up) toggle — the picker header's "Show read" button. The
-// flip is a write (model.unreadOnly, nav's); the list, the reader's chrome, the
-// badge and the open picker follow it. A reader PLACEHOLDER is the one thing an
-// effect cannot re-derive — it takes a lane switch, whose landing renders
-// through showReader: made from the open sheet, it keeps the sheet up, as ★
-// does (keepingSheet).
-function toggleUnseenOnly() {
-   nav.setUnreadOnly(!nav.isUnreadOnly())
-   void keepingSheet(rerunPlaceholder)
-}
-
-// The lane sheet's relevance threshold (D189): one step, reconciled
-// as a Show-read flip is: nav re-enters the lane, the effects follow the atom,
-// and a reader placeholder is re-derived, the sheet staying open.
+// The `t` key's relevance threshold step (D189): nav re-enters the lane, the
+// effects follow the atom, and a reader PLACEHOLDER, the one thing an effect
+// cannot re-derive, is re-derived (rerunPlaceholder).
 function cycleTier() {
    nav.cycleMinTier()
-   void keepingSheet(rerunPlaceholder)
+   void rerunPlaceholder()
 }
 
-// The Settings page's Reading section sets the same three reader settings
-// (D206): nav's writes, then the reconciliation Show read and
-// the threshold make (a reader placeholder re-derived). The page is a dialog
-// over the reader, never the lane sheet, so there is no sheet to keep open.
-// The list switch's mode needs none: the lane on screen stays.
+// The reader settings Settings › Reading sets (D206): nav's
+// writes (the list, the reader's chrome, the badge and the picker follow the
+// atoms), then the reconciliation Show read and the threshold need (a reader
+// placeholder re-derived). Category mode needs none: the lane on screen stays.
 const settingsHooks: ReaderHooks = {
    setShowRead: (on) => {
       nav.setUnreadOnly(!on)
@@ -992,7 +980,7 @@ const KEY_ACTIONS: Record<string, () => void> = {
    // Summary toggle without the pointer (D168); a no-op on any other.
    r: () => reader.flipSummary(),
    // Text size, one step of the reading preferences' scale (reading.ts; the
-   // pointer home is the settings menu's Reading… dialog). `=` rides with `+`
+   // pointer home is Settings › Reading). `=` rides with `+`
    // because it is the same key unshifted on most layouts.
    "+": () => stepSize(1),
    "=": () => stepSize(1),
@@ -1181,8 +1169,8 @@ async function init() {
    // the same landing as the W/S / two-finger filter cycle, see onCycle), with
    // no follow-up to make. The token list is pickTokens's: the lane itself, or
    // on the saved face that row's saved set (D84). ✕ / Escape just close it —
-   // the surface underneath never moved.
-   // The settings that used to share this surface live in menus.openSettingsMenu.
+   // the surface underneath never moved. The settings that used to share this
+   // surface live in Settings (D206).
    picker.setup(el.picker, {
       onSelect: (token) => {
          picker.close()
@@ -1193,12 +1181,6 @@ async function init() {
          else void selectTokens(tokens, arrayEqual(tokens, model.laneTokens()))
       },
       onClose: () => picker.close(),
-      // The header "Show read" toggle: flip unread-only and reconcile the surface
-      // under the overlay (the picker re-renders its own rows). The overlay stays
-      // open so you keep browsing feeds in the new mode.
-      onToggleShowRead: toggleUnseenOnly,
-      // The strip's relevance threshold: one step, the overlay staying open.
-      onCycleTier: cycleTier,
       // The header's ★ (D83, D84): move the lane to savedToggleTokens's target,
       // the overlay staying open — the same routing as a pick, minus the close.
       onToggleSaved: () =>
@@ -1234,7 +1216,7 @@ async function init() {
    // only anchor; see menus.markMenuItems.
    menus.bindMarkMenu(el.next)
    // ··· (the phone list's left edge, the split pane's controls) opens the
-   // anchored settings menu: search · offline pin · the dialogs, with the
+   // anchored settings menu: search · mark all read · Settings…, with the
    // status readout as its footer.
    el.settings.addEventListener("click", () => menus.openSettingsMenu())
    // The lane capsule (D97, both surfaces): its name opens the picker overlay,
@@ -1345,12 +1327,16 @@ async function init() {
       }
       if (e.key === "?") {
          e.preventDefault()
+         // Over the open settings menu, the menu goes first: a menu and a
+         // dialog never stack.
+         closeMenu()
          settings.openSettings("shortcuts")
          return
       }
-      // `t` steps the relevance threshold (D189) as the lane sheet's
-      // button does, on either surface. With no profile there is no threshold
-      // to step (the button is hidden then too), so the key does nothing.
+      // `t` steps the relevance threshold (D189), on either surface: All →
+      // Must → Read+ → Maybe+ → All (D194). With no profile there is no
+      // threshold to step (Settings › Reading's is disabled then too), so the
+      // key does nothing.
       if (e.key === "t") {
          if (!data.db.rprof) return
          e.preventDefault()

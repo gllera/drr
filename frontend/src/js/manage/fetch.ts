@@ -1,6 +1,6 @@
-// manage/fetch.ts — the one "Fetch all" runner: the
-// store card carries the button and a one-line readout, the Maintenance
-// dialog the same button with the per-feed log, and both drive this. POST
+// manage/fetch.ts — the one "Fetch all" runner: Settings › Store & data's
+// Fetch panel (maintenance.ts's fetchPanel) carries the button and the
+// per-feed log, and drives this. POST
 // /api/fetch through the reader's apiStream (the session classification is
 // its: a redirect or a 401 raises the prompt there) and sse.ts's readSSE. One
 // cycle at a time: a second call while one runs is refused in place, never

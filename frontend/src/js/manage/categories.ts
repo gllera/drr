@@ -1,9 +1,8 @@
 // manage/categories.ts — the Categories view: Settings › Categories
-// (settings/categories.ts, D206), and the settings menu's
-// "Categories…" dialog over the same view until that door goes. Its top is one
-// list (D139): the sorter's status line, the relevance profile box, then the
-// Whole tree row (the tree's own sources, D138), the branches depth first and
-// indented, and a read-only No category row with its count. Siblings come in
+// (settings/categories.ts, D206). Its top is one list (D139):
+// the sorter's status line, the relevance profile box, then the Whole tree row
+// (the tree's own sources, D138), the branches depth first and indented, and
+// a read-only No category row with its count. Siblings come in
 // the overview's order, which the server makes alphabetical; the view never
 // orders them and never sends `pos`. Each row but No category has two
 // buttons: Sources (n), n the tags plus feeds the row claims, and ＋, a new
@@ -53,18 +52,16 @@
 // server's own error as is for the rest.
 
 import { fold } from "../search"
-import type { SectionView } from "../settings/types"
+import type { SectionCtx, SectionView } from "../settings/types"
 import { TIER_NAMES, tierDots } from "../tier"
 import { errText, mapi } from "./api"
 import {
-   closeDialog,
    confirmDelete,
    dialogRow,
    h,
    icon,
    loadOverviewOrNotice,
    notice,
-   openDialog,
    relTime,
    saveDialog,
    settle,
@@ -98,13 +95,10 @@ const CLOSED_LABEL = "Only articles from these sources"
 const CLOSED_HINT = "Claude won't file other articles in this branch, even when they fit its description."
 const NOTHING_SORTED = "no sources: nothing is sorted"
 
-// The moves the view makes, which settings/types.ts's SectionCtx has: to a
-// sub-view (null: the top), and the Closer a form drawn in place leaves by,
-// bound to the sub-view on screen when it is made.
-export interface CategoriesNav {
-   go(sub: string | null): void
-   closer(): () => void
-}
+// The moves the view makes, its section's: to a sub-view (null: the top), and
+// the Closer a form drawn in place leaves by, bound to the sub-view on screen
+// when it is made.
+type CategoriesNav = Pick<SectionCtx, "go" | "closer">
 
 // A row control's press: open `sub` on the row's branch (null: the tree).
 type Open = (c: CategoryView | null, sub: string) => void
@@ -112,7 +106,7 @@ type Open = (c: CategoryView | null, sub: string) => void
 // sortingSummary is the one-line sorter health: "off" without a sorter; "off ·
 // no sources" with one but nothing claimed anywhere (noSources, D138);
 // "ok · last sorted <time ago>" when healthy; else the config error or the
-// last error, with the unsortable count. The store card shows it too. With
+// last error, with the unsortable count. The store rollup shows it too. With
 // noSources a config error or a failing round shows as "<error> · no sources".
 export function sortingSummary(s: SortingView, noSources = false): string {
    if (!s.enabled) return "off"
@@ -391,7 +385,7 @@ interface Form {
 }
 
 // categoriesView draws the Categories view into `host` (the Settings
-// section's, or the dialog's below) and moves through `nav`: show(sub) draws
+// section's) and moves through `nav`: show(sub) draws
 // the top or a sub-view (header comment), reading the snapshot first when it
 // is not there (a failure is noticed and nothing is drawn). From mount to
 // dispose the view hears the overview: a dropped snapshot is read again (a
@@ -534,44 +528,6 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
          unwatch()
       },
    }
-}
-
-// showCategoriesDialog is the settings menu's "Categories…" until Settings ›
-// Categories takes that door's place (D206): the snapshot read
-// (a failure is noticed and nothing opens), then the same view in a dialog of
-// its own under its title, with Close beneath. Its sub-views are drawn in
-// place there too, moved by the dialog as the Settings page moves a section:
-// a sub-view is shown unless it is on screen, and a closer moves nothing once
-// another sub-view was shown. The view stops hearing the overview when the
-// dialog closes.
-export async function showCategoriesDialog(): Promise<void> {
-   if ((await loadOverviewOrNotice()) === null) return
-   const host = h("div", {})
-   let at: string | null = null
-   let visit = 0
-   const nav: CategoriesNav = {
-      go: (sub) => {
-         if (sub === at) return
-         at = sub
-         visit++
-         view.show(sub)
-      },
-      closer: () => {
-         const made = visit
-         return () => {
-            if (made === visit) nav.go(null)
-         }
-      },
-   }
-   const view = categoriesView(host, nav)
-   const dlg = openDialog(
-      "categories srr-mdlg-md",
-      h("h3", {}, "Categories"),
-      host,
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
-   )
-   dlg.addEventListener("close", () => view.dispose())
-   view.show(null)
 }
 
 // The pre-check: a message for what the server would refuse, "" when fine.

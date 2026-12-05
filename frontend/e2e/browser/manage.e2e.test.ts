@@ -1,21 +1,20 @@
 // The management surfaces, driven through the real reader (admin-integration
-// design §4; D82): the picker's Manage face, entered from
-// the settings menu, and the one feed card — the editor with its status and
-// Content lines — the Recipes and Maintenance dialogs off the same menu,
-// Settings › Configuration (the whole configuration as YAML, D204; a section
-// of the Settings page since D206), the session prompt landing
-// above an open dialog,
-// and the reader's refusal to be framed. There is no admin page any more:
-// every management action is a native <dialog> over the reader, writing
-// through the reader's own transport, and every mutation ends in a refresh —
-// which is how the open picker learns of a renamed, added or deleted feed,
-// with no reload (Review Focus 5).
+// design §4; D82), in the Settings page since D206: Settings ›
+// Feeds and the one feed card — the editor with its status and Content lines,
+// drawn in place of the list — Settings › Store & data's store check and
+// Fetch all, Settings › Configuration (the whole configuration as YAML,
+// D204), the session prompt landing above the open page, and the reader's
+// refusal to be framed. There is no admin page any more: every management
+// action is a page over the reader, writing through the reader's own
+// transport, and every mutation ends in a refresh — which is how the list
+// learns of a renamed, added or deleted feed, with no reload (Review Focus 5).
+// Settings › Recipes is settings-recipes.e2e.test.ts's.
 //
 // One data dir for the file (D38), so the cases build on each other in order:
-// feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, a
-// recipe is created, Fetch all runs over what is left, and the Configuration
-// section renames feed 0 twice more: in the whole text, then in the outline
-// (and a third, discarded edit renames nothing).
+// feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, Fetch
+// all runs over what is left, and the Configuration section renames feed 0
+// twice more: in the whole text, then in the outline (and a third, discarded
+// edit renames nothing).
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -23,20 +22,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList, withPage } from "./helpers"
-import {
-   api,
-   clickMenuItem,
-   mark,
-   openLaneSheet,
-   openPage,
-   openSettings,
-   quiet,
-   since,
-   sleep,
-   waitLogged,
-   waitSheet,
-   waitSheetClosed,
-} from "./kit"
+import { api, mark, openLaneSheet, openPage, openSettings, quiet, since, sleep, waitLogged } from "./kit"
 
 // The auth proxy's sign-in page, served where a session-expired redirect lands.
 const LOGIN = {
@@ -60,90 +46,108 @@ const rss2 = (title: string, items: Array<{ title: string; link: string; guid: s
       .join("") +
    `</channel></rss>`
 
-// A manage dialog with the given class is open and, when `title` is given,
-// its heading reads it ("Edit feed #0", "Add feed", "Recipes", …).
-const waitDialog = (p: Page, cls: string, title?: string) =>
+// Settings (D206): the page, a section's host (it carries the
+// old dialog's class: `maintenance` for Store & data, `config`, …), the feed
+// editor drawn in place of Settings › Feeds' list, and the confirm stacked
+// over the page.
+const PAGE = "dialog.srr-settings[open]"
+const section = (id: string) => `${PAGE} section.srr-settings-section[data-section="${id}"]`
+const FEEDS = section("feeds")
+const EDITOR = `${FEEDS} div.feed-editor`
+const STORE = section("store")
+const CONFIRM = "dialog.srr-mdlg.confirm-dialog[open]"
+
+// What `sel` names is on the page and, when `title` is given, its first
+// heading reads it ("Edit feed #0", "Add feed").
+const waitAt = (p: Page, sel: string, title?: string) =>
    p.waitForFunction(
-      (c, t) => {
-         const d = document.querySelector(`dialog.srr-mdlg.${c}[open]`)
+      (s, t) => {
+         const d = document.querySelector(s)
          return !!d && (t === undefined || d.querySelector("h3")?.textContent === t)
       },
       { timeout: 20_000 },
-      cls,
+      sel,
       title,
    )
-const waitGone = (p: Page, cls: string) =>
-   p.waitForFunction((c) => !document.querySelector(`dialog.srr-mdlg.${c}`), { timeout: 20_000 }, cls)
+const waitGone = (p: Page, sel: string) =>
+   p.waitForFunction((s) => !document.querySelector(s), { timeout: 20_000 }, sel)
 
-// Click the button labelled `label` inside the open dialog of class `cls`
-// (its footer buttons are told apart by text: "Save", "Add feed", "Delete",
-// "Cancel"). Throws when the dialog or the button is missing.
-const clickDialogButton = (p: Page, cls: string, label: string) =>
+// Click the button labelled `label` inside `sel` (the editor's footer
+// buttons are told apart by text: "Save", "Add feed", "Delete", "Cancel").
+// Throws when the scope or the button is missing.
+const clickButton = (p: Page, sel: string, label: string) =>
    p.evaluate(
-      (c, l) => {
-         const d = document.querySelector(`dialog.srr-mdlg.${c}[open]`)
-         if (!d) throw new Error(`no open dialog.${c}`)
+      (s, l) => {
+         const d = document.querySelector(s)
+         if (!d) throw new Error(`no ${s}`)
          const btn = [...d.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === l)
-         if (!btn) throw new Error(`dialog.${c} has no "${l}" button`)
+         if (!btn) throw new Error(`${s} has no "${l}" button`)
          btn.click()
       },
-      cls,
+      sel,
       label,
    )
 
-// The Maintenance dialog's panel headed `title`: its button labelled `label`
+// Settings › Store & data's panel headed `title`: its button labelled `label`
 // clicked, or its <pre class="log"> read.
 const clickPanelButton = (p: Page, title: string, label: string) =>
    p.evaluate(
-      (t, l) => {
-         const panel = [...document.querySelectorAll("dialog.srr-mdlg.maintenance[open] section.panel")].find(
-            (s) => s.querySelector("h3")?.textContent === t,
+      (s, t, l) => {
+         const panel = [...document.querySelectorAll(`${s} section.panel`)].find(
+            (e) => e.querySelector("h3")?.textContent === t,
          )
-         if (!panel) throw new Error(`no Maintenance panel "${t}"`)
+         if (!panel) throw new Error(`no Store & data panel "${t}"`)
          const btn = [...panel.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === l)
          if (!btn) throw new Error(`panel "${t}" has no "${l}" button`)
          btn.click()
       },
+      STORE,
       title,
       label,
    )
 const panelLog = (p: Page, title: string) =>
-   p.evaluate((t) => {
-      const panel = [...document.querySelectorAll("dialog.srr-mdlg.maintenance[open] section.panel")].find(
-         (s) => s.querySelector("h3")?.textContent === t,
-      )
-      return panel?.querySelector("pre.log")?.textContent ?? null
-   }, title)
+   p.evaluate(
+      (s, t) => {
+         const panel = [...document.querySelectorAll(`${s} section.panel`)].find(
+            (e) => e.querySelector("h3")?.textContent === t,
+         )
+         return panel?.querySelector("pre.log")?.textContent ?? null
+      },
+      STORE,
+      title,
+   )
 
 const $value = (p: Page, sel: string) => p.$eval(sel, (e) => (e as HTMLInputElement).value)
-// The picker row of feed `id`, its title alone (the row also carries a source
-// chip and an unread badge); null when the picker has no such row.
+// Settings › Feeds' row of feed `id`, its title alone (the row also carries
+// a source chip and the URL's host); null when the list has no such row.
 const rowTitle = (p: Page, id: number) =>
    p.evaluate(
-      (i) => document.querySelector(`.srr-picker-filter a[data-value="${i}"] .srr-row-title`)?.textContent ?? null,
+      (s, i) => document.querySelector(`${s} a.srr-manage-row[data-value="${i}"] .srr-row-title`)?.textContent ?? null,
+      FEEDS,
       id,
    )
 const waitRowTitle = (p: Page, id: number, want: string) =>
    p.waitForFunction(
-      (i, w) => document.querySelector(`.srr-picker-filter a[data-value="${i}"] .srr-row-title`)?.textContent === w,
+      (s, i, w) => document.querySelector(`${s} a.srr-manage-row[data-value="${i}"] .srr-row-title`)?.textContent === w,
       { timeout: 20_000 },
+      FEEDS,
       id,
       want,
    )
-
-// The settings menu (···) → one of its dialog openers.
-const openFromSettings = async (p: Page, label: string) => {
-   await p.click(".srr-settings")
-   await p.waitForSelector(".srr-ctxmenu")
-   expect(await clickMenuItem(p, label)).toBe(true)
+// Settings closed from a section: on a phone (this file's viewport), Escape
+// goes up to the section list, and again closes the page.
+const closeSettings = async (p: Page) => {
+   await p.keyboard.press("Escape")
+   await p.waitForSelector(`${PAGE} .srr-settings-nav:not([hidden])`)
+   await p.keyboard.press("Escape")
+   await waitGone(p, PAGE)
 }
-// The picker's Manage face has one way in (D82): the menu's "Manage feeds…".
-// Resolves once the face is up with its rows and the sheet, at full height
-// (D97), has stopped rising.
-const openManage = async (p: Page) => {
-   await openFromSettings(p, "Manage feeds…")
-   await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
-   await waitSheet(p, "full")
+// Open feed `id`'s editor from Settings › Feeds' list.
+const openFeed = async (p: Page, id: number) => {
+   await openSettings(p, "feeds")
+   await p.waitForSelector(`${FEEDS} a.srr-manage-row[data-value="${id}"]`)
+   await p.click(`${FEEDS} a.srr-manage-row[data-value="${id}"]`)
+   await waitAt(p, EDITOR, `Edit feed #${id}`)
 }
 // The feed card's readouts in document order, as feed-health.ts builds them
 // and the editor seats them: the status block in the head beside the title
@@ -152,16 +156,19 @@ const openManage = async (p: Page) => {
 // "notes" when all three stand.
 const cardReadouts = (p: Page) =>
    p.$$eval(
-      "dialog.srr-mdlg.feed-editor[open] > .card-head > h3 + div.srr-feed-status, dialog.srr-mdlg.feed-editor[open] > p.srr-info-content, dialog.srr-mdlg.feed-editor[open] > div.srr-status-notes",
+      [
+         `${EDITOR} > .card-head > h3 + div.srr-feed-status`,
+         `${EDITOR} > p.srr-info-content`,
+         `${EDITOR} > div.srr-status-notes`,
+      ].join(", "),
       (els) =>
          els.map((e) =>
             e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
          ),
    )
 
-// Settings › Configuration (D206): the page, and the section's
-// host, which carries the old dialog's class `config`.
-const PAGE = "dialog.srr-settings[open]"
+// Settings › Configuration: the section's host, which carries the old
+// dialog's class `config`.
 const CONFIG = `${PAGE} section.srr-settings-section.config`
 // Click the button labelled `label` in the Configuration section.
 const clickConfigButton = (p: Page, label: string) =>
@@ -234,34 +241,34 @@ describe("browser: the management dialogs", () => {
 
    // D82: the feed card is the editor, headed by the title with the status
    // block beside it, the Content line and the notes under them before the
-   // fields, and "Fetch now" in the footer after Preview. Review Focus 5: the
-   // save asks for a refresh, and the picker underneath re-titles its row from
-   // the new state — no reload, no admin page.
-   it("the feed card carries the status and Content lines, and its save renames the feed with the picker following", async () => {
+   // fields, and "Fetch now" in the footer after Preview; Settings › Feeds
+   // draws it in place of its list (D206). Review Focus 5: the
+   // save asks for a refresh, and the list re-titles its row from the new
+   // state, as the lane sheet does once Settings closes — no reload, no admin
+   // page.
+   it("the feed card carries the status and Content lines, and its save renames the feed with the list and the lane sheet following", async () => {
       const [page, close] = await open()
       try {
-         await openManage(page)
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
-         await waitDialog(page, "feed-editor", "Edit feed #0")
-         expect(await $value(page, "#f_url")).toBe(`${feeds.url}/a.xml`)
-         expect(await $value(page, "#f_title")).toBe("Alpha")
+         await openFeed(page, 0)
+         expect(await $value(page, `${EDITOR} #f_url`)).toBe(`${feeds.url}/a.xml`)
+         expect(await $value(page, `${EDITOR} #f_title`)).toBe("Alpha")
          expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
          // "Fetch now" is a footer button, right after Preview: Delete,
          // Preview, Fetch now, Cancel, Save.
-         expect(await page.$eval("dialog.srr-mdlg.feed-editor[open] .row .srr-info-fetch", (e) => e.textContent)).toBe(
+         expect(await page.$eval(`${EDITOR} .row .srr-info-fetch`, (e) => e.textContent)).toBe("Fetch now")
+         expect(await page.$$eval(`${EDITOR} > .row > button`, (bs) => bs.map((b) => b.textContent))).toEqual([
+            "Delete",
+            "Preview",
             "Fetch now",
-         )
-         expect(
-            await page.$$eval("dialog.srr-mdlg.feed-editor[open] > .row > button", (bs) =>
-               bs.map((b) => b.textContent),
-            ),
-         ).toEqual(["Delete", "Preview", "Fetch now", "Cancel", "Save"])
+            "Cancel",
+            "Save",
+         ])
          // The head (the title with the status block beside it) comes first,
          // then the Content line and the notes, then the fields and the
          // Advanced fold, then the footer row.
          expect(
-            await page.$eval("dialog.srr-mdlg.feed-editor[open]", (dlg) => {
-               const order = [...dlg.children].map((c) =>
+            await page.$eval(EDITOR, (ed) => {
+               const order = [...ed.children].map((c) =>
                   c.matches("div.card-head")
                      ? c.children.length === 2 &&
                        c.children[0].matches("h3") &&
@@ -282,11 +289,11 @@ describe("browser: the management dialogs", () => {
             }),
          ).toBe("head content notes adv row")
          // The status word is a button: a tap opens the timestamps' detail
-         // panel, a tap elsewhere in the dialog closes it.
+         // panel, a tap elsewhere in the page closes it.
          const detail = () =>
-            page.$eval("dialog.srr-mdlg.feed-editor[open]", (dlg) => {
-               const b = dlg.querySelector<HTMLButtonElement>("button.srr-info-health")!
-               const d = dlg.querySelector<HTMLElement>("#f_health_detail")!
+            page.$eval(EDITOR, (ed) => {
+               const b = ed.querySelector<HTMLButtonElement>("button.srr-info-health")!
+               const d = ed.querySelector<HTMLElement>("#f_health_detail")!
                return {
                   word: b.firstChild?.textContent,
                   expanded: b.getAttribute("aria-expanded"),
@@ -295,27 +302,31 @@ describe("browser: the management dialogs", () => {
                }
             })
          expect(await detail()).toMatchObject({ expanded: "false", hidden: true })
-         await page.click("dialog.srr-mdlg.feed-editor[open] button.srr-info-health")
+         await page.click(`${EDITOR} button.srr-info-health`)
          expect(await detail()).toMatchObject({
             expanded: "true",
             hidden: false,
             rows: ["Last fetched", "Last new article", "Latest published"],
          })
-         await page.click("dialog.srr-mdlg.feed-editor[open] > .card-head > h3")
+         await page.click(`${EDITOR} > .card-head > h3`)
          expect(await detail()).toMatchObject({ expanded: "false", hidden: true })
          // The old card's "Edit feed…" button is gone with the card (D82).
-         expect(await page.$("dialog.srr-mdlg.feed-editor .srr-info-edit")).toBeNull()
+         expect(await page.$(`${EDITOR} .srr-info-edit`)).toBeNull()
 
-         await page.$eval("#f_title", (e) => ((e as HTMLInputElement).value = ""))
-         await page.type("#f_title", "Alpha Prime")
+         await page.$eval(`${EDITOR} #f_title`, (e) => ((e as HTMLInputElement).value = ""))
+         await page.type(`${EDITOR} #f_title`, "Alpha Prime")
          const at = mark(d)
-         await clickDialogButton(page, "feed-editor", "Save")
-         await waitGone(page, "feed-editor")
+         await clickButton(page, EDITOR, "Save")
+         await waitGone(page, EDITOR)
          await waitRowTitle(page, 0, "Alpha Prime")
          expect(since(d, at, /^PUT \/api\/feeds\/0$/)).toHaveLength(1)
-         // The picker beneath stayed open, and the server agrees.
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect((await api(d).state()).feeds["0"].title).toBe("Alpha Prime")
+         // Settings closes, and the lane sheet has it.
+         await closeSettings(page)
+         await openLaneSheet(page)
+         expect(await page.$eval('.srr-picker-filter a[data-value="0"] .srr-row-title', (e) => e.textContent)).toBe(
+            "Alpha Prime",
+         )
       } finally {
          await close()
       }
@@ -327,13 +338,11 @@ describe("browser: the management dialogs", () => {
    it("the feed card's Check at most every chips save 6 h and reopen on it", async () => {
       const [page, close] = await open()
       try {
-         const chips = 'dialog.srr-mdlg.feed-editor[open] div.tag-chips[aria-label="Check at most every"] button'
+         const chips = `${EDITOR} div.tag-chips[aria-label="Check at most every"] button`
          const pressed = () =>
             page.$$eval(chips, (bs) => bs.map((b) => [b.textContent, b.getAttribute("aria-pressed")] as const))
-         await openManage(page)
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
-         await waitDialog(page, "feed-editor", "Edit feed #0")
-         await page.click("dialog.srr-mdlg.feed-editor[open] details.adv > summary")
+         await openFeed(page, 0)
+         await page.click(`${EDITOR} details.adv > summary`)
          expect(await pressed()).toEqual([
             ["drr decides", "true"],
             ["1 h", "false"],
@@ -344,116 +353,95 @@ describe("browser: the management dialogs", () => {
          // proves it is visible and clickable in the layout.
          await page.click(`${chips}:nth-of-type(3)`)
          expect((await pressed()).find(([t]) => t === "6 h")![1]).toBe("true")
-         await clickDialogButton(page, "feed-editor", "Save")
-         await waitGone(page, "feed-editor")
+         await clickButton(page, EDITOR, "Save")
+         await waitGone(page, EDITOR)
 
          const ov = (await (await fetch(d.baseUrl + "api/overview")).json()) as { feeds: Record<string, unknown>[] }
          expect(ov.feeds.find((f) => String(f.id) === "0")).toMatchObject({ check_minutes: 360 })
 
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
-         await waitDialog(page, "feed-editor", "Edit feed #0")
-         expect(
-            await page.$eval("dialog.srr-mdlg.feed-editor[open] details.adv", (e) => (e as HTMLDetailsElement).open),
-         ).toBe(true)
+         await page.click(`${FEEDS} a.srr-manage-row[data-value="0"]`)
+         await waitAt(page, EDITOR, "Edit feed #0")
+         expect(await page.$eval(`${EDITOR} details.adv`, (e) => (e as HTMLDetailsElement).open)).toBe(true)
          expect((await pressed()).find(([t]) => t === "6 h")![1]).toBe("true")
       } finally {
          await close()
       }
    })
 
-   // The two faces (D82): the lane capsule's name opens the Filter face
-   // ("All", no "Add feed…"), the settings menu the Manage face ("Manage
-   // feeds", "Add feed…" shown). On the Manage face the header's "Add feed…"
-   // opens the empty, URL-first editor; Enter in the URL field probes it (POST
-   // /api/resolve) and the wire's own title fills in. The Manage face lists
-   // every feed, "Show read" or not, so the never-fetched new row is there to
-   // tap: its tap opens that feed's card, and Escape closes the card alone —
-   // the picker stays (Review Focus 1).
-   it("the Manage face adds a feed from its URL", async () => {
+   // Settings › Feeds' "Add feed…" opens the empty, URL-first editor in place;
+   // Enter in the URL field probes it (POST /api/resolve) and the wire's own
+   // title fills in. The list holds every feed, so the never-fetched new row
+   // is there to tap: its tap opens that feed's card, which still carries all
+   // three readouts (built from the state's feed), and Cancel goes back to
+   // the list (Review Focus 1).
+   it("Settings › Feeds adds a feed from its URL", async () => {
       const [page, close] = await open()
       try {
-         await openLaneSheet(page)
-         expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("All")
-         expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(false)
-         expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(true)
-         expect(await page.$(".srr-picker-manage")).toBeNull()
-         await page.keyboard.press("Escape")
-         await waitSheetClosed(page)
-
-         await openManage(page)
-         expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")
-         // The VISIBLE title: the All button is hidden by property, which its own
-         // display rule once outranked ("FeedsManage feeds").
-         expect(await page.$eval(".srr-picker-title", (e) => (e as HTMLElement).innerText.trim())).toBe("Manage feeds")
-         expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
-         expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-picker-add", (e) => e.textContent)).toBe("Add feed…")
-         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
-
-         await page.click(".srr-picker-add")
-         await waitDialog(page, "feed-editor", "Add feed")
-         expect(await $value(page, "#f_title")).toBe("")
-         await page.type("#f_url", `${feeds.url}/b.xml`)
+         await openSettings(page, "feeds")
+         await clickButton(page, `${FEEDS} .srr-feeds-head`, "Add feed…")
+         await waitAt(page, EDITOR, "Add feed")
+         expect(await $value(page, `${EDITOR} #f_title`)).toBe("")
+         await page.type(`${EDITOR} #f_url`, `${feeds.url}/b.xml`)
          const at = mark(d)
          await page.keyboard.press("Enter")
          await waitLogged(d, at, /^POST \/api\/resolve$/)
-         await page.waitForFunction(() => (document.querySelector("#f_title") as HTMLInputElement).value === "Beta", {
-            timeout: 20_000,
-         })
+         await page.waitForFunction(
+            (s) => document.querySelector<HTMLInputElement>(`${s} #f_title`)?.value === "Beta",
+            { timeout: 20_000 },
+            EDITOR,
+         )
 
-         await clickDialogButton(page, "feed-editor", "Add feed")
-         await waitGone(page, "feed-editor")
+         await clickButton(page, EDITOR, "Add feed")
+         await waitGone(page, EDITOR)
          await waitRowTitle(page, 1, "Beta")
          expect(since(d, at, /^POST \/api\/feeds$/)).toHaveLength(1)
          expect((await api(d).state()).feeds["1"]).toMatchObject({ title: "Beta" })
 
-         // Still on the Manage face: the new row's tap opens its card. Never
-         // fetched, it still carries all three readouts (built from the state's
-         // feed).
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="1"]')
-         await waitDialog(page, "feed-editor", "Edit feed #1")
-         expect(await $value(page, "#f_url")).toBe(`${feeds.url}/b.xml`)
+         await page.click(`${FEEDS} a.srr-manage-row[data-value="1"]`)
+         await waitAt(page, EDITOR, "Edit feed #1")
+         expect(await $value(page, `${EDITOR} #f_url`)).toBe(`${feeds.url}/b.xml`)
          expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
-         await page.keyboard.press("Escape")
-         await waitGone(page, "feed-editor")
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-list", (e) => (e as HTMLElement).hidden)).toBe(false)
+         await clickButton(page, EDITOR, "Cancel")
+         await waitGone(page, EDITOR)
+         expect(await page.$(`${FEEDS} .srr-feeds-list`)).not.toBeNull()
       } finally {
          await close()
       }
    })
 
-   // Delete confirms in a dialog stacked over the editor; Cancel keeps the
+   // Delete confirms in a dialog stacked over the page; Cancel keeps the
    // feed and the editor; the confirm's Delete removes the feed, the editor
-   // closes, and the refresh drops the row.
+   // goes, and the refresh drops the row.
    it("Delete through the editor asks first", async () => {
       const [page, close] = await open()
       try {
-         await openManage(page)
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="1"]')
-         await waitDialog(page, "feed-editor", "Edit feed #1")
-         expect(await page.$("dialog.srr-mdlg.feed-editor button.btn.danger.delete-left")).not.toBeNull()
+         await openFeed(page, 1)
+         expect(await page.$(`${EDITOR} button.btn.danger.delete-left`)).not.toBeNull()
 
-         await clickDialogButton(page, "feed-editor", "Delete")
-         await waitDialog(page, "confirm-dialog")
-         expect(await page.$eval("dialog.srr-mdlg.confirm-dialog .confirm-msg", (e) => e.textContent)).toContain(
-            '"Beta"',
-         )
+         await clickButton(page, EDITOR, "Delete")
+         await waitAt(page, CONFIRM)
+         expect(await page.$eval(`${CONFIRM} .confirm-msg`, (e) => e.textContent)).toContain('"Beta"')
          const before = mark(d)
-         await clickDialogButton(page, "confirm-dialog", "Cancel")
-         await waitGone(page, "confirm-dialog")
-         expect(await page.$("dialog.srr-mdlg.feed-editor[open]")).not.toBeNull()
-         expect(await rowTitle(page, 1)).toBe("Beta")
+         await clickButton(page, CONFIRM, "Cancel")
+         await waitGone(page, CONFIRM)
+         expect(await page.$(EDITOR)).not.toBeNull()
+         expect((await api(d).state()).feeds["1"]).toMatchObject({ title: "Beta" })
          expect(since(d, before, /^DELETE /)).toEqual([])
 
-         await clickDialogButton(page, "feed-editor", "Delete")
-         await waitDialog(page, "confirm-dialog")
-         await clickDialogButton(page, "confirm-dialog", "Delete")
-         await waitGone(page, "confirm-dialog")
-         await waitGone(page, "feed-editor")
-         await page.waitForFunction(() => !document.querySelector('.srr-picker-filter a[data-value="1"]'), {
-            timeout: 20_000,
-         })
+         await clickButton(page, EDITOR, "Delete")
+         await waitAt(page, CONFIRM)
+         await clickButton(page, CONFIRM, "Delete")
+         await waitGone(page, CONFIRM)
+         await waitGone(page, EDITOR)
+         await page.waitForSelector(`${FEEDS} .srr-feeds-list`)
+         await page.waitForFunction(
+            (s) => !document.querySelector(`${s} a.srr-manage-row[data-value="1"]`),
+            {
+               timeout: 20_000,
+            },
+            FEEDS,
+         )
+         expect(await rowTitle(page, 0)).toBe("Alpha Prime")
          expect(since(d, before, /^DELETE \/api\/feeds\/1$/)).toHaveLength(1)
          expect(Object.keys((await api(d).state()).feeds)).toEqual(["0"])
       } finally {
@@ -461,80 +449,36 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   it("Recipes… lists default and creates a recipe", async () => {
+   it("Store & data checks the store, streams Fetch all and links the exports", async () => {
       const [page, close] = await open()
       try {
-         await openFromSettings(page, "Recipes…")
-         await waitDialog(page, "recipes", "Recipes")
-         const names = () =>
-            page.$$eval("dialog.srr-mdlg.recipes table tbody tr td:first-child span.chip", (els) =>
-               els.map((e) => e.textContent),
-            )
-         expect(await names()).toEqual(["default"])
-         expect(await page.$eval("dialog.srr-mdlg.recipes button.btn.primary", (e) => e.textContent)).toBe(
-            "+ New recipe",
-         )
-
-         await clickDialogButton(page, "recipes", "+ New recipe")
-         await waitDialog(page, "recipe-editor", "New recipe")
-         await page.type("dialog.srr-mdlg.recipe-editor input[name=name]", "clean")
-         expect(await $value(page, "dialog.srr-mdlg.recipe-editor input[name=ingest]")).toBe("")
-         expect(await $value(page, "dialog.srr-mdlg.recipe-editor input[name=secrets]")).toBe("")
-         await clickDialogButton(page, "recipe-editor", "+ step")
-         await page.waitForSelector("dialog.srr-mdlg.recipe-editor div.steps .step input")
-         await page.type("dialog.srr-mdlg.recipe-editor div.steps .step input", "#sanitize")
-         const at = mark(d)
-         await clickDialogButton(page, "recipe-editor", "Save")
-         await waitGone(page, "recipe-editor")
-         // The Recipes table redraws from the re-read snapshot: the new recipe
-         // with its one pipe token.
-         await page.waitForFunction(
-            () =>
-               [...document.querySelectorAll("dialog.srr-mdlg.recipes[open] table tbody tr")].some(
-                  (tr) =>
-                     tr.querySelector("td span.chip")?.textContent === "clean" &&
-                     tr.querySelector("div.pipe span.tok")?.textContent === "#sanitize",
-               ),
-            { timeout: 20_000 },
-         )
-         expect(await names()).toEqual(["default", "clean"])
-         expect(since(d, at, /^PUT \/api\/recipes\/clean$/)).toHaveLength(1)
-      } finally {
-         await close()
-      }
-   })
-
-   it("Maintenance… checks the store, streams Fetch all and links the exports", async () => {
-      const [page, close] = await open()
-      try {
-         await openFromSettings(page, "Maintenance…")
-         await waitDialog(page, "maintenance", "Maintenance")
-         expect(
-            await page.$$eval("dialog.srr-mdlg.maintenance section.panel > h3", (els) => els.map((e) => e.textContent)),
-         ).toEqual(["Fetch", "OPML", "Duplicate window", "Generation", "Store check", "About"])
-         const labels = await page.$$eval("dialog.srr-mdlg.maintenance button", (els) => els.map((e) => e.textContent))
-         for (const l of [
-            "Fetch all",
-            "Cancel",
-            "Import OPML",
-            "Export OPML",
-            "Export config (JSON)",
-            "Save",
-            "Check store",
-            "Close",
+         await openSettings(page, "store")
+         // The panels fed by the overview (the Duplicate window among them)
+         // join once the snapshot is in hand.
+         await page.waitForSelector(`${STORE} input.dedup-in`)
+         expect(await page.$$eval(`${STORE} section.panel > h3`, (els) => els.map((e) => e.textContent))).toEqual([
+            "Fetch",
+            "Duplicate window",
+            "OPML",
+            "Store check",
+            "Generation",
+            "About",
          ])
+         const labels = await page.$$eval(`${STORE} button`, (els) => els.map((e) => e.textContent))
+         for (const l of ["Fetch all", "Import OPML", "Export OPML", "Export config (JSON)", "Save", "Check store"])
             expect(labels, `button ${l}`).toContain(l)
 
          // Store check: the real route (POST /api/store/check), read-only.
          const at = mark(d)
          await clickPanelButton(page, "Store check", "Check store")
          await page.waitForFunction(
-            () =>
-               [...document.querySelectorAll("dialog.srr-mdlg.maintenance section.panel")]
-                  .find((s) => s.querySelector("h3")?.textContent === "Store check")
+            (s) =>
+               [...document.querySelectorAll(`${s} section.panel`)]
+                  .find((e) => e.querySelector("h3")?.textContent === "Store check")
                   ?.querySelector("pre.log")
                   ?.textContent?.includes("store check: ok"),
             { timeout: 20_000 },
+            STORE,
          )
          expect(await panelLog(page, "Store check")).not.toContain("FAILED")
          expect(since(d, at, /^POST \/api\/store\/check$/)).toHaveLength(1)
@@ -542,12 +486,13 @@ describe("browser: the management dialogs", () => {
          // Fetch all: the per-feed log, one line for feed 0, then "done.".
          await clickPanelButton(page, "Fetch", "Fetch all")
          await page.waitForFunction(
-            () =>
-               [...document.querySelectorAll("dialog.srr-mdlg.maintenance section.panel")]
-                  .find((s) => s.querySelector("h3")?.textContent === "Fetch")
+            (s) =>
+               [...document.querySelectorAll(`${s} section.panel`)]
+                  .find((e) => e.querySelector("h3")?.textContent === "Fetch")
                   ?.querySelector("pre.log")
                   ?.textContent?.endsWith("done.\n"),
             { timeout: 60_000 },
+            STORE,
          )
          const log = (await panelLog(page, "Fetch")) ?? ""
          expect(log).toMatch(/^#0 Alpha Prime: \d+ new\n/)
@@ -557,12 +502,10 @@ describe("browser: the management dialogs", () => {
          // The exports are plain navigations to /api/export (Go's own tests
          // cover the documents); here, the two buttons by their labels.
          expect(
-            await page.$$eval("dialog.srr-mdlg.maintenance button", (els) =>
+            await page.$$eval(`${STORE} button`, (els) =>
                els.map((e) => e.textContent).filter((t) => t?.startsWith("Export")),
             ),
          ).toEqual(["Export OPML", "Export config (JSON)"])
-         await clickDialogButton(page, "maintenance", "Close")
-         await waitGone(page, "maintenance")
       } finally {
          await close()
       }
@@ -771,14 +714,14 @@ describe("browser: the management dialogs", () => {
    })
 
    // One modal mechanism (D127): the session prompt is a <dialog> shown
-   // over whatever is open, so a session that expires under a management
-   // dialog leaves its Reload reachable. It used to open beneath that dialog's
+   // over whatever is open, so a session that expires under the Settings
+   // page leaves its Reload reachable. It used to open beneath that dialog's
    // top layer, where the page is inert.
-   it("a session that expires under an open management dialog prompts above it, and its Reload reloads", async () => {
+   it("a session that expires under the open Settings page prompts above it, and its Reload reloads", async () => {
       const [page, close] = await open()
       try {
-         await openFromSettings(page, "Recipes…")
-         await waitDialog(page, "recipes", "Recipes")
+         await openSettings(page, "recipes")
+         await page.waitForSelector(`${section("recipes")} table tbody tr`)
          // The auth proxy's answer to an expired session, met by the next poll.
          d.proxy.fail(/^GET \/api\/state$/, { status: 302, redirectTo: "/login" })
          d.proxy.fail(/^GET \/login$/, LOGIN)
@@ -788,7 +731,7 @@ describe("browser: the management dialogs", () => {
             "Your session expired — reload to sign in again",
          )
          // Modal, and on top: a press at its Reload lands on it, not on the
-         // Recipes dialog still open beneath it.
+         // Settings page still open beneath it.
          const onTop = () =>
             page.$eval(".srr-popup-retry", (b) => {
                const r = b.getBoundingClientRect()
@@ -796,7 +739,7 @@ describe("browser: the management dialogs", () => {
                return b.closest("dialog")!.matches(":modal") && hit === b
             })
          expect(await onTop()).toBe(true)
-         expect(await page.$("dialog.srr-mdlg.recipes[open]")).not.toBeNull()
+         expect(await page.$(section("recipes"))).not.toBeNull()
          // Not dismissable: Escape leaves it up, on top.
          await page.keyboard.press("Escape")
          await sleep(100)

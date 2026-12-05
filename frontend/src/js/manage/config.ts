@@ -1,9 +1,7 @@
 // manage/config.ts — the Configuration editor (D204; the config
 // editor design's "Part 2"), drawn into a host (drawConfig): the Settings
-// page's Configuration section (settings/config.ts, D206), and
-// until that door goes, the dialog the store card's "Configuration…" opens
-// (showConfigDialog, below). The store's
-// whole configuration (the dedup default, transforms, recipes, watch rules,
+// page's Configuration section (settings/config.ts, D206). The
+// store's whole configuration (the dedup default, transforms, recipes, watch rules,
 // the relevance profile, the category tree, feeds and the tree's sources) as
 // the one YAML document `drr store edit` opens, in monospaced text boxes
 // (below), desktop-first. Review changes posts {base, yaml} to
@@ -36,8 +34,7 @@
 // Nothing leaves edited text without asking (ruling R26). The editor's leave
 // check is asked before its host goes (D206: the Settings page
 // asks it before every move, and shows the page again and asks when the
-// browser closes it on its own; the dialog asks it on Escape, the browser's
-// cancel, Close and a forced close). While the text differs from what GET
+// browser closes it on its own). While the text differs from what GET
 // loaded it asks "Discard your changes?" in the host (Discard / Keep editing,
 // never a native confirm) and answers with the operator: Keep editing keeps
 // the text and the place, and so does Escape on the question, a Review's list
@@ -46,8 +43,8 @@
 // tore it down) goes through the notice, deletions named. While a Review is in
 // flight the text is read-only, so the list shown is the text's.
 //
-// The editor fills its host (the dialog's srr-mdlg-full, D205; the section's
-// height, settings.css): its title row on top, the active pane taking the
+// The editor fills its host (the section's height, settings.css): its title
+// row on top, the active pane taking the
 // rest with its buttons at the bottom, and
 // each error's `line N` a link to that line in the active view. N is counted
 // in the text the Review posted, so in the outline the link holds on to the
@@ -72,18 +69,16 @@
 // included), so no note waits in a closed block.
 
 import { ApiError } from "../api"
-import * as dialog from "../dialog"
 import { CONFIG_VIEW_KEY } from "../keys"
 import { lsGet, lsSet } from "../storage"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { outlineView } from "./config-outline-view"
-import { closeDialog, h, notice, settle } from "./kit"
+import { h, notice, settle } from "./kit"
 import { mutated } from "./overview"
 import type {
    ConfigAppliedView,
    ConfigChangeView,
    ConfigConflict,
-   ConfigDocView,
    ConfigErrorsView,
    ConfigFieldChange,
    ConfigPlanView,
@@ -103,8 +98,6 @@ export interface ConfigEditor {
    // place kept; Discard: true); false at once while an Apply is in flight.
    // Asked again while its question is up, it is the same answer.
    leaveCheck(): Promise<boolean>
-   // Whether going now would lose something: edited text, or an Apply in flight.
-   holds(): boolean
    // The focus to the text: the whole text, or the outline box the operator
    // was last in.
    focus(): void
@@ -115,53 +108,8 @@ export interface ConfigEditor {
 
 export interface ConfigEditorOpts {
    // An Apply landed: the guard is off already, and the notice and mutated()
-   // follow. The dialog closes; the section shows the applied document.
+   // follow. The section shows the applied document.
    applied: () => void
-   // The dialog's: a title in the title row, and a Close left of Review
-   // changes. The Settings page has its own heading and its own way out.
-   title?: string
-   close?: () => void
-}
-
-// showConfigDialog reads the document, then opens the editor in a dialog that
-// fills the page, headed Configuration, with a Close (the store card's
-// Configuration…, until the Settings page's section replaces that door,
-// D206). A failed read (the session, the lock) is noticed and
-// nothing opens: the card's button fires and forgets. Escape, the browser's
-// cancel and Close ask the editor's leave check, and so does a close the
-// browser forces while the editor holds something, after showing the dialog
-// again; an Apply that lands closes it.
-export async function showConfigDialog(): Promise<void> {
-   let doc: ConfigDocView
-   try {
-      doc = await mapi<ConfigDocView>("GET", "/api/config")
-   } catch (e) {
-      notice.show(errText(e))
-      return
-   }
-   let leaving = false
-   const leave = (): void => {
-      leaving = true
-      ed.dispose()
-      closeDialog(dlg)
-   }
-   const ask = async (): Promise<void> => {
-      if (await ed.leaveCheck()) leave()
-   }
-   const opts: dialog.DialogOpts = {
-      dismiss: () => void ask(),
-      onClose: () => {
-         if (leaving || !ed.holds()) {
-            ed.dispose()
-            return
-         }
-         dialog.showDialog(dlg, opts)
-         void ask()
-      },
-   }
-   const dlg = dialog.openDialog("srr-mdlg config srr-mdlg-full", [], opts)
-   const ed = drawConfig(dlg, doc.yaml, { applied: leave, title: "Configuration", close: () => void ask() })
-   ed.focus()
 }
 
 // drawConfig draws the editor on `opened` (GET /api/config's document) into
@@ -201,11 +149,6 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    replaceText(opened)
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
    const editRow = h("div", { class: "row" }, reviewBtn)
-   if (o.close !== undefined) {
-      const closeBtn = h("button", { class: "btn" }, "Close")
-      closeBtn.addEventListener("click", o.close)
-      editRow.prepend(closeBtn)
-   }
    const editPane = h("div", { class: "srr-config-edit" }, errList, outline.el, text, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
@@ -221,7 +164,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       h("div", { class: "row" }, keepBtn, discardBtn),
    )
    // The title row: the view switch, and Expand all and Collapse all for the
-   // outline (after the dialog's title).
+   // outline.
    const outlineBtn = h("button", { class: "btn" }, "Outline")
    const textBtn = h("button", { class: "btn" }, "Whole text")
    const expandBtn = h("button", { class: "btn" }, "Expand all")
@@ -233,13 +176,12 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       h("div", { class: "srr-config-view", role: "group", "aria-label": "View" }, outlineBtn, textBtn),
       fold,
    )
-   if (o.title !== undefined) top.prepend(h("h3", {}, o.title))
    showView()
    host.replaceChildren(top, discardBar, deletedLine, editPane, reviewPane)
    // Escape on the question is Keep editing, and goes no further: the page
-   // (or the dialog) waits for this answer and must not ask again. Caught on
-   // the way down, before the dialog's own Escape (dialog.ts, on the dialog,
-   // which is the host itself in showConfigDialog's case) asks the question.
+   // waits for this answer and must not ask again. Caught on the way down,
+   // before the page's own Escape (dialog.ts, on the page's dialog) asks the
+   // question.
    const keys = new AbortController()
    host.addEventListener(
       "keydown",
@@ -262,7 +204,6 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
 
    return {
       leaveCheck,
-      holds,
       focus: focusText,
       dispose: () => {
          disposed = true

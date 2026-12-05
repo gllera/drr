@@ -1,36 +1,7 @@
-import { closeDialog, openDialog } from "./dialog"
 import { el } from "./fmt"
-import { DEFAULTS, SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
+import { SIZES, readPrefs, setPrefs, type ReadingPrefs } from "./reading"
 import { getImgProxy, setImgProxy } from "./sanitize"
 import { isValidHttpish, normalizeHttpish } from "./urlish"
-
-// editorInput builds an editor's <input> — typing clears any invalid marker,
-// and the initial focus is scheduled for after the row is attached.
-function editorInput(type: string, className: string, ariaLabel: string, focus = true): HTMLInputElement {
-   const input = document.createElement("input")
-   input.type = type
-   input.className = className
-   input.setAttribute("aria-label", ariaLabel)
-   input.addEventListener("input", () => input.classList.remove("srr-input-invalid"))
-   if (focus) queueMicrotask(() => input.focus())
-   return input
-}
-
-// editorKeys wires the editor keymap: Enter commits; Escape cancels the edit
-// — claimed and stopped here, so the dialog's own Escape (dialog.ts) does not
-// run a second close.
-function editorKeys(input: HTMLInputElement, commit: () => void, cancel: () => void): void {
-   input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-         e.preventDefault()
-         commit()
-      } else if (e.key === "Escape") {
-         e.preventDefault()
-         e.stopPropagation()
-         cancel()
-      }
-   })
-}
 
 // The chrome-button factory — class + accessible name + glyph + click. Exported
 // because it is the shape every icon/text button in the app is built from, and
@@ -60,24 +31,28 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
    return svg
 }
 
-// The image-proxy modal's body: a URL input plus the action row — Save commits
-// a valid prefix, Disable commits "" to turn the proxy off (shown only when one
-// is set — destructive-ish, sits apart far left via CSS margin; otherwise
-// Save-of-empty already covers it), Cancel discards. Enter commits from the
-// input, Escape cancels — both via `close`, which closes the dialog. Built
-// per open (openCard), so the input re-seeds from storage; tests select on
-// the srr-imgproxy-* classes. The proxy only affects reader images, so a
-// commit just persists the prefix for the next reader open; there's nothing
-// on screen to re-render.
-//
-// The Settings page draws the same body without a close (D206):
-// the page stays, so there is no Cancel, a commit re-seeds the field with what
-// was stored and redraws the actions (Disable follows whether a proxy is set),
-// Escape is the page's, the field takes no focus on its own, and an invalid
-// prefix says so on a line under the field.
-export function imgProxyBody(close?: () => void): DocumentFragment {
+// The image proxy's description, over its editor in Settings › Reading.
+export const IMG_PROXY_DESC =
+   "Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source."
+
+// The image proxy's editor, Settings › Reading's Media group
+// (D206): a URL input plus the action row — Save commits a valid
+// prefix, Disable commits "" to turn the proxy off (shown only when one is set
+// — destructive-ish, sits apart far left via CSS margin; otherwise
+// Save-of-empty already covers it). Enter commits from the input; Escape is
+// the page's. The page stays, so there is no Cancel: a commit re-seeds the
+// field with what was stored and redraws the actions (Disable follows whether
+// a proxy is set), and an invalid prefix says so on a line under the field.
+// Built per draw, so the input seeds from storage; tests select on the
+// srr-imgproxy-* classes. The proxy only affects reader images, so a commit
+// just persists the prefix for the next reader open; there's nothing on
+// screen to re-render.
+export function imgProxyBody(): DocumentFragment {
    const frag = document.createDocumentFragment()
-   const input = editorInput("url", "srr-imgproxy-input", "Image proxy URL prefix (empty disables)", !!close)
+   const input = document.createElement("input")
+   input.type = "url"
+   input.className = "srr-imgproxy-input"
+   input.setAttribute("aria-label", "Image proxy URL prefix (empty disables)")
    input.placeholder = "proxy.example/?url="
    input.value = getImgProxy()
    const error = el("p", "srr-imgproxy-error")
@@ -97,30 +72,29 @@ export function imgProxyBody(close?: () => void): DocumentFragment {
       // Scheme is optional (https default) — see urlish.ts for the shape rules.
       // The stored value is a PREFIX imgProxy() joins the encoded image URL
       // onto, hence the trailing "/" (`true`): a bare host or path segment
-      // needs it. setImgProxy stays a dumb setter; this dialog validates and
+      // needs it. setImgProxy stays a dumb setter; this editor validates and
       // normalizes before storing.
       const value = normalizeHttpish(next, true)
       if (value !== getImgProxy()) setImgProxy(value)
-      if (close) return close()
       input.value = getImgProxy()
       drawActions()
    }
-   input.addEventListener("input", () => (error.hidden = true))
-   if (close) editorKeys(input, () => commit(input.value), close)
-   else {
-      input.addEventListener("keydown", (e) => {
-         if (e.key !== "Enter") return
-         e.preventDefault()
-         commit(input.value)
-      })
-   }
+   // Typing clears the invalid marker and the line that explains it.
+   input.addEventListener("input", () => {
+      input.classList.remove("srr-input-invalid")
+      error.hidden = true
+   })
+   input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return
+      e.preventDefault()
+      commit(input.value)
+   })
 
    function drawActions(): void {
       actions.replaceChildren()
       if (getImgProxy()) {
          actions.append(btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit("")))
       }
-      if (close) actions.append(btn("srr-dialog-btn srr-imgproxy-cancel", "cancel", "Cancel", close))
       actions.append(
          btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () =>
             commit(input.value),
@@ -131,18 +105,6 @@ export function imgProxyBody(close?: () => void): DocumentFragment {
    frag.append(input, error, actions)
    return frag
 }
-
-// ── The reader's cards ───────────────────────────────────────────────────────
-// The image-proxy editor and the shortcuts and reading cards: native
-// <dialog>s on dialog.ts's mechanism (D127), each a titled card on the
-// reader's shell — the shared .srr-dialog / -card / -title classes beside its
-// own srr-<name>-dialog / -card / -title / -body — built per open (the body
-// re-seeds from storage, and a re-open never stacks a second copy) and
-// removed on close. Modal: the page behind is inert and the browser keeps
-// focus inside the card; Escape, a press outside the card and the browser's
-// own cancel all close it, and focus returns to whatever opened it. An
-// anchored menu still up closes first (the `?` key under the settings menu):
-// a menu and a dialog never stack.
 
 // wrapTabFocus is the boundary half of a modal Tab trap, for the two modal
 // overlays that are not <dialog>s — the lane sheet (picker.ts) and the
@@ -164,89 +126,21 @@ export function wrapTabFocus(e: KeyboardEvent, container: ParentNode, selector: 
    }
 }
 
-// The open anchored menu's close, or null (showContextMenu, below).
-let menuClose: (() => void) | null = null
-
-export interface CardOpts {
-   // The accessible name, where it is not the title.
-   label?: string
-   // Nodes between the title and the body.
-   lead?: Node[]
-   // A ✕ beside the title in a srr-<name>-head row, focused on open (the
-   // Manage face's rollup cards, manage/group-card.ts).
-   closeX?: boolean
-   // Runs once per close, whichever path closed it (dialog.ts).
-   onClose?: () => void
-}
-
-// openCard opens the card `name` on the light-dismissable shell: its <h2>
-// title (with a ✕ beside it when `closeX`), the `lead` nodes under it, then
-// the srr-<name>-body that `build` fills — handed the card's close — named
-// `label`, else the title. It closes an open anchored menu first, so a menu
-// and a card never stack.
-export function openCard(
-   name: string,
-   title: string,
-   build: (close: () => void) => Node,
-   o: CardOpts = {},
-): HTMLDialogElement {
-   menuClose?.()
-   let d: HTMLDialogElement | null = null
-   const close = () => {
-      if (d) closeDialog(d)
-   }
-   const heading = el("h2", `srr-dialog-title srr-${name}-title`)
-   heading.textContent = title
-   let top: HTMLElement = heading
-   let x: HTMLButtonElement | null = null
-   if (o.closeX) {
-      x = btn(`srr-${name}-close`, "Close", "×", close)
-      x.title = "Close"
-      top = el("header", `srr-${name}-head`)
-      top.append(heading, x)
-   }
-   const body = el("div", `srr-${name}-body`)
-   body.append(build(close))
-   const card = el("div", `srr-dialog-card srr-${name}-card`)
-   card.append(top, ...(o.lead ?? []), body)
-   d = openDialog(`srr-dialog srr-${name}-dialog`, [card], {
-      label: o.label ?? title,
-      lightDismiss: true,
-      onClose: o.onClose,
-   })
-   x?.focus()
-   return d
-}
-
-export const IMG_PROXY_DESC =
-   "Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source."
-
-// showImgProxyDialog opens the image-proxy editor (the settings menu's "Image
-// proxy…").
-export function showImgProxyDialog(): void {
-   const desc = el("p", "srr-imgproxy-desc")
-   desc.textContent = IMG_PROXY_DESC
-   openCard("imgproxy", "Image proxy", imgProxyBody, { lead: [desc] })
-}
-
-// ── Keyboard shortcuts card (RDR10) ───────────────────────────────────────────
+// ── The keyboard shortcuts listing (RDR10) ────────────────────────────────────
 // The app has two keymaps — app.ts's KEY_ACTIONS (reader) and the list branch of
 // the same keydown listener — and until now the only thing that ever named a key
 // was a per-control `aria-keyshortcuts`, which nothing surfaces visually. This is
 // the listing: static content, one row per binding, grouped by the surface the
-// binding acts on.
-//
-// It lives HERE rather than in app.ts because two callers need it (the `?` key
-// and the settings menu, and menus.ts must not import the orchestrator) and
-// beside the reader's other cards. Built per open, so index.html needs no
-// matching skeleton.
+// binding acts on. Settings › Shortcuts shows it (settings/shortcuts.ts; the
+// `?` key opens it there), built per draw, so index.html needs no matching
+// skeleton. It lives here rather than in app.ts, which nothing may import.
 //
 // ⚠ This table is a hand-kept mirror of app.ts's keydown listener. A binding
 // added, removed or re-lettered there belongs here in the same commit.
 // `touch` groups list GESTURES, not keys: their terms render as plain text
 // rather than <kbd> chips, because a swipe is not something you press. They are
 // here because every gesture below also has a visible or keyboard route, and
-// this card is where a touch user learns the faster one exists.
+// this listing is where a touch user learns the faster one exists.
 const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: ReadonlyArray<[string[], string]> }> = [
    {
       title: "Anywhere",
@@ -306,10 +200,8 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
    },
 ]
 
-// The listing, as the card shows it with a Close (`close`), and as the
-// Settings page's Shortcuts section shows it without one: a page has its own
-// way out (D206).
-export function shortcutsContent(close?: () => void): DocumentFragment {
+// The listing, as Settings › Shortcuts shows it (D206).
+export function shortcutsContent(): DocumentFragment {
    const frag = document.createDocumentFragment()
    for (const group of SHORTCUT_GROUPS) {
       const section = el("div", "srr-keys-group")
@@ -342,31 +234,16 @@ export function shortcutsContent(close?: () => void): DocumentFragment {
       section.appendChild(dl)
       frag.appendChild(section)
    }
-   if (close === undefined) return frag
-   const actions = el("div", "srr-keys-actions")
-   // The card is pure reading, so this button is also where showModal puts
-   // the focus (the card's first focusable): a card with none would land it
-   // on the dialog itself.
-   actions.append(btn("srr-dialog-btn srr-dialog-primary srr-keys-close", "close", "Close", close))
-   frag.appendChild(actions)
    return frag
 }
 
-// Open the shortcuts card: a reader card like the others — the dimmed page,
-// Escape, a press outside it, and focus restored to whatever opened it (the
-// `?` key's focus, or the settings-menu row). Its <h2> is its visible title
-// AND its accessible name: a dialog without one announces as an unnamed group.
-export function showShortcutsDialog(): void {
-   openCard("keys", "Shortcuts and gestures", shortcutsContent)
-}
-
-// ── Reading preferences dialog ────────────────────────────────────────────────
+// ── Reading preferences ───────────────────────────────────────────────────────
 // Text size, column width, line spacing and typeface (reading.ts owns the
-// model and writes the CSS properties). Every pick APPLIES immediately — the
-// article behind the scrim reflows as you choose — and persists at once, so
-// there is no Save: Done just closes, Reset returns to the defaults. The card
-// carries its own sample paragraph because on a phone the dialog opens from
-// the list, with no article behind it to judge the change by.
+// model and writes the CSS properties), in Settings › Reading's Article text
+// group. Every pick APPLIES immediately and persists at once, so there is no
+// Save; the section's Reset returns to the defaults. The group carries its own
+// sample paragraph because Settings fills the screen, with no article in
+// sight to judge the change by.
 
 type Choice<K extends keyof ReadingPrefs> = {
    key: K
@@ -409,8 +286,7 @@ const READING_CHOICES: ReadonlyArray<Choice<keyof ReadingPrefs>> = [
 ] as ReadonlyArray<Choice<keyof ReadingPrefs>>
 
 // The preview paragraph and one fieldset per preference, each re-seeded from
-// storage by `sync` (the Reset button's half). Shared by the Reading card and
-// the Settings page's Reading section.
+// storage by `sync` (the Reset button's half), for Settings › Reading.
 export function readingFieldsets(): { frag: DocumentFragment; sync: () => void } {
    const frag = document.createDocumentFragment()
    const preview = el("div", "srr-reading-preview")
@@ -459,28 +335,6 @@ export function readingFieldsets(): { frag: DocumentFragment; sync: () => void }
    return { frag, sync }
 }
 
-function readingContent(close: () => void): DocumentFragment {
-   const { frag, sync } = readingFieldsets()
-   const actions = el("div", "srr-reading-actions")
-   actions.append(
-      btn("srr-dialog-btn srr-reading-reset", "Reset reading preferences", "Reset", () => {
-         setPrefs({ ...DEFAULTS })
-         sync()
-      }),
-      btn("srr-dialog-btn srr-dialog-primary srr-reading-done", "Done", "Done", close),
-   )
-   frag.appendChild(actions)
-   // Land focus on the first group's checked option: showModal would focus the
-   // first radio, checked or not, so the checked one asks for it (dialog.ts
-   // honours the first [autofocus] once the dialog is shown).
-   frag.querySelector("input:checked")?.setAttribute("autofocus", "")
-   return frag
-}
-
-export function showReadingDialog(): void {
-   openCard("reading", "Reading", readingContent, { label: "Reading preferences" })
-}
-
 // ── Anchored context menu ─────────────────────────────────────────────────────
 // A minimal anchored menu of action rows floated above its anchor — every
 // current anchor sits at the bottom of the screen (a floating control, or the
@@ -489,8 +343,9 @@ export function showReadingDialog(): void {
 // — on the next pill), the player's queue-chip menu and the settings menu (a
 // plain tap on ···). Built on the fly and
 // removed on close (no skeleton node to keep in sync). One menu at a time
-// (menuClose holds the open one's close), and a reader card's open closes it,
-// so a menu and a dialog never stack. Escape / an outside
+// (menuClose holds the open one's close), and closeMenu() lets a dialog opened
+// while one is up (the `?` key's Settings) take it down first, so a menu and
+// a dialog never stack. Escape / an outside
 // press / a scroll all dismiss; focus lands on the container (arrows enter and
 // step the items, wrapping) and returns to the anchor on close.
 //
@@ -503,9 +358,8 @@ export function showReadingDialog(): void {
 // menu's status readout), set off by a rule (CSS .srr-ctxmenu-footer).
 // A menu row, or a separator between two groups of rows (a thin rule, not
 // focusable, skipped by the arrow keys — the item buttons are the only
-// focusables). Groups let a long menu read by scope (the settings menu: this
-// lane / this device / the server / help) without captions, which cost a line
-// each on a phone.
+// focusables). Groups let a menu read by scope (the settings menu: this lane,
+// then Settings…) without captions, which cost a line each on a phone.
 export type MenuItem =
    { label: string; action: () => void; checked?: boolean; disabled?: boolean; separator?: never } | { separator: true }
 
@@ -556,6 +410,14 @@ export function bindPressMenu(anchor: HTMLElement, items: () => MenuItem[]): voi
       if (list.length > 0) showContextMenu(anchor, list)
       return list.length > 0
    })
+}
+
+// The open anchored menu's close, or null.
+let menuClose: (() => void) | null = null
+
+// Close the open anchored menu, if one is up.
+export function closeMenu(): void {
+   menuClose?.()
 }
 
 export function showContextMenu(anchor: HTMLElement, items: MenuItem[], opts?: { footer?: HTMLElement }): void {

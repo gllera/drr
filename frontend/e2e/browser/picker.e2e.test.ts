@@ -3,10 +3,9 @@
 // plan 5k; design §8.3, plan 5i's 5i-c and 5i-d). Open the sheet from the lane
 // capsule at half height and close it each way (a pick, the dimmed scrim,
 // Escape — focus back on the capsule), with ★ keeping it open; pick a feed row
-// / a tag header / the strip's All and watch the list re-filter; enter the
-// picker's Manage face from the settings menu, at full height, and open the
-// feed card (the editor with its Health and Content sections, D82), the tag
-// card and the store card from its rows; open the settings menu from ···;
+// / a tag header / the strip's All and watch the list re-filter; open the
+// settings menu from ···; Fetch now in the feed card (the editor, D82, in
+// Settings › Feeds since D206) and the sheet's badges following;
 // badge every row from the state —
 // a watch rule's badge is its UNREAD hits (spec §5.2); and drive mark all
 // read + its undo from the next pill's context menu (srr's "Mark unread from
@@ -27,6 +26,7 @@ import {
    mark,
    openLaneSheet,
    openPage,
+   openSettings,
    since,
    sleep,
    waitPill,
@@ -48,22 +48,13 @@ const pickFilter = async (p: Page, value: string) => {
    await p.click(sel)
 }
 
-// The Manage face has one way in (D82): the settings menu's "Manage feeds…"
-// row, off ···. It opens at full height (spec §3.5); this resolves once its
-// rows are up and the sheet has stopped rising.
-const openManage = async (p: Page) => {
-   await p.click(".srr-settings")
-   await p.waitForSelector(".srr-ctxmenu")
-   expect(await clickMenuItem(p, "Manage feeds…")).toBe(true)
-   await p.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
-   await waitSheet(p, "full")
-}
-
 // The focused element's class, or null when nothing is focused.
 const $focused = (p: Page) => p.evaluate(() => (document.activeElement as HTMLElement | null)?.className ?? null)
 
-// The feed card is the editor, a native <dialog> (D82).
-const FEED_CARD = "dialog.srr-mdlg.feed-editor[open]"
+// The feed card is the editor (D82), drawn in place of Settings › Feeds' list
+// (D206).
+const FEEDS = 'dialog.srr-settings[open] .srr-settings-section[data-section="feeds"]'
+const FEED_CARD = `${FEEDS} div.feed-editor`
 const waitFeedCard = (p: Page, title: string) =>
    p.waitForFunction(
       (sel, t) => document.querySelector(sel)?.querySelector("h3")?.textContent === t,
@@ -72,17 +63,7 @@ const waitFeedCard = (p: Page, title: string) =>
       title,
    )
 const waitFeedCardGone = (p: Page) =>
-   p.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"), { timeout: 20_000 })
-// The card's readouts in document order (D85), in edit mode: the status block
-// in the head beside the title, the content line, then the notes block.
-const cardReadouts = (p: Page) =>
-   p.$$eval(
-      `${FEED_CARD} > .card-head > h3 + div.srr-feed-status, ${FEED_CARD} > p.srr-info-content, ${FEED_CARD} > div.srr-status-notes`,
-      (els) =>
-         els.map((e) =>
-            e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
-         ),
-   )
+   p.waitForFunction((sel) => !document.querySelector(sel), { timeout: 20_000 }, FEED_CARD)
 
 const waitRowTitles = (p: Page, want: string[]) =>
    p.waitForFunction(
@@ -296,97 +277,6 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
-   // D82: the Manage face is the picker with the row tap re-meant — a feed row
-   // opens the one feed card (the editor, with the status block, Content line and notes)
-   // instead of picking the filter. Escape closes the card alone; the picker
-   // stays on the Manage face beneath it, and a second Escape closes that.
-   it("the Manage face routes a row tap to the feed card instead of filtering", async () => {
-      const [page, close] = await open()
-      try {
-         await openManage(page)
-         // FULL height (spec §3.5): the window less a small top margin.
-         const top = await page.$eval(".srr-picker-sheet", (e) => e.getBoundingClientRect().top)
-         expect(top, "full detent's top margin").toBeGreaterThanOrEqual(0)
-         expect(top, "full detent's top margin").toBeLessThanOrEqual(24)
-         expect(await page.$eval(".srr-picker-title-manage", (e) => e.textContent)).toBe("Manage feeds")
-         expect(await page.$eval(".srr-picker-add", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
-         expect(await page.$(".srr-picker-info")).toBeNull()
-         expect(await page.$(".srr-picker-manage")).toBeNull()
-
-         await page.click('.srr-picker a.srr-manage-row[data-value="1"]')
-         await waitFeedCard(page, "Edit feed #1")
-         expect(await page.$eval(`${FEED_CARD} #f_title`, (e) => (e as HTMLInputElement).value)).toBe("Sport")
-         expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
-         // "Fetch now" is a footer button, right after Preview.
-         expect(await page.$eval(`${FEED_CARD} .row .srr-info-fetch`, (e) => e.textContent)).toBe("Fetch now")
-         expect(await page.$$eval(`${FEED_CARD} > .row > button`, (bs) => bs.map((b) => b.textContent))).toEqual([
-            "Delete",
-            "Preview",
-            "Fetch now",
-            "Cancel",
-            "Save",
-         ])
-         expect(await page.$(`${FEED_CARD} .srr-info-edit`)).toBeNull()
-         // A Manage-face tap must NOT have picked the filter.
-         expect((await $rowTitles(page)).length).toBe(4)
-
-         await page.keyboard.press("Escape")
-         await waitFeedCardGone(page)
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
-         expect(await page.$eval(".srr-picker", (e) => e.classList.contains("srr-picker-managemode"))).toBe(true)
-         await page.keyboard.press("Escape")
-         await waitSheetClosed(page)
-         // The face's opener was ··· (its menu hands the focus back before the
-         // row's action runs), so that is where the focus goes home to.
-         expect(await $focused(page)).toBe("srr-settings")
-      } finally {
-         await close()
-      }
-   })
-
-   // The Manage face's two other cards (D82) are native modal <dialog>s above
-   // the sheet, like the feed card (D127): a tag caption opens the tag's
-   // rollup card, the strip's title the store card with Fetch all and
-   // Maintenance…. Neither picks, and closing one leaves the sheet open.
-   it("a tag caption opens the tag card and the strip's title the store card, above the sheet, with no filter picked", async () => {
-      // The open card is modal and is what a press at its middle hits — the
-      // top layer, not the sheet beneath it.
-      const $onTop = (p: Page) =>
-         p.$eval("dialog.srr-info-dialog[open]", (d) => {
-            const r = d.querySelector(".srr-info-card")!.getBoundingClientRect()
-            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-            return d.matches(":modal") && !!hit && d.contains(hit)
-         })
-      const [page, close] = await open()
-      try {
-         await openManage(page)
-         await page.click('.srr-picker a.srr-manage-caption[data-value="world"]')
-         await page.waitForSelector("dialog.srr-info-dialog[open]")
-         expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("world")
-         expect(await page.$eval(".srr-info-body", (e) => e.textContent)).toContain("Articles")
-         expect(await $onTop(page)).toBe(true)
-         expect((await $rowTitles(page)).length).toBe(4)
-         await page.click(".srr-info-close")
-         await page.waitForFunction(() => !document.querySelector("dialog.srr-info-dialog"))
-
-         expect(await page.$(".srr-picker a.srr-manage-all")).toBeNull()
-         await page.click(".srr-picker .srr-picker-title-manage") // the title is the store card's button
-         await page.waitForSelector("dialog.srr-info-dialog[open]")
-         expect(await page.$eval(".srr-info-title", (e) => e.textContent)).toBe("All feeds")
-         expect(await page.$("dialog.srr-info-dialog .srr-info-actions .srr-info-fetchall")).not.toBeNull()
-         expect(await page.$("dialog.srr-info-dialog .srr-info-maint")).not.toBeNull()
-         expect(await $onTop(page)).toBe(true)
-         expect((await $rowTitles(page)).length).toBe(4)
-         // Escape closes the card alone: the sheet beneath stays up.
-         await page.keyboard.press("Escape")
-         await page.waitForFunction(() => !document.querySelector("dialog.srr-info-dialog"))
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
-      } finally {
-         await close()
-      }
-   })
-
    it("opens the settings menu from ··· with the status footer", async () => {
       const [page, close] = await open()
       try {
@@ -396,11 +286,10 @@ describe("browser: filter picker & mark menu", () => {
          // open menu dismisses it, and waitList hands over a LANDED list.
          await sleep(500)
          expect(await page.$(".srr-ctxmenu"), "the boot's landing scroll dismissed the menu").not.toBeNull()
+         // Every setting lives in Settings (D206): the menu is
+         // Search, Mark all as read, a rule, Settings….
          const labels = await page.$$eval(".srr-ctxmenu-item", (els) => els.map((e) => e.textContent))
-         expect(labels).toContain("Search articles…")
-         expect(labels).toContain("Manage feeds…")
-         expect(labels).not.toContain("Sync…")
-         expect(labels).not.toContain("Stores…")
+         expect(labels).toEqual(["Search articles…", "Mark all as read", "Settings…"])
          // The status footer carries the build's version label (5i-b: "drr …").
          expect(await page.$eval(".srr-status-version", (e) => e.textContent)).toMatch(/^drr /)
          await page.keyboard.press("Escape")
@@ -486,7 +375,6 @@ describe("browser: filter picker & mark menu", () => {
       const [page, close] = await open()
       try {
          await openLaneSheet(page)
-         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$(".srr-picker .srr-watch-group")).not.toBeNull()
          await page.click(".srr-picker .srr-picker-saved")
          await page.waitForFunction(
@@ -496,10 +384,9 @@ describe("browser: filter picker & mark menu", () => {
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Saved")
-         // The header: the saved total on the title, tinted (no scope), Show read gone.
+         // The header: the saved total on the title, tinted (no scope).
          expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×3")
          expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
-         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
          // The rows: the world tag (News's) and both feeds, saved counts, no WATCH.
          expect(
             await page.$$eval(".srr-picker-filter [data-value]", (els) =>
@@ -528,7 +415,6 @@ describe("browser: filter picker & mark menu", () => {
                els.map((e) => (e as HTMLElement).dataset.value),
             ),
          ).toEqual(["1"])
-         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
 
          // The title tap: the plain queue again.
          await page.click(".srr-picker .srr-picker-all")
@@ -547,8 +433,8 @@ describe("browser: filter picker & mark menu", () => {
 
    // Spec §3.2: the feed card's "Fetch now" (a footer button) POSTs
    // /api/fetch?id= and follows the stream into the card's status block and
-   // notes; `done` asks for a refresh, and
-   // the Filter face's badges repaint from the new state. The fixture grows
+   // notes; `done` asks for a refresh, and the lane sheet's badges repaint
+   // from the new state once Settings closes. The fixture grows
    // BEFORE the click, so this fetch is the first to see the item. On Sport
    // (feed 1): "sport title 2" misses the `ones` rule. Last in the file on
    // purpose: the article it adds stays in the store, and every case above
@@ -557,8 +443,8 @@ describe("browser: filter picker & mark menu", () => {
       expect((await api(d).state()).feeds["1"]).toMatchObject({ total: 2, unread: 2 })
       const [page, close] = await open()
       try {
-         await openManage(page)
-         await page.click('.srr-picker a.srr-manage-row[data-value="1"]')
+         await openSettings(page, "feeds")
+         await page.click(`${FEEDS} a.srr-manage-row[data-value="1"]`)
          await waitFeedCard(page, "Edit feed #1")
          expect(await page.$eval(`${FEED_CARD} .row .srr-info-fetch`, (e) => e.textContent)).toBe("Fetch now")
          expect(await page.$(`${FEED_CARD} .srr-info-new`)).toBeNull()
@@ -583,7 +469,7 @@ describe("browser: filter picker & mark menu", () => {
          expect(since(d, at, /^POST \/api\/fetch\?id=1(&|$)/).length).toBe(1)
          expect((await api(d).state()).feeds["1"]).toMatchObject({ total: 3, unread: 3 })
 
-         // Cancel closes the card; the picker beneath stays, on the Manage face.
+         // Cancel closes the card, back on Settings › Feeds' list.
          await page.evaluate((sel) => {
             const btn = [...document.querySelectorAll<HTMLButtonElement>(`${sel} button`)].find(
                (b) => b.textContent === "Cancel",
@@ -592,12 +478,15 @@ describe("browser: filter picker & mark menu", () => {
             btn.click()
          }, FEED_CARD)
          await waitFeedCardGone(page)
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
+         await page.waitForSelector(`${FEEDS} .srr-feeds-list`)
 
-         // The refresh the card asked for reaches the Filter face: close the
-         // Manage face and open the sheet from the lane capsule.
+         // The refresh the card asked for reaches the lane sheet: close
+         // Settings (on a phone, Escape goes up to the section list, and again
+         // closes the page) and open the sheet from the lane capsule.
          await page.keyboard.press("Escape")
-         await page.waitForFunction(() => (document.querySelector(".srr-picker") as HTMLElement | null)?.hidden)
+         await page.waitForSelector("dialog.srr-settings .srr-settings-nav:not([hidden])")
+         await page.keyboard.press("Escape")
+         await page.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 20_000 })
          await openLaneSheet(page)
          expect(await page.$eval(".srr-picker-all", (e) => e.firstChild!.textContent)).toBe("All")
          await page.waitForFunction(

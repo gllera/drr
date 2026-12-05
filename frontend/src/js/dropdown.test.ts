@@ -1,201 +1,121 @@
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
-// dropdown.ts owns the reader's centered cards — the image-proxy editor, the
-// shortcuts and reading cards, native <dialog>s on dialog.ts's mechanism
-// (D127) — plus the anchored context menu (showContextMenu, the card
-// behind both the frontier menu and the gear's settings menu: checked toggle
-// rows, disabled rows, and an optional status footer). The filter-picker
-// rendering lives in picker.ts (covered in picker.test.ts). These tests open
-// each dialog/menu directly and exercise its behavior.
+// dropdown.ts owns the bodies Settings › Reading and Settings › Shortcuts draw
+// (the image-proxy editor, the reading preferences' fieldsets, the shortcuts
+// listing; D206: the sections themselves are settings/*.test.ts's)
+// plus the anchored context menu (showContextMenu, the card behind both the
+// mark menu and the ··· settings menu: checked toggle rows, disabled rows, and
+// an optional status footer). The filter-picker rendering lives in picker.ts
+// (covered in picker.test.ts). These tests draw each body, or open each menu,
+// directly and exercise its behavior.
 import { getImgProxy, setImgProxy } from "./sanitize"
-import { shimDialog } from "./testkit/dialog"
 
 type Dropdown = typeof import("./dropdown")
 
-// A stand-in opener (a config quick-action / the frontier menu's toolbar anchor,
-// in production) so the focus-restore tests have something to return focus to.
-// The dialogs are built per open: nothing else needs to be in the page.
+// A stand-in opener (the ··· button, in production) so the focus-restore
+// tests have something to return focus to. The menus and the bodies are built
+// per open: nothing else needs to be in the page.
 const OPENER = `<button class="srr-opener"></button>`
-const SKELETON = OPENER
 
 function key(el: HTMLElement, k: string, shiftKey = false): void {
    el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey, bubbles: true, cancelable: true }))
 }
 
-// A press on `el`: down and up on it, as a light dismiss reads one.
-function press(el: Element): void {
-   el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }))
-   el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
-}
-
-// Every dialog still up is dismissed through the module instance that opened
-// it (its document guard dismisses the top one on an Escape anywhere), so no
-// guard leaks into the next case.
-function closeAll(): void {
-   while (document.querySelector("dialog[open]")) key(document.body, "Escape")
-}
-
-beforeAll(shimDialog)
-
-describe("image-proxy dialog", () => {
+// The image proxy's editor, as Settings › Reading's Media group draws it: the
+// page stays, so a commit re-seeds the field and redraws the actions in place.
+describe("the image-proxy editor (imgProxyBody)", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-imgproxy-dialog")!
-   const $input = () => $dialog().querySelector<HTMLInputElement>(".srr-imgproxy-input")
-   const $btn = (cls: string) => $dialog().querySelector<HTMLButtonElement>(cls)
-   const isOpen = () => document.querySelector<HTMLDialogElement>("dialog.srr-imgproxy-dialog")?.open === true
+   const $input = () => document.querySelector<HTMLInputElement>(".srr-imgproxy-input")!
+   const $btn = (cls: string) => document.querySelector<HTMLButtonElement>(cls)
+   const $error = () => document.querySelector<HTMLElement>(".srr-imgproxy-error")!
+   const draw = () => document.body.replaceChildren(dropdown.imgProxyBody())
 
    beforeEach(async () => {
-      document.body.innerHTML = SKELETON
+      document.body.replaceChildren()
       localStorage.clear()
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
-   afterEach(closeAll)
 
-   it("is a native modal <dialog> named by its title, built per open and removed on close", () => {
-      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
-      dropdown.showImgProxyDialog()
-      const d = $dialog()
-      expect(d.tagName).toBe("DIALOG")
-      expect(d.classList.contains("srr-dialog")).toBe(true)
-      expect(modal.mock.contexts).toEqual([d])
-      expect(d.getAttribute("aria-label")).toBe("Image proxy")
-      expect(d.querySelector(".srr-dialog-card .srr-imgproxy-title")!.textContent).toBe("Image proxy")
-      expect(d.querySelector(".srr-imgproxy-desc")!.textContent).toMatch(/^Route article images through a proxy URL/)
-      key($input()!, "Escape")
-      expect(d.isConnected).toBe(false)
-      modal.mockRestore()
-   })
-
-   it("opens seeded from the stored prefix", () => {
+   it("is seeded from the stored prefix", () => {
       setImgProxy("https://p.example/?url=")
-      dropdown.showImgProxyDialog()
-      expect($input()).not.toBeNull()
-      expect($input()!.value).toBe("https://p.example/?url=")
+      draw()
+      expect($input().value).toBe("https://p.example/?url=")
+      expect($input().getAttribute("aria-label")).toBe("Image proxy URL prefix (empty disables)")
+      expect($error().hidden).toBe(true)
    })
 
-   // Regression: re-opening must repopulate the single stable .srr-imgproxy-body
-   // host, never stack a second editor (an earlier build appended a fresh body and
-   // close() removed the wrong one, leaving a stale duplicate to accumulate).
-   it("re-opening keeps exactly one editor body (no stacking)", () => {
-      dropdown.showImgProxyDialog()
-      key($input()!, "Escape")
-      dropdown.showImgProxyDialog()
-      expect($dialog().querySelectorAll(".srr-imgproxy-body").length).toBe(1)
-      expect($dialog().querySelectorAll(".srr-imgproxy-input").length).toBe(1)
-   })
-
-   it("commits a valid prefix on Enter and closes", () => {
-      dropdown.showImgProxyDialog()
-      const input = $input()!
-      input.value = " https://new.example/?url= " // trimmed on commit
-      key(input, "Enter")
+   it("commits a valid prefix on Enter, trimmed, and re-seeds the field with what was stored", () => {
+      draw()
+      $input().value = " https://new.example/?url= " // trimmed on commit
+      key($input(), "Enter")
       expect(getImgProxy()).toBe("https://new.example/?url=")
-      expect(isOpen()).toBe(false)
+      expect($input().value).toBe("https://new.example/?url=")
    })
 
-   it("the Save button commits the typed prefix and closes", () => {
-      dropdown.showImgProxyDialog()
-      $input()!.value = "https://save.example/?url="
+   it("the Save button commits the typed prefix, and Disable joins the actions", () => {
+      draw()
+      expect($btn(".srr-imgproxy-clear")).toBeNull()
+      $input().value = "https://save.example/?url="
       $btn(".srr-imgproxy-save")!.click()
       expect(getImgProxy()).toBe("https://save.example/?url=")
-      expect(isOpen()).toBe(false)
+      expect($btn(".srr-imgproxy-clear")).not.toBeNull()
    })
 
-   it("cancels on Escape without persisting", () => {
+   it("the Disable button (shown only when a proxy is set) stores the empty string and goes", () => {
       setImgProxy("https://old.example/?url=")
-      dropdown.showImgProxyDialog()
-      $input()!.value = "https://changed.example/?url="
-      key($input()!, "Escape")
-      expect(getImgProxy()).toBe("https://old.example/?url=")
-      expect(isOpen()).toBe(false)
-   })
-
-   it("the Cancel button discards without persisting", () => {
-      setImgProxy("https://old.example/?url=")
-      dropdown.showImgProxyDialog()
-      $input()!.value = "https://changed.example/?url="
-      $btn(".srr-imgproxy-cancel")!.click()
-      expect(getImgProxy()).toBe("https://old.example/?url=")
-      expect(isOpen()).toBe(false)
-   })
-
-   it("the Disable button (shown only when a proxy is set) stores the empty string and closes", () => {
-      setImgProxy("https://old.example/?url=")
-      dropdown.showImgProxyDialog()
-      const clear = $btn(".srr-imgproxy-clear")
-      expect(clear).not.toBeNull()
-      clear!.click()
+      draw()
+      $btn(".srr-imgproxy-clear")!.click()
       expect(getImgProxy()).toBe("")
-      expect(isOpen()).toBe(false)
-   })
-
-   it("omits Disable when no proxy is set (Save-of-empty already covers it)", () => {
-      dropdown.showImgProxyDialog()
+      expect($input().value).toBe("")
       expect($btn(".srr-imgproxy-clear")).toBeNull()
    })
 
-   it("defaults a schemeless prefix to https and adds a trailing slash on commit", () => {
-      dropdown.showImgProxyDialog()
-      $input()!.value = "images.weserv.nl"
-      $btn(".srr-imgproxy-save")!.click()
-      expect(getImgProxy()).toBe("https://images.weserv.nl/")
-      expect(isOpen()).toBe(false)
+   it("has no Cancel: the page has its own way out", () => {
+      setImgProxy("https://old.example/?url=")
+      draw()
+      expect([...document.querySelectorAll(".srr-imgproxy-actions button")].map((b) => b.textContent)).toEqual([
+         "Disable",
+         "Save",
+      ])
    })
 
-   it("rejects an explicit non-http(s) scheme: flags the input, keeps the dialog open, stores nothing", () => {
-      dropdown.showImgProxyDialog()
-      const input = $input()!
-      input.value = "ftp://evil/"
-      key(input, "Enter")
-      expect(input.classList.contains("srr-input-invalid")).toBe(true)
-      expect($input()).not.toBeNull() // still editing
-      expect(isOpen()).toBe(true)
+   it("defaults a schemeless prefix to https and adds a trailing slash on commit", () => {
+      draw()
+      $input().value = "images.weserv.nl"
+      $btn(".srr-imgproxy-save")!.click()
+      expect(getImgProxy()).toBe("https://images.weserv.nl/")
+      expect($input().value).toBe("https://images.weserv.nl/")
+   })
+
+   it("rejects an explicit non-http(s) scheme: flags the input, says why, stores nothing", () => {
+      draw()
+      $input().value = "ftp://evil/"
+      key($input(), "Enter")
+      expect($input().classList.contains("srr-input-invalid")).toBe(true)
+      expect($error().hidden).toBe(false)
+      expect($input().value).toBe("ftp://evil/") // still editing
       expect(getImgProxy()).toBe("")
    })
 
-   it("editing clears the invalid marker on the proxy input", () => {
-      dropdown.showImgProxyDialog()
-      const input = $input()!
-      input.value = "ftp://evil/"
-      key(input, "Enter") // rejected → flags .srr-input-invalid
-      expect(input.classList.contains("srr-input-invalid")).toBe(true)
-      input.dispatchEvent(new Event("input", { bubbles: true }))
-      expect(input.classList.contains("srr-input-invalid")).toBe(false)
+   it("editing clears the invalid marker and the line that explains it", () => {
+      draw()
+      $input().value = "ftp://evil/"
+      key($input(), "Enter") // rejected → flags .srr-input-invalid
+      expect($input().classList.contains("srr-input-invalid")).toBe(true)
+      $input().dispatchEvent(new Event("input", { bubbles: true }))
+      expect($input().classList.contains("srr-input-invalid")).toBe(false)
+      expect($error().hidden).toBe(true)
    })
 
-   it("committing the unchanged value just closes", () => {
+   it("committing the unchanged value stores nothing new", () => {
       setImgProxy("https://old.example/?url=")
-      dropdown.showImgProxyDialog()
-      key($input()!, "Enter")
+      draw()
+      const set = vi.spyOn(Storage.prototype, "setItem")
+      key($input(), "Enter")
       expect(getImgProxy()).toBe("https://old.example/?url=")
-      expect(isOpen()).toBe(false)
-   })
-
-   // On close, focus returns to whatever opened the dialog — the config settings
-   // row in the real flow.
-   it("restores focus to the opener on close (not <body>)", () => {
-      const opener = document.querySelector<HTMLButtonElement>(".srr-opener")!
-      opener.focus()
-      dropdown.showImgProxyDialog()
-      const input = $input()!
-      input.value = "https://new.example/?url="
-      key(input, "Enter")
-      expect(isOpen()).toBe(false)
-      expect(document.activeElement).toBe(opener)
-      expect(document.activeElement).not.toBe(document.body)
-   })
-
-   it("a press outside the card cancels; a press on the card does not", () => {
-      setImgProxy("https://old.example/?url=")
-      dropdown.showImgProxyDialog()
-      // A press inside the card keeps the dialog open.
-      press($dialog().querySelector<HTMLElement>(".srr-imgproxy-card")!)
-      expect(isOpen()).toBe(true)
-      // A press on the shell around it (the backdrop) closes without saving.
-      press($dialog())
-      expect(isOpen()).toBe(false)
-      expect(getImgProxy()).toBe("https://old.example/?url=")
+      expect(set).not.toHaveBeenCalled()
+      set.mockRestore()
    })
 })
 
@@ -206,12 +126,12 @@ describe("anchored context menu (showContextMenu)", () => {
    const anchor = () => document.querySelector<HTMLButtonElement>(".srr-opener")!
 
    beforeEach(async () => {
-      document.body.innerHTML = SKELETON
+      document.body.innerHTML = OPENER
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
    // The open menu holds document/window listeners; dismiss it so they can't
-   // bleed into the next test (same discipline as the modal describes above).
+   // bleed into the next test (one menu's listeners per case).
    afterEach(() => {
       if ($menu()) key(document.body, "Escape")
    })
@@ -326,14 +246,17 @@ describe("anchored context menu (showContextMenu)", () => {
       expect($menu()).toBeNull()
    })
 
-   // A dialog opened while a menu is up (the `?` key under the settings menu)
-   // closes the menu: the two never stack.
-   it("opening a dialog closes an open menu", () => {
-      dropdown.showContextMenu(anchor(), [{ label: "A", action: vi.fn() }])
-      dropdown.showShortcutsDialog()
+   // A dialog opened while a menu is up (the `?` key's Settings under the
+   // settings menu) closes the menu first: the two never stack.
+   it("closeMenu closes an open menu, and is a no-op with none", () => {
+      const action = vi.fn()
+      dropdown.showContextMenu(anchor(), [{ label: "A", action }])
+      expect($menu()).not.toBeNull()
+      dropdown.closeMenu()
       expect($menu()).toBeNull()
-      expect(document.querySelector<HTMLDialogElement>("dialog.srr-keys-dialog")!.open).toBe(true)
-      closeAll()
+      expect(action).not.toHaveBeenCalled()
+      dropdown.closeMenu()
+      expect($menu()).toBeNull()
    })
 
    it("a checked item is a menuitemcheckbox with aria-checked; plain items stay menuitem", () => {
@@ -444,7 +367,7 @@ describe("press-menu trigger (bindPressMenu)", () => {
    const ITEMS = [{ label: "Mark all read", action: vi.fn() }]
 
    beforeEach(async () => {
-      document.body.innerHTML = SKELETON
+      document.body.innerHTML = OPENER
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
@@ -502,41 +425,41 @@ describe("press-menu trigger (bindPressMenu)", () => {
    })
 })
 
-// RDR10 — the keyboard-shortcuts card. Built dynamically (no index.html
-// skeleton) and opened on the SAME
-// mechanism as every other dialog (dialog.ts), which is what these cases pin:
-// it is a named dialog, Escape closes it, and focus comes back to whatever
-// opened it.
-describe("keyboard shortcuts dialog", () => {
+// RDR10 — the keyboard-shortcuts listing, as Settings › Shortcuts draws it
+// (settings/shortcuts.test.ts pins the section; the page is page.test.ts's).
+describe("the keyboard shortcuts listing (shortcutsContent)", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-keys-dialog")
-   const isOpen = () => $dialog()?.open === true
+   const host = () => document.querySelector<HTMLElement>(".srr-keys-host")!
 
    beforeEach(async () => {
-      document.body.innerHTML = OPENER
       vi.resetModules()
       dropdown = await import("./dropdown")
+      const h = document.createElement("div")
+      h.className = "srr-keys-host"
+      h.append(dropdown.shortcutsContent())
+      document.body.replaceChildren(h)
    })
-   afterEach(closeAll)
 
    it("lists BOTH surfaces' bindings, grouped", () => {
-      dropdown.showShortcutsDialog()
-      const groups = [...$dialog()!.querySelectorAll(".srr-keys-group-title")].map((e) => e.textContent)
+      const groups = [...host().querySelectorAll(".srr-keys-group-title")].map((e) => e.textContent)
       expect(groups).toEqual(["Anywhere", "List", "Reader", "Desktop", "Touch"])
-      const keys = [...$dialog()!.querySelectorAll("kbd")].map((e) => e.textContent)
-      // A sample from each group — the card is the app's whole keymap, so a
+      const keys = [...host().querySelectorAll("kbd")].map((e) => e.textContent)
+      // A sample from each group — the listing is the app's whole keymap, so a
       // binding that exists on only one surface (or only above the split
       // breakpoint, like L) must still show up here.
       expect(keys).toEqual(expect.arrayContaining(["/", "?", "Esc", "Enter", "Q", "E", "B", "U", "F", "L"]))
       // Each row pairs its keys with what they do (a <dl>, so AT reads the pair).
-      const terms = $dialog()!.querySelectorAll(".srr-keys-rows dt")
-      expect(terms.length).toBe($dialog()!.querySelectorAll(".srr-keys-rows dd").length)
+      const terms = host().querySelectorAll(".srr-keys-rows dt")
+      expect(terms.length).toBe(host().querySelectorAll(".srr-keys-rows dd").length)
       expect(terms.length).toBeGreaterThan(10)
    })
 
+   it("has no Close: the page has its own way out", () => {
+      expect(host().querySelector("button")).toBeNull()
+   })
+
    it("lists the touch gestures as plain phrases, not <kbd> keys", () => {
-      dropdown.showShortcutsDialog()
-      const touch = [...$dialog()!.querySelectorAll(".srr-keys-group")].find(
+      const touch = [...host().querySelectorAll(".srr-keys-group")].find(
          (g) => g.querySelector(".srr-keys-group-title")!.textContent === "Touch",
       )!
       expect(touch.querySelectorAll("kbd").length).toBe(0)
@@ -547,9 +470,8 @@ describe("keyboard shortcuts dialog", () => {
    // drr marks one article, not a frontier (spec §5.2): the rows name the two
    // marks the reader has — U and the next button's menu.
    it("names drr's marks: U marks the current article unread; the next button's hold marks all read or unread", () => {
-      dropdown.showShortcutsDialog()
       const rows = new Map(
-         [...$dialog()!.querySelectorAll(".srr-keys-rows dt")].map((dt) => [
+         [...host().querySelectorAll(".srr-keys-rows dt")].map((dt) => [
             dt.textContent,
             dt.nextElementSibling!.textContent,
          ]),
@@ -558,10 +480,9 @@ describe("keyboard shortcuts dialog", () => {
       expect(rows.get("Hold the next button")).toBe("Mark all read, or mark unread")
    })
    // D156: R flips a summarized article between its summary and its
-   // original (app.ts KEY_ACTIONS), so the card names it with the reader's keys.
+   // original (app.ts KEY_ACTIONS), so the listing names it with the reader's keys.
    it("names R: the summary switch", () => {
-      dropdown.showShortcutsDialog()
-      const reader = [...$dialog()!.querySelectorAll(".srr-keys-group")].find(
+      const reader = [...host().querySelectorAll(".srr-keys-group")].find(
          (g) => g.querySelector(".srr-keys-group-title")!.textContent === "Reader",
       )!
       const rows = new Map(
@@ -572,96 +493,54 @@ describe("keyboard shortcuts dialog", () => {
       )
       expect(rows.get("R")).toBe("Summary / original, on a summarized article")
    })
-   it("is a NAMED native modal dialog (an unnamed dialog announces as a bare group)", () => {
-      const modal = vi.spyOn(HTMLDialogElement.prototype, "showModal")
-      dropdown.showShortcutsDialog()
-      expect($dialog()!.tagName).toBe("DIALOG")
-      expect(modal.mock.contexts).toEqual([$dialog()])
-      expect($dialog()!.getAttribute("aria-label")).toBe("Shortcuts and gestures")
-      modal.mockRestore()
-   })
-
-   it("closes on Escape and on the Close button, restoring focus to the opener", () => {
-      const opener = document.querySelector<HTMLButtonElement>(".srr-opener")!
-      opener.focus()
-      dropdown.showShortcutsDialog()
-      expect(isOpen()).toBe(true)
-      key(document.body, "Escape")
-      expect(isOpen()).toBe(false)
-      expect(document.activeElement).toBe(opener)
-
-      dropdown.showShortcutsDialog()
-      $dialog()!.querySelector<HTMLButtonElement>(".srr-keys-close")!.click()
-      expect(isOpen()).toBe(false)
-      expect(document.activeElement).toBe(opener)
-   })
-
-   it("re-opens without stacking a second copy of the listing", () => {
-      dropdown.showShortcutsDialog()
-      const first = $dialog()!.querySelectorAll(".srr-keys-group").length
-      key(document.body, "Escape")
-      dropdown.showShortcutsDialog()
-      expect(document.querySelectorAll(".srr-keys-dialog").length).toBe(1)
-      expect($dialog()!.querySelectorAll(".srr-keys-group").length).toBe(first)
-   })
-
-   it("closes on a press outside its card", () => {
-      dropdown.showShortcutsDialog()
-      press($dialog()!.querySelector(".srr-keys-card")!)
-      expect(isOpen()).toBe(true)
-      press($dialog()!)
-      expect($dialog()).toBeNull()
-   })
 })
 
-// The reading-preferences dialog: every pick applies AND persists at once
-// (no Save), Reset returns to the defaults, and it is a reader card like the others.
-describe("reading preferences dialog", () => {
+// The reading preferences' fieldsets, as Settings › Reading's Article text
+// group draws them: every pick applies AND persists at once (no Save), and
+// `sync` re-seeds them from storage (the section's Reset is
+// settings/reading.test.ts's).
+describe("the reading preferences (readingFieldsets)", () => {
    let dropdown: Dropdown
-   const $dialog = () => document.querySelector<HTMLDialogElement>("dialog.srr-reading-dialog")
-   const isOpen = () => $dialog()?.open === true
+   let sync: () => void
    const radio = (name: string, value: string) =>
-      $dialog()!.querySelector<HTMLInputElement>(`input[name="srr-reading-${name}"][value="${value}"]`)!
+      document.querySelector<HTMLInputElement>(`input[name="srr-reading-${name}"][value="${value}"]`)!
    const pick = (name: string, value: string) => {
       const r = radio(name, value)
       r.checked = true
       r.dispatchEvent(new Event("change", { bubbles: true }))
    }
    const root = document.documentElement
+   const draw = () => {
+      const f = dropdown.readingFieldsets()
+      sync = f.sync
+      document.body.replaceChildren(f.frag)
+   }
 
    beforeEach(async () => {
       localStorage.clear()
       root.removeAttribute("style")
-      document.body.innerHTML = OPENER
+      document.body.replaceChildren()
       vi.resetModules()
       dropdown = await import("./dropdown")
    })
    afterEach(() => {
-      closeAll()
       localStorage.clear()
       root.removeAttribute("style")
    })
 
-   it("is a named modal with one radio group per preference, seeded from storage", () => {
+   it("draws the preview and one radio group per preference, seeded from storage", () => {
       localStorage.setItem("srr-reading", JSON.stringify({ size: 3, width: "wide", leading: "normal", font: "serif" }))
-      dropdown.showReadingDialog()
-      expect($dialog()!.tagName).toBe("DIALOG")
-      expect($dialog()!.getAttribute("aria-label")).toBe("Reading preferences")
-      const legends = [...$dialog()!.querySelectorAll("legend")].map((e) => e.textContent)
+      draw()
+      expect(document.querySelector(".srr-reading-preview")!.textContent).toMatch(/^The quick brown fox/)
+      const legends = [...document.querySelectorAll("legend")].map((e) => e.textContent)
       expect(legends).toEqual(["Text size", "Column width", "Line spacing", "Typeface"])
       expect(radio("size", "3").checked).toBe(true)
       expect(radio("width", "wide").checked).toBe(true)
       expect(radio("font", "serif").checked).toBe(true)
    })
 
-   it("opens with the focus on the first group's checked option", () => {
-      localStorage.setItem("srr-reading", JSON.stringify({ size: 3, width: "wide", leading: "normal", font: "serif" }))
-      dropdown.showReadingDialog()
-      expect(document.activeElement).toBe(radio("size", "3"))
-   })
-
    it("applies and persists a pick immediately, without a Save", () => {
-      dropdown.showReadingDialog()
+      draw()
       pick("width", "narrow")
       pick("size", "4")
       expect(root.style.getPropertyValue("--column-w")).toBe("580px")
@@ -669,28 +548,13 @@ describe("reading preferences dialog", () => {
       expect(JSON.parse(localStorage.getItem("srr-reading")!)).toMatchObject({ width: "narrow", size: 4 })
    })
 
-   it("Reset returns every group to the defaults and clears the stored key", () => {
-      dropdown.showReadingDialog()
+   it("sync re-seeds every group from storage", () => {
+      draw()
       pick("leading", "relaxed")
       pick("font", "serif")
-      $dialog()!.querySelector<HTMLButtonElement>(".srr-reading-reset")!.click()
-      expect(localStorage.getItem("srr-reading")).toBeNull()
-      expect(root.style.getPropertyValue("--prose-leading")).toBe("")
-      expect(root.style.getPropertyValue("--prose-font")).toBe("")
+      localStorage.removeItem("srr-reading")
+      sync()
       expect(radio("leading", "normal").checked).toBe(true)
       expect(radio("font", "sans").checked).toBe(true)
-      expect(isOpen()).toBe(true) // Reset is not Done
-   })
-
-   it("Done and Escape close it, restoring focus to the opener", () => {
-      const opener = document.querySelector<HTMLButtonElement>(".srr-opener")!
-      opener.focus()
-      dropdown.showReadingDialog()
-      $dialog()!.querySelector<HTMLButtonElement>(".srr-reading-done")!.click()
-      expect(isOpen()).toBe(false)
-      expect(document.activeElement).toBe(opener)
-      dropdown.showReadingDialog()
-      key(document.body, "Escape")
-      expect(isOpen()).toBe(false)
    })
 })

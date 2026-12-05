@@ -1,8 +1,7 @@
 // manage/maintenance.ts — the Maintenance panels (admin-integration design
-// §4.5), exported as builders for Settings › Store & data (D206),
-// and showMaintenanceDialog, the old dialog as a thin wrapper over them until
-// the page's cut-over. Six panels: Fetch (the per-feed log over the one "Fetch all"
-// runner the store card shares, manage/fetch.ts), OPML (the import review
+// §4.5), exported as builders for Settings › Store & data (D206).
+// Six panels: Fetch (the per-feed log over the one "Fetch all"
+// runner, manage/fetch.ts), OPML (the import review
 // sheet and the two export downloads), Dedup pool (the store-wide horizon),
 // Generation (read-only, D26), Store check (D25, read-only: the repair is the
 // operator's `drr store check --repair`) and About (the server's version from
@@ -15,16 +14,7 @@ import { VERSION } from "../base"
 import { apiRequest } from "../api"
 import { errText, mapi, LONG_TIMEOUT_MS } from "./api"
 import { fetchAll, fetchAllRunning } from "./fetch"
-import {
-   appendRecipeOptions,
-   closeDialog,
-   dialogRow,
-   h,
-   loadOverviewOrNotice,
-   notice,
-   openDialog,
-   saveDialog,
-} from "./kit"
+import { appendRecipeOptions, dialogRow, h, notice, openDialog, saveDialog } from "./kit"
 import { loadOverview, overview } from "./overview"
 import type { ImportDryRun, ImportFeed, InspectResult, OverviewView } from "./types"
 
@@ -33,25 +23,6 @@ import type { ImportDryRun, ImportFeed, InspectResult, OverviewView } from "./ty
 // can spy on it — jsdom's location.assign is not stubbable.
 export const nav = { assign: (u: string) => location.assign(u) }
 
-// showMaintenanceDialog reads the overview, then opens the dialog. A failed
-// read (the session, the lock) is noticed and nothing opens: the menu item's
-// caller fires and forgets.
-export async function showMaintenanceDialog(): Promise<void> {
-   const ov = await loadOverviewOrNotice()
-   if (ov === null) return
-   const dlg = openDialog(
-      "maintenance srr-mdlg-lg",
-      h("h3", {}, "Maintenance"),
-      fetchPanel().el,
-      opmlPanel(),
-      dedupPanel(ov),
-      generationPanel(ov),
-      storeCheckPanel().el,
-      aboutPanel(ov),
-   )
-   dlg.append(h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")))
-}
-
 export function panel(title: string, ...kids: Node[]): HTMLElement {
    return h("section", { class: "panel" }, h("h3", {}, title), ...kids)
 }
@@ -59,7 +30,7 @@ export function panel(title: string, ...kids: Node[]): HTMLElement {
 // Fetch always covers every feed. The cycle runs under the server's fetch
 // loop, not the request (D104): Cancel only stops this stream, and the
 // cycle runs on, committing, to its end. One runner at a time: a second "Fetch
-// all" while this page streams one — from here or the store card — is refused
+// all" while this page streams one is refused
 // in place; one started after a Cancel waits on the server for the cycle still
 // running, then runs its own.
 export interface FetchPanel {

@@ -155,7 +155,7 @@ every `--interval`; an empty store has nothing to fetch yet.
 
 Until the proxy (sections 3 and 4) is in front, the reader answers only on the box itself. To try
 it from your own machine, forward the port over SSH (`ssh -L 8089:127.0.0.1:8089 drr.example.com`)
-and open `http://localhost:8089/`. Add feeds from the reader's feed editor, or as the service user
+and open `http://localhost:8089/`. Add feeds from the reader's Settings › Feeds (Add feed…), or as the service user
 (section 5), by URL or from an OPML file the `drr` user can read (`-n` lists what it would import):
 
 ```bash
@@ -185,7 +185,7 @@ drr.example.com {
 		reverse_proxy @portal 127.0.0.1:9091
 
 		# /api/* is called with fetch() (Sec-Fetch-Dest: empty) and nothing else,
-		# bar the Export downloads of the reader's Maintenance dialog. Any other browser destination is
+		# bar the Export downloads of Settings › Store & data. Any other browser destination is
 		# markup riding this origin, refused here as well as by drr itself. A
 		# request with no Sec-Fetch-Dest at all (curl, an older browser) is left
 		# to drr.
@@ -494,9 +494,8 @@ opens, and the path is printed before the first question, so an edit stopped wit
 question resumes the same way. `store edit` needs a terminal: with stdin from a pipe it refuses
 (exit 4).
 
-The reader edits the same document. Its settings menu's **Manage feeds…** opens the feed list, whose
-title (Manage feeds) opens the store card, and the card's **Configuration…** opens the document in a
-dialog that fills the page, as an outline of collapsible sections and entries: each top-level
+The reader edits the same document. Its **Settings…** menu item opens the full-page Settings view, and
+Settings › Configuration (`#settings/config`) opens the document there, as an outline of collapsible sections and entries: each top-level
 section, and each feed, branch, transform, recipe or watch rule in it, is one line (a feed's id and
 title, say) that opens on a click, and an open entry is edited in its own text box. Every block
 starts closed; **Expand all** and **Collapse all** open or close them all. **Whole text** shows the
@@ -508,7 +507,7 @@ edited the text, it puts the cursor at the line's start instead). A conflict hid
 to editing** opens the merged document with its `# conflict:` comments, each block holding one open.
 If the store changes before Apply so that the list would differ, the dialog shows the new list for
 you to confirm again.
-Closing the dialog with edited text asks before discarding it, and the browser asks before leaving
+Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
 started runs to its end on the server either way. Over HTTP the edit cannot add a
 shell command, give one a new secret scope or take one to a new host (D114, D200, D202): such a
@@ -813,7 +812,7 @@ flags), configuration only: none of them is in the store or settable over `/api/
 How it behaves: `drr serve` sorts the unsorted articles of the last 7 days that a source claims in the background, at
 startup and after every fetch cycle, newest first, in calls of up to 100 articles. A round never
 holds a fetch slot and never calls the API inside a write transaction. A 401, 402, 403 or 404
-answer stops sorting as a configuration error (shown in the Categories dialog and `drr_overview`),
+answer stops sorting as a configuration error (shown in Settings › Categories and `drr_overview`),
 and so does a failure no retry mends: a certificate that names another host or chains to no trusted
 authority, or a URL drr cannot send to (an expired certificate and an unknown host name count as an outage, since a wrong clock or a
 network not yet up heals on its own). A temporary API error (a rate limit, a server error or overload, a timeout, a refused
@@ -853,10 +852,10 @@ afresh in the run, so one the model leaves out is sent again until it is sorted 
 more. `--until` closes the range (default now) and `--calls` sets the calls per round.
 
 **Sources** (D137, D138). Categorizing is opt-in: an article is sorted only when a source claims
-it, and with no source anywhere nothing is sorted (a line under the Categories dialog's Whole tree
+it, and with no source anywhere nothing is sorted (a line under Settings › Categories' Whole tree
 row says so, and its status line reads "off · no sources"). First-time setup is therefore: set the
 key, build the tree, then add the tags or feeds to sort. Either the tree itself claims them
-(`drr category sources --tags a,b --feeds 3,7`, the Sources button on the Categories dialog's
+(`drr category sources --tags a,b --feeds 3,7`, the Sources button on Settings › Categories'
 Whole tree row, `drr_set_tree_sources`), and their articles are sorted over the whole tree, an
 empty answer being "No category"; or a branch does (`drr category add|set --tags a,b --feeds 3,7`,
 the Sources button on the branch's row, `drr_set_category`). `--tags=` or `--feeds=` clears one
@@ -894,7 +893,7 @@ it. The tree itself is never closed.
 
 **Relevance** (D189). The sorter can also judge how much each article matters to you. Write a
 **profile**, a paragraph or two (at most 2,000 characters) on the topics you follow and the
-situation that makes a story matter to you in practice, and set it in the Categories dialog's
+situation that makes a story matter to you in practice, and set it in Settings › Categories'
 Profile box, with `drr category profile set 'text'` (or `set --file PATH`; `drr category profile`
 prints it and `--clear` removes it) or with `drr_set_relevance_profile`. From then on the same call
 that files an article also gives it a tier: `must` (squarely your topic and it affects you), `read`
@@ -908,8 +907,8 @@ model's, and its sub-branches inherit it; a branch with no tier of its own and n
 the model's judgment. Fixed tiers need no profile: they are written whenever an article is filed in
 such a branch, while the model's tiers need one.
 
-In the reader, the lane sheet shows a button right of the Show read eye (and `t` cycles it) that
-steps a **per-device threshold** through all, must, read and above, and maybe and above: lanes list
+In the reader, Settings › Reading has a **Relevance threshold** control (and `t` cycles it) that
+steps a **per-device threshold** through all, maybe and above, read and above, and must: lanes list
 only the articles at or above it, newest first as before, the counts follow it, and Mark all read
 marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles
 are hidden under any threshold, and the saved lane ignores it; the daily digest's edition is stored
@@ -1134,7 +1133,7 @@ transform named `summary`, stored like `deals`, through the same Claude API engi
 `#ai` (`ai-key-file`), under its own settings and its own daily cap. Nothing is summarized until
 the transform exists and a feed is ticked.
 
-**Turning it on.** The feed editor has a **Summarize new articles** checkbox; the CLI has
+**Turning it on.** The feed editor (Settings › Feeds, then the feed's row) has a **Summarize new articles** checkbox; the CLI has
 `drr feed add --summarize` and `drr feed upd --summarize` / `--no-summarize`; MCP
 `drr_add_feed` and `drr_update_feed` take `summarize`; `drr store export` and `import` carry it
 and `drr feed ls` shows it. Only articles fetched from then on are summarized: there is no backfill.

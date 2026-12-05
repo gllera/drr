@@ -64,7 +64,7 @@ make build-be         # dist/drr, with dist/drrf/ embedded
 ```
 
 The reader resolves everything against its own origin, so the built bundle needs no configuration.
-`VERSION` (the release tag in CI, else `dev`) labels the build in the settings menu's footer.
+`VERSION` (the release tag in CI, else `dev`) labels the build in the settings menu's footer and the Settings page's header.
 
 ## Features
 
@@ -73,20 +73,23 @@ The reader resolves everything against its own origin, so the built bundle needs
 - **Lanes**: all, a feed, a tag, a watch rule, ★ Saved, and title search (a word of 3+ letters,
   newest first). The lane sheet lists them, and a sideways drag of the lane's capsule steps to the
   next one.
-- **Categories**: with category mode on (a per-device switch in the lane sheet), the sheet lists
+- **Categories**: with category mode on (Settings › Reading, "List lanes by", per device), the sheet lists
   the topic tree instead of tags and feeds, plus "No category".
-- **Relevance threshold**: once a relevance profile is set, a per-device threshold (the lane
-  sheet's button, or `t`) keeps the lanes, their counts and mark all read to the articles scored
+- **Relevance threshold**: once a relevance profile is set, a per-device threshold (Settings › Reading,
+  "Relevance threshold", or `t`) keeps the lanes, their counts and mark all read to the articles scored
   at or above `maybe`, `read` or `must`. ★ Saved ignores it.
 - **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle on
   the kicker line (or `r`) shows the full text. A digest edition's stories open in place, and one
   action marks the articles it covered read.
-- **Management dialogs**: the feed editor (with a preview and the feed's health), Recipes,
-  Categories and Maintenance. There is no separate admin page.
+- **Settings**: one full-page view (the `···` menu's Settings…) holding every setting: Reading
+  and Shortcuts for this device, then Feeds (the feed editor, with a preview and the feed's
+  health), Categories, Recipes, Store & data and Configuration for the server. Each place has an
+  address (`#settings/<section>`), so Back, a bookmark and a reload work. There is no separate
+  admin page.
 - **Light offline** (a service worker): the app shell, the responses already viewed, and the
   ★ Saved articles with their media.
 - **Reader**: list and reader surfaces, a split view at ≥1000 px, a swipe pager, an image
-  lightbox, an audio/video player, dark mode, an optional image proxy (a URL prefix set in the settings menu, such as
+  lightbox, an audio/video player, dark mode, an optional image proxy (a URL prefix set in Settings › Reading, such as
   `https://img.example.com/?url=`, to which the reader appends each external image's encoded URL).
 - **No runtime dependencies**: the built bundle carries no npm code.
 
@@ -100,6 +103,10 @@ The position is an article id; without one (`#!tokens`) the hash names a list. T
 lane: a feed id, a tag, `w:<rule>` for a watch rule, `c:<id>` for a category (`c:none` for "No
 category"), `~saved` for ★ Saved, `q:<query>` for a search. ★ Saved and a search each take at most
 one more token, the feed or tag they are scoped to. Each token is `encodeURIComponent`-wrapped.
+
+The Settings page has its own addresses, never a reader position: `#settings`, `#settings/<section>`
+(`reading`, `shortcuts`, `feeds`, `categories`, `recipes`, `store`, `config`) and
+`#settings/<section>/<sub>` (a feed's id, say). They are never stored as the reader's position.
 
 ## Stack
 

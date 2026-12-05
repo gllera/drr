@@ -7,19 +7,19 @@ import type { Feed } from "./data"
 import type { IWatchStateWire } from "./format.gen"
 
 // picker.ts owns the feed picker, a bottom sheet over a scrim (D97) — its
-// Filter face (feed / tag / rule rows) and its Manage face (every feed under
-// captions, the store and tag cards) — and the renderStatus builder the
-// settings menu borrows for its footer. It reads DOM refs inside setup(), so the skeleton is seeded first; the
-// module holds per-instance state (focus restore, scroll memory), so each test
-// gets a fresh instance via vi.resetModules() + dynamic import.
+// Filter face (feed / tag / rule rows, or the category tree) and its saved
+// face — and the renderStatus builder the settings menu borrows for its
+// footer. Every setting it once carried is Settings' (D206). It
+// reads DOM refs inside setup(), so the skeleton is seeded first; the module
+// holds per-instance state (focus restore, folds), so each test gets a fresh
+// instance via vi.resetModules() + dynamic import.
 //
 // Since 5i.1 every number it paints comes from the resident /api/state, read
 // synchronously: the data facade's db/groupFeedsByTag/watchRules, and nav's
 // read-state accessors (step-5 design §7.8), which already fold the outbox's
 // queued marks into the applied counts. Nothing fills in later.
 const data = vi.hoisted(() => ({
-   // rprof: whether the state has a relevance profile (D189).
-   db: { feeds: {} as Record<number, Feed>, rprof: false },
+   db: { feeds: {} as Record<number, Feed> },
    groupFeedsByTag: vi.fn(() => ({
       tagged: new Map<string, Feed[]>(),
       sortedTags: [] as string[],
@@ -52,7 +52,6 @@ const nav = vi.hoisted(() => ({
    isWatchKey: vi.fn((k: string) => k.startsWith("w:") && Object.hasOwn(data.watchRules(), k.slice(2))),
    feedIdOf: (token: string) => (/^\d+$/.test(token) ? Number(token) : null),
    isUnreadOnly: vi.fn(() => false),
-   setUnreadOnly: vi.fn<(on: boolean) => void>(),
    // The read-state accessors. Zero everywhere by default; seedUnread below
    // fills them the way nav derives them.
    feedUnread: vi.fn<(feed: number) => number>(() => 0),
@@ -62,10 +61,7 @@ const nav = vi.hoisted(() => ({
    // Category mode (design §6.3): the device setting, and the badge of a lane
    // key (`c:<id>`, `c:none`).
    isCategoryMode: vi.fn(() => false),
-   setCategoryMode: vi.fn<(on: boolean) => void>(),
    laneCount: vi.fn<(key: string) => number | null>(() => 0),
-   // The effective relevance threshold, 0..3 (D189).
-   minTier: vi.fn(() => 0),
 }))
 vi.mock("./nav", () => nav)
 
@@ -91,26 +87,11 @@ import { isStale } from "./fmt"
 const refresh = vi.hoisted(() => ({ lastRefreshError: vi.fn(() => ""), requestRefresh: vi.fn() }))
 vi.mock("./refresh", () => refresh)
 
-// The management surfaces the picker opens (admin-integration design §4.6):
-// the feed editor (the Manage face's feed row tap, "Add feed…") and the store
-// and tag cards (its title, a tag caption). Mocked at the boundary: what the
-// picker asks for is the assertion, the dialogs themselves are their own
-// modules' tests (manage/feed-editor.test.ts, manage/group-card.test.ts).
-const feedEditor = vi.hoisted(() => ({
-   editFeed: vi.fn<(id: number) => Promise<void>>(async () => {}),
-   addFeed: vi.fn<() => Promise<void>>(async () => {}),
-}))
-vi.mock("./manage/feed-editor", () => feedEditor)
-const groupCard = vi.hoisted(() => ({
-   openStoreCard: vi.fn(),
-   openTagCard: vi.fn<(tag: string) => void>(),
-}))
-vi.mock("./manage/group-card", () => groupCard)
-
 type Picker = typeof import("./picker")
 
 // The sheet's skeleton (D97): the section is the scrim, the sheet its panel —
-// the grip row (handle + ⌄), the list's scroller, then the controls strip.
+// the grip row (handle + ⌄), the list's scroller, then the controls strip
+// (the title, ★, the search).
 const SKELETON =
    `<section class="srr-picker" role="dialog" aria-modal="true" hidden>` +
    `<div class="srr-picker-sheet">` +
@@ -118,14 +99,8 @@ const SKELETON =
    `<button class="srr-picker-close"></button></div>` +
    `<div class="srr-picker-scroll" role="group" aria-label="Feeds and tags"><div class="srr-picker-filter"></div></div>` +
    `<header class="srr-picker-head"><h2 class="srr-picker-title">` +
-   `<button class="srr-picker-all" type="button">All<span class="srr-picker-all-count"></span></button>` +
-   `<button class="srr-picker-title-manage" type="button" hidden>Manage feeds</button></h2>` +
-   `<button class="srr-picker-add" hidden>Add feed…</button>` +
-   `<button class="srr-picker-showread" aria-pressed="false"></button>` +
-   `<button class="srr-picker-tier" aria-pressed="false" aria-label="Relevance: all articles" title="Relevance" hidden></button>` +
+   `<button class="srr-picker-all" type="button">All<span class="srr-picker-all-count"></span></button></h2>` +
    `<button class="srr-picker-saved" aria-pressed="false" hidden></button>` +
-   `<div class="srr-picker-mode"><button class="srr-picker-mode-tags" aria-pressed="true"></button>` +
-   `<button class="srr-picker-mode-cats" aria-pressed="false"></button></div>` +
    `<div class="srr-picker-search">` +
    `<input type="search" class="srr-picker-search-input" />` +
    `<button class="srr-picker-search-clear" hidden></button>` +
@@ -184,9 +159,7 @@ const click = () => new MouseEvent("click", { bubbles: true, cancelable: true })
 const hooks = {
    onSelect: vi.fn(),
    onClose: vi.fn(),
-   onToggleShowRead: vi.fn(),
    onToggleSaved: vi.fn(),
-   onCycleTier: vi.fn(),
 }
 
 async function mount(): Promise<Picker> {
@@ -201,8 +174,6 @@ beforeEach(() => {
    vi.clearAllMocks()
    localStorage.clear()
    data.db.feeds = {} // plain shared state, not a mock — reset by hand
-   data.db.rprof = false
-   nav.minTier.mockReturnValue(0)
    nav.getCurrentFilterKey.mockReturnValue("")
    nav.savedCount.mockReturnValue(0)
    nav.savedScope.mockReturnValue("")
@@ -280,15 +251,14 @@ describe("the sheet (D97)", () => {
       ptr(target, "pointerup", to)
    }
 
-   it("opens at half height; the Manage face opens at full height", async () => {
+   it("opens at half height, every open, whatever detent the last one ended at", async () => {
       const picker = await mount()
       picker.open()
       expect(detent()).toBe("half")
-      picker.close()
-      picker.openManage()
+      drag($(".srr-picker-grip"), 500, 300) // up to full
       expect(detent()).toBe("full")
       picker.close()
-      picker.open() // every open starts from its face's detent
+      picker.open() // every open starts from half
       expect(detent()).toBe("half")
    })
 
@@ -338,7 +308,9 @@ describe("the sheet (D97)", () => {
       })
       try {
          const picker = await mount()
-         picker.openManage()
+         picker.open()
+         drag($(".srr-picker-grip"), 500, 300) // up to full
+         expect(detent()).toBe("full")
          drag($(".srr-picker-grip"), 300, 550)
          expect(hooks.onClose).toHaveBeenCalledTimes(1)
       } finally {
@@ -487,40 +459,17 @@ describe("the sheet (D97)", () => {
       // A coarse pointer's open focuses the scroller: a named group, never a bare div.
       const scrollEl = sheetEl.querySelector(".srr-picker-scroll")!
       expect([scrollEl.getAttribute("role"), scrollEl.getAttribute("aria-label")]).toEqual(["group", "Feeds and tags"])
-      // The strip in visual order: the title, then Add feed… / Show read, the
-      // relevance threshold right of it (D189), ★ and the list switch
-      // (D152) at the far end (D154), the search.
+      // The strip in visual order: the title, ★ at the far end (D154), the
+      // search. Show read, the relevance threshold and the list switch are
+      // Settings › Reading's (D206).
       const strip = [...sheetEl.querySelector(".srr-picker-head")!.children].map((c) => c.className)
-      expect(strip).toEqual([
-         "srr-picker-title",
-         "srr-picker-add",
-         "srr-picker-showread",
-         "srr-picker-tier",
-         "srr-picker-saved",
-         "srr-picker-mode",
-         "srr-picker-search",
-      ])
-      // The switch's halves are icons, so each carries its name; the pair is a named group.
-      const mode = sheetEl.querySelector(".srr-picker-mode")!
-      expect([mode.getAttribute("role"), mode.getAttribute("aria-label")]).toEqual(["group", "List by"])
-      expect([...mode.querySelectorAll("button")].map((b) => [b.className, b.getAttribute("aria-label")])).toEqual([
-         ["srr-picker-mode-tags", "Feeds and tags"],
-         ["srr-picker-mode-cats", "Categories"],
-      ])
-      // Show read is a symbol too, like ★ and the switch's halves: an eye, named by its label.
-      const showRead = sheetEl.querySelector(".srr-picker-showread")!
-      expect([showRead.getAttribute("aria-label"), showRead.textContent!.trim()]).toEqual(["Show read articles", ""])
-      expect(
-         [...sheetEl.querySelectorAll(".srr-picker-mode svg, .srr-picker-showread svg")].map((i) =>
-            i.getAttribute("class"),
-         ),
-      ).toEqual(["srr-picker-icon", "srr-picker-icon", "srr-picker-icon"])
-      // The threshold is named too, and hidden until a render knows the state has a profile.
-      const tier = sheetEl.querySelector<HTMLButtonElement>(".srr-picker-tier")!
-      expect([tier.getAttribute("aria-label"), tier.getAttribute("aria-pressed"), tier.hidden]).toEqual([
-         "Relevance: all articles",
-         "false",
-         true,
+      expect(strip).toEqual(["srr-picker-title", "srr-picker-saved", "srr-picker-search"])
+      // ★ is a symbol: named by its label.
+      const saved = sheetEl.querySelector(".srr-picker-saved")!
+      expect(saved.getAttribute("aria-label")).toBe("Saved articles")
+      // The title holds All alone: no Manage face's title beside it.
+      expect([...sheetEl.querySelector(".srr-picker-title")!.children].map((c) => c.className)).toEqual([
+         "srr-picker-all",
       ])
    })
 
@@ -557,14 +506,16 @@ describe("the sheet (D97)", () => {
          opener.focus()
          picker.open()
          expect(document.activeElement).toBe($(".srr-picker-scroll"))
-         // What a screen reader announces there: the group's name, per face.
+         // What a screen reader announces there: the group's name, per list.
          expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Feeds and tags")
          picker.close()
          expect(document.activeElement).toBe(opener)
-         picker.openManage()
+         nav.isCategoryMode.mockReturnValue(true)
+         picker.open()
          expect(document.activeElement).toBe($(".srr-picker-scroll"))
-         expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Manage feeds")
+         expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Categories")
          picker.close()
+         nav.isCategoryMode.mockReturnValue(false)
          picker.open()
          expect($(".srr-picker-scroll").getAttribute("aria-label")).toBe("Feeds and tags")
       })
@@ -628,7 +579,7 @@ describe("the sheet (D97)", () => {
          await mountRows()
          overflows(true)
          for (const k of ["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"]) {
-            expect(press($(".srr-picker-showread"), k)).toBe(true)
+            expect(press($(".srr-picker-all"), k)).toBe(true)
             expect(press($(".srr-picker-close"), k)).toBe(true)
             expect(press(row(), k)).toBe(false)
             expect(press(scroller(), k)).toBe(false)
@@ -637,13 +588,13 @@ describe("the sheet (D97)", () => {
          // Space scrolls a focused list (a row is a link) and presses a button:
          // the list keeps it, a button keeps it.
          expect(press(row(), " ")).toBe(false)
-         expect(press($(".srr-picker-showread"), " ")).toBe(false)
+         expect(press($(".srr-picker-all"), " ")).toBe(false)
          // A list too short to scroll would pass its keys on to the page.
          overflows(false)
          expect(press(scroller(), "PageDown")).toBe(true)
          expect(press(row(), " ")).toBe(true)
          // Other keys are none of this guard's business.
-         expect(press($(".srr-picker-showread"), "a")).toBe(false)
+         expect(press($(".srr-picker-all"), "a")).toBe(false)
       })
    })
 
@@ -711,29 +662,20 @@ describe("the sheet (D97)", () => {
       const topRules = () => [...(style.sheet as CSSStyleSheet).cssRules]
       const px = (v: string) => (v.endsWith("rem") ? parseFloat(v) * 16 : parseFloat(v || "0"))
 
-      // The title takes the row's free space, so whichever of Show read, ★ and the
-      // list switch (D152) show sit together at the far end (D154), as
-      // Add feed… does on the Manage face: no control of the group opens it.
-      it("the title takes the strip's free space; Show read, ★ and the list switch close up at the end", async () => {
-         data.categories.mockReturnValue([{ id: 1, parent: -1, name: "news", depth: 0 }])
+      // The title takes the row's free space, so ★ sits at the far end (D154),
+      // never pushed there by a margin of its own.
+      it("the title takes the strip's free space; ★ closes up at the end", async () => {
          nav.savedCount.mockReturnValue(2)
          const picker = await mount()
          picker.open()
          expect($(".srr-picker-saved").hidden).toBe(false)
          expect(getComputedStyle($(".srr-picker-title")).marginRight).toBe("auto")
-         const ends = [
-            ".srr-picker-add",
-            ".srr-picker-showread",
-            ".srr-picker-tier",
-            ".srr-picker-saved",
-            ".srr-picker-mode",
-         ]
-         expect(ends.filter((s) => getComputedStyle($(s)).marginLeft === "auto")).toEqual([])
-         // With no switch shown, it takes no room: the hidden property wins over its display.
-         data.categories.mockReturnValue([])
+         expect(getComputedStyle($(".srr-picker-saved")).marginLeft).not.toBe("auto")
+         // With nothing saved, it takes no room: the hidden property wins over its display.
+         nav.savedCount.mockReturnValue(0)
          picker.render()
-         expect($(".srr-picker-mode").hidden).toBe(true)
-         expect(getComputedStyle($(".srr-picker-mode")).display).toBe("none")
+         expect($(".srr-picker-saved").hidden).toBe(true)
+         expect(getComputedStyle($(".srr-picker-saved")).display).toBe("none")
       })
 
       it("a short list sits on the strip: the scroller is a column and the list's top margin takes the slack", async () => {
@@ -1161,18 +1103,17 @@ describe("the saved face (D84)", () => {
       expect(data.groupFeedsByTag).toHaveBeenCalledWith(true)
    })
 
-   it("the header: the saved total in the title, ★ pressed, Show read hidden — and back off the face", async () => {
+   it("the header: the saved total in the title, ★ pressed — and back off the face", async () => {
       seedSaved()
       const picker = await mount()
       picker.open()
       expect($(".srr-picker-all-count").textContent).toBe("×3")
       expect($(".srr-picker-saved").getAttribute("aria-pressed")).toBe("true")
-      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(true)
-      // Off the saved face everything is as before: unread counts, Show read back.
+      // Off the saved face everything is as before: unread counts, ★ not pressed.
       nav.getCurrentFilterKey.mockReturnValue("")
       picker.render()
       expect($(".srr-picker-all-count").textContent).toBe("×10")
-      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
+      expect($(".srr-picker-saved").getAttribute("aria-pressed")).toBe("false")
       expect(rows()).toEqual(["news", "0", "1", "sport", "2", "w:hot", "3", "4"])
       expect(badge('.srr-picker-filter a[data-value="1"]')).toBe("×7")
    })
@@ -1224,7 +1165,7 @@ describe("the saved face (D84)", () => {
       expect($(".srr-picker-all-count").textContent).toBe("×4")
    })
 
-   it("neither the saved face nor the Filter face restores a remembered offset (D97)", async () => {
+   it("an open is placed by its lane, never by where the last one was scrolled to (D97)", async () => {
       seedSaved()
       // One feed with saves only, so the two faces list the same single token.
       nav.savedCountOf.mockImplementation((id: number) => (id === 3 ? 1 : 0))
@@ -1247,266 +1188,81 @@ describe("the saved face (D84)", () => {
    })
 })
 
-describe("show-read toggle (picker header)", () => {
-   it("reflects unread-only as aria-pressed — pressed means read articles are shown", async () => {
-      nav.isUnreadOnly.mockReturnValue(false) // read shown → pressed
-      const picker = await mount()
-      picker.open()
-      expect($(".srr-picker-showread").getAttribute("aria-pressed")).toBe("true")
-
-      nav.isUnreadOnly.mockReturnValue(true) // unread-only → not pressed
-      picker.render()
-      expect($(".srr-picker-showread").getAttribute("aria-pressed")).toBe("false")
-   })
-
-   it("clicking it calls onToggleShowRead and re-renders the rows for the new mode", async () => {
+// Show read is Settings › Reading's (D206), which flips nav's
+// unread-only mode through app.ts; the pickerRows effect re-renders an open
+// sheet, which these tests stand in for with render().
+describe("the unread-only mode (Show read, set in Settings)", () => {
+   it("a flip re-renders the rows for the new mode", async () => {
       nav.isUnreadOnly.mockReturnValue(false)
       const picker = await mount()
       picker.open()
       expect(data.groupFeedsByTag).toHaveBeenLastCalledWith(true) // read shown → empty feeds listed
-      // app.ts's hook flips the nav mode; simulate that flip so render() sees it.
-      // …and the pickerRows effect re-renders the rows, which this suite stands in for.
-      hooks.onToggleShowRead.mockImplementation(() => {
-         nav.isUnreadOnly.mockReturnValue(true)
-         picker.render()
-      })
       data.groupFeedsByTag.mockClear()
-      $(".srr-picker-showread").click()
-      expect(hooks.onToggleShowRead).toHaveBeenCalledTimes(1)
+      nav.isUnreadOnly.mockReturnValue(true)
+      picker.render()
       expect(data.groupFeedsByTag).toHaveBeenCalledWith(false) // re-rendered in unread-only mode
-      expect($(".srr-picker-showread").getAttribute("aria-pressed")).toBe("false")
-      hooks.onToggleShowRead.mockReset()
-   })
-})
-
-// The relevance threshold (D189): one pill right of Show read, its
-// glyph the threshold's dots (three hollow at All), pressed above All, a tap
-// cycling All → Maybe → Read → Must through app.ts (onCycleTier, as Show read's
-// onToggleShowRead) with the sheet staying open. Hidden on the Manage and saved
-// faces, and whenever the state has no profile.
-describe("the relevance threshold button (D189)", () => {
-   const btn = () => $<HTMLButtonElement>(".srr-picker-tier")
-   const glyph = () => [
-      btn().querySelectorAll(".srr-tier > i").length,
-      btn().querySelectorAll(".srr-tier > i.on").length,
-   ]
-   const state = () => [btn().hidden, btn().getAttribute("aria-pressed"), btn().getAttribute("aria-label")]
-
-   it("is hidden while the state has no profile, whatever the threshold", async () => {
-      nav.minTier.mockReturnValue(2)
-      const picker = await mount()
-      picker.open()
-      expect(btn().hidden).toBe(true)
-   })
-
-   it("at All shows three hollow dots, not pressed, named for every article", async () => {
-      data.db.rprof = true
-      const picker = await mount()
-      picker.open()
-      expect(state()).toEqual([false, "false", "Relevance: all articles"])
-      expect(glyph()).toEqual([3, 0])
-      expect(btn().title).toBe("Relevance")
-   })
-
-   it("above All is pressed, shows the threshold's dots and names its level and above", async () => {
-      data.db.rprof = true
-      nav.minTier.mockReturnValue(2)
-      const picker = await mount()
-      picker.open()
-      expect(state()).toEqual([false, "true", "Relevance: Worth reading and above"])
-      expect(glyph()).toEqual([3, 2])
-      nav.minTier.mockReturnValue(3)
-      picker.render()
-      expect(state()).toEqual([false, "true", "Relevance: Must read and above"])
-      expect(glyph()).toEqual([3, 3])
-      expect(btn().querySelectorAll(".srr-tier")).toHaveLength(1) // a render replaces the glyph
-   })
-
-   it("hides on the saved face and on the Manage face", async () => {
-      data.db.rprof = true
-      const picker = await mount()
-      picker.openManage()
-      expect(btn().hidden).toBe(true)
-      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
-      nav.savedCount.mockReturnValue(1)
-      picker.open()
-      expect(btn().hidden).toBe(true)
-      nav.getCurrentFilterKey.mockReturnValue("")
-      picker.render()
-      expect(btn().hidden).toBe(false)
-   })
-
-   it("a tap fires onCycleTier, and the sheet stays open", async () => {
-      data.db.rprof = true
-      const picker = await mount()
-      picker.open()
-      btn().click()
-      expect(hooks.onCycleTier).toHaveBeenCalledTimes(1)
       expect(picker.isOpen()).toBe(true)
    })
 })
 
-// The list switch (D152): the device's category mode, which was the
-// settings menu's "Categories instead of tags" row, as two halves of one pill
-// in the strip — feeds and tags, or the category tree. A tap on the other half
-// flips the mode through nav; the pickerRows effect re-renders the rows, which
-// these tests stand in for with render().
-describe("the list switch (D152)", () => {
+// The category mode (D152) is Settings › Reading's "List lanes by"
+// (D206), which flips nav's mode through app.ts; the pickerRows
+// effect re-renders the rows, which these tests stand in for with render().
+describe("a category-mode flip on an open sheet places the list at the current lane", () => {
    const TREE = [{ id: 4, parent: -1, name: "sport", depth: 0 }]
-   const tags = () => $(".srr-picker-mode-tags")
-   const cats = () => $(".srr-picker-mode-cats")
-   const pressed = () => [tags().getAttribute("aria-pressed"), cats().getAttribute("aria-pressed")]
-   beforeEach(() => data.categories.mockReturnValue(TREE))
+   // jsdom has no layout: the active row sits at 900–940 in the list, the
+   // scroller shows 400 px of it (as "opens scrolled to the current lane").
+   const spies: { mockRestore(): void }[] = []
+   beforeEach(() => {
+      data.categories.mockReturnValue(TREE)
+      const at = (v: number) =>
+         function (this: HTMLElement) {
+            return this.classList.contains("srr-active") ? v : 0
+         }
+      spies.push(
+         vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(at(900)),
+         vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(at(40)),
+      )
+   })
+   afterEach(() => {
+      for (const s of spies.splice(0)) s.mockRestore()
+   })
 
-   it("presses the half the list shows", async () => {
+   it("re-places the scroll when the rows change face, and only then", async () => {
+      nav.getCurrentFilterKey.mockReturnValue("c:4") // a branch lane: no row on the tag face
       const picker = await mount()
+      Object.defineProperty($(".srr-picker-scroll"), "clientHeight", { value: 400, configurable: true })
       picker.open()
-      expect(pressed()).toEqual(["true", "false"])
+      expect($(".srr-picker-scroll").scrollTop).toBe(0)
+      $(".srr-picker-scroll").scrollTop = 100
       nav.isCategoryMode.mockReturnValue(true)
+      picker.render() // the pickerRows effect, after the flip
+      expect($(".srr-picker-filter .srr-active").dataset.value).toBe("c:4")
+      expect($(".srr-picker-scroll").scrollTop).toBe(900 + 40 - 400)
+      // A re-render on the same face (a count moved) leaves the scroll alone.
+      $(".srr-picker-scroll").scrollTop = 120
       picker.render()
-      expect(pressed()).toEqual(["false", "true"])
-   })
-
-   it("a tap on the other half sets the mode; a tap on the pressed half does nothing", async () => {
-      const picker = await mount()
-      picker.open()
-      tags().click()
-      expect(nav.setCategoryMode).not.toHaveBeenCalled()
-      cats().click()
-      expect(nav.setCategoryMode).toHaveBeenCalledExactlyOnceWith(true)
-      nav.isCategoryMode.mockReturnValue(true)
-      picker.render()
-      cats().click()
-      tags().click()
-      expect(nav.setCategoryMode.mock.calls).toEqual([[true], [false]])
-      expect(picker.isOpen()).toBe(true) // the sheet stays open, as for Show read
-   })
-
-   it("shows on the Filter and saved faces, never on the Manage face", async () => {
-      const picker = await mount()
-      picker.open()
-      expect($(".srr-picker-mode").hidden).toBe(false)
-      picker.openManage()
-      expect($(".srr-picker-mode").hidden).toBe(true)
-      // The saved face lists no rows in category mode: the switch is the way back.
-      nav.getCurrentFilterKey.mockReturnValue(nav.SAVED_TOKEN)
-      nav.savedCount.mockReturnValue(1)
-      nav.isCategoryMode.mockReturnValue(true)
-      picker.open()
-      expect($(".srr-picker-mode").hidden).toBe(false)
-   })
-
-   it("with no tree it hides while the mode is off, and stays while it is on (the way back)", async () => {
-      data.categories.mockReturnValue([])
-      const picker = await mount()
-      picker.open()
-      expect($(".srr-picker-mode").hidden).toBe(true)
-      nav.isCategoryMode.mockReturnValue(true)
-      picker.render()
-      expect($(".srr-picker-mode").hidden).toBe(false)
-   })
-
-   describe("a flip on an open sheet places the list at the current lane", () => {
-      // jsdom has no layout: the active row sits at 900–940 in the list, the
-      // scroller shows 400 px of it (as "opens scrolled to the current lane").
-      const spies: { mockRestore(): void }[] = []
-      beforeEach(() => {
-         const at = (v: number) =>
-            function (this: HTMLElement) {
-               return this.classList.contains("srr-active") ? v : 0
-            }
-         spies.push(
-            vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(at(900)),
-            vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(at(40)),
-         )
-      })
-      afterEach(() => {
-         for (const s of spies.splice(0)) s.mockRestore()
-      })
-
-      it("re-places the scroll when the rows change face, and only then", async () => {
-         nav.getCurrentFilterKey.mockReturnValue("c:4") // a branch lane: no row on the tag face
-         const picker = await mount()
-         Object.defineProperty($(".srr-picker-scroll"), "clientHeight", { value: 400, configurable: true })
-         picker.open()
-         expect($(".srr-picker-scroll").scrollTop).toBe(0)
-         $(".srr-picker-scroll").scrollTop = 100
-         nav.isCategoryMode.mockReturnValue(true)
-         picker.render() // the pickerRows effect, after the flip
-         expect($(".srr-picker-filter .srr-active").dataset.value).toBe("c:4")
-         expect($(".srr-picker-scroll").scrollTop).toBe(900 + 40 - 400)
-         // A re-render on the same face (a count moved) leaves the scroll alone.
-         $(".srr-picker-scroll").scrollTop = 120
-         picker.render()
-         expect($(".srr-picker-scroll").scrollTop).toBe(120)
-      })
+      expect($(".srr-picker-scroll").scrollTop).toBe(120)
    })
 })
 
-// The store and tag rollup cards (D82) are manage/group-card.ts's dialogs
-// (manage/group-card.test.ts); the Manage face opens them — the strip's
-// "Manage feeds" title the store card, a tag caption that tag's — and the
-// Filter face never does. The feed card is the editor's
-// (manage/feed-editor.test.ts, manage/feed-health.test.ts), not a card here.
-describe("the store and tag cards (from the Manage face)", () => {
-   const allBtn = () => $<HTMLButtonElement>(".srr-picker-all") // the Filter face's title = All
-   const storeBtn = () => $(".srr-picker-title-manage") // the Manage face's title = the store card
-   const caption = (tag: string) => $(`.srr-picker-filter a.srr-manage-caption[data-value="${tag}"]`)
-
-   it("a tag spelled like a watch key opens its tag card when the store lists no such rule", async () => {
+// The sheet holds lanes only: every tap on it picks (the rollups a Manage
+// face opened are Settings' now, D206).
+describe("a tap picks", () => {
+   it("the title's All and a tag header pick — a tag spelled like a watch key too, when the store lists no such rule", async () => {
       const a = feed({ id: 1, title: "A", tag: "w:x" })
       data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({
-         tagged: new Map([["w:x", [a]]]),
-         sortedTags: ["w:x"],
-         untagged: [],
-      })
+      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["w:x", [a]]]), sortedTags: ["w:x"], untagged: [] })
       data.watchRules.mockReturnValue({ hot: rule() }) // a roster that does not list "x"
       const picker = await mount()
-      picker.openManage()
-      caption("w:x").dispatchEvent(click())
-      expect(groupCard.openTagCard).toHaveBeenCalledWith("w:x")
-   })
-
-   it("a tag caption opens that tag's card, never a pick or the editor", async () => {
-      const a = feed({ id: 1, title: "A", tag: "news" })
-      data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
-      const picker = await mount()
-      picker.openManage()
-      caption("news").dispatchEvent(click())
-      expect(groupCard.openTagCard).toHaveBeenCalledWith("news")
-      expect(groupCard.openStoreCard).not.toHaveBeenCalled()
-      expect(hooks.onSelect).not.toHaveBeenCalled()
-      expect(feedEditor.editFeed).not.toHaveBeenCalled()
-   })
-
-   it("the header's Manage-feeds title opens the store card", async () => {
-      const a = feed({ id: 1, title: "A", tag: "news" })
-      data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
-      const picker = await mount()
-      picker.openManage()
-      storeBtn().click()
-      expect(groupCard.openStoreCard).toHaveBeenCalledTimes(1)
-      expect(hooks.onSelect).not.toHaveBeenCalled() // a Manage-face tap never selects
-      expect(feedEditor.editFeed).not.toHaveBeenCalled()
-   })
-
-   it("the Filter face opens no card: the Manage title is hidden there, the title's All and a tag header pick", async () => {
-      const a = feed({ id: 1, title: "A", tag: "news" })
-      data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
-      const picker = await mount()
       picker.open()
-      expect($$(".srr-manage-caption")).toHaveLength(0)
-      expect(storeBtn().hidden).toBe(true)
-      allBtn().click()
-      expect(hooks.onSelect).toHaveBeenCalledWith("")
+      $<HTMLButtonElement>(".srr-picker-all").click()
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("")
       $(".srr-picker-filter .srr-tag-header").dispatchEvent(click())
-      expect(hooks.onSelect).toHaveBeenCalledWith("news")
-      expect(groupCard.openStoreCard).not.toHaveBeenCalled()
-      expect(groupCard.openTagCard).not.toHaveBeenCalled()
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("w:x")
+      $('.srr-picker-filter a[data-value="1"]').dispatchEvent(click())
+      expect(hooks.onSelect).toHaveBeenLastCalledWith("1")
+      expect(hooks.onSelect).toHaveBeenCalledTimes(3)
    })
 })
 
@@ -1706,93 +1462,25 @@ describe("type-to-filter (RDR9)", () => {
    })
 })
 
-// RDR9's remembered offset is the Manage face's alone since D97: the Filter
-// and saved faces open at the current lane instead ("the sheet" above).
-describe("scroll memory (RDR9, the Manage face)", () => {
-   const rows = (extra: Feed[] = []) =>
+// A query parks the list at its top (the matches are up there); clearing it
+// puts the list back where it was (RDR9).
+describe("the scroll through a query", () => {
+   it("clearing the query puts the list back where it was", async () => {
       data.groupFeedsByTag.mockReturnValue({
          tagged: new Map(),
          sortedTags: [],
-         untagged: [feed({ id: 1, title: "A" }), feed({ id: 2, title: "B" }), ...extra],
+         untagged: [feed({ id: 1, title: "A" }), feed({ id: 2, title: "B" })],
       })
-   const el = () => $(".srr-picker-scroll")
-
-   it("restores the last offset when the row set is unchanged", async () => {
-      rows()
       const picker = await mount()
-      picker.openManage()
-      expect(el().scrollTop).toBe(0) // nothing remembered yet → land at top
-      el().scrollTop = 120
-      picker.close()
-      picker.openManage()
-      expect(el().scrollTop).toBe(120)
-   })
-
-   it("survives the Filter face opened and closed in between (spec §3.5)", async () => {
-      rows()
-      const picker = await mount()
-      picker.openManage()
-      el().scrollTop = 120
-      picker.close()
       picker.open()
-      el().scrollTop = 40 // the Filter face scrolled, then closed
-      picker.close()
-      picker.openManage()
-      expect(el().scrollTop).toBe(120)
-   })
-
-   it("lands at the top when the row set changed under it", async () => {
-      rows()
-      const picker = await mount()
-      picker.openManage()
-      el().scrollTop = 120
-      picker.close()
-      rows([feed({ id: 3, title: "C" })]) // a store refresh added a feed
-      picker.openManage()
-      expect(el().scrollTop).toBe(0)
-   })
-
-   it("lands at the top when the view mode moved between two opens", async () => {
-      // The face lists every feed whatever the mode, but the row signature
-      // carries the mode (deliberately coarse): a flip lands at the top, the
-      // safe side.
-      rows()
-      nav.isUnreadOnly.mockReturnValue(false)
-      const picker = await mount()
-      picker.openManage()
-      el().scrollTop = 120
-      picker.close()
-      nav.isUnreadOnly.mockReturnValue(true)
-      picker.openManage()
-      expect(el().scrollTop).toBe(0)
-   })
-
-   it("never remembers an offset measured through a query", async () => {
-      rows()
-      const picker = await mount()
-      picker.openManage()
-      el().scrollTop = 120
+      const el = $(".srr-picker-scroll")
+      el.scrollTop = 120
       const input = $<HTMLInputElement>(".srr-picker-search-input")
       input.value = "a"
       input.dispatchEvent(new Event("input", { bubbles: true }))
-      expect(el().scrollTop).toBe(0) // narrowing parks you at the top …
-      el().scrollTop = 40 // … and this offset is into the NARROWED list
-      picker.close()
-      picker.openManage()
-      expect(el().scrollTop).toBe(0)
-   })
-
-   it("clearing the query puts the list back where it was", async () => {
-      rows()
-      const picker = await mount()
-      picker.openManage()
-      el().scrollTop = 120
-      const input = $<HTMLInputElement>(".srr-picker-search-input")
-      input.value = "a"
-      input.dispatchEvent(new Event("input", { bubbles: true }))
-      expect(el().scrollTop).toBe(0)
+      expect(el.scrollTop).toBe(0)
       $(".srr-picker-search-clear").click()
-      expect(el().scrollTop).toBe(120)
+      expect(el.scrollTop).toBe(120)
    })
 })
 
@@ -1837,290 +1525,8 @@ describe("the Watch group (keyword-watchlist lanes)", () => {
       picker.render()
       expect($(".srr-watch-group [data-value='w:hot']").classList.contains("srr-hidden")).toBe(false)
    })
-
-   it("a rule row has no card: the Manage face lists no WATCH group", async () => {
-      data.watchRules.mockReturnValue({ hot: rule({ total: 5, unread: 3, since: 1000 }) })
-      const picker = await mount()
-      picker.openManage()
-      expect($$(".srr-watch-group")).toHaveLength(0)
-      expect($$("[data-value='w:hot']")).toHaveLength(0)
-   })
 })
 
-// The Manage face (admin-integration design §4.6, D82): entered only through
-// openManage(), left by closing the panel. Its own row set over the shared
-// list container — every feed once under plain captions, the store card behind the header's "Manage feeds" title —
-// with the header, the search box and the scroll memory swapped with it.
-describe("the Manage face", () => {
-   // The visible title: the All button on the Filter face, the plain span on Manage.
-   const title = () => {
-      const all = $<HTMLButtonElement>(".srr-picker-all")
-      return all.hidden ? $(".srr-picker-title-manage").textContent : all.firstChild!.textContent
-   }
-   const input = () => $<HTMLInputElement>(".srr-picker-search-input")
-   const rows = () => $$<HTMLAnchorElement>(".srr-picker-filter a.srr-manage-row")
-   const captions = () => $$(".srr-picker-filter .srr-manage-caption")
-
-   // One tagged feed, one untagged (id 0), something saved: every row kind the
-   // Filter face has, so what the Manage face leaves out is visible.
-   const mountRows = async () => {
-      const a = feed({ id: 1, title: "A", tag: "news", url: "https://news.example.com/feed.xml" })
-      const z = feed({ id: 0, title: "Zero", url: "http://zero.example.org/rss" })
-      data.db.feeds = { 1: a, 0: z }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [z] })
-      nav.savedCount.mockReturnValue(1)
-      const picker = await mount()
-      picker.openManage()
-      return picker
-   }
-
-   it("openManage() shows the Manage header: title, Add feed…, no Show read, Find a feed…", async () => {
-      const picker = await mountRows()
-      expect(picker.isOpen()).toBe(true)
-      expect(title()).toBe("Manage feeds")
-      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(true)
-      expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(false)
-      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(true)
-      expect($<HTMLButtonElement>(".srr-picker-saved").hidden).toBe(true) // something is saved, still hidden here
-      expect($<HTMLButtonElement>(".srr-picker-all").hidden).toBe(true)
-      expect($(".srr-picker-all-count").textContent).toBe("")
-      expect(input().placeholder).toBe("Find a feed…")
-   })
-
-   it("open() after openManage() is the Filter face again (Review Focus 5)", async () => {
-      const picker = await mountRows()
-      picker.close()
-      picker.open()
-      expect(title()).toBe("All")
-      expect($(".srr-picker").classList.contains("srr-picker-managemode")).toBe(false)
-      expect($<HTMLButtonElement>(".srr-picker-add").hidden).toBe(true)
-      expect($<HTMLButtonElement>(".srr-picker-showread").hidden).toBe(false)
-      expect($<HTMLButtonElement>(".srr-picker-saved").hidden).toBe(false)
-      expect($<HTMLButtonElement>(".srr-picker-all").hidden).toBe(false)
-      expect(input().placeholder).toBe("Filter feeds…")
-      // The Filter face's rows are back: the tag group with its toggle, no
-      // captions or manage rows (All and ★ Saved live in the header).
-      expect($$(".srr-picker-filter .srr-scope-chip")).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-tag-toggle")).toHaveLength(1)
-      expect(rows()).toHaveLength(0)
-      expect(captions()).toHaveLength(0)
-      // And a row tap picks again.
-      $('.srr-picker-filter a[data-value="1"]').dispatchEvent(click())
-      expect(hooks.onSelect).toHaveBeenCalledWith("1")
-      expect(feedEditor.editFeed).not.toHaveBeenCalled()
-   })
-
-   it("lists captions and every feed once — no All-feeds row, scope chips, lanes, WATCH or counts", async () => {
-      data.watchRules.mockReturnValue({ hot: rule({ total: 5, unread: 3 }) })
-      seedUnread({ 1: 4, 0: 2 }, { news: [1] })
-      await mountRows()
-      expect($$('.srr-picker-filter a[data-value=""]')).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-picker-scope")).toHaveLength(0)
-      expect($(".srr-picker-filter").firstElementChild!.classList.contains("srr-tag-group")).toBe(true)
-      expect($$('.srr-picker-filter a[data-value="~saved"]')).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-watch-group")).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-unread")).toHaveLength(0)
-      expect($$(".srr-picker-filter .srr-tag-toggle")).toHaveLength(0)
-      // Every feed exactly once, in render order: the tagged under its caption,
-      // the untagged under "Untagged".
-      expect(rows().map((r) => r.dataset.value)).toEqual(["1", "0"])
-      expect($$('.srr-picker-filter a[data-value="1"]')).toHaveLength(1)
-      // The captions: the tag's is a link with data-value, "Untagged" an inert div.
-      const caps = captions()
-      expect(caps.map((c) => c.textContent)).toEqual(["news", "Untagged"])
-      expect(caps[0].tagName).toBe("A")
-      expect(caps[0].dataset.value).toBe("news")
-      expect(caps[0].classList.contains("srr-tag-header")).toBe(true)
-      expect(caps[0].parentElement!.classList.contains("srr-tag-group")).toBe(true)
-      expect(caps[1].tagName).toBe("DIV")
-      expect(caps[1].dataset.value).toBeUndefined()
-      // The tagged row is indented as a group member; the untagged one is not.
-      expect(rows()[0].classList.contains("srr-tag-item")).toBe(true)
-      expect(rows()[1].classList.contains("srr-tag-item")).toBe(false)
-   })
-
-   it("a feed row carries the source chip, the title and the URL's host; the raw URL when it does not parse", async () => {
-      await mountRows()
-      const [a, z] = rows()
-      expect(a.querySelector(".srr-src-chip")).not.toBeNull()
-      expect(a.querySelector(".srr-row-title")!.textContent).toBe("A")
-      expect(a.querySelector(".srr-row-host")!.textContent).toBe("news.example.com")
-      expect(z.querySelector(".srr-row-host")!.textContent).toBe("zero.example.org")
-      expect(a.classList.contains("srr-feed-row")).toBe(true)
-      expect(a.dataset.grade).toBeUndefined()
-      expect(a.title).toBe("") // healthy: no tooltip, no aria cue
-      // A URL that is not one: the host falls back to the raw string.
-      const odd = feed({ id: 7, title: "Odd", url: "not a url" })
-      data.db.feeds = { 7: odd }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [odd] })
-      const picker = await mount()
-      picker.openManage()
-      expect($(".srr-row-host").textContent).toBe("not a url")
-   })
-
-   it("a graded feed row wears the grade tint; its sentence rides the tooltip and the accessible name, not a line", async () => {
-      const now = Math.floor(Date.now() / 1000)
-      const broken = feed({ id: 1, title: "Broken", ferr: "boom 503" })
-      const stale = feed({ id: 2, title: "Weekly", last_ok: now - 7 * 86400 })
-      const dead = feed({ id: 3, title: "Gone", last_ok: now - 20 * 86400 })
-      data.db.feeds = { 1: broken, 2: stale, 3: dead }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [broken, stale, dead] })
-      const picker = await mount()
-      picker.openManage()
-      const [b, s, d] = rows()
-      expect(b.dataset.grade).toBe("crit")
-      expect(b.title).toBe("boom 503")
-      expect(b.getAttribute("aria-label")).toBe("Broken — feed error: boom 503")
-      expect(s.dataset.grade).toBe("warn")
-      expect(s.title).toBe("feed may be stale")
-      expect(s.getAttribute("aria-label")).toBe("Weekly — feed may be stale")
-      expect(d.dataset.grade).toBe("crit")
-      expect(d.title).toBe("feed may be unavailable")
-      expect(d.getAttribute("aria-label")).toBe("Gone — feed may be unavailable")
-      for (const r of [b, s, d]) expect(r.querySelector(".srr-row-note")).toBeNull() // no line of its own
-   })
-
-   it("a feed row tap calls editFeed(id), not onSelect — feed 0 included; the header's title opens the store card", async () => {
-      await mountRows()
-      $('.srr-picker-filter a[data-value="1"]').dispatchEvent(click())
-      expect(feedEditor.editFeed).toHaveBeenCalledWith(1)
-      $('.srr-picker-filter a[data-value="0"]').dispatchEvent(click())
-      expect(feedEditor.editFeed).toHaveBeenCalledWith(0)
-      expect(feedEditor.editFeed).toHaveBeenCalledTimes(2)
-      expect(hooks.onSelect).not.toHaveBeenCalled()
-      expect(groupCard.openTagCard).not.toHaveBeenCalled() // no card for a feed
-      expect(groupCard.openStoreCard).not.toHaveBeenCalled()
-      expect($<HTMLButtonElement>(".srr-picker-title-manage").hidden).toBe(false)
-      $(".srr-picker-title-manage").click()
-      expect(groupCard.openStoreCard).toHaveBeenCalledTimes(1)
-      expect(feedEditor.editFeed).toHaveBeenCalledTimes(2)
-   })
-
-   it("a tag caption tap opens the tag card; the Untagged caption is inert", async () => {
-      await mountRows()
-      captions()[1].dispatchEvent(click())
-      expect(groupCard.openTagCard).not.toHaveBeenCalled()
-      captions()[0].dispatchEvent(click())
-      expect(groupCard.openTagCard).toHaveBeenCalledWith("news")
-      expect(feedEditor.editFeed).not.toHaveBeenCalled()
-      expect(hooks.onSelect).not.toHaveBeenCalled()
-   })
-
-   it("Add feed… calls addFeed", async () => {
-      await mountRows()
-      $(".srr-picker-add").click()
-      expect(feedEditor.addFeed).toHaveBeenCalledTimes(1)
-   })
-
-   it("captions follow the grouping: none for an empty tag, Untagged only beside a tag (Review Focus 3)", async () => {
-      // Only untagged feeds: no caption at all.
-      const z = feed({ id: 0, title: "Zero" })
-      data.db.feeds = { 0: z }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [z] })
-      let picker = await mount()
-      picker.openManage()
-      expect(captions()).toHaveLength(0)
-      expect(rows().map((r) => r.dataset.value)).toEqual(["0"])
-      // Only tagged feeds: the tag's caption, no "Untagged".
-      const a = feed({ id: 1, title: "A", tag: "news" })
-      data.db.feeds = { 1: a }
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map([["news", [a]]]), sortedTags: ["news"], untagged: [] })
-      picker = await mount()
-      picker.openManage()
-      expect(captions().map((c) => c.textContent)).toEqual(["news"])
-      // A tag the grouping lists with no members never renders a caption.
-      data.groupFeedsByTag.mockReturnValue({
-         tagged: new Map([
-            ["empty", []],
-            ["news", [a]],
-         ]),
-         sortedTags: ["empty", "news"],
-         untagged: [z],
-      })
-      picker = await mount()
-      picker.openManage()
-      expect(captions().map((c) => c.textContent)).toEqual(["news", "Untagged"])
-   })
-
-   it("lists a feed with no articles while unread-only is ON (Review Focus 1)", async () => {
-      const empty = feed({ id: 4, title: "Never fetched", total: 0 })
-      const read = feed({ id: 5, title: "All read", total: 3 })
-      data.db.feeds = { 4: empty, 5: read }
-      // The real groupFeedsByTag(false) would drop `empty`; the mock keeps
-      // every feed, so the assertion is on the argument the face asked with.
-      data.groupFeedsByTag.mockReturnValue({ tagged: new Map(), sortedTags: [], untagged: [empty, read] })
-      nav.isUnreadOnly.mockReturnValue(true)
-      seedUnread({}) // nothing unread anywhere
-      const picker = await mount()
-      picker.open()
-      // The Filter face hides the fully-read row …
-      expect($('.srr-picker-filter a[data-value="5"]').classList.contains("srr-hidden")).toBe(true)
-      expect(data.groupFeedsByTag).toHaveBeenLastCalledWith(false)
-      picker.close()
-      picker.openManage()
-      // … the Manage face asks for every feed and hides none of them.
-      expect(data.groupFeedsByTag).toHaveBeenLastCalledWith(true)
-      const listed = rows()
-      expect(listed.map((r) => r.dataset.value)).toEqual(["4", "5"])
-      for (const r of listed) expect(r.classList.contains("srr-hidden")).toBe(false)
-      expect($$(".srr-picker-filter .srr-unread")).toHaveLength(0)
-   })
-
-   it("a Show-read flip while the face is up re-renders it unchanged (the mode never applies)", async () => {
-      const picker = await mountRows()
-      nav.isUnreadOnly.mockReturnValue(true)
-      picker.render() // the pickerRows effect's repaint
-      expect(title()).toBe("Manage feeds")
-      expect(rows().map((r) => r.dataset.value)).toEqual(["1", "0"])
-      for (const r of rows()) expect(r.classList.contains("srr-hidden")).toBe(false)
-   })
-
-   it("finds a feed by title, host or tag; the Untagged caption goes with its last row", async () => {
-      await mountRows()
-      const type = (v: string) => {
-         input().value = v
-         input().dispatchEvent(new Event("input", { bubbles: true }))
-      }
-      const shown = () =>
-         rows()
-            .filter((r) => !r.classList.contains("srr-qhidden"))
-            .map((r) => r.dataset.value)
-      type("zero.example") // the host
-      expect(shown()).toEqual(["0"])
-      expect(captions()[0].closest(".srr-tag-group")!.classList.contains("srr-qhidden")).toBe(true)
-      expect(captions()[1].classList.contains("srr-qhidden")).toBe(false)
-      type("news") // the tag: the caption matches, its whole group shows
-      expect(shown()).toEqual(["1"])
-      expect(captions()[0].closest(".srr-tag-group")!.classList.contains("srr-qhidden")).toBe(false)
-      expect(captions()[1].classList.contains("srr-qhidden")).toBe(true) // no untagged row left under it
-      type("nothing here")
-      expect(shown()).toEqual([])
-      expect($<HTMLElement>(".srr-picker-empty").hidden).toBe(false)
-      type("")
-      expect(shown()).toEqual(["1", "0"])
-      expect(captions()[1].classList.contains("srr-qhidden")).toBe(false)
-   })
-
-   it("the scroll memo never crosses faces, and a Filter-face visit keeps the Manage offset", async () => {
-      const picker = await mountRows()
-      const el = $(".srr-picker-scroll")
-      el.scrollTop = 120
-      picker.close()
-      picker.open() // the Filter face opens at its lane (All: the top), never at a memo
-      expect(el.scrollTop).toBe(0)
-      el.scrollTop = 80
-      picker.close()
-      picker.openManage() // and back: the Filter offset does not apply here, and did not overwrite this face's
-      expect(el.scrollTop).toBe(120)
-      el.scrollTop = 60
-      picker.close()
-      picker.openManage() // the same face, the same rows: restored
-      expect(el.scrollTop).toBe(60)
-   })
-})
-
-// The category face (design §6.4, D136): with the device's mode on,
-// the Filter face lists the topic tree instead of the tags and feeds.
 describe("the category face", () => {
    // news (1) ⊃ spain (2), world (3); sport (4); No category is c:none.
    const TREE = [
@@ -2330,11 +1736,11 @@ describe("the category face", () => {
       expect(text("c:none")).toBe("No category")
    })
 
-   it("an empty tree shows the pointer to Categories…, or says sorting is off without a key", async () => {
+   it("an empty tree shows the pointer to Settings › Categories, or says sorting is off without a key", async () => {
       data.categories.mockReturnValue([])
       const picker = await mount()
       picker.open()
-      expect($(".srr-picker-note").textContent).toBe("No categories yet. Add them in Categories…")
+      expect($(".srr-picker-note").textContent).toBe("No categories yet. Add them in Settings › Categories.")
       expect(values()).toEqual([])
       data.categorySorting.mockReturnValue(false)
       picker.render()
@@ -2377,12 +1783,12 @@ describe("the category face", () => {
       expect($(".srr-picker-note")).toBeNull()
    })
 
-   it("the Manage face is unchanged, and the mode off renders the tags again", async () => {
+   it("the mode off renders the tags again", async () => {
       const picker = await mount()
-      picker.openManage()
-      expect(values()).toEqual(["news", "1"])
-      nav.isCategoryMode.mockReturnValue(false)
       picker.open()
+      expect(values()).toEqual(["c:1", "c:2", "c:3", "c:4", "c:none"])
+      nav.isCategoryMode.mockReturnValue(false)
+      picker.render()
       expect(values()).toEqual(["news", "1"])
    })
 })

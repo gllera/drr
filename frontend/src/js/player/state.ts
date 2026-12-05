@@ -147,8 +147,7 @@ export function sample(): void {
 // time samples that move only the clock.
 export const pausedNow = computed(() => (active() ? playback().paused : true))
 
-// The speed ladder the rate button cycles. 1 is first so the cycle returns to
-// normal rather than dead-ending at 2x.
+// The speed ladder Settings' Player speed offers, 1 (normal) first.
 export const RATES = [1, 1.25, 1.5, 2]
 
 export function readRate(): number {
@@ -157,8 +156,9 @@ export function readRate(): number {
    // would otherwise freeze or crash playback.
    return RATES.includes(raw) ? raw : 1
 }
-// The device's speed preference as the view paints it. Re-read from storage at
-// every claim (another tab may have changed it) and written by cycleRate.
+// The device's speed preference, which the persisted blob follows. Re-read
+// from storage at every claim (another tab may have changed it) and written by
+// setRate.
 export const ratePref = signal(1)
 
 // ---------------------------------------------------------------------------

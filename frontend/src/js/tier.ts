@@ -12,16 +12,16 @@ export const TIER_NAMES = ["skip", "maybe", "read", "must"] as const
 // The highest tier, and the highest threshold.
 export const TIER_MUST = TIER_NAMES.length - 1
 
-// What a person reads for each tier: the dots' accessible name and the
-// threshold button's level.
+// What a person reads for each tier: the dots' accessible name and a
+// threshold's level.
 const LABELS = ["Skip", "Maybe", "Worth reading", "Must read"] as const
 
 export function tierLabel(t: number): string {
    return LABELS[t] ?? ""
 }
 
-// What a threshold is called where the reader names it: the lane sheet's
-// button and the lane capsule's accessible name.
+// What a threshold is called where the reader names it: the lane capsule's
+// accessible name.
 export function thresholdLabel(t: number): string {
    return t > 0 ? `Relevance: ${tierLabel(t)} and above` : "Relevance: all articles"
 }

@@ -1,43 +1,37 @@
-// manage/recipes.ts — the Recipes dialog (the settings menu's "Recipes…"):
-// the recipe table, the create/edit recipe editor, and the "preview a recipe
-// against a URL" panel (whose url and recipe persist across opens through
-// previewState). admin/recipes.ts over the manage kit (admin-integration
-// design §4.5): a native <dialog>, read from the lazily loaded overview
-// snapshot, every write through mapi and the kit's saveDialog /
-// confirmDelete (each ending in overview.mutated(), so the reader refreshes
-// and the snapshot is re-read), no model atom written here.
+// manage/recipes.ts — the Recipes builders Settings › Recipes draws
+// (settings/recipes.ts, D206): the recipe table, the create/edit
+// recipe editor, and the "preview a recipe against a URL" panel (whose url
+// and recipe persist across visits through previewState). admin/recipes.ts
+// over the manage kit (admin-integration design §4.5): drawn from the lazily
+// loaded overview snapshot the section reads, every write through mapi and
+// the kit's saveDialog / confirmDelete (each ending in overview.mutated(), so
+// the reader refreshes and the snapshot is re-read), no model atom written
+// here.
 //
 // The table is sorted with `default` pinned first — it is the recipe every
 // other one inherits from, and the implicit one every feed without a recipe
-// runs — then the rest by name. While the dialog is open, a save or a delete
-// from the editor redraws its table (and the preview panel's recipe select)
-// from the new snapshot: the dialog watches the overview for as long as it is
-// open and redraws when a snapshot is adopted.
+// runs — then the rest by name.
 
 import { mapi } from "./api"
 import {
    appendRecipeOptions,
    type Closer,
-   closeDialog,
    confirmDelete,
    dataTable,
    dialogRow,
    h,
    iconBtn,
-   loadOverviewOrNotice,
-   openDialog,
    pipeTokens,
    recipeNames,
    saveDialog,
    splitScopes,
    stepsEditor,
 } from "./kit"
-import { overview, watch } from "./overview"
 import { previewState, renderPreviewInto } from "./preview"
 import type { Recipe } from "./types"
 
-// recipesTable is the recipe table (the Settings section draws it too): each
-// row's Edit button calls onEdit with the recipe.
+// recipesTable is the recipe table: each row's Edit button calls onEdit with
+// the recipe.
 export function recipesTable(
    recipes: Record<string, Recipe>,
    onEdit: (name: string, rcp: Recipe) => void,
@@ -67,39 +61,6 @@ export function recipesTable(
    return dataTable(["name", "ingest", "pipe", "secrets", ""], body)
 }
 
-// showRecipesDialog reads the snapshot (a failure is noticed and nothing
-// opens), then opens the dialog: the title, the "+ New recipe" toolbar, the
-// table, the preview panel and a Close row.
-export async function showRecipesDialog(): Promise<void> {
-   if ((await loadOverviewOrNotice()) === null) return
-   const tableBox = h("div", { class: "recipes-table" })
-   const panel = previewPanel()
-   function draw(): void {
-      const recipes = overview()?.recipes ?? {}
-      tableBox.replaceChildren(recipesTable(recipes, openRecipeEditor))
-      panel.refill(recipes)
-   }
-   const dlg = openDialog(
-      "recipes srr-mdlg-lg",
-      h("h3", {}, "Recipes"),
-      h(
-         "div",
-         { class: "toolbar" },
-         h("button", { class: "btn primary", onclick: () => openRecipeEditor(null, null) }, "+ New recipe"),
-      ),
-      tableBox,
-      panel.el,
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
-   )
-   draw()
-   // The dialog redraws whenever a snapshot is adopted (an editor's save or
-   // delete re-reads it), for as long as it is open.
-   const unwatch = watch((ev) => {
-      if (ev === "adopted") draw()
-   })
-   dlg.addEventListener("close", unwatch)
-}
-
 async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
    return confirmDelete(
       `Delete recipe "${name}"?`,
@@ -115,7 +76,7 @@ async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
 // as an array, or a save would wipe it — and leaves through `closer` alone;
 // Delete (every recipe but `default`) confirms, DELETEs and leaves the same
 // way. The Settings section draws the kids in place (closer = its
-// ctx.closer()); the old dialog draws them in a <dialog> (closer = the dialog).
+// ctx.closer()).
 export function recipeEditorKids(name: string | null, rcp: Recipe | null, closer: Closer): Node[] {
    const isEdit = name !== null
    const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
@@ -187,14 +148,6 @@ export function recipeEditorKids(name: string | null, rcp: Recipe | null, closer
       err,
       dialogRow(closer, save, isEdit && name !== "default" ? () => deleteRecipe(name, closer) : null),
    ]
-}
-
-// openRecipeEditor opens the editor in its own dialog (the Recipes dialog's
-// door, until it goes); either way the open Recipes dialog, if any, redraws
-// when the re-read snapshot is adopted.
-export function openRecipeEditor(name: string | null, rcp: Recipe | null): void {
-   const dlg = openDialog("recipe-editor")
-   dlg.append(...recipeEditorKids(name, rcp, dlg))
 }
 
 export interface PreviewPanel {

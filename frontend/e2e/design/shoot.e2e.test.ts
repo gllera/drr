@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { NEWEST_FALLBACK, stateHash, TRANSIENTS, type DesignState, type DesignTargets } from "../../src/js/design"
 import { launchBrowser } from "../browser/helpers"
-import { sleep, waitControlsStill, waitSheet, waitSheetClosed } from "../browser/kit"
+import { openSettings, sleep, waitControlsStill, waitSheet, waitSheetClosed } from "../browser/kit"
 import { startDrr, type DrrServe } from "../drr-serve"
 import { startStaticServer, stopStaticServer, type StaticServer } from "../static-serve"
 
@@ -39,8 +39,8 @@ const readerNewest = (t: DesignTargets): DesignState => ({ kind: "reader", pos: 
 
 // Two passes. Mobile is the primary target and gets every state; desktop —
 // safely above the styles.css breakpoint — gets the states whose layout
-// actually differs there (list, reader, the sheet's two faces, the compacted
-// controls), which had never been grounded at all. Desktop shots carry a
+// actually differs there (list, reader, the lane sheet, the Settings page's
+// sections, the compacted controls), which had never been grounded at all. Desktop shots carry a
 // `.desktop` infix so the two sets never collide.
 const VIEWPORTS = [
    { infix: "", size: { width: 420, height: 900, deviceScaleFactor: 2 }, full: true },
@@ -179,6 +179,25 @@ describe("design-state screenshots", () => {
          await shoot(page, `controls-compact.${sfx}`)
       }
 
+      // The Settings page (D206) has stopped moving: its opening
+      // and any section's entry played out.
+      const settingsStill = (page: Page) =>
+         page
+            .waitForFunction(
+               () => document.querySelector("dialog.srr-settings[open]")?.getAnimations({ subtree: true }).length === 0,
+               { timeout: 5000 },
+            )
+            .catch(() => {})
+      // Settings closed: Escape steps up a level (an editor to its list, on the
+      // phone a section to the section list) and closes the page from the top.
+      const closeSettings = async (page: Page) => {
+         for (let i = 0; i < 4 && (await page.$("dialog.srr-settings")) !== null; i++) {
+            await page.keyboard.press("Escape")
+            await sleep(150)
+         }
+         await page.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 5000 })
+      }
+
       try {
          for (const scheme of ["light", "dark"] as const) {
             for (const vp of VIEWPORTS) {
@@ -192,13 +211,13 @@ describe("design-state screenshots", () => {
                   await shoot(page, `${s.name}.${sfx}`, s.name === "reader-rich" || s.name === "reader-deal")
                }
 
-               // The lane sheet and the settings menu aren't hash-routed — open
-               // them the way a user does (tap the lane capsule's name / ···; on
-               // desktop the sheet rises over the reading column, beside the lane),
-               // then capture once the sheet has finished rising. Pin unread-only
-               // OFF for the grounding shots (the app now defaults it on for first
-               // run, which hides fully-read feed rows in this fixture) so the full
-               // filter list is shown and clickable.
+               // The lane sheet isn't hash-routed — open it the way a user does
+               // (tap the lane capsule's name; on desktop the sheet rises over the
+               // reading column, beside the lane), then capture once the sheet has
+               // finished rising. Pin unread-only OFF for the grounding shots (the
+               // app now defaults it on for first run, which hides fully-read feed
+               // rows in this fixture) so the full filter list is shown and
+               // clickable.
                await page.goto(`${srv.baseUrl}/design.html#`, { waitUntil: "networkidle0" })
                await page.evaluate(() => localStorage.setItem("srr-unread-only", "0"))
                await page.reload({ waitUntil: "networkidle0" })
@@ -208,53 +227,47 @@ describe("design-state screenshots", () => {
                await shoot(page, `picker.${sfx}`)
                await page.keyboard.press("Escape")
                await waitSheetClosed(page)
-               // The Manage face (D82) — the picker's other face, entered the one
-               // way the UI offers: the settings menu's "Manage feeds…" row, at
-               // full height. The strip's "Manage feeds" title, plain tag captions,
-               // one row per feed with its host and health note.
-               await page.click(".srr-settings")
-               await page.waitForSelector(".srr-ctxmenu")
-               await page.evaluate(() =>
-                  [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu-item")]
-                     .find((b) => b.textContent === "Manage feeds…")
-                     ?.click(),
-               )
-               await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
-               await waitSheet(page, "full")
-               await shoot(page, `picker-manage.${sfx}`)
+
+               // The Settings page (D206), opened the way a user does:
+               // ··· → Settings…. On the phone it opens on its section list (the
+               // two groups, This device and Server); on desktop the list and the
+               // section stand side by side. Reading is this device's settings;
+               // Feeds is the lane sheet's old Manage face (the head, plain tag
+               // captions, one row per feed with its host and health note).
+               if (vp.full) {
+                  await openSettings(page)
+                  await settingsStill(page)
+                  await shoot(page, `settings-sections.${sfx}`)
+               }
+               await openSettings(page, "reading")
+               await settingsStill(page)
+               await shoot(page, `settings-reading.${sfx}`)
+               // On the phone the section list is a level up (Escape) from a section.
+               if (vp.full) {
+                  await page.keyboard.press("Escape")
+                  await page.waitForSelector("dialog.srr-settings .srr-settings-nav:not([hidden])")
+               }
+               await openSettings(page, "feeds")
+               await page.waitForSelector("dialog.srr-settings a.srr-manage-row")
+               await settingsStill(page)
+               await shoot(page, `settings-feeds.${sfx}`)
 
                if (!vp.full) {
-                  await page.keyboard.press("Escape")
-                  await waitSheetClosed(page)
+                  await closeSettings(page)
                   await shootCompact(page, sfx)
                   await page.close()
                   continue
                }
 
-               // The feed card (D82) — on the Manage face, tap the first feed row:
-               // the editor opens as a native modal <dialog> with its Health and
-               // Content sections after the fields. Let the grid settle, capture
-               // (the whole document when the card runs past the viewport), then
-               // Escape twice: the card, then the picker underneath.
-               await page.click("a.srr-manage-row")
-               await page.waitForSelector("dialog.srr-mdlg.feed-editor[open]")
+               // The feed editor (D82), drawn in place of Feeds' list: tap the
+               // first feed row. Its Health and Content sections come before the
+               // fields. Let the grid settle and capture, then close Settings.
+               await page.click("dialog.srr-settings a.srr-manage-row")
+               await page.waitForSelector("dialog.srr-settings .feed-editor")
                await sleep(250)
-               const tall = await page.evaluate(() => {
-                  const dlg = document.querySelector("dialog.srr-mdlg.feed-editor[open]")
-                  return !!dlg && dlg.getBoundingClientRect().height > window.innerHeight
-               })
-               await shoot(page, `feed-card.${sfx}`, tall)
-               await page.keyboard.press("Escape")
-               await page.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"))
-               await page.keyboard.press("Escape")
-               await waitSheetClosed(page)
-
-               // Settings menu — ···'s anchored card (search · the dialogs) with
-               // the status footer under the action rows.
-               await page.click(".srr-settings")
-               await page.waitForSelector(".srr-ctxmenu")
-               await shoot(page, `settings-menu.${sfx}`)
-               await page.keyboard.press("Escape")
+               await settingsStill(page)
+               await shoot(page, `settings-feed-editor.${sfx}`)
+               await closeSettings(page)
 
                // Transients need a populated surface — capture them all over a reader
                // article, applying/clearing each via its TRANSIENTS recipe (the same
@@ -329,9 +342,14 @@ describe("design-state screenshots", () => {
             for (const s of surfaceShots(targets)) {
                if (vp.full || DESKTOP_SURFACES.has(s.name)) expected.push(`${s.name}.${sfx}`)
             }
-            expected.push(`picker.${sfx}`, `picker-manage.${sfx}`, `controls-compact.${sfx}`)
+            expected.push(
+               `picker.${sfx}`,
+               `settings-reading.${sfx}`,
+               `settings-feeds.${sfx}`,
+               `controls-compact.${sfx}`,
+            )
             if (!vp.full) continue
-            expected.push(`feed-card.${sfx}`, `settings-menu.${sfx}`, `lane-swipe.${sfx}`)
+            expected.push(`settings-sections.${sfx}`, `settings-feed-editor.${sfx}`, `lane-swipe.${sfx}`)
             for (const t of TRANSIENTS) expected.push(`transient-${t.id}.${sfx}`)
          }
       }

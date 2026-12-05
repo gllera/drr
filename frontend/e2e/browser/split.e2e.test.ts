@@ -4,7 +4,7 @@ import type { Browser, Page } from "puppeteer"
 import { startDrr, type DrrServe } from "../drr-serve"
 import type { FeedServer } from "../harness"
 import { launchBrowser, waitFilled, waitList, waitReader } from "./helpers"
-import { api, drain, settled, sleep } from "./kit"
+import { api, drain, openSettings, settled, sleep } from "./kit"
 import { clickRow, seedSplit, splitFeeds, visible, waitOpened, withPage } from "./split-kit"
 
 // The two-pane split view (body.srr-split, ≥1000px), driven through the real
@@ -524,14 +524,15 @@ describe("browser: split view (two-pane desktop)", () => {
          await waitReader(p)
          const before = await p.evaluate(() => location.hash)
 
-         // Show read ON, then OFF: the second flip re-anchors the list at the
-         // lane's oldest unread — a different article from the one on screen.
+         // Show read ON, then OFF, from Settings › Reading (D206):
+         // the second flip re-anchors the list at the lane's oldest unread — a
+         // different article from the one on screen.
          const flipShowRead = async () => {
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-lane-name")?.click())
-            await p.waitForFunction(() => !!document.querySelector(".srr-picker-showread"), { timeout: 20_000 })
-            await p.evaluate(() => document.querySelector<HTMLElement>(".srr-picker-showread")?.click())
+            await openSettings(p, "reading")
+            await p.click("dialog.srr-settings .srr-set-showread")
             await sleep(400)
-            await p.keyboard.press("Escape")
+            await p.click("dialog.srr-settings .srr-settings-done")
+            await p.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 20_000 })
             await p.waitForFunction(() => !document.body.classList.contains("srr-loading"), { timeout: 20_000 })
          }
          await flipShowRead()

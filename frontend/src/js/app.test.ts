@@ -302,10 +302,8 @@ vi.mock("./empty-state", () => emptyState)
 
 const dropdown = vi.hoisted(() => {
    const mock = {
-      showImgProxyDialog: vi.fn(),
       showContextMenu: vi.fn(),
-      showShortcutsDialog: vi.fn(),
-      showReadingDialog: vi.fn(),
+      closeMenu: vi.fn(),
       // The real bindPressMenu opens through dropdown's own internal
       // showContextMenu binding, which the export spy above can't intercept —
       // so the mock re-wires the one contract these cases drive: contextmenu on
@@ -322,19 +320,9 @@ const dropdown = vi.hoisted(() => {
    }
    return mock
 })
-// The dialog openers are stubbed (their modals are dropdown.test.ts's
+// The menu's open and close are stubbed (the menu itself is dropdown.test.ts's
 // business); the rest of the module is the real one.
 vi.mock("./dropdown", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dropdown }))
-
-// The two management dialogs the settings menu opens (manage/recipes.test.ts
-// and manage/maintenance.test.ts own their contents); app.ts only wires the
-// kit's notice to the snackbar.
-const manage = vi.hoisted(() => ({
-   showRecipesDialog: vi.fn(async () => {}),
-   showMaintenanceDialog: vi.fn(async () => {}),
-}))
-vi.mock("./manage/recipes", () => ({ showRecipesDialog: manage.showRecipesDialog }))
-vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: manage.showMaintenanceDialog }))
 
 // The Settings page (settings/page.test.ts owns it, D206): app.ts
 // hands it the reader hooks and the status readout, opens it from `?`, keeps
@@ -377,6 +365,13 @@ vi.mock("./picker", () => picker)
 // The hooks object app.ts passes to picker.setup (onSelect / onClose) —
 // captured for assertions.
 const pickerHooks = () => (picker.setup as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1]
+// Settings › Reading's Show read (D206): flip the device's mode
+// through the hook app.ts hands the Settings page, as the section's checkbox
+// does (on = show read articles, so a flip passes the current unread-only).
+const flipShowRead = () => {
+   const { hooks } = settingsPage.setup.mock.calls.at(-1)![0] as { hooks: { setShowRead(on: boolean): void } }
+   hooks.setShowRead(nav.isUnreadOnly())
+}
 
 vi.mock("./fmt", async (importOriginal) => {
    const real = await importOriginal<typeof import("./fmt")>()
@@ -498,7 +493,6 @@ const SKELETON = `
          </div>
          <button class="srr-player-close"></button>
          <div class="srr-player-controls">
-            <button class="srr-player-rate"></button>
             <button class="srr-player-prev srr-player-step-void"></button>
             <button class="srr-player-back"></button>
             <button class="srr-player-toggle"></button>
@@ -1091,7 +1085,7 @@ describe("split view (body.srr-split)", () => {
       // Mark-all-read's shape: nothing is unread ahead any more.
       nav.chromeOf.mockReturnValue(chrome({ has_left: false, has_right: false, right_count: 0 }))
       seedUnreadOnly(true)
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       expect(nextBtn().disabled).toBe(true)
       expect(prevBtn().disabled).toBe(true)
@@ -1916,7 +1910,7 @@ describe("split view (body.srr-split)", () => {
       await flush()
       nav.chromeOf.mockClear()
       list.reconcile.mockClear()
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       expect(list.reconcile).toHaveBeenCalledWith(true) // the pane rebuilds…
       expect(nav.chromeOf).toHaveBeenCalled() // …and the reader's chrome re-derives
@@ -3975,22 +3969,22 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       expect(list.show).not.toHaveBeenCalled() // no re-render, no navigation
    })
 
-   // "Show read" moved from the settings gear to the picker header; app.ts wires
-   // the picker's onToggleShowRead hook to flip unread-only and reconcile whichever
-   // surface the overlay is open over (the picker re-renders its own rows itself).
-   it("onToggleShowRead over the list flips unread-only and rebuilds the list", async () => {
+   // Show read is Settings › Reading's (D206); app.ts's hook flips
+   // unread-only and reconciles whichever surface the page is open over (the
+   // picker re-renders its own rows itself).
+   it("Settings' Show read over the list flips unread-only and rebuilds the list", async () => {
       await boot() // list surface
       seedUnreadOnly(false) // read shown → toggle turns unread-only on
       nav.setUnreadOnly.mockClear()
       list.reconcile.mockClear()
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(true)
       expect(list.reconcile).toHaveBeenCalledWith(true) // visible list rebuilds now
       expect(nav.chromeOf).not.toHaveBeenCalled() // no reader on screen
    })
 
-   it("onToggleShowRead over the reader (a real article) flips it, defers the hidden list, and re-derives the reader's chrome", async () => {
+   it("Settings' Show read over the reader (a real article) flips it, defers the hidden list, and re-derives the reader's chrome", async () => {
       await boot()
       hashTo("#2")
       await flush()
@@ -3999,31 +3993,32 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       nav.setUnreadOnly.mockClear()
       list.reconcile.mockClear()
       nav.chromeOf.mockClear()
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       expect(list.reconcile).toHaveBeenCalledWith(false) // hidden list: deferred rebuild
       expect(nav.chromeOf).toHaveBeenCalledTimes(1) // reader chrome re-derives
    })
 
-   // The lane sheet's relevance threshold takes Show read's path (D189):
-   // nav moves the threshold, and a reader placeholder is re-entered.
-   it("onCycleTier cycles nav's threshold; over a reader placeholder it re-enters the lane, as Show read does", async () => {
+   // The `t` key's threshold step takes Show read's path (D189): nav moves
+   // the threshold, and a reader placeholder is re-entered.
+   it("the T key cycles nav's threshold; over a reader placeholder it re-enters the lane, as Show read does", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
-      hashTo("#2")
-      await flush()
-      seedCursor(-1)
-      nav.reenterLane.mockClear()
-      picker.close.mockClear()
-      pickerHooks()!.onCycleTier()
-      await flush()
-      expect(nav.cycleMinTier).toHaveBeenCalledTimes(1)
-      expect(nav.reenterLane).toHaveBeenCalledTimes(1)
-      // The re-entry's landing renders through showReader, which would close
-      // the sheet: the step is made from the open sheet, and it stays open, as
-      // it does for ★ (pickerStays).
-      expect(picker.close).not.toHaveBeenCalled()
+      ;(data.db as { rprof?: boolean }).rprof = true
+      try {
+         nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
+         hashTo("#2")
+         await flush()
+         seedCursor(-1)
+         nav.cycleMinTier.mockClear()
+         nav.reenterLane.mockClear()
+         document.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true, cancelable: true }))
+         await flush()
+         expect(nav.cycleMinTier).toHaveBeenCalledTimes(1)
+         expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+      } finally {
+         ;(data.db as { rprof?: boolean }).rprof = false
+      }
    })
 
    // The Settings page's Reading section changes the same three reader
@@ -4110,7 +4105,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       })
    })
 
-   it("onToggleShowRead over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
+   it("Settings' Show read over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
       hashTo("#2")
@@ -4120,18 +4115,15 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       nav.setUnreadOnly.mockClear()
       nav.reenterLane.mockClear()
       nav.chromeOf.mockClear()
-      picker.close.mockClear()
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       // chromeOf is null for pos < 0, so the surface must re-enter the lane
       expect(nav.reenterLane).toHaveBeenCalledTimes(1)
       expect(nav.chromeOf).not.toHaveBeenCalled()
-      // …and the landing's showReader leaves the open sheet up (pickerStays).
-      expect(picker.close).not.toHaveBeenCalled()
    })
 
-   it("onToggleShowRead over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {
+   it("Settings' Show read over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
       hashTo("#2")
@@ -4143,7 +4135,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       seedUnreadOnly(true)
       nav.switchFilter.mockClear()
       nav.reenterLane.mockClear()
-      pickerHooks()!.onToggleShowRead()
+      flipShowRead()
       await flush()
       // The lane re-enters AS ITSELF: a key-based switch ("") would re-filter to
       // [ALL] and teleport the reader off feeds 5+9.
@@ -4154,7 +4146,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
    // Under split the list pane claims the cursor beside a placeholder (nothing
    // live holds it), so "is the cursor set" no longer says whether the READER
    // shows an article.
-   it("onToggleShowRead over a split reader PLACEHOLDER re-runs the switch after the list claimed the cursor", async () => {
+   it("Settings' Show read over a split reader PLACEHOLDER re-runs the switch after the list claimed the cursor", async () => {
       await boot()
       await setSplit(true)
       try {
@@ -4164,7 +4156,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
          seedCursor(9) // the list pane's rebuild seeded its anchor row
          seedUnreadOnly(true)
          nav.reenterLane.mockClear()
-         pickerHooks()!.onToggleShowRead()
+         flipShowRead()
          await flush()
          expect(nav.reenterLane).toHaveBeenCalledTimes(1)
       } finally {
@@ -4172,7 +4164,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       }
    })
 
-   it("onToggleShowRead leaves a split reader's real article to the chrome effect", async () => {
+   it("Settings' Show read leaves a split reader's real article to the chrome effect", async () => {
       await boot()
       await setSplit(true)
       try {
@@ -4183,7 +4175,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
          hashTo("#2")
          await flush()
          nav.switchFilter.mockClear()
-         pickerHooks()!.onToggleShowRead()
+         flipShowRead()
          await flush()
          expect(nav.switchFilter).not.toHaveBeenCalled()
       } finally {
@@ -4353,7 +4345,7 @@ describe("settings menu — the ··· button", () => {
          .querySelector<HTMLButtonElement>(".srr-settings")!
          .dispatchEvent(new MouseEvent("click", { bubbles: true }))
 
-   it("the settings button opens the settings menu anchored on it: search and the dialogs", async () => {
+   it("the settings button opens the settings menu anchored on it: search, a rule and Settings…", async () => {
       await boot()
       openMenu()
       expect(dropdown.showContextMenu).toHaveBeenCalledWith(
@@ -4362,24 +4354,10 @@ describe("settings menu — the ··· button", () => {
          expect.anything(),
       )
       const { items } = menuCall()
-      // No SW controller in jsdom → the contextual pin row is absent. "Show read"
-      // moved to the filter picker's header (see the picker toggle tests).
-      // drr has one store and no sync endpoint (spec §2.5): no Stores…, no Sync….
-      expect(items.map((i) => ("separator" in i ? "—" : i.label))).toEqual([
-         "Search articles…",
-         "—",
-         "Reading…",
-         "Image proxy…",
-         "—",
-         "Manage feeds…",
-         "Recipes…",
-         "Categories…",
-         "Maintenance…",
-         "—",
-         "Shortcuts and gestures…",
-         "—",
-         "Settings…",
-      ])
+      // drr has one store and no sync endpoint (spec §2.5): no Stores…, no
+      // Sync…. Every setting is Settings' (D206), and there is no
+      // admin page: nothing is navigated to.
+      expect(items.map((i) => ("separator" in i ? "—" : i.label))).toEqual(["Search articles…", "—", "Settings…"])
    })
 
    it("'Settings…' opens the Settings page", async () => {
@@ -4389,26 +4367,6 @@ describe("settings menu — the ··· button", () => {
          .items.find((i) => i.label === "Settings…")!
          .action()
       expect(settingsPage.openSettings).toHaveBeenCalledWith()
-   })
-
-   // RDR10 — the shortcuts card must be reachable without already knowing the
-   // shortcut that opens it.
-   it("'Shortcuts and gestures…' opens the shortcuts card", async () => {
-      await boot()
-      openMenu()
-      menuCall()
-         .items.find((i) => i.label === "Shortcuts and gestures…")!
-         .action()
-      expect(dropdown.showShortcutsDialog).toHaveBeenCalled()
-   })
-
-   it("'Reading…' opens the reading-preferences dialog", async () => {
-      await boot()
-      openMenu()
-      menuCall()
-         .items.find((i) => i.label === "Reading…")!
-         .action()
-      expect(dropdown.showReadingDialog).toHaveBeenCalled()
    })
 
    // Mark all read, given a visible home: the same act on the lane the list
@@ -4447,28 +4405,6 @@ describe("settings menu — the ··· button", () => {
       await boot()
       openMenu()
       expect(menuCall().items.find((i) => i.label === "Search articles…")!.disabled).toBeUndefined()
-   })
-
-   it("the Image proxy row opens the image-proxy modal", async () => {
-      await boot()
-      openMenu()
-      menuCall()
-         .items.find((i) => i.label === "Image proxy…")!
-         .action()
-      expect(dropdown.showImgProxyDialog).toHaveBeenCalledTimes(1)
-   })
-
-   // There is no admin page: the management surfaces are the reader's own
-   // dialogs (admin-integration design §4), opened in place, never navigated to.
-   it("'Recipes…' and 'Maintenance…' open the management dialogs in place", async () => {
-      await boot()
-      openMenu()
-      const { items } = menuCall()
-      items.find((i) => i.label === "Recipes…")!.action()
-      items.find((i) => i.label === "Maintenance…")!.action()
-      expect(manage.showRecipesDialog).toHaveBeenCalledTimes(1)
-      expect(manage.showMaintenanceDialog).toHaveBeenCalledTimes(1)
-      expect(items.map((i) => i.label)).not.toContain("Admin…")
    })
 
    it("hands the menu a status footer built by picker.renderStatus", async () => {
@@ -5225,19 +5161,23 @@ describe("surface-agnostic keys — / and ?", () => {
    })
 
    // `?` opens Settings at Shortcuts (D206), the page that holds
-   // the listing the shortcuts card was.
-   it("? opens Settings at Shortcuts from either surface", async () => {
+   // the listing the shortcuts card was, closing an open settings menu first:
+   // a menu and a dialog never stack.
+   it("? opens Settings at Shortcuts from either surface, the open menu closed first", async () => {
       await boot()
       const e = key("?")
       expect(e.defaultPrevented).toBe(true)
       expect(settingsPage.openSettings).toHaveBeenCalledTimes(1)
       expect(settingsPage.openSettings).toHaveBeenCalledWith("shortcuts")
+      expect(dropdown.closeMenu).toHaveBeenCalledTimes(1)
+      expect(dropdown.closeMenu.mock.invocationCallOrder[0]).toBeLessThan(
+         settingsPage.openSettings.mock.invocationCallOrder[0],
+      )
       hashTo("#3") // reader
       await flush()
       key("?")
       expect(settingsPage.openSettings).toHaveBeenCalledTimes(2)
       expect(settingsPage.openSettings).toHaveBeenLastCalledWith("shortcuts")
-      expect(dropdown.showShortcutsDialog).not.toHaveBeenCalled()
    })
 
    it("both keys are inert while typing in a text field", async () => {

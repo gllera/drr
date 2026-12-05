@@ -2,8 +2,8 @@
 
 ## Project
 
-**drr frontend** — the reader and its management dialogs (the feed editor, Recipes, Categories, Maintenance,
-Configuration); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
+**drr frontend** — the reader and its Settings page (every setting in one full-page view: Reading, Shortcuts, Feeds,
+Categories, Recipes, Store & data, Configuration); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
 Parcel build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
 The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
 and, from its dialogs, the admin API; there is no static store to read.
@@ -63,7 +63,7 @@ it.
 | `data.ts` | The facade every surface imports: projections of the resident state |
 | `nav.ts`, `nav/` | Lanes and landings: `nav/window.ts` the lane window, `lane.ts` and `make-lane.ts` hash tokens to a lane, `lane-search.ts` the search lane, `lane-saved.ts` ★ Saved's ghost; `nav.minTier`, `setMinTier` and `cycleMinTier` hold the per-device relevance threshold (`drr-min-tier`, D189) |
 | `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `tierDots` (the card's and the kicker's dots) |
-| `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`) |
+| `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`, and the reserved `#settings[/<section>[/<sub>]]` addresses, `settingsOf` / `settingsHash`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
 | `search.ts` | The search leaf; its fold matches the backend's byte for byte (`fold.vectors.test.ts`) |
@@ -75,18 +75,28 @@ projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `art
 its summary pane, `summarizedContent`; the kicker's Summary toggle and `r` flip it, D156),
 `digest-read.ts` (a digest edition's "Mark the N articles of this digest read" after its body, `dw` in
 its member: its done state and Undo, over the outbox's id-set op, D167),
-`menus.ts` and `dropdown.ts` (the settings and mark menus, the reader's cards), `dialog.ts` (the
-one modal mechanism, D127), `picker.ts` (the lane sheet and its two faces, D82–D84, D97),
+`menus.ts` and `dropdown.ts` (the settings and mark menus, whose Settings… item opens the Settings page; the reader's cards), `dialog.ts` (the
+one modal mechanism, D127), `picker.ts` (the lane sheet: All, ★, search and the lane rows, D82–D84, D97; no setting lives on it),
 `lane-swipe.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts` (★ Saved articles' assets
 kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `layout.ts`, `pane.ts`,
 `split.ts`, `scroller.ts`, `gestures.ts`, and `frame.ts` (the framing refusal, first thing in
 `init()`).
 
-The management dialogs are `manage/` (D81): `feed-editor.ts` (the feed card, with
-`feed-health.ts`'s readouts), `group-card.ts` (the store and tag cards), `recipes.ts`,
-`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts`, `config.ts` (the store card's Configuration…: the whole configuration as one YAML document, its change list and apply over `/api/config`, D204; a 400's errors and a 409's new list ride `ApiError.body`; it opens as an outline, with a Whole text switch, `drr-config-view`, D205) with `config-outline.ts` (the document cut into sections and entries, a pure line partition: `joinDoc(splitDoc(t)) === t`, no YAML parse) and `config-outline-view.ts` (the outline's collapsible blocks, a box per entry, made when it first opens), over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
+The Settings page is `settings/` (D206; the one door to every setting): `types.ts` (the contract
+between the page and its sections: the host, `SectionCtx`'s `go` / `open` / `closer` / `settle`, `SectionView`'s
+`show` / `dispose` / `leaveCheck`), `sections.ts` (the section list, in display order), `page.ts` (the full-page
+`dialog.srr-mdlg.srr-settings` on `dialog.ts`: the header, the section list, the moves and the leave check, the
+address and history handling), one module per section (`reading.ts`, `shortcuts.ts`, `feeds.ts`, `categories.ts`,
+`recipes.ts`, `store.ts`, `config.ts`), and `feed-list.ts` (the Feeds list's rows). A section's address is
+`#settings/<section>[/<sub>]` (`route.ts`). Its CSS is `src/settings.css`. The sections mount the content builders of
+`manage/`.
+
+The management content is `manage/` (D81), mounted by the Settings sections and by the dialogs that stay over the
+page (confirmations, previews, the OPML import review): `feed-editor.ts` (the feed editor, with
+`feed-health.ts`'s readouts), `group-card.ts` (the store and tag rollups), `recipes.ts`,
+`categories.ts` (the topic tree's editor and the sorter's status line, D136; the relevance profile box `#c_profile`, the branch's Tier select `#c_tier` and the tier breakdown on the status line, D189), `maintenance.ts` (Store & data's panels), `config.ts` (the whole configuration as one YAML document, its change list and apply over `/api/config`, D204; a 400's errors and a 409's new list ride `ApiError.body`; it opens as an outline, with a Whole text switch, `drr-config-view`, D205) with `config-outline.ts` (the document cut into sections and entries, a pure line partition: `joinDoc(splitDoc(t)) === t`, no YAML parse) and `config-outline-view.ts` (the outline's collapsible blocks, a box per entry, made when it first opens), over the kit `kit.ts` and `overview.ts` (the lazy `GET /api/overview`
 snapshot), `api.ts` (`mapi`, `errText`), `fetch.ts` (the one "Fetch all" runner), `health.ts`,
-`preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg`.
+`preview.ts` and `types.ts`; their CSS is `src/manage.css`, scoped under `dialog.srr-mdlg` (the Settings page is one), bar the Categories rules at its end.
 
 Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every storage key),
 `storage.ts`, `cache.ts`, `sanitize.ts` (sanitizing and routing article HTML), `fmt.ts`,
@@ -103,15 +113,15 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   expired session keeps them and asks for a reload (RDR-11). Which failures keep an entry is
   `api.ts`'s `keepsQueued`.
 - **Category mode** (D136) is a per-device setting (`drr-category-mode`, written only by
-  `nav.ts`): the lane sheet and the lane rotation list the tree instead of tags and feeds, plus a "No
+  `nav.ts`; set in Settings › Reading, "List lanes by"): the lane sheet and the lane rotation list the tree instead of tags and feeds, plus a "No
   category" row (`c:none`); a category lane is `c:<id>`. `cgen` is the state's
   membership generation: a poll that sees it move reopens an open category lane, anchored where
   the user is looking. Counts come from the state's `categories` and `uncategorized`, and a mark
   response's `cat` moves them.
 - **Relevance threshold** (D189) is a per-device setting (`drr-min-tier`, `MIN_TIER_KEY`,
-  written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. The lane sheet's `.srr-picker-tier`
-  button right of the Show read eye cycles it, and so does the `t` key (listed in the shortcuts
-  dialog); both are inert while `rprof` is false. It adds `tier=` to the lane's list requests,
+  written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. Settings › Reading's
+  "Relevance threshold" sets it, and so does the `t` key (listed in Settings › Shortcuts); both are inert
+  while `rprof` is false. It adds `tier=` to the lane's list requests,
   counts come from the `ut` buckets at or above it (± the queued marks at or above it: each outbox
   read entry keeps its card's tier), mark lane read sends it as `tier` so only the shown
   articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores
@@ -137,7 +147,14 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   applied import or a fetch cycle ends in `manage/overview.ts`'s `mutated()` —
   `refresh.requestRefresh()`, then a re-read of the snapshot.
 - **Every dialog opens through `dialog.ts`** (D127): a native `<dialog>` shown modal, so the
-  last one opened is on top and its keys never reach the picker or `app.ts`'s keymap.
+  last one opened is on top and its keys never reach the picker or `app.ts`'s keymap. The Settings
+  page is one (full-page, `srr-settings`); nothing under `settings/` writes a `model.*` atom either:
+  the reader settings go through the hooks `app.ts` hands the page.
+- **Settings is the only door to a setting** (D206): the `···` menu's Settings… opens it, `?`
+  opens it at Shortcuts, and no setting lives on the lane sheet, the player or a card. A section never
+  moves itself but through its `ctx`; an editor drawn in place leaves through `ctx.closer()`; an action
+  address calls `ctx.settle()` once it has acted. The page keeps the reader's `srr-hash` out of its
+  addresses.
 - **The headline is text**: the reader's masthead row `div.srr-title-row` (kicker and `<h1>`)
   holds no link. The article's permalink is the ↗ `a.srr-open-original` beside Keep unread and ★
   on the kicker line (D97 addendum 2, D132), so a tap that misses an action lands on text,
@@ -159,7 +176,7 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   spec §4.2 over a plain slice, with fault injection. `fake-server.vectors.test.ts` replays
   `backend/testdata/api-vectors.json`, which the backend writes from its real handlers, so the fake
   cannot drift from the server; `search.vectors.test.ts` and `fold.vectors.test.ts` do the same for
-  search and folding. Every dialog test opens real dialogs over `testkit/dialog.ts`'s `shimDialog`
+  search and folding. Every dialog test (the Settings page's included) opens real dialogs over `testkit/dialog.ts`'s `shimDialog`
   (jsdom has `<dialog>` but neither `showModal` nor `close`).
 - **`model.test.ts`** scans the source: each atom has exactly one writer, spelled
   `model.<atom>.set(` / `.update(` through `import * as model`.

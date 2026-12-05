@@ -437,8 +437,8 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
       align-items: center;
       margin-bottom: 1rem;
    }
-   /* The editor's five footer buttons fit a phone's width (manage.css's rule
-      for the dialog, which this page is not). */
+   /* The editor's five footer buttons fit a phone's width on one line with a
+      little less air each; the row's wrap stays as the fallback. */
    @media (max-width: 480px) {
       & .feed-editor .row {
          gap: 0.35em;

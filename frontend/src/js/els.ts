@@ -71,7 +71,6 @@ export const el = {
    playerToggle: q<HTMLButtonElement>(".srr-player-toggle"),
    playerBack: q<HTMLButtonElement>(".srr-player-back"),
    playerFwd: q<HTMLButtonElement>(".srr-player-fwd"),
-   playerRate: q<HTMLButtonElement>(".srr-player-rate"),
    playerTime: q(".srr-player-time"),
    playerPrev: q<HTMLButtonElement>(".srr-player-prev"),
    playerNext: q<HTMLButtonElement>(".srr-player-next"),

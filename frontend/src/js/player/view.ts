@@ -10,7 +10,6 @@ import { prefersReducedMotion } from "../motion"
 import { ROW_SWIPE_TRIGGER, bindHorizontalDrag } from "../gestures"
 import { arrayEqual, diffed, effect, onChange, untracked } from "../signals"
 import {
-   cycleRate,
    dropEntry,
    moveEntry,
    moveEntryTo,
@@ -37,7 +36,6 @@ import {
    pausedNow,
    playback,
    queue,
-   ratePref,
    unfolded,
    type QueueEntry,
 } from "./state"
@@ -107,7 +105,6 @@ function chromeKey(): readonly unknown[] {
       unfolded(),
       buffering(),
       pausedNow(),
-      ratePref(),
    ]
 }
 
@@ -157,9 +154,6 @@ function paintChrome(): void {
    el.playerDock.classList.toggle("srr-player-playing", !paused)
    // The audio cover's level bars move while it plays.
    el.player.classList.toggle("srr-player-on", !paused)
-   const rate = ratePref()
-   el.playerRate.textContent = `${rate}×`
-   el.playerRate.setAttribute("aria-label", `Playback speed — ${rate}×`)
 }
 
 // The clock and the scrubber: the one part that moves while playing.
@@ -545,7 +539,6 @@ function bindControls(): void {
    el.playerToggle.addEventListener("click", toggle)
    el.playerBack.addEventListener("click", () => skip(-SKIP_SECONDS))
    el.playerFwd.addEventListener("click", () => skip(SKIP_SECONDS))
-   el.playerRate.addEventListener("click", cycleRate)
    // ✕ HIDES the view (user call 2026-09-23) — it never stops or clears
    // anything; emptying the playlist is what takes the player away.
    el.playerClose.addEventListener("click", () => setUnfolded(false))

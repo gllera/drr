@@ -2,7 +2,8 @@
 // `drr serve` whose sorter talks to a Node fake of POST /v1/messages that files
 // articles by a keyword in their title. Two branches and two feeds' articles
 // are written by the CLI, a restart runs the startup sorting round, and the
-// reader — with the lane sheet's list switch on Categories (D152) — shows the tree with unread
+// reader — with Settings › Reading's "List lanes by" on Categories (the lane
+// sheet's list switch, D152, until D206) — shows the tree with unread
 // badges, a branch lane that lists only its articles, an article that marks
 // itself read (branch and feed counts both drop), "Mark all as read" on the
 // lane, and a setting that survives a reload. Then `drr category sort` in a
@@ -164,14 +165,21 @@ describe("browser: categories end to end", () => {
    it("sorts at startup, lists a branch's lane, marks reads, and keeps the setting across a reload", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
-         // The setting is per device and off: the tree is not there until the
-         // sheet's list switch turns it on (D152), with the sheet open.
+         // The setting is per device and off: the tree is not there until
+         // Settings › Reading's "List lanes by" picks Categories
+         // (D206).
          await openLaneSheet(p)
          expect(await p.$('.srr-picker [data-value="c:0"]')).toBeNull()
-         await p.click(".srr-picker-mode-cats")
+         await p.keyboard.press("Escape")
+         await waitSheetClosed(p)
+         await openSettings(p, "reading")
+         const lanes = (v: string) => `dialog.srr-settings input[name="srr-set-lanes"][value="${v}"]`
+         expect(await p.$eval(lanes("tags"), (e) => (e as HTMLInputElement).checked)).toBe(true)
+         await p.click(lanes("tree"))
          await p.waitForFunction(() => localStorage.getItem("drr-category-mode") === "1", { timeout: 20_000 })
+         await closeSettings(p)
+         await openLaneSheet(p)
          await p.waitForSelector('.srr-picker [data-value="c:0"]')
-         expect(await p.$eval(".srr-picker-mode-cats", (b) => b.getAttribute("aria-pressed"))).toBe("true")
          expect(await $badge(p, "c:0")).toBe("×3")
          expect(await $badge(p, "c:1")).toBe("×1")
          // "No category" closes the face (the state counts no badge for it).
@@ -776,9 +784,10 @@ describe("browser: the relevance profile in Settings › Categories", () => {
    })
 
    // D189: saving a profile from the section's box turns rprof on in
-   // the server's state, and the reader, asked to refresh, shows the lane
-   // sheet's threshold button.
-   it("saves a profile from the section: rprof turns true and the lane sheet gets its threshold button", async () => {
+   // the server's state, and the reader, asked to refresh, turns on
+   // Settings › Reading's Relevance threshold (the lane sheet's threshold
+   // button until D206), its hint to set a profile gone.
+   it("saves a profile from the section: rprof turns true and Settings › Reading's threshold turns on", async () => {
       expect(((await api(d).state()) as { rprof?: boolean }).rprof).toBe(false)
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
@@ -794,8 +803,15 @@ describe("browser: the relevance profile in Settings › Categories", () => {
             { timeout: 20_000 },
          )
          await closeSettings(p)
-         await openLaneSheet(p)
-         await p.waitForSelector(".srr-picker-tier:not([hidden])", { timeout: 20_000 })
+         await openSettings(p, "reading")
+         const tier = 'dialog.srr-settings input[name="srr-set-tier"]'
+         expect(await p.$$eval(tier, (es) => es.map((e) => (e as HTMLInputElement).disabled))).toEqual([
+            false,
+            false,
+            false,
+            false,
+         ])
+         expect(await p.$("dialog.srr-settings .srr-set-hint")).toBeNull()
       } finally {
          await close()
       }

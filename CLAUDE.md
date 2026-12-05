@@ -82,7 +82,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
 ## The system in one page
 
 - **One process.** `drr serve` (default `127.0.0.1:8089`) is the whole runtime: the reader at `/`
-  (feed management is its own dialogs; there is no admin page), the read and admin APIs under
+  (feed management and every setting are the full-page Settings view; there is no admin page), the read and admin APIs under
   `/api/`, the media under `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` (stdio) open the same data dir;
   SQLite's write lock is the only writer exclusion. With `--mcp-token-file`, `serve` also answers the MCP
   tools at `/mcp`, behind a bearer token drr checks itself (D91).
@@ -90,7 +90,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   article is one `articles` row whose body is its gzip member, one row of `bodies` (schema 4, D77); its id is permanent and never reused,
   and id 0 is valid. Spec §3 is the storage engine.
 - **Categories** (D136; schema 10): an operator-defined topic tree (`drr category`, the
-  reader's Categories dialog, MCP) that `drr serve` fills in the background by sorting recent
+  reader's Settings › Categories, MCP) that `drr serve` fills in the background by sorting recent
   articles with the Claude API (`--categorize-key-file`; without it nothing is sorted). A branch is
   a lane (`c:<id>`, `c:none` for "No category"), shown in the reader instead of tags when the
   device's category mode is on; hits roll up to ancestors at write. A branch may claim tags and feeds
@@ -102,10 +102,10 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
 - **Relevance tiers** (D189; schema 14): the same sorter call also scores each article
   `skip` 0, `maybe` 1, `read` 2 or `must` 3 against an operator-written **profile** (a settings
   row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`,
-  `drr_set_relevance_profile` or the Categories dialog); an unscored article has a NULL tier, which
+  `drr_set_relevance_profile` or Settings › Categories); an unscored article has a NULL tier, which
   is not a tier. A branch may carry a fixed tier (`--tier`, inherited down the tree) that replaces the
   model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
-  7 days. The reader's per-device threshold (`drr-min-tier`, a lane-sheet button and the `t` key,
+  7 days. The reader's per-device threshold (`drr-min-tier`, set in Settings › Reading and by the `t` key,
   hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
   articles at or above it, and hides the unscored; the saved lane ignores it, and a lane under it
   reads its index's tiered twin, which holds the scored members alone (D203; schema 15:
@@ -122,7 +122,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   article whose key another feed stored in the last 7 days, and its own feed did not, is stored
   read, so a lane shows each deal once. Settings are configuration only. Setup: `docs/SELF-HOSTING.md` "AI transforms".
 - **Article summaries** (D156; schema 12, which adds the summary queue and the batch ledger, D158; `feeds.sm` is schema 11): a per-feed Summarize setting (`feeds.sm`; the
-  feed editor, `drr feed add|upd --summarize`, MCP, config export) makes the fetch write an AI
+  feed editor (Settings › Feeds), `drr feed add|upd --summarize`, MCP, config export) makes the fetch write an AI
   summary of each new article through the stored `summary` transform (`use: summary`) and the
   `summary-*` engine (same `ai-key-file`, own settings and daily cap), stored as `"s"` in the
   body member (the `articles` row and search are unchanged). Best effort: any failure stores the

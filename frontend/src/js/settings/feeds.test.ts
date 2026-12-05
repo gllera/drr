@@ -14,24 +14,30 @@ import type { SectionDef } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 vi.mock("../split", () => ({ isSplit: () => true, onSplitChange: () => {} }))
-// group-card.ts's store-card doors, which a tag's rollup never opens.
-vi.mock("../manage/maintenance", () => ({ showMaintenanceDialog: vi.fn() }))
-vi.mock("../manage/config", () => ({ showConfigDialog: vi.fn() }))
 
 // The resident state the list, the rollup and the editor's readouts read,
-// grouped as data.ts groups it: by title, tags sorted, every feed.
+// grouped as data.ts groups it: by title, tags sorted, every feed. `asked`
+// records each grouping's argument (true: every feed, whatever Show read
+// says); `emptyTags` are tags it lists with no member, which the real one
+// never does and the list must draw nothing for.
 const data = vi.hoisted(() => {
    const db = { feeds: {} as Record<number, Feed> }
+   const asked: boolean[] = []
+   const emptyTags: string[] = []
    return {
       db,
+      asked,
+      emptyTags,
       lastFetchedAt: () => 0,
-      groupFeedsByTag: () => {
+      groupFeedsByTag: (all: boolean) => {
+         asked.push(all)
          const tagged = new Map<string, Feed[]>()
          const untagged: Feed[] = []
          for (const f of Object.values(db.feeds).sort((a, b) => (a.title < b.title ? -1 : 1))) {
             if (f.tag) tagged.set(f.tag, [...(tagged.get(f.tag) ?? []), f])
             else untagged.push(f)
          }
+         for (const t of emptyTags) tagged.set(t, [])
          return { tagged, sortedTags: [...tagged.keys()].sort(), untagged }
       },
    }
@@ -186,6 +192,8 @@ beforeAll(() => {
 beforeEach(() => {
    document.body.replaceChildren()
    data.db.feeds = seed()
+   data.asked.length = 0
+   data.emptyTags.length = 0
    store.shown.length = 0
    setNotice(() => {})
 })
@@ -239,6 +247,36 @@ describe("Settings › Feeds", () => {
       expect(heading()).toBe("Feeds")
       expect(shown(rows())).toHaveLength(4)
       expect(empty.hidden).toBe(true)
+   })
+
+   // The lane sheet's Manage face's rules, kept by the list (D82; Review Focus
+   // 1 and 3): every feed whatever Show read says, so a never-fetched or
+   // fully-read feed is there to manage, with no unread badge; a caption only
+   // for a tag with a member, and "Untagged" only beside a tag; a URL that
+   // does not parse shown raw.
+   it("lists every feed whatever Show read says; captions follow the grouping; an unparsable URL shows raw", async () => {
+      stubFetch()
+      data.db.feeds = {
+         4: stateFeed({ id: 4, title: "Never fetched", url: "not a url" }),
+         5: stateFeed({ id: 5, title: "All read", total: 3 }),
+      }
+      openSettings("feeds")
+      expect(data.asked.length).toBeGreaterThan(0)
+      expect(data.asked.every((all) => all)).toBe(true)
+      expect(rows().map((r) => r.dataset.value)).toEqual(["5", "4"])
+      expect(host()!.querySelector(".srr-unread")).toBeNull()
+      expect(captions()).toHaveLength(0) // no tag: no caption, not even "Untagged"
+      expect(row(4).querySelector(".srr-row-host")!.textContent).toBe("not a url")
+      expect(row(5).querySelector(".srr-row-host")!.textContent).toBe("feed5.example.com")
+      await closeSettings()
+
+      // Tagged feeds only, and a tag the grouping lists with no member: the
+      // one caption, no "Untagged".
+      data.db.feeds = { 1: stateFeed({ id: 1, title: "Alpha", tag: "news" }) }
+      data.emptyTags.push("empty")
+      openSettings("feeds")
+      expect(captions().map((c) => c.textContent)).toEqual(["news"])
+      expect(rows().map((r) => r.dataset.value)).toEqual(["1"])
    })
 
    it("a row opens its editor at sub <id> (feed 0 included), and the editor replaces the list", async () => {

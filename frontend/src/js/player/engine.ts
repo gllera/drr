@@ -485,18 +485,10 @@ export function seekTo(t: number, persist = true): void {
    if (persist) save()
 }
 
-export function cycleRate(): void {
-   const a = active()
-   if (!a) return
-   const next = RATES[(RATES.indexOf(readRate()) + 1) % RATES.length] ?? 1
-   lsSet(PLAYER_RATE_KEY, String(next))
-   a.media.playbackRate = next
-   ratePref.set(next)
-}
-
-// Set the speed outright (Settings' Player speed), with or without an episode:
-// the preference is stored and painted, and the active media takes it at once;
-// every later claim reads it back. A value off the ladder changes nothing.
+// Set the speed (Settings' Player speed, the one control for it), with or
+// without an episode: the preference is stored and ratePref moves (the
+// persisted blob follows it), and the active media takes it at once; every
+// later claim reads it back. A value off the ladder changes nothing.
 export function setRate(r: number): void {
    if (!RATES.includes(r)) return
    lsSet(PLAYER_RATE_KEY, String(r))

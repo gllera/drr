@@ -6,7 +6,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { feedServer, type FeedServer } from "../harness"
 import { pubDate, rssFeed, type FeedItem } from "../fixtures"
 import { launchBrowser, waitList, waitReader } from "./helpers"
-import { api, fetchInTurn, openLaneSheet, openPage, waitSheet, waitSheetClosed } from "./kit"
+import { api, fetchInTurn, openLaneSheet, openPage, openSettings, waitSheetClosed } from "./kit"
 
 // Automated a11y (axe-core) over the REAL built SPA — the regression net the
 // hand-maintained ARIA never had. The reader's roles, `aria-pressed` toggles,
@@ -15,8 +15,9 @@ import { api, fetchInTurn, openLaneSheet, openPage, waitSheet, waitSheetClosed }
 // regressed.
 //
 // Covers the surfaces frontend/CLAUDE.md describes — the two views (list,
-// reader), the two popups over the list (the picker on both its faces, the
-// settings menu) and the feed card over the picker. The popups matter most:
+// reader), the two popups over the list (the lane sheet, the settings menu)
+// and the Settings page (D206) at Reading, Shortcuts and Feeds,
+// with the feed card drawn in place of Feeds' list. The popups matter most:
 // they own the focus traps and nearly every `aria-pressed` in the app, so they
 // are where a hand-edited ARIA attribute breaks first.
 //
@@ -196,88 +197,35 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
-   // The picker's other face (D82): a different row set in the same sheet —
-   // the strip's "Manage feeds" title (the store card), plain tag captions, one
-   // row per feed with its host — entered from the settings menu, the only way
-   // in. Its rows are links, so the keyboard reaches them in order; Enter on a
-   // feed row opens the feed card, a native modal <dialog> (the editor with
-   // Health and Content), which must hold the focus.
-   it("the picker's Manage face and the feed card have no serious/critical violations", async () => {
+   // Settings › Feeds (D206), the Manage face's list moved into
+   // the Settings page: its head, plain tag captions, one row per feed with
+   // its host. Its rows are links, so the keyboard reaches them; Enter on a
+   // feed row draws the feed card (the editor with Health and Content) in
+   // place of the list, and the focus goes into it, inside the modal page.
+   it("Settings › Feeds and the feed card have no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-settings")
-         await page.waitForSelector(".srr-ctxmenu")
-         const clicked = await page.evaluate(() => {
-            const row = [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu [role=menuitem]")].find(
-               (e) => e.textContent === "Manage feeds…",
-            )
-            row?.click()
-            return !!row
-         })
-         expect(clicked).toBe(true)
-         await page.waitForSelector(".srr-picker.srr-picker-managemode a.srr-manage-row")
-         await waitSheet(page, "full")
-         await audit(page, "picker (Manage face)")
+         await openSettings(page, "feeds")
+         const FEEDS = 'dialog.srr-settings[open] .srr-settings-section[data-section="feeds"]'
+         await page.waitForSelector(`${FEEDS} a.srr-manage-row[data-value="1"]`)
+         await audit(page, "settings page (feeds)")
 
-         // Focus order is the sheet's visual order, top to bottom (D97): ⌄ in
-         // the grip row, then the list — the "world" caption → News (feed 0) →
-         // Sport (feed 1) — then the controls strip on the sheet's bottom edge:
-         // the "Manage feeds" title → Add feed… → the search box. The inert
-         // "Untagged" caption is no tab stop, nor is the list's scroller (focusable
-         // by script alone). The sheet is modal: Tab past the search wraps to ⌄,
-         // and Shift+Tab from ⌄ back to the search.
-         const active = () =>
-            page.evaluate(() => {
-               const a = document.activeElement as HTMLElement | null
-               return a ? `${a.className}|${a.dataset.value ?? "-"}` : null
-            })
-         await page.focus(".srr-picker-close")
-         expect(await active()).toBe("srr-picker-close|-")
-         const forward = [
-            "srr-tag-header srr-manage-caption|world",
-            "srr-tag-item srr-feed-row srr-manage-row|0",
-            "srr-feed-row srr-manage-row|1",
-            "srr-picker-title-manage|-",
-            "srr-picker-add|-",
-            "srr-picker-search-input|-",
-            "srr-picker-close|-", // wrapped
-         ]
-         for (const want of forward) {
-            await page.keyboard.press("Tab")
-            expect(await active(), `Tab to ${want}`).toBe(want)
-         }
-         // …and back the other way, from ⌄ round to Sport's row.
-         const backward = [
-            "srr-picker-search-input|-", // wrapped
-            "srr-picker-add|-",
-            "srr-picker-title-manage|-",
-            "srr-feed-row srr-manage-row|1",
-         ]
-         await page.keyboard.down("Shift")
-         for (const want of backward) {
-            await page.keyboard.press("Tab")
-            expect(await active(), `Shift+Tab to ${want}`).toBe(want)
-         }
-         await page.keyboard.up("Shift")
-
+         await page.focus(`${FEEDS} a.srr-manage-row[data-value="1"]`)
          await page.keyboard.press("Enter")
          await page.waitForFunction(
-            () =>
-               document.querySelector("dialog.srr-mdlg.feed-editor[open]")?.querySelector("h3")?.textContent ===
-               "Edit feed #1",
+            (s) => document.querySelector(`${s} div.feed-editor .card-head h3`)?.textContent === "Edit feed #1",
             { timeout: 20_000 },
+            FEEDS,
          )
-         // Modal, and holding the focus: the picker beneath is inert to it.
+         // Modal, and holding the focus: the reader beneath is inert to it.
          expect(
-            await page.evaluate(() => {
-               const dlg = document.querySelector<HTMLDialogElement>("dialog.srr-mdlg.feed-editor[open]")!
-               return { modal: dlg.matches(":modal"), focusInside: dlg.contains(document.activeElement) }
-            }),
+            await page.evaluate((s) => {
+               const dlg = document.querySelector<HTMLDialogElement>("dialog.srr-settings[open]")!
+               const ed = document.querySelector(`${s} div.feed-editor`)!
+               return { modal: dlg.matches(":modal"), focusInside: ed.contains(document.activeElement) }
+            }, FEEDS),
          ).toEqual({ modal: true, focusInside: true })
          await audit(page, "feed card")
-         await page.keyboard.press("Escape")
-         await page.waitForFunction(() => !document.querySelector("dialog.srr-mdlg.feed-editor"))
-         expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
       } finally {
          await close()
       }
@@ -311,25 +259,16 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
-   // The reading-preferences dialog: JS-built like the shortcuts card, and its
+   // Settings › Reading (D206): JS-built like Shortcuts, and its
    // segmented controls are visually-folded radios whose names and grouping
    // (fieldset/legend) only an automated pass reviews. Opened through the
-   // settings menu, the way a user reaches it.
-   it("the reading-preferences dialog has no serious/critical violations", async () => {
+   // settings menu's Settings…, the way a user reaches it.
+   it("Settings › Reading has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
-         await page.click(".srr-settings")
-         await page.waitForSelector(".srr-ctxmenu")
-         const clicked = await page.evaluate(() => {
-            const row = [...document.querySelectorAll<HTMLElement>(".srr-ctxmenu [role=menuitem]")].find(
-               (e) => e.textContent === "Reading…",
-            )
-            row?.click()
-            return !!row
-         })
-         expect(clicked).toBe(true)
-         await page.waitForSelector("dialog.srr-reading-dialog[open]")
-         await audit(page, "reading dialog")
+         await openSettings(page, "reading")
+         await page.waitForSelector('dialog.srr-settings[open] .srr-settings-section[data-section="reading"] fieldset')
+         await audit(page, "settings page (reading)")
       } finally {
          await close()
       }

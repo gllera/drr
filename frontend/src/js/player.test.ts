@@ -76,7 +76,6 @@ const SKELETON = `
       </div>
       <button class="srr-player-close"></button>
       <div class="srr-player-controls">
-         <button class="srr-player-rate"></button>
          <button class="srr-player-prev srr-player-step-void"></button>
          <button class="srr-player-back"></button>
          <button class="srr-player-toggle"></button>
@@ -529,19 +528,17 @@ describe("transport", () => {
       expect(m.currentTime).toBe(100) // clamped to duration
    })
 
-   it("cycles the speed ladder and persists it as a device preference", () => {
+   // The speed's one control is Settings › Reading's (D206),
+   // which calls setRate: every rung of the ladder plays and persists.
+   it("setRate takes every rung of the ladder and persists it as a device preference", async () => {
+      const { setRate } = await import("./player/engine")
       const [m] = putAudio()
       claim(m)
-      const rate = q<HTMLButtonElement>(".srr-player-rate")
-      rate.click()
-      expect(m.playbackRate).toBe(1.25)
-      expect(localStorage.getItem("srr-player-rate")).toBe("1.25")
-      expect(rate.textContent).toBe("1.25×")
-      rate.click()
-      rate.click()
-      expect(m.playbackRate).toBe(2)
-      rate.click()
-      expect(m.playbackRate).toBe(1) // wraps back to normal
+      for (const r of [1.25, 1.5, 2, 1]) {
+         setRate(r)
+         expect(m.playbackRate).toBe(r)
+         expect(localStorage.getItem("srr-player-rate")).toBe(String(r))
+      }
    })
 
    it("setRate applies to the playing media and to the next episode", async () => {
@@ -553,7 +550,6 @@ describe("transport", () => {
       expect(m.playbackRate).toBe(1.5)
       setRate(2) // playing: the media takes it at once
       expect(m.playbackRate).toBe(2)
-      expect(q<HTMLButtonElement>(".srr-player-rate").textContent).toBe("2×")
       setRate(3) // off the ladder: ignored
       expect(m.playbackRate).toBe(2)
       expect(localStorage.getItem("srr-player-rate")).toBe("2")

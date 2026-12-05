@@ -1,13 +1,19 @@
-/* manage.css — the management dialogs (feed editor, Recipes, Maintenance,
-   Configuration, confirm, preview), admin.css's component rules re-homed in the reader
-   (admin-integration design §4). Every rule nests under
-   the scope `dialog.srr-mdlg`, so nothing in this file matches outside a
-   manage dialog, and admin's bare class names (.btn, .row, .chip, .steps, …)
-   stay legal only inside it — which is what lets manage/*.ts keep admin's
-   class strings. The shared primitives (palette, fonts, radii, shadows, the
-   scrim) are the reader's tokens.css; the admin-only tokens (the signal
-   accent, the health grades, the wire-log well) are declared on the dialog
-   itself, never on :root. Imported by styles.css right after tokens.css. */
+/* manage.css — the management content (the feed editor, Recipes, Categories,
+   Store & data, Configuration, the confirm, preview and import-review dialogs),
+   admin.css's component rules re-homed in the reader (admin-integration design
+   §4). Nearly every rule nests under the scope `dialog.srr-mdlg`, so nothing in
+   that block matches outside a management dialog or the Settings page, which is
+   itself a `dialog.srr-mdlg` (settings/page.ts; D206): the scoped
+   rules apply inside it, and admin's bare class names (.btn, .row, .chip,
+   .steps, …) stay legal only there — which is what lets manage/*.ts keep
+   admin's class strings. The exceptions are the bare `.categories …`,
+   `.category-editor …` and `.category-sources …` rules at the end of the file,
+   after the block closes: each is scoped by a class the Categories section's
+   host or the forms drawn in place carry, not by the dialog. The shared
+   primitives (palette, fonts, radii, shadows, the scrim) are the reader's
+   tokens.css; the admin-only tokens (the signal accent, the health grades, the
+   wire-log well) are declared on the dialog itself, never on :root. Imported by
+   styles.css right after tokens.css. */
 
 dialog.srr-mdlg {
    /* Signal accent — the RSS amber, the operator's "live" accent (the reader
@@ -49,29 +55,12 @@ dialog.srr-mdlg {
    &::backdrop {
       background: var(--scrim);
    }
-   /* Size modifiers: the feed editor (md), the import review (lg), the preview
-      and the Recipes / Maintenance dialogs (xl). */
-   &.srr-mdlg-md {
-      width: min(36em, 92vw);
-   }
+   /* Size modifiers: the import review (lg), the preview (xl). */
    &.srr-mdlg-lg {
       width: min(56em, 94vw);
    }
    &.srr-mdlg-xl {
       width: min(70em, 92vw);
-   }
-   /* The whole page (the Configuration dialog). Scoped to [open]: a display on
-      a closed <dialog> shows it. */
-   &.srr-mdlg-full[open] {
-      display: flex;
-      flex-direction: column;
-      box-sizing: border-box;
-      width: 100vw;
-      max-width: 100vw;
-      height: 100dvh;
-      max-height: 100dvh;
-      margin: 0;
-      border-radius: 0;
    }
 
    & h3 {
@@ -300,18 +289,6 @@ dialog.srr-mdlg {
    /* The optional Delete button pinned to the footer's left edge. */
    & button.btn.delete-left {
       margin-right: auto;
-   }
-   /* The feed card's five footer buttons fit a phone's width on one line
-      with a little less air each; the row's wrap stays as the fallback. */
-   @media (max-width: 480px) {
-      &.feed-editor .row {
-         gap: 0.35em;
-      }
-      &.feed-editor .row button.btn {
-         font-size: 0.72rem;
-         padding-inline: 0.5em;
-         letter-spacing: 0.01em;
-      }
    }
 
    /* --- tables ------------------------------------------------------------ */
@@ -562,7 +539,7 @@ dialog.srr-mdlg {
    /* --- the feed card's head: title + status, the content line (D85) ------ */
    /* feed-health.ts builds the status block with the reader's .srr-info-*
       classes, whose rules are styles.css's top-level ones and so reach into
-      this dialog (the store and tag cards keep the titled grids those rules
+      this dialog (the group rollups keep the titled grids those rules
       describe; the feed card has none). The status block sits right-aligned
       on the title's row; the status word is a button with its chrome reset (a
       hit area, a hover tint, a focus ring) that opens the detail panel, a
@@ -797,11 +774,10 @@ dialog.srr-mdlg {
    }
 
    /* --- categories ---------------------------------------------------------- */
-   /* The Categories view (Settings › Categories, D206, and the
-      menu's dialog over it) is one list (D139): the status line, then the
-      Whole tree row (and, with nothing claimed, its warning on a line of its
-      own), the branches stepped in by --depth, and the read-only No category
-      row. A branch's name is a button marked by a small pencil, underlined on
+   /* The Categories view (Settings › Categories, D206) is one
+      list (D139): the status line, then the Whole tree row (and, with nothing
+      claimed, its warning on a line of its own), the branches stepped in by
+      --depth, and the read-only No category row. A branch's name is a button marked by a small pencil, underlined on
       hover and focus; each row ends in Sources (n) and ＋. */
    & .sorting-status {
       margin: 0 0 0.9em;
@@ -1033,13 +1009,12 @@ dialog.srr-mdlg {
 
    /* --- the Configuration editor (manage/config.ts, D204) ------- */
    /* The whole configuration as YAML, in the Settings page's section
-      (D206; its height is settings.css's) or the store card's
-      dialog: the text box takes its host's height and keeps the document's
-      lines whole (it scrolls sideways itself, never the host); the change
-      list in the same host, one line per change in the terminal's words, a
-      stripe per op, a deletion tinted with its cost in the error colour, a
-      conflict in the warning one. The bars' tints are see-through, so they
-      sit on the dialog's surface and the page's alike. */
+      (D206; its height is settings.css's): the text box takes
+      its host's height and keeps the document's lines whole (it scrolls
+      sideways itself, never the host); the change list in the same host, one
+      line per change in the terminal's words, a stripe per op, a deletion
+      tinted with its cost in the error colour, a conflict in the warning one.
+      The bars' tints are see-through, so they sit on the page's surface. */
    & textarea.srr-config-text {
       display: block;
       box-sizing: border-box;
@@ -1107,9 +1082,6 @@ dialog.srr-mdlg {
       align-items: center;
       gap: 0.4em 1em;
       margin: 0 0 0.6em;
-   }
-   & .srr-config-top h3 {
-      margin: 0;
    }
    /* The view switch, "Outline | Whole text": two joined buttons, the active
       view's pressed in the signal colour as a picked chip is; Expand all and
@@ -1306,8 +1278,8 @@ dialog.srr-mdlg {
 }
 
 /* The Categories view's own rules, outside the dialog.srr-mdlg nest: each is
-   scoped by a class the view's host or form carries (the section host and
-   the menu's dialog `.categories`, the forms drawn in place of the list
+   scoped by a class the view's host or form carries (the section host's
+   `.categories`, the forms drawn in place of the list
    `.category-editor` and `.category-sources`, D206).
    D141: the Sources picker's "only these sources" checkbox; the kit's
    label.check lays it out and keeps the box its own size. */

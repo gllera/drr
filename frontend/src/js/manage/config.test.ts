@@ -10,8 +10,7 @@
 // its errors above the text; a 409 on Apply shows the new list. The leave
 // check asks "Discard your changes?" while the text is edited (R26). The
 // routes are stubbed (their own tests are Go's): the bodies are
-// serve_config.go's views. The last describe is showConfigDialog, the store
-// card's dialog over the same editor, until that door goes.
+// serve_config.go's views.
 //
 // The editor opens as an outline of collapsible blocks (D205)
 // unless the device chose Whole text. The describes before the outline's own
@@ -26,7 +25,7 @@ vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
 import { CONFIG_VIEW_KEY } from "../keys"
 import * as refresh from "../refresh"
-import { drawConfig, showConfigDialog, type ConfigEditor } from "./config"
+import { drawConfig, type ConfigEditor } from "./config"
 import { sectionSummary, splitDoc } from "./config-outline"
 import { setNotice } from "./kit"
 import { invalidate } from "./overview"
@@ -212,10 +211,10 @@ describe("drawing", () => {
          "srr-config-edit",
          "srr-config-review",
       ])
-      expect(root().querySelector("h3")).toBeNull() // the dialog's title alone
+      expect(root().querySelector("h3")).toBeNull() // the page heads the section
       expect(text().value).toBe(OPENED)
       expect(text().getAttribute("spellcheck")).toBe("false")
-      expect(buttons()).toEqual(["Review changes"]) // the dialog's Close alone
+      expect(buttons()).toEqual(["Review changes"]) // no Close: the page has its own way out
       expect(errors()).toEqual([])
    })
 
@@ -264,8 +263,7 @@ describe("drawing", () => {
 })
 
 // Ruling R26 (D204): nothing leaves edited text without asking. The leave
-// check, which the Settings page asks before every move (and the dialog on
-// Escape, the browser's cancel, Close and a forced close), asks "Discard your
+// check, which the Settings page asks before every move, asks "Discard your
 // changes?" in the host while the text differs from what GET loaded; never a
 // native confirm().
 const escape = (at: Element): void => {
@@ -441,7 +439,6 @@ describe("requests in flight", () => {
       expect(applyButton().disabled).toBe(true)
       expect(button("Back to editing").disabled).toBe(true)
       expect(await now(ed.leaveCheck())).toBe(false)
-      expect(ed.holds()).toBe(true)
       expect(visible(discard())).toBe(false)
       held.settle(json(409, { changes: [TAG_CHANGE], base: OPENED, plan: "fp-2", error: "moved" }))
       await settle()
@@ -701,8 +698,7 @@ describe("Apply", () => {
          body: { base: OPENED, yaml: EDITED, plan: "fp-1" },
       })
       expect(applied).toHaveBeenCalledTimes(1)
-      expect(ed.holds()).toBe(false) // applied: nothing left to lose
-      expect(await now(ed.leaveCheck())).toBe(true)
+      expect(await now(ed.leaveCheck())).toBe(true) // applied: nothing left to lose
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
       expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/overview" })
       expect(shown).toEqual(["Applied 2 changes"])
@@ -1028,7 +1024,7 @@ describe("outline (D205)", () => {
          .map((c) => (c.body as { yaml: string }).yaml)
    const selected = (t: HTMLTextAreaElement): string => t.value.slice(t.selectionStart, t.selectionEnd)
 
-   // Draws the editor on DOC and gives it the focus, as the dialog does.
+   // Draws the editor on DOC and gives it the focus, as the section does.
    function open(answers: Record<string, Answer[]> = {}): Call[] {
       const calls = stubFetch(answers)
       draw(DOC).focus()
@@ -1427,75 +1423,5 @@ describe("outline (D205)", () => {
       expect(button("Whole text").disabled).toBe(false)
       button("Back to editing").click()
       expect(topButtons()).toEqual(["Outline", "Whole text", "Expand all", "Collapse all"])
-   })
-})
-
-// The store card's Configuration… opens the same editor in a dialog that
-// fills the page, until that door goes (D206): the dialog's
-// title and Close, its dismisses and a forced close asking the leave check.
-describe("showConfigDialog", () => {
-   const dlg = (): HTMLDialogElement | null => document.querySelector<HTMLDialogElement>("dialog.config")
-
-   it("opens the editor in a full-page dialog headed Configuration, whose Close leaves unchanged text at once; a failed read opens nothing and notices", async () => {
-      const calls = stubFetch({ "GET /api/config": [json(500, { error: "store down" }), json(200, { yaml: OPENED })] })
-      await showConfigDialog()
-      expect(dlg()).toBeNull()
-      expect(shown).toEqual(["store down"])
-
-      await showConfigDialog()
-      host = dlg()!
-      expect(host.className).toBe("srr-mdlg config srr-mdlg-full")
-      expect(host.open).toBe(true)
-      expect(host.querySelector(".srr-config-top > h3")!.textContent).toBe("Configuration")
-      expect(text().value).toBe(OPENED)
-      expect(document.activeElement).toBe(text())
-      expect(buttons()).toEqual(["Close", "Review changes"])
-      button("Close").click()
-      await settle()
-      expect(dlg()).toBeNull()
-      expect(writes(calls)).toEqual([])
-   })
-
-   it("Escape, the browser's cancel and a forced close ask; Keep editing keeps it, Discard closes it, and an Apply that lands closes it", async () => {
-      const calls = stubFetch({
-         "GET /api/config": [json(200, { yaml: OPENED }), json(200, { yaml: OPENED })],
-         "POST /api/config/plan": [json(200, PLAN)],
-         "POST /api/config/apply": [json(200, { deleted: 1, applied: 1 })],
-      })
-      await showConfigDialog()
-      host = dlg()!
-      edit(EDITED)
-      escape(text())
-      await settle()
-      expect(visible(discard())).toBe(true)
-      expect(document.activeElement).toBe(button("Keep editing"))
-      escape(button("Keep editing")) // on the question: Keep editing
-      await settle()
-      expect(visible(discard())).toBe(false)
-      expect(dlg()!.open).toBe(true)
-      dlg()!.dispatchEvent(new Event("cancel", { cancelable: true }))
-      await settle()
-      expect(visible(discard())).toBe(true)
-      button("Keep editing").click()
-      await settle()
-      dlg()!.close() // the browser's own close: shown again, the text and the question in it
-      await settle()
-      expect(dlg()!.open).toBe(true)
-      expect(text().value).toBe(EDITED)
-      expect(visible(discard())).toBe(true)
-      button("Discard").click()
-      await settle()
-      expect(dlg()).toBeNull()
-      expect(writes(calls)).toEqual([])
-
-      await showConfigDialog()
-      host = dlg()!
-      edit(EDITED)
-      button("Review changes").click()
-      await settle()
-      button("Apply").click()
-      await settle()
-      expect(dlg()).toBeNull()
-      expect(shown).toEqual(["Applied 2 changes"])
    })
 })

@@ -9,9 +9,7 @@
 // grey out what another holder has, both full lists on Save. Every write ends
 // in overview.mutated(); no model atom is written, and no write sends `pos`.
 // The view runs in the real Settings page (../settings/sections is the
-// Categories section alone, ../split a desktop); the settings menu's
-// Categories… dialog, a wrapper over the same view until that door goes, has
-// the two tests at the end.
+// Categories section alone, ../split a desktop).
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
@@ -27,7 +25,7 @@ vi.mock("../settings/sections", async () => {
 import { closeDialog } from "../dialog"
 import * as refresh from "../refresh"
 import { closeSettings, openSettings, setup } from "../settings/page"
-import { showCategoriesDialog, sortingSummary } from "./categories"
+import { sortingSummary } from "./categories"
 import { setNotice } from "./kit"
 import { invalidate } from "./overview"
 
@@ -1267,44 +1265,5 @@ describe("relevance in the Categories section (D189)", () => {
       expect(dots("tech")).toBe(0)
       expect(row(d, "tech").querySelector(".srr-tier:not([hidden])")).not.toBeNull()
       expect(row(d, "misc").querySelector(".srr-tier")).toBeNull()
-   })
-})
-
-// The settings menu's Categories… until Settings › Categories replaces that
-// door (D206): the same view in a dialog of its own.
-describe("the Categories… dialog (a wrapper over the view)", () => {
-   it("holds the same view, its editors in place inside it, and Close ends its watch", async () => {
-      const cur = { snap: snap(TREE) }
-      const calls = stubFetch(cur)
-      await showCategoriesDialog()
-      const d = dialogs()[0]
-      expect(dialogs()).toEqual([d])
-      expect(d.className).toBe("srr-mdlg categories srr-mdlg-md")
-      expect(d.querySelector("h3")!.textContent).toBe("Categories")
-      expect(d.querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: off · no sources")
-      expect(d.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things")
-      expect(rows(d).map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "tech", "No category"])
-      nameBtn(row(d, "tech")).click()
-      expect(dialogs()).toEqual([d])
-      expect(d.querySelector(".cat-tree")).toBeNull()
-      expect(field(d.querySelector(".category-editor")!, "name").value).toBe("tech")
-      button(d.querySelector(".category-editor")!, "Cancel").click()
-      expect(document.activeElement).toBe(nameBtn(row(d, "tech")))
-      button(d, "Close").click()
-      expect(d.isConnected).toBe(false)
-      const reads = calls.length
-      invalidate()
-      await settle()
-      expect(calls.length).toBe(reads)
-   })
-
-   it("a failed overview read notices and opens nothing", async () => {
-      vi.stubGlobal(
-         "fetch",
-         vi.fn(async () => json(409, { error: "store busy" })),
-      )
-      await showCategoriesDialog()
-      expect(dialogs()).toEqual([])
-      expect(shown).toHaveLength(1)
    })
 })
