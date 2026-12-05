@@ -29,6 +29,22 @@ dialog.srr-mdlg.srr-settings {
       margin: 0;
    }
 
+   /* The kit's notice (kit.ts's notice.show appends it to the topmost
+      management dialog, the page itself here): laid over the page's foot,
+      inside the safe area and out of the flex column, so nothing above it
+      moves or shrinks while it shows (D206). */
+   & > .srr-mdlg-notice {
+      position: fixed;
+      left: max(1rem, env(safe-area-inset-left));
+      right: max(1rem, env(safe-area-inset-right));
+      bottom: max(1rem, env(safe-area-inset-bottom));
+      z-index: 1;
+      width: fit-content;
+      max-width: 40rem;
+      margin: 0 auto;
+      box-shadow: var(--shadow);
+   }
+
    /* --- the header -------------------------------------------------------- */
    & .srr-settings-head {
       flex: none;

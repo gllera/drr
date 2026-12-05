@@ -1,8 +1,8 @@
 // Settings › Store & data (D206) in a real browser over a real
 // `drr serve`: Fetch all from the section logs each feed; `#settings/store/fetch`
 // starts one run and is rewritten to `#settings/store`, so a reload starts
-// none; and the Duplicate window is set, noticed and still there after a
-// reload, which reopens the section.
+// none; and the Duplicate window is set, noticed (over the page's foot, which
+// does not move) and still there after a reload, which reopens the section.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -77,6 +77,9 @@ describe("browser: Settings › Store & data", () => {
       try {
          await page.$eval(`${SECTION} input.dedup-in`, (e) => ((e as HTMLInputElement).value = ""))
          await page.type(`${SECTION} input.dedup-in`, "21")
+         const bodyHeight = () =>
+            page.$eval("dialog.srr-settings .srr-settings-body", (e) => e.getBoundingClientRect().height)
+         const before = await bodyHeight()
          await page.evaluate((s) => {
             ;[...document.querySelectorAll<HTMLButtonElement>(`${s} button`)]
                .find((b) => b.textContent === "Save")!
@@ -85,6 +88,14 @@ describe("browser: Settings › Store & data", () => {
          await page.waitForFunction(() => document.body.textContent?.includes("Duplicate window set to 21 days"), {
             timeout: 20_000,
          })
+         // The notice lies over the page's foot, inside the viewport: the page
+         // under it neither shrinks nor moves (D206).
+         const strip = await page.$eval("dialog.srr-settings > .srr-mdlg-notice", (e) => {
+            const r = e.getBoundingClientRect()
+            return { position: getComputedStyle(e).position, inside: r.bottom <= innerHeight && r.left >= 0 }
+         })
+         expect(strip).toEqual({ position: "fixed", inside: true })
+         expect(await bodyHeight()).toBe(before)
          await page.reload()
          await waitList(page)
          await waitSettingsAt(page, "store")
