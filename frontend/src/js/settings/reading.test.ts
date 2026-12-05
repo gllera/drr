@@ -110,7 +110,7 @@ describe("the Reading section", () => {
       const error = q<HTMLElement>(".srr-imgproxy-error")
       expect(error.hidden).toBe(true)
       expect(host.querySelector(".srr-imgproxy-cancel")).toBeNull() // the page stays: no Cancel
-      expect(host.querySelector(".srr-imgproxy-clear")).toBeNull() // nothing to disable yet
+      expect(q<HTMLButtonElement>(".srr-imgproxy-clear").hidden).toBe(true) // nothing to disable yet
       input.value = "ftp://proxy.example/"
       q<HTMLButtonElement>(".srr-imgproxy-save").click()
       expect(error.hidden).toBe(false)
@@ -127,7 +127,7 @@ describe("the Reading section", () => {
       q<HTMLButtonElement>(".srr-imgproxy-clear").click()
       expect(localStorage.getItem("srr-img-proxy") ?? "").toBe("")
       expect(input.value).toBe("")
-      expect(host.querySelector(".srr-imgproxy-clear")).toBeNull()
+      expect(q<HTMLButtonElement>(".srr-imgproxy-clear").hidden).toBe(true)
    })
 
    it("player speed writes srr-player-rate with nothing playing", () => {

@@ -42,6 +42,8 @@ const fake = vi.hoisted(() => {
       asked: 0,
       // A sub-view that is an action: shown, it settles at the section's top.
       settleOn: null as string | null,
+      // Every show places the focus itself, on a button of its own.
+      focusShow: false,
    }
    const def = (id: string, label: string, group: "device" | "server"): SectionDef =>
       ({
@@ -57,6 +59,12 @@ const fake = vi.hoisted(() => {
                   m.shown.push(sub)
                   host.textContent = `${id}:${sub ?? "top"}`
                   if (sub !== null && sub === state.settleOn) ctx.settle(null)
+                  if (state.focusShow) {
+                     const b = document.createElement("button")
+                     b.className = "fake-focus"
+                     host.append(b)
+                     b.focus()
+                  }
                },
                dispose: () => {
                   m.disposed++
@@ -80,7 +88,7 @@ const fake = vi.hoisted(() => {
 })
 vi.mock("./sections", () => ({ SECTIONS: fake.sections }))
 
-import { closeDialog } from "../dialog"
+import { closeDialog, openDialog } from "../dialog"
 import {
    closeSettings,
    isReaderReturn,
@@ -152,6 +160,7 @@ beforeEach(() => {
    fake.state.answer = () => Promise.resolve(true)
    fake.state.asked = 0
    fake.state.settleOn = null
+   fake.state.focusShow = false
    split.on = true
    statusN = 0
    vi.clearAllMocks()
@@ -427,6 +436,57 @@ describe("around the page", () => {
       expect(document.activeElement).not.toBe(opener)
       await closeSettings()
       expect(document.activeElement).toBe(opener)
+   })
+
+   // A control inside the section that starts a move goes with the view it
+   // leaves: on a desktop too, the heading takes the focus, which would
+   // otherwise fall to <body> (D206).
+   it("on a desktop, a move started inside the section hands the focus to the heading", async () => {
+      openSettings("reading")
+      const heading = q(".srr-settings-heading")
+      const inside = (act: () => void): HTMLButtonElement => {
+         const b = document.createElement("button")
+         b.addEventListener("click", act)
+         host()!.append(b)
+         b.focus()
+         return b
+      }
+      // Reading's "Categories" link, Feeds' "Fetch all…": another section.
+      inside(() => mounted().ctx.open("feeds")).click()
+      expect(where()).toBe("feeds:top")
+      expect(document.activeElement).toBe(heading)
+      // A row that opens a sub-view the section draws in its stead.
+      inside(() => mounted().ctx.go("7")).click()
+      expect(where()).toBe("feeds:7")
+      expect(document.activeElement).toBe(heading)
+      // Back and Forward from a field inside the section.
+      inside(() => {})
+      await back()
+      expect(where()).toBe("feeds:top")
+      expect(document.activeElement).toBe(heading)
+      inside(() => {})
+      await back()
+      expect(where()).toBe("reading:top")
+      expect(document.activeElement).toBe(heading)
+      // A section row keeps the focus it has.
+      row("Feeds").focus()
+      row("Feeds").click()
+      expect(document.activeElement).toBe(row("Feeds"))
+   })
+
+   it("a focus the section placed itself, or a dialog stacked over the page holds, stays where it is", () => {
+      openSettings("reading")
+      fake.state.focusShow = true
+      row("Feeds").click()
+      expect(document.activeElement).toBe(host()!.querySelector(".fake-focus"))
+      fake.state.focusShow = false
+      const over = openDialog("srr-mdlg confirm", [document.createElement("button")])
+      const ok = over.querySelector("button")!
+      ok.focus()
+      mounted().ctx.go("7")
+      expect(where()).toBe("feeds:7")
+      expect(document.activeElement).toBe(ok)
+      closeDialog(over)
    })
 
    it("refreshStatus refills the header readout in place", () => {

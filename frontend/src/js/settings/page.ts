@@ -75,7 +75,7 @@
 // Nothing here writes a model atom: the reader settings go through the hooks
 // app.ts hands setup().
 
-import { closeDialog, openDialog, showDialog, type DialogOpts } from "../dialog"
+import { closeDialog, openDialog, showDialog, topDialog, type DialogOpts } from "../dialog"
 import { el } from "../fmt"
 import { settingsHash, settingsOf, type SettingsAddress } from "../route"
 import { isSplit, onSplitChange } from "../split"
@@ -458,11 +458,24 @@ function arrive(p: Page, next: Place, how: How): void {
    layout(p)
    // Up to the list (or Back to it): the row of the section just left. A
    // phone's section replaces the list, whose row had the focus: its heading
-   // takes it.
+   // takes it. On either layout, a move whose control went with the view it
+   // left (a link or a button inside the section, Back or Forward from one of
+   // its fields) leaves the focus nowhere: the heading takes it, unless the
+   // section placed it itself (D206).
    const upward = how === "up" || how === "pop"
    if (upward && next.section === null && left !== null) p.rows.get(left)?.focus()
    else if ((how === "section" || how === "pop") && next.section !== null && next.section !== left && !isSplit())
       p.heading.focus()
+   else if (how !== "open" && next.section !== null && focusLost(p)) p.heading.focus()
+}
+
+// The focus is nowhere (<body>, where it falls when the focused control is
+// removed), or outside the page while the page is the top dialog: a dialog
+// stacked over it keeps its own.
+function focusLost(p: Page): boolean {
+   const at = document.activeElement
+   if (at === null || at === document.body) return true
+   return !p.dlg.contains(at) && topDialog() === p.dlg
 }
 
 // shut closes the page the shell's way: the view disposed, the dialog closed

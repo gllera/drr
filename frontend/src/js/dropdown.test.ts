@@ -22,7 +22,8 @@ function key(el: HTMLElement, k: string, shiftKey = false): void {
 }
 
 // The image proxy's editor, as Settings › Reading's Media group draws it: the
-// page stays, so a commit re-seeds the field and redraws the actions in place.
+// page stays, so a commit re-seeds the field and shows Disable only while a
+// proxy is set, over the same two buttons (D206).
 describe("the image-proxy editor (imgProxyBody)", () => {
    let dropdown: Dropdown
    const $input = () => document.querySelector<HTMLInputElement>(".srr-imgproxy-input")!
@@ -53,22 +54,42 @@ describe("the image-proxy editor (imgProxyBody)", () => {
       expect($input().value).toBe("https://new.example/?url=")
    })
 
-   it("the Save button commits the typed prefix, and Disable joins the actions", () => {
+   it("the Save button commits the typed prefix and keeps the focus, and Disable joins the actions", () => {
       draw()
-      expect($btn(".srr-imgproxy-clear")).toBeNull()
+      expect($btn(".srr-imgproxy-clear")!.hidden).toBe(true)
+      const save = $btn(".srr-imgproxy-save")!
       $input().value = "https://save.example/?url="
-      $btn(".srr-imgproxy-save")!.click()
+      save.focus()
+      save.click()
       expect(getImgProxy()).toBe("https://save.example/?url=")
-      expect($btn(".srr-imgproxy-clear")).not.toBeNull()
+      expect($btn(".srr-imgproxy-clear")!.hidden).toBe(false)
+      // The same Save, still focused: the actions are not rebuilt.
+      expect($btn(".srr-imgproxy-save")).toBe(save)
+      expect(document.activeElement).toBe(save)
    })
 
-   it("the Disable button (shown only when a proxy is set) stores the empty string and goes", () => {
+   it("the Disable button (shown only when a proxy is set) stores the empty string and hides, handing the focus to the field", () => {
       setImgProxy("https://old.example/?url=")
       draw()
-      $btn(".srr-imgproxy-clear")!.click()
+      const clear = $btn(".srr-imgproxy-clear")!
+      clear.focus()
+      clear.click()
       expect(getImgProxy()).toBe("")
       expect($input().value).toBe("")
-      expect($btn(".srr-imgproxy-clear")).toBeNull()
+      expect(clear.hidden).toBe(true)
+      expect(document.activeElement).toBe($input())
+   })
+
+   it("a commit that lands clears a rejected Save's marker and line", () => {
+      setImgProxy("https://old.example/?url=")
+      draw()
+      $input().value = "ftp://evil/"
+      $btn(".srr-imgproxy-save")!.click()
+      expect($error().hidden).toBe(false)
+      $btn(".srr-imgproxy-clear")!.click()
+      expect(getImgProxy()).toBe("")
+      expect($error().hidden).toBe(true)
+      expect($input().classList.contains("srr-input-invalid")).toBe(false)
    })
 
    it("has no Cancel: the page has its own way out", () => {

@@ -414,6 +414,39 @@ describe("Settings › Feeds", () => {
       expect(editorTitle()).toBeNull()
    })
 
+   // The list stays live while an editor's read is out; drawn again when it
+   // fails, it keeps the focus where it was, never on <body> (D206).
+   it("a list drawn again after a failed read or an unknown id keeps the focus on the same control", async () => {
+      vi.stubGlobal(
+         "fetch",
+         vi.fn<FetchLike>(async () => json(500, { error: "db locked" })),
+      )
+      openSettings("feeds")
+      const tapped = row(1)
+      tapped.focus()
+      tapped.click()
+      await vi.waitFor(() => expect(noticeText()).toBe("db locked"))
+      expect(row(1)).not.toBe(tapped) // drawn again
+      expect(document.activeElement).toBe(row(1))
+      // An id the store lacks, asked while the focus is in the find box.
+      stubFetch()
+      find().focus()
+      openSettings("feeds", "99")
+      await vi.waitFor(() => expect(noticeText()).toBe("No feed with id 99"))
+      expect(document.activeElement).toBe(find())
+   })
+
+   // route.ts's canonical id: 0 is feed 0, a leading zero names no feed.
+   it('a non-canonical id ("007") names no feed; "0" is feed 0', async () => {
+      stubFetch()
+      data.db.feeds[7] = stateFeed({ id: 7, title: "Seven" })
+      openSettings("feeds", "007")
+      await vi.waitFor(() => expect(noticeText()).toBe("No feed with id 007"))
+      expect(editorTitle()).toBeNull()
+      openSettings("feeds", "0")
+      await waitEditor("Edit feed #0")
+   })
+
    it("leaving the section during a Fetch now aborts it", async () => {
       const signals: AbortSignal[] = []
       stubFetch({

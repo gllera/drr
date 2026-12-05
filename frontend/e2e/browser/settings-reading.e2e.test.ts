@@ -2,7 +2,8 @@
 // `drr serve`: the controls apply at once, and what they store survives a
 // reload — Show read through the list, the text size through an article's
 // computed font-size, the image proxy and the player speed through the
-// section drawn again.
+// section drawn again. A move started inside the section (the profile hint's
+// Categories link) leaves the focus on the page's heading, and Save keeps it.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -97,6 +98,16 @@ describe("browser: Settings › Reading", () => {
          await p.type(`${PAGE} .srr-imgproxy-input`, "proxy.example/?url=")
          await p.click(`${PAGE} .srr-imgproxy-save`)
          await p.waitForFunction(() => localStorage.getItem("srr-img-proxy") === "https://proxy.example/?url=")
+         // The same Save keeps the focus, and the rejected Save's line is gone.
+         expect(
+            await p.evaluate((s) => {
+               const save = document.querySelector(`${s} .srr-imgproxy-save`)
+               return {
+                  focused: save !== null && document.activeElement === save,
+                  error: document.querySelector<HTMLElement>(`${s} .srr-imgproxy-error`)!.hidden,
+               }
+            }, PAGE),
+         ).toEqual({ focused: true, error: true })
 
          // A reload on the address reopens Settings there (D206).
          await p.reload({ waitUntil: "load" })
@@ -105,6 +116,25 @@ describe("browser: Settings › Reading", () => {
          expect(await p.$eval(`${PAGE} .srr-imgproxy-input`, (e) => (e as HTMLInputElement).value)).toBe(
             "https://proxy.example/?url=",
          )
+      } finally {
+         await close()
+      }
+   })
+
+   // D206: the link goes with the section it leaves, so on a
+   // desktop too the page's heading takes the focus, never <body>.
+   it("the profile hint's Categories link opens Categories with the focus on the page's heading", async () => {
+      const [p, close] = await desktop()
+      try {
+         await openSettings(p, "reading")
+         await p.click(`${PAGE} .srr-set-hint button`)
+         await waitSettingsAt(p, "categories")
+         expect(
+            await p.evaluate(() => {
+               const a = document.activeElement
+               return { heading: a?.classList.contains("srr-settings-heading"), text: a?.textContent }
+            }),
+         ).toEqual({ heading: true, text: "Categories" })
       } finally {
          await close()
       }

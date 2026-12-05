@@ -20,9 +20,10 @@
 //     (manage/group-card.ts's buildGroupInfo) with a way back.
 // Both editors read the overview snapshot first (its tags and recipes), as
 // the dialog's doors did; a failed read is noticed and the list stays. An id
-// the snapshot lacks, or a tag no feed carries, shows the list and a notice,
-// in place: the section never moves itself to correct an address, so Back
-// can never bounce off one.
+// the snapshot lacks (or one not spelled canonically, "007"), or a tag no
+// feed carries, shows the list and a notice, in place: the section never
+// moves itself to correct an address, so Back can never bounce off one. A
+// list drawn again over one the focus was in keeps it on the same control.
 //
 // Leaving a sub-view. The editor leaves by ctx.closer(), made in show():
 // Cancel, a landed Save and a confirmed Delete go back to the list (the kit's
@@ -44,6 +45,7 @@ import { feedView } from "../manage/overview"
 import type { FeedListView } from "../manage/types"
 import * as model from "../model"
 import * as nav from "../nav"
+import { isPosInt } from "../route"
 import { onChange } from "../signals"
 import { feedRows, findRows } from "./feed-list"
 import type { SectionCtx, SectionView } from "./types"
@@ -136,6 +138,11 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
    }
 
    function drawList(): void {
+      // A list drawn over one the focus is in (an editor's read that failed,
+      // an id the store lacks, both answered while the list stayed live)
+      // keeps the focus on the same control in the new one.
+      const active = document.activeElement
+      const had = active instanceof HTMLElement && host.contains(active) ? active : null
       const count = h("span", { class: "srr-feeds-count" })
       const fetchAll = h(
          "button",
@@ -185,6 +192,21 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
       list = v
       fillRows(v)
       place(v)
+      if (had !== null && !host.contains(document.activeElement)) refocus(v, had, fetchAll)
+   }
+
+   // The control in the list just drawn that stands where `old` stood: the
+   // same row or caption (else the find box), Add feed…, Fetch all….
+   function refocus(v: ListView, old: HTMLElement, fetchAll: HTMLButtonElement): void {
+      if (old.dataset.value !== undefined) {
+         const s: Spot = old.classList.contains("srr-manage-caption")
+            ? { tag: old.dataset.value }
+            : { feed: Number(old.dataset.value) }
+         return (rowOf(v, s) ?? v.find).focus()
+      }
+      if (old.classList.contains("srr-feeds-add")) return v.add.focus()
+      if (old.classList.contains("srr-feeds-fetchall")) return fetchAll.focus()
+      v.find.focus()
    }
 
    // Back on the list from a sub-view: the focus on its spot. An added feed's
@@ -209,7 +231,9 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
       if (snap === null) return drawList()
       let f: FeedListView | null = null
       if (sub !== "new") {
-         f = /^\d+$/.test(sub) ? feedView(Number(sub)) : null
+         // A canonical id only (route.ts's rule: 0, or no leading zero), so
+         // "007" names no feed and its row is never feed 7's.
+         f = isPosInt(sub) ? feedView(Number(sub)) : null
          if (f === null) {
             drawList()
             notice.show(`No feed with id ${sub}`)

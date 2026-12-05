@@ -41,12 +41,14 @@ export const IMG_PROXY_DESC =
 // — destructive-ish, sits apart far left via CSS margin; otherwise
 // Save-of-empty already covers it). Enter commits from the input; Escape is
 // the page's. The page stays, so there is no Cancel: a commit re-seeds the
-// field with what was stored and redraws the actions (Disable follows whether
-// a proxy is set), and an invalid prefix says so on a line under the field.
-// Built per draw, so the input seeds from storage; tests select on the
-// srr-imgproxy-* classes. The proxy only affects reader images, so a commit
-// just persists the prefix for the next reader open; there's nothing on
-// screen to re-render.
+// field with what was stored, clears the invalid marker and its line, and
+// shows Disable only while a proxy is set; the two buttons are made once, so
+// a Save keeps the focus it has (a Disable that hides itself hands it to the
+// field). An invalid prefix says so on a line under the field. Built per
+// draw, so the input seeds from storage; tests select on the srr-imgproxy-*
+// classes. The proxy only affects reader images, so a commit just persists
+// the prefix for the next reader open; there's nothing on screen to
+// re-render.
 export function imgProxyBody(): DocumentFragment {
    const frag = document.createDocumentFragment()
    const input = document.createElement("input")
@@ -59,7 +61,10 @@ export function imgProxyBody(): DocumentFragment {
    error.setAttribute("role", "alert")
    error.hidden = true
    error.textContent = "Only an http or https address works here (the scheme is optional)."
-   const actions = el("div", "srr-imgproxy-actions")
+   const valid = (): void => {
+      input.classList.remove("srr-input-invalid")
+      error.hidden = true
+   }
 
    const commit = (raw: string) => {
       const next = raw.trim()
@@ -77,31 +82,26 @@ export function imgProxyBody(): DocumentFragment {
       const value = normalizeHttpish(next, true)
       if (value !== getImgProxy()) setImgProxy(value)
       input.value = getImgProxy()
-      drawActions()
+      valid()
+      const hide = !getImgProxy()
+      if (hide && document.activeElement === clear) input.focus()
+      clear.hidden = hide
    }
    // Typing clears the invalid marker and the line that explains it.
-   input.addEventListener("input", () => {
-      input.classList.remove("srr-input-invalid")
-      error.hidden = true
-   })
+   input.addEventListener("input", valid)
    input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return
       e.preventDefault()
       commit(input.value)
    })
 
-   function drawActions(): void {
-      actions.replaceChildren()
-      if (getImgProxy()) {
-         actions.append(btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit("")))
-      }
-      actions.append(
-         btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () =>
-            commit(input.value),
-         ),
-      )
-   }
-   drawActions()
+   const clear = btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit(""))
+   clear.hidden = !getImgProxy()
+   const save = btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () =>
+      commit(input.value),
+   )
+   const actions = el("div", "srr-imgproxy-actions")
+   actions.append(clear, save)
    frag.append(input, error, actions)
    return frag
 }
