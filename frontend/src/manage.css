@@ -1031,12 +1031,15 @@ dialog.srr-mdlg {
       margin: 0 0 0.4em;
    }
 
-   /* --- the Configuration dialog (manage/config.ts, D204) ------- */
-   /* The whole configuration as YAML: the text box takes the window's height
-      and keeps the document's lines whole (it scrolls sideways itself, never
-      the dialog); the change list in the same dialog, one line per change in
-      the terminal's words, a stripe per op, a deletion tinted with its cost in
-      the error colour, a conflict in the warning one. */
+   /* --- the Configuration editor (manage/config.ts, D204) ------- */
+   /* The whole configuration as YAML, in the Settings page's section
+      (D206; its height is settings.css's) or the store card's
+      dialog: the text box takes its host's height and keeps the document's
+      lines whole (it scrolls sideways itself, never the host); the change
+      list in the same host, one line per change in the terminal's words, a
+      stripe per op, a deletion tinted with its cost in the error colour, a
+      conflict in the warning one. The bars' tints are see-through, so they
+      sit on the dialog's surface and the page's alike. */
    & textarea.srr-config-text {
       display: block;
       box-sizing: border-box;
@@ -1179,7 +1182,7 @@ dialog.srr-mdlg {
    & .srr-config-deleted {
       border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
    }
-   /* The close guard's question (R26): a bar above the panes, its two buttons
+   /* The leave check's question (R26): a bar above the panes, its two buttons
       on its own line, right-aligned like every footer. */
    & .srr-config-discard {
       display: flex;
@@ -1191,7 +1194,7 @@ dialog.srr-mdlg {
       padding: 0.5em 0.7em;
       border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
       border-radius: var(--radius);
-      background: color-mix(in srgb, var(--err) 8%, var(--surface-raised));
+      background: color-mix(in srgb, var(--err) 8%, transparent);
    }
    & .srr-config-discard[hidden] {
       display: none;
@@ -1205,7 +1208,7 @@ dialog.srr-mdlg {
    }
    & .srr-config-moved {
       border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
-      background: color-mix(in srgb, var(--warn) 10%, var(--surface-raised));
+      background: color-mix(in srgb, var(--warn) 10%, transparent);
    }
    & .srr-config-count {
       margin: 0 0 0.4em;

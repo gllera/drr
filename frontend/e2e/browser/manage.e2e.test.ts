@@ -2,8 +2,9 @@
 // design §4; D82): the picker's Manage face, entered from
 // the settings menu, and the one feed card — the editor with its status and
 // Content lines — the Recipes and Maintenance dialogs off the same menu,
-// the Configuration dialog off the store card (the whole configuration as
-// YAML, D204), the session prompt landing above an open dialog,
+// Settings › Configuration (the whole configuration as YAML, D204; a section
+// of the Settings page since D206), the session prompt landing
+// above an open dialog,
 // and the reader's refusal to be framed. There is no admin page any more:
 // every management action is a native <dialog> over the reader, writing
 // through the reader's own transport, and every mutation ends in a refresh —
@@ -13,7 +14,8 @@
 // One data dir for the file (D38), so the cases build on each other in order:
 // feed 0 ("Alpha") is renamed, feed 1 ("Beta") is added then deleted, a
 // recipe is created, Fetch all runs over what is left, and the Configuration
-// dialog renames feed 0 twice more: in the whole text, then in the outline.
+// section renames feed 0 twice more: in the whole text, then in the outline
+// (and a third, discarded edit renames nothing).
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -27,6 +29,7 @@ import {
    mark,
    openLaneSheet,
    openPage,
+   openSettings,
    quiet,
    since,
    sleep,
@@ -155,6 +158,48 @@ const cardReadouts = (p: Page) =>
             e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
          ),
    )
+
+// Settings › Configuration (D206): the page, and the section's
+// host, which carries the old dialog's class `config`.
+const PAGE = "dialog.srr-settings[open]"
+const CONFIG = `${PAGE} section.srr-settings-section.config`
+// Click the button labelled `label` in the Configuration section.
+const clickConfigButton = (p: Page, label: string) =>
+   p.evaluate(
+      (s, l) => {
+         const btn = [...document.querySelectorAll<HTMLButtonElement>(`${s} button`)].find((b) => b.textContent === l)
+         if (!btn) throw new Error(`the Configuration section has no "${l}" button`)
+         btn.click()
+      },
+      CONFIG,
+      label,
+   )
+// The editor fills the section, and the section the page's main below its
+// heading, to its padding (D206): as wide as the main (no 60rem
+// cap), down to its foot, the main not scrolling, Review changes on screen.
+const expectFills = async (p: Page) => {
+   const fit = await p.$eval(CONFIG, (s) => {
+      const main = s.parentElement!
+      const cs = getComputedStyle(main)
+      const m = main.getBoundingClientRect()
+      const r = s.getBoundingClientRect()
+      const review = [...s.querySelectorAll("button")].find((b) => b.textContent === "Review changes")!
+      const edit = s.querySelector(".srr-config-edit")!.getBoundingClientRect()
+      return {
+         width: r.width - (m.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)),
+         foot: m.bottom - parseFloat(cs.paddingBottom) - r.bottom,
+         editFoot: r.bottom - edit.bottom,
+         scrolls: main.scrollHeight > main.clientHeight,
+         review: review.getBoundingClientRect().bottom,
+         ih: window.innerHeight,
+      }
+   })
+   expect(Math.abs(fit.width)).toBeLessThanOrEqual(1)
+   expect(Math.abs(fit.foot)).toBeLessThanOrEqual(1)
+   expect(Math.abs(fit.editFoot)).toBeLessThanOrEqual(1)
+   expect(fit.scrolls).toBe(false)
+   expect(fit.review).toBeLessThanOrEqual(fit.ih)
+}
 
 describe("browser: the management dialogs", () => {
    let d: DrrServe
@@ -523,101 +568,94 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // D204: the store card's Configuration… opens the whole
+   // D204, D206: Settings › Configuration opens the whole
    // configuration as YAML (GET /api/config); a title changed in the text is
    // reviewed as one change (POST /api/config/plan) and applied
-   // (POST /api/config/apply), and the refresh re-titles the picker's row and
-   // the feed card. Escape with the text edited asks first (ruling R26), in
-   // the real browser's key handling.
-   it("Configuration… edits a feed's title in the YAML, reviews it and applies it", async () => {
+   // (POST /api/config/apply), the refresh follows (GET /api/state), and the
+   // section shows the applied document, read again. Escape with the text
+   // edited asks first (ruling R26), in the real browser's key handling. The
+   // default viewport is under the split breakpoint: the phone's layout.
+   it("Configuration edits a feed's title in the YAML, reviews it and applies it", async () => {
       const [page, close] = await open()
       try {
-         await openManage(page)
-         await page.click(".srr-picker .srr-picker-title-manage") // the store card
-         await page.waitForSelector("dialog.srr-info-dialog[open] .srr-info-config")
-         await page.click("dialog.srr-info-dialog[open] .srr-info-config")
-         await waitDialog(page, "config", "Configuration")
-         expect(await page.$("dialog.srr-info-dialog")).toBeNull() // the card closed first
-         // The whole page (D205): the dialog is the viewport, its buttons on screen.
-         const fit = await page.$eval("dialog.srr-mdlg.config", (e) => {
-            const r = e.getBoundingClientRect()
-            const b = [...e.querySelectorAll("button")].find((x) => x.textContent === "Review changes")!
-            return {
-               dw: r.width - window.innerWidth,
-               dh: r.height - window.innerHeight,
-               bottom: b.getBoundingClientRect().bottom,
-               ih: window.innerHeight,
-            }
-         })
-         expect(Math.abs(fit.dw)).toBeLessThanOrEqual(1)
-         expect(Math.abs(fit.dh)).toBeLessThanOrEqual(1)
-         expect(fit.bottom).toBeLessThanOrEqual(fit.ih)
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         // The editor fills the section, and the section the page below its heading.
+         await expectFills(page)
          // The outline is the default view (D205): this case edits the whole text.
-         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-outline:not([hidden])")
-         await clickDialogButton(page, "config", "Whole text")
-         await page.waitForSelector("dialog.srr-mdlg.config[open] textarea.srr-config-text:not([hidden])")
-         const yaml = await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")
+         await clickConfigButton(page, "Whole text")
+         await page.waitForSelector(`${CONFIG} textarea.srr-config-text:not([hidden])`)
+         const yaml = await $value(page, `${CONFIG} textarea.srr-config-text`)
          expect(yaml).toMatch(/^# drr configuration\. /)
          expect(yaml).toContain("    title: Alpha Prime\n")
 
-         await page.$eval("dialog.srr-mdlg.config textarea.srr-config-text", (e) => {
+         await page.$eval(`${CONFIG} textarea.srr-config-text`, (e) => {
             const t = e as HTMLTextAreaElement
             t.value = t.value.replace("    title: Alpha Prime\n", "    title: Alpha Configured\n")
             t.dispatchEvent(new Event("input", { bubbles: true }))
          })
-         await page.focus("dialog.srr-mdlg.config textarea.srr-config-text")
+         await page.focus(`${CONFIG} textarea.srr-config-text`)
          await page.keyboard.press("Escape")
-         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-discard:not([hidden])")
-         await clickDialogButton(page, "config", "Keep editing")
-         expect(await $value(page, "dialog.srr-mdlg.config textarea.srr-config-text")).toContain(
-            "    title: Alpha Configured\n",
-         )
+         await page.waitForSelector(`${CONFIG} .srr-config-discard:not([hidden])`)
+         await clickConfigButton(page, "Keep editing")
+         expect(await $value(page, `${CONFIG} textarea.srr-config-text`)).toContain("    title: Alpha Configured\n")
+         expect(await page.$(`${CONFIG} .srr-config-discard:not([hidden])`)).toBeNull()
 
          const at = mark(d)
-         await clickDialogButton(page, "config", "Review changes")
-         await page.waitForSelector("dialog.srr-mdlg.config[open] .srr-config-review:not([hidden]) .srr-config-count")
+         await clickConfigButton(page, "Review changes")
+         await page.waitForSelector(`${CONFIG} .srr-config-review:not([hidden]) .srr-config-count`)
          expect(
-            await page.$$eval("dialog.srr-mdlg.config .srr-config-list > li > .line", (ls) =>
-               ls.map((l) => l.textContent),
-            ),
+            await page.$$eval(`${CONFIG} .srr-config-list > li > .line`, (ls) => ls.map((l) => l.textContent)),
          ).toEqual(['~ feed 0 "Alpha Configured"  title: Alpha Prime → Alpha Configured'])
-         await clickDialogButton(page, "config", "Apply")
-         await waitGone(page, "config")
+         await clickConfigButton(page, "Apply")
+         // The applied document, read again, in the text the device chose.
+         await page.waitForFunction(
+            (s) => {
+               const t = document.querySelector<HTMLTextAreaElement>(`${s} textarea.srr-config-text`)
+               return (
+                  t !== null &&
+                  t.closest("[hidden]") === null &&
+                  t.value.includes("    title: Alpha Configured\n") &&
+                  document.querySelector(`${s} .srr-config-review`)?.closest("[hidden]") !== null
+               )
+            },
+            { timeout: 20_000 },
+            CONFIG,
+         )
          expect(since(d, at, /^POST \/api\/config\/plan$/)).toHaveLength(1)
          expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(1)
-
-         await waitRowTitle(page, 0, "Alpha Configured")
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
-         await waitDialog(page, "feed-editor", "Edit feed #0")
-         expect(await $value(page, "#f_title")).toBe("Alpha Configured")
+         await waitLogged(d, at, /^GET \/api\/state/)
+         await page.waitForFunction(
+            (s) => document.querySelector(`${s} > .srr-mdlg-notice`)?.textContent === "Applied 1 change",
+            { timeout: 20_000 },
+            PAGE,
+         )
          expect((await api(d).state()).feeds["0"].title).toBe("Alpha Configured")
+         expect(await page.$eval(PAGE, (e) => (e as HTMLDialogElement).open)).toBe(true) // the page stays
       } finally {
          await close()
       }
    })
 
    // D205: a device with no view chosen (each case is a fresh
-   // browser context) opens the dialog in the outline, a column of collapsible
-   // blocks: the feed's entry, opened, holds its own box, and a title typed
-   // there is the one change Review lists and Apply applies.
+   // browser context) opens the section in the outline, a column of
+   // collapsible blocks: the feed's entry, opened, holds its own box, and a
+   // title typed there is the one change Review lists and Apply applies.
    it("the outline: open a feed, edit its title in its box, Review shows that one change (D205)", async () => {
       const [page, close] = await open()
-      const cfg = "dialog.srr-mdlg.config[open]"
-      const feedEntry = `${cfg} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
+      const feedEntry = `${CONFIG} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
       try {
-         await openManage(page)
-         await page.click(".srr-picker .srr-picker-title-manage")
-         await page.waitForSelector("dialog.srr-info-dialog[open] .srr-info-config")
-         await page.click("dialog.srr-info-dialog[open] .srr-info-config")
-         await waitDialog(page, "config", "Configuration")
-         await page.waitForSelector(`${cfg} .srr-config-outline:not([hidden])`)
-         expect(await page.$(`${cfg} textarea.srr-config-text:not([hidden])`)).toBeNull()
-         expect(await page.$eval(`${cfg} .srr-config-view [aria-pressed="true"]`, (e) => e.textContent)).toBe("Outline")
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         expect(await page.$(`${CONFIG} textarea.srr-config-text:not([hidden])`)).toBeNull()
+         expect(await page.$eval(`${CONFIG} .srr-config-view [aria-pressed="true"]`, (e) => e.textContent)).toBe(
+            "Outline",
+         )
          // Every block starts closed, and a closed block has no box yet.
-         expect(await page.$$eval(`${cfg} .srr-config-outline details[open]`, (ds) => ds.length)).toBe(0)
+         expect(await page.$$eval(`${CONFIG} .srr-config-outline details[open]`, (ds) => ds.length)).toBe(0)
          expect(await page.$(`${feedEntry} > textarea.srr-config-box`)).toBeNull()
 
-         await page.click(`${cfg} details.srr-config-sec[data-key="feeds"] > summary`)
+         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
          await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
          expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Configured")
          await page.click(`${feedEntry} > summary`)
@@ -636,23 +674,97 @@ describe("browser: the management dialogs", () => {
          expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
 
          const at = mark(d)
-         await clickDialogButton(page, "config", "Review changes")
-         await page.waitForSelector(`${cfg} .srr-config-review:not([hidden]) .srr-config-count`)
+         await clickConfigButton(page, "Review changes")
+         await page.waitForSelector(`${CONFIG} .srr-config-review:not([hidden]) .srr-config-count`)
          expect(
-            await page.$$eval("dialog.srr-mdlg.config .srr-config-list > li > .line", (ls) =>
-               ls.map((l) => l.textContent),
-            ),
+            await page.$$eval(`${CONFIG} .srr-config-list > li > .line`, (ls) => ls.map((l) => l.textContent)),
          ).toEqual(['~ feed 0 "Alpha Outlined"  title: Alpha Configured → Alpha Outlined'])
-         await clickDialogButton(page, "config", "Apply")
-         await waitGone(page, "config")
+         await clickConfigButton(page, "Apply")
+         // The applied document, read again: the outline, every block closed.
+         await page.waitForFunction(
+            (s) =>
+               document.querySelector(`${s} .srr-config-review`)?.closest("[hidden]") !== null &&
+               document.querySelector(`${s} .srr-config-outline:not([hidden]) details[open]`) === null,
+            { timeout: 20_000 },
+            CONFIG,
+         )
          expect(since(d, at, /^POST \/api\/config\/plan$/)).toHaveLength(1)
          expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(1)
-
-         await waitRowTitle(page, 0, "Alpha Outlined")
-         await page.click('.srr-picker-filter a.srr-manage-row[data-value="0"]')
-         await waitDialog(page, "feed-editor", "Edit feed #0")
-         expect(await $value(page, "#f_title")).toBe("Alpha Outlined")
+         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
+         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
+         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
          expect((await api(d).state()).feeds["0"].title).toBe("Alpha Outlined")
+      } finally {
+         await close()
+      }
+   })
+
+   // D206: the editor's discard guard is the section's leave
+   // check. On a desktop, with the section list beside the editor: a row for
+   // another section, and Escape (which closes Settings there), ask "Discard
+   // your changes?" first. Keep editing (or Escape on the question) keeps the
+   // text and the box the operator was in; Discard goes, and the section,
+   // opened again, shows the document as the store has it.
+   it("an edited outline asks before going to another section", async () => {
+      const [page, close] = await openPage(browser, d.baseUrl, {
+         viewport: { width: 1280, height: 800 },
+         wait: waitList,
+      })
+      const feedEntry = `${CONFIG} details.srr-config-sec[data-key="feeds"] > details.srr-config-entry[data-key="id:0"]`
+      const box = `${feedEntry}[open] > textarea.srr-config-box`
+      const at = mark(d)
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         await expectFills(page) // the desktop's section too, wider than the page's 60rem
+         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
+         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
+         await page.click(`${feedEntry} > summary`)
+         await page.waitForSelector(box, { visible: true })
+         await page.$eval(box, (e) => {
+            const t = e as HTMLTextAreaElement
+            const at = t.value.indexOf("Alpha Outlined") + "Alpha ".length
+            t.focus()
+            t.setSelectionRange(at, at + "Outlined".length)
+         })
+         await page.keyboard.type("Unsaved")
+         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+
+         // Another section's row: the question, and the section stays.
+         await page.click(`${PAGE} .srr-settings-row[data-section="reading"]`)
+         await page.waitForSelector(`${CONFIG} .srr-config-discard:not([hidden])`)
+         expect(await page.$eval(`${CONFIG} .srr-config-discard p`, (e) => e.textContent)).toBe("Discard your changes?")
+         expect(await page.$(`${PAGE} .srr-settings-section[data-section="reading"]`)).toBeNull()
+         await clickConfigButton(page, "Keep editing")
+         await page.waitForSelector(`${CONFIG} .srr-config-discard`, { hidden: true })
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), box)).toBe(true)
+         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+         expect(await page.$eval(`${PAGE} .srr-settings-heading`, (e) => e.textContent)).toBe("Configuration")
+
+         // Escape (Settings closing, on a desktop) asks too; Escape on the
+         // question is Keep editing, and Settings stays open.
+         await page.keyboard.press("Escape")
+         await page.waitForSelector(`${CONFIG} .srr-config-discard:not([hidden])`)
+         await page.keyboard.press("Escape")
+         await page.waitForSelector(`${CONFIG} .srr-config-discard`, { hidden: true })
+         await sleep(100)
+         expect(await page.$eval(PAGE, (e) => (e as HTMLDialogElement).open)).toBe(true)
+         expect(await $value(page, box)).toContain("    title: Alpha Unsaved\n")
+
+         // Discard: the move goes on.
+         await page.click(`${PAGE} .srr-settings-row[data-section="reading"]`)
+         await page.waitForSelector(`${CONFIG} .srr-config-discard:not([hidden])`)
+         await clickConfigButton(page, "Discard")
+         await page.waitForSelector(`${PAGE} .srr-settings-section[data-section="reading"]`)
+         expect(await page.$(CONFIG)).toBeNull()
+
+         // Back at Configuration: the document as the store has it.
+         await page.click(`${PAGE} .srr-settings-row[data-section="config"]`)
+         await page.waitForSelector(`${CONFIG} .srr-config-outline:not([hidden])`)
+         await page.click(`${CONFIG} details.srr-config-sec[data-key="feeds"] > summary`)
+         await page.waitForSelector(`${feedEntry} > summary`, { visible: true })
+         expect(await page.$eval(`${feedEntry} > summary .label`, (e) => e.textContent)).toBe("0 Alpha Outlined")
+         expect(since(d, at, /^POST \/api\/config\//)).toHaveLength(0)
       } finally {
          await close()
       }

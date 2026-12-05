@@ -1,10 +1,13 @@
-// manage/config.ts — the Configuration dialog (D204; the config
-// editor design's "Part 2"), the store card's "Configuration…": the store's
+// manage/config.ts — the Configuration editor (D204; the config
+// editor design's "Part 2"), drawn into a host (drawConfig): the Settings
+// page's Configuration section (settings/config.ts, D206), and
+// until that door goes, the dialog the store card's "Configuration…" opens
+// (showConfigDialog, below). The store's
 // whole configuration (the dedup default, transforms, recipes, watch rules,
 // the relevance profile, the category tree, feeds and the tree's sources) as
 // the one YAML document `drr store edit` opens, in monospaced text boxes
 // (below), desktop-first. Review changes posts {base, yaml} to
-// POST /api/config/plan and shows the full change list in the same dialog,
+// POST /api/config/plan and shows the full change list in the same host,
 // worded as the terminal's (backend config_plan.go renderPlan), so both
 // surfaces say the same: every field before → after, a long text's line diff
 // in a <pre>, each deletion with its cost in .srr-config-del (deleting means
@@ -30,21 +33,22 @@
 // parsed as markup. A successful apply ends in overview.mutated() through the
 // kit's settle; this module writes no model atom.
 //
-// No close loses edited text without asking (ruling R26). While the text
-// differs from what GET loaded, Escape, the browser's cancel (a back gesture)
-// and Close ask "Discard your changes?" in the dialog (Discard / Keep
-// editing, never a native confirm), and a close the browser forces with no
-// cancel shows the dialog again, the text in it, with the question. So the
-// dialog opens through dialog.ts with its own dismiss and onClose, which the
-// kit's openDialog does not pass. While an Apply is in flight nothing closes
-// it: a dismiss does nothing (Apply reads "Applying…"), a forced close shows
-// it again without the question, and an outcome that still finds the dialog
-// gone (the page tore it down) goes through the notice, deletions named.
-// While a Review is in flight the text is read-only, so the list shown is the
-// text's.
+// Nothing leaves edited text without asking (ruling R26). The editor's leave
+// check is asked before its host goes (D206: the Settings page
+// asks it before every move, and shows the page again and asks when the
+// browser closes it on its own; the dialog asks it on Escape, the browser's
+// cancel, Close and a forced close). While the text differs from what GET
+// loaded it asks "Discard your changes?" in the host (Discard / Keep editing,
+// never a native confirm) and answers with the operator: Keep editing keeps
+// the text and the place, and so does Escape on the question, a Review's list
+// arriving and an Apply. While an Apply is in flight it answers no at once
+// (Apply reads "Applying…"), and an outcome that finds the host gone (the page
+// tore it down) goes through the notice, deletions named. While a Review is in
+// flight the text is read-only, so the list shown is the text's.
 //
-// The dialog fills the page (srr-mdlg-full, D205): its title row
-// on top, the active pane taking the rest with its buttons at the bottom, and
+// The editor fills its host (the dialog's srr-mdlg-full, D205; the section's
+// height, settings.css): its title row on top, the active pane taking the
+// rest with its buttons at the bottom, and
 // each error's `line N` a link to that line in the active view. N is counted
 // in the text the Review posted, so in the outline the link holds on to the
 // entry it fell in (the view's anchor) and a line typed in another entry does
@@ -60,7 +64,7 @@
 // splits it again (open blocks kept by key), and the device keeps the choice
 // (CONFIG_VIEW_KEY); Expand all and Collapse all sit beside it while the
 // outline is on show. The active view's text, current(), is what Review posts
-// and what the close guard compares with GET's; a replaced text (GET's, a
+// and what the leave check compares with GET's; a replaced text (GET's, a
 // merged one) goes into both views. While a Review or an Apply is in flight
 // the switch and the expand buttons are disabled, and during a Review every
 // box is read-only too. Back to editing after a conflict opens every outline
@@ -91,9 +95,42 @@ const MOVED = "The configuration changed while you were editing. Review the chan
 // the line under it.
 const CONFLICT_NOTE = /^ *# conflict: /m
 
-// showConfigDialog reads the document, then opens the dialog on it. A failed
-// read (the session, the lock) is noticed and nothing opens: the card's
-// button fires and forgets.
+// The editor drawn into a host, as its owner sees it.
+export interface ConfigEditor {
+   // Asked before the host goes (R26): true at once while nothing would be
+   // lost; while the text is edited, the question "Discard your changes?" in
+   // the host, answered by the operator (Keep editing: false, the text and the
+   // place kept; Discard: true); false at once while an Apply is in flight.
+   // Asked again while its question is up, it is the same answer.
+   leaveCheck(): Promise<boolean>
+   // Whether going now would lose something: edited text, or an Apply in flight.
+   holds(): boolean
+   // The focus to the text: the whole text, or the outline box the operator
+   // was last in.
+   focus(): void
+   // The host is going: the beforeunload guard goes, a question still up is
+   // Keep editing, and an outcome that lands later goes through the notice.
+   dispose(): void
+}
+
+export interface ConfigEditorOpts {
+   // An Apply landed: the guard is off already, and the notice and mutated()
+   // follow. The dialog closes; the section shows the applied document.
+   applied: () => void
+   // The dialog's: a title in the title row, and a Close left of Review
+   // changes. The Settings page has its own heading and its own way out.
+   title?: string
+   close?: () => void
+}
+
+// showConfigDialog reads the document, then opens the editor in a dialog that
+// fills the page, headed Configuration, with a Close (the store card's
+// Configuration…, until the Settings page's section replaces that door,
+// D206). A failed read (the session, the lock) is noticed and
+// nothing opens: the card's button fires and forgets. Escape, the browser's
+// cancel and Close ask the editor's leave check, and so does a close the
+// browser forces while the editor holds something, after showing the dialog
+// again; an Apply that lands closes it.
 export async function showConfigDialog(): Promise<void> {
    let doc: ConfigDocView
    try {
@@ -102,20 +139,46 @@ export async function showConfigDialog(): Promise<void> {
       notice.show(errText(e))
       return
    }
-   openConfigDialog(doc.yaml)
+   let leaving = false
+   const leave = (): void => {
+      leaving = true
+      ed.dispose()
+      closeDialog(dlg)
+   }
+   const ask = async (): Promise<void> => {
+      if (await ed.leaveCheck()) leave()
+   }
+   const opts: dialog.DialogOpts = {
+      dismiss: () => void ask(),
+      onClose: () => {
+         if (leaving || !ed.holds()) {
+            ed.dispose()
+            return
+         }
+         dialog.showDialog(dlg, opts)
+         void ask()
+      },
+   }
+   const dlg = dialog.openDialog("srr-mdlg config srr-mdlg-full", [], opts)
+   const ed = drawConfig(dlg, doc.yaml, { applied: leave, title: "Configuration", close: () => void ask() })
+   ed.focus()
 }
 
-function openConfigDialog(opened: string): void {
+// drawConfig draws the editor on `opened` (GET /api/config's document) into
+// `host`, in place of its children.
+export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpts): ConfigEditor {
    // The document the box's text was edited from; the text and base of the
    // list on show, and the list itself, whose fingerprint Apply confirms.
    let base = opened
    let reviewed = { base: "", yaml: "" }
    let shown: ConfigPlanView | null = null
-   // A close the dialog makes itself (Apply landed, or Discard), which the
-   // close guard lets through.
-   let leaving = false
-   // An Apply in flight: no close until it answers.
+   // The guard is off: the text was discarded or applied, or the host went.
+   let released = false
+   let disposed = false
+   // An Apply in flight: the leave check answers no until it answers.
    let applying = false
+   // The leave check's question, while it is up.
+   let asked: { answer: Promise<boolean>; resolve: (ok: boolean) => void } | null = null
    // The active view: the outline, unless the device chose Whole text.
    let outlineShown = lsGet(CONFIG_VIEW_KEY) !== "text"
    // The outline box the operator was last in, which the focus goes back to.
@@ -129,28 +192,26 @@ function openConfigDialog(opened: string): void {
       autocomplete: "off",
       "aria-label": "Configuration document (YAML)",
    })
-   // No input hook: the close guard and beforeunload read current() when they
-   // ask (edited()), and nothing else follows the typing.
+   // No input hook: the leave check and beforeunload read current() when
+   // they ask (edited()), and nothing else follows the typing.
    const outline = outlineView(() => {})
    outline.el.addEventListener("focusin", (e) => {
       if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("srr-config-box")) lastBox = e.target
    })
    replaceText(opened)
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
-   const closeBtn = h("button", { class: "btn" }, "Close")
-   const editPane = h(
-      "div",
-      { class: "srr-config-edit" },
-      errList,
-      outline.el,
-      text,
-      h("div", { class: "row" }, closeBtn, reviewBtn),
-   )
+   const editRow = h("div", { class: "row" }, reviewBtn)
+   if (o.close !== undefined) {
+      const closeBtn = h("button", { class: "btn" }, "Close")
+      closeBtn.addEventListener("click", o.close)
+      editRow.prepend(closeBtn)
+   }
+   const editPane = h("div", { class: "srr-config-edit" }, errList, outline.el, text, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
    // until the next review or apply.
    const deletedLine = h("p", { class: "srr-config-deleted", role: "status", hidden: true })
-   // The close guard's question, above both panes too (R26).
+   // The leave check's question, above both panes too (R26).
    const keepBtn = h("button", { class: "btn" }, "Keep editing")
    const discardBtn = h("button", { class: "btn danger" }, "Discard")
    const discardBar = h(
@@ -159,26 +220,8 @@ function openConfigDialog(opened: string): void {
       h("p", { role: "alert" }, "Discard your changes?"),
       h("div", { class: "row" }, keepBtn, discardBtn),
    )
-   const opts: dialog.DialogOpts = {
-      dismiss: () => {
-         if (applying) return
-         if (discardBar.hidden) requestClose()
-         else keepEditing()
-      },
-      onClose: () => {
-         // The browser closed it with no cancel to refuse (its close-watcher
-         // rules): show it again, the text in it, with the question, or, with
-         // an Apply in flight, for its outcome.
-         if (leaving || (!applying && !edited())) {
-            window.removeEventListener("beforeunload", onBeforeUnload)
-            return
-         }
-         dialog.showDialog(dlg, opts)
-         if (!applying) askDiscard()
-      },
-   }
-   // The title row: the title, the view switch, and Expand all and Collapse
-   // all for the outline.
+   // The title row: the view switch, and Expand all and Collapse all for the
+   // outline (after the dialog's title).
    const outlineBtn = h("button", { class: "btn" }, "Outline")
    const textBtn = h("button", { class: "btn" }, "Whole text")
    const expandBtn = h("button", { class: "btn" }, "Expand all")
@@ -187,26 +230,47 @@ function openConfigDialog(opened: string): void {
    const top = h(
       "div",
       { class: "srr-config-top" },
-      h("h3", {}, "Configuration"),
       h("div", { class: "srr-config-view", role: "group", "aria-label": "View" }, outlineBtn, textBtn),
       fold,
    )
+   if (o.title !== undefined) top.prepend(h("h3", {}, o.title))
    showView()
-   const dlg = dialog.openDialog(
-      "srr-mdlg config srr-mdlg-full",
-      [top, discardBar, deletedLine, editPane, reviewPane],
-      opts,
+   host.replaceChildren(top, discardBar, deletedLine, editPane, reviewPane)
+   // Escape on the question is Keep editing, and goes no further: the page
+   // (or the dialog) waits for this answer and must not ask again. Caught on
+   // the way down, before the dialog's own Escape (dialog.ts, on the dialog,
+   // which is the host itself in showConfigDialog's case) asks the question.
+   const keys = new AbortController()
+   host.addEventListener(
+      "keydown",
+      (e) => {
+         if (e.key !== "Escape" || asked === null) return
+         e.preventDefault()
+         e.stopPropagation()
+         keepEditing()
+      },
+      { capture: true, signal: keys.signal },
    )
-   focusText()
    window.addEventListener("beforeunload", onBeforeUnload)
-   closeBtn.addEventListener("click", requestClose)
    keepBtn.addEventListener("click", keepEditing)
-   discardBtn.addEventListener("click", leave)
+   discardBtn.addEventListener("click", () => answer(true))
    reviewBtn.addEventListener("click", () => void review())
    outlineBtn.addEventListener("click", () => setView(true))
    textBtn.addEventListener("click", () => setView(false))
    expandBtn.addEventListener("click", () => outline.expandAll())
    collapseBtn.addEventListener("click", () => outline.collapseAll())
+
+   return {
+      leaveCheck,
+      holds,
+      focus: focusText,
+      dispose: () => {
+         disposed = true
+         keys.abort()
+         if (asked !== null) answer(false)
+         release()
+      },
+   }
 
    // The active view's text: what Review posts.
    function current(): string {
@@ -247,7 +311,7 @@ function openConfigDialog(opened: string): void {
    }
 
    // focusText gives the focus back to the text (Keep editing, Back to
-   // editing, the dialog opening): the whole text, or in the outline the box
+   // editing, the owner's focus()): the whole text, or in the outline the box
    // the operator was last in, its selection as the browser kept it, while it
    // is on show; else (a re-split replaced it, its block was closed) the
    // outline's own pick: its first open box, or its first summary.
@@ -265,48 +329,73 @@ function openConfigDialog(opened: string): void {
       return true
    }
 
-   // Whether closing now would lose text: the active view's differs from what
+   // Whether going now would lose text: the active view's differs from what
    // GET loaded (a merged text loaded after a conflict holds the operator's
    // changes, so it counts).
    function edited(): boolean {
       return current() !== opened
    }
 
-   // A reload, a closed tab or a navigation away would lose the edited text,
-   // or the outcome of an Apply in flight (the apply itself runs on, on the
-   // server): while the dialog is on the page with either, the browser asks
-   // first (fix wave F3). onClose removes it once the dialog closes for good;
-   // a dialog the page tore down guards nothing and removes it here.
-   function onBeforeUnload(e: BeforeUnloadEvent): void {
-      if (!dlg.isConnected) {
-         window.removeEventListener("beforeunload", onBeforeUnload)
-         return
+   function holds(): boolean {
+      return !released && (applying || edited())
+   }
+
+   // gone: the host left the page (disposed, or torn down with it), so an
+   // outcome has nowhere to show.
+   function gone(): boolean {
+      return disposed || !host.isConnected
+   }
+
+   function leaveCheck(): Promise<boolean> {
+      if (released) return Promise.resolve(true)
+      if (applying) return Promise.resolve(false)
+      if (!edited()) return Promise.resolve(true)
+      if (asked === null) {
+         let resolve!: (ok: boolean) => void
+         const q = new Promise<boolean>((r) => (resolve = r))
+         asked = { answer: q, resolve }
+         discardBar.hidden = false
+         keepBtn.focus()
       }
-      if (!applying && !edited()) return
-      e.preventDefault()
-      e.returnValue = true // the older browsers' way to ask
+      return asked.answer
    }
 
-   function requestClose(): void {
-      if (applying) return
-      if (edited()) askDiscard()
-      else leave()
-   }
-
-   function askDiscard(): void {
-      discardBar.hidden = false
-      keepBtn.focus()
+   // answer takes the question down with the answer: Discard (true) lets the
+   // text go, and the guard with it; no (false) keeps both. The list
+   // arriving, a Review and an Apply answer no without moving the focus.
+   function answer(ok: boolean): void {
+      discardBar.hidden = true
+      const a = asked
+      asked = null
+      if (ok) release()
+      a?.resolve(ok)
    }
 
    function keepEditing(): void {
-      discardBar.hidden = true
+      answer(false)
       if (reviewPane.hidden) focusText()
       else reviewPane.querySelector<HTMLButtonElement>(".row .btn")?.focus()
    }
 
-   function leave(): void {
-      leaving = true
-      closeDialog(dlg)
+   // A reload, a closed tab or a navigation away would lose the edited text,
+   // or the outcome of an Apply in flight (the apply itself runs on, on the
+   // server): while the editor is on the page with either, the browser asks
+   // first (fix wave F3). The guard goes once the text is discarded or
+   // applied, or the host goes (dispose); a host the page tore down guards
+   // nothing and removes it here.
+   function onBeforeUnload(e: BeforeUnloadEvent): void {
+      if (gone()) {
+         release()
+         return
+      }
+      if (!holds()) return
+      e.preventDefault()
+      e.returnValue = true // the older browsers' way to ask
+   }
+
+   function release(): void {
+      released = true
+      window.removeEventListener("beforeunload", onBeforeUnload)
    }
 
    // goToLine selects line n, without its newline, or with select false puts
@@ -363,7 +452,7 @@ function openConfigDialog(opened: string): void {
       text.readOnly = true // the list shown is this text's
       outline.setReadOnly(true)
       lockView(true)
-      discardBar.hidden = true
+      answer(false)
       showErrors([])
       showDeleted([])
       try {
@@ -383,7 +472,7 @@ function openConfigDialog(opened: string): void {
    // showList shows p, a plan or the apply's 409 (moved), in place of the text.
    function showList(p: ConfigPlanView, moved: boolean): void {
       shown = p
-      discardBar.hidden = true // a question asked while the list was on its way
+      answer(false) // a question asked while the list was on its way
       const conflicts = p.conflicts ?? []
       const kids: Node[] = []
       if (moved) kids.push(h("p", { class: "srr-config-moved", role: "status" }, MOVED))
@@ -429,7 +518,7 @@ function openConfigDialog(opened: string): void {
       applyBtn.textContent = "Applying…"
       applying = true
       lockView(true)
-      discardBar.hidden = true
+      answer(false)
       err.textContent = ""
       showDeleted([])
       let r: ConfigAppliedView
@@ -451,7 +540,8 @@ function openConfigDialog(opened: string): void {
          return
       }
       applying = false
-      leave()
+      release()
+      o.applied()
       await settle(`Applied ${counted(r.deleted + r.applied, "change", "changes")}`)
    }
 
@@ -469,8 +559,8 @@ function openConfigDialog(opened: string): void {
          mutated().catch(() => {})
       }
       const status = e instanceof ApiError ? e.status : 0
-      if (!dlg.isConnected || !dlg.open) {
-         // Nowhere to show it: the page tore the dialog down meanwhile.
+      if (gone()) {
+         // Nowhere to show it: the page tore the host down meanwhile.
          const why =
             status === 409 && isPlanView(body)
                ? "it changed while you were editing"

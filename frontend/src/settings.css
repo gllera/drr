@@ -476,3 +476,33 @@ dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources
 }
 
 /* ── config ── */
+/* The Configuration section (settings/config.ts over manage/config.ts's
+   editor; manage.css's .srr-config-* rules match through the host's `config`
+   class). The editor fills the section, and the section the page below its
+   heading, unbounded in width (a YAML line is long): a column whose active
+   pane (the outline, the whole text, the change list) takes what the title
+   row and the bars leave, and scrolls itself. Below its least height the
+   page's main scrolls instead. */
+dialog.srr-mdlg.srr-settings {
+   & .srr-settings-section[data-section="config"] {
+      flex: 1 1 0;
+      min-height: 18rem;
+      max-width: none;
+      display: flex;
+      flex-direction: column;
+   }
+   /* A phone's body scrolls as one block, so its main has no height of its
+      own: with Configuration open the body is a column the main fills, and
+      the main (a column already) gives the section the rest. */
+   @media (max-width: 999px) {
+      & .srr-settings-body:has(> .srr-settings-main > .srr-settings-section[data-section="config"]) {
+         display: flex;
+         flex-direction: column;
+      }
+      & .srr-settings-main:has(> .srr-settings-section[data-section="config"]) {
+         flex: 1 1 auto;
+         min-height: 0;
+         overflow-y: auto;
+      }
+   }
+}
