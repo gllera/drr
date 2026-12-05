@@ -742,6 +742,69 @@ describe("layout", () => {
       inv()
    })
 
+   // Final review I2 (D209, spec §3 "the box does not jump"): a fold operation keeps
+   // the document line on top of the view, not the pixel scroll.
+   // The document line (1-based) of the row on top of the view, read through the margin.
+   const topLine = (): number => {
+      const r = Math.floor((ed.box.scrollTop - 4) / 20)
+      return Number(ed.el.querySelector<HTMLElement>(`.srr-config-row[data-row="${r}"]`)!.dataset.line)
+   }
+   const scrollTo = (top: number): void => {
+      ed.box.scrollTop = top
+      ed.box.dispatchEvent(new Event("scroll"))
+   }
+
+   it("Collapse all and Expand all from mid-document keep the top document line on top", () => {
+      // 100 top-level sections of three lines: "s50:" is line 150 open, row 50 with all folded.
+      ed.load(Array.from({ length: 100 }, (_, i) => `s${i}:\n  a: 1\n  b: 2\n`).join(""))
+      sized(200)
+      ed.expandAll()
+      // "s50:" on top, 7 px into its row; the caret stays at 0, out of view.
+      scrollTo(4 + 150 * 20 + 7)
+      expect(topLine()).toBe(151)
+      ed.collapseAll()
+      expect(ed.box.scrollTop).toBe(4 + 50 * 20 + 7)
+      expect(topLine()).toBe(151)
+      inv()
+      // An arrow click on the top row keeps it there too.
+      arrow(151).click()
+      expect(ed.box.scrollTop).toBe(4 + 50 * 20 + 7)
+      arrow(151).click()
+      ed.expandAll()
+      expect(ed.box.scrollTop).toBe(4 + 150 * 20 + 7)
+      expect(topLine()).toBe(151)
+      inv()
+      // A top line the operation hides ("  a: 1" of s50): the row now holding it goes on top.
+      scrollTo(4 + 151 * 20 + 7)
+      expect(topLine()).toBe(152)
+      ed.collapseAll()
+      expect(ed.box.scrollTop).toBe(4 + 50 * 20)
+      expect(topLine()).toBe(151)
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([0, 0])
+      inv()
+   })
+
+   it("a fold key on a region whose first line is above the view brings the caret into view", () => {
+      // A block scalar of 100 lines under "  p: |" (line 1, row 1).
+      ed.load("t:\n  p: |\n" + Array.from({ length: 100 }, (_, i) => `    line ${i}\n`).join(""))
+      sized(200)
+      ed.expandAll()
+      scrollTo(4 + 50 * 20)
+      ed.box.scrollLeft = 200
+      caret(rowStart(55) + 4)
+      expect(fold()).toBe(false)
+      expect(ed.folded()).toContain(2)
+      // The caret moved to the end of "  p: |", and its row and column are in view.
+      expect(ed.box.selectionStart).toBe(rowEnd(1))
+      const y = 4 + 1 * 20
+      expect(y).toBeGreaterThanOrEqual(ed.box.scrollTop)
+      expect(y + 20).toBeLessThanOrEqual(ed.box.scrollTop + 200)
+      const x = 6 + "  p: |".length * 8
+      expect(x).toBeGreaterThanOrEqual(ed.box.scrollLeft)
+      expect(x + 8).toBeLessThanOrEqual(ed.box.scrollLeft + 300)
+      inv()
+   })
+
    it("centres an anchor's row", () => {
       ed.load(bigDoc(200))
       sized(200)

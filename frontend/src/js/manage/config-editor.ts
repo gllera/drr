@@ -59,10 +59,14 @@
 //   - copy and cut of a non-empty selection carry the document's text, folded lines included; a cut
 //     then deletes it as one "other" step (not while read-only). A drag of a selection holding
 //     folded lines is refused.
-// Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes, an anchor) keeps
-// the selection in document offsets and the scroll; a selection end a fold hides collapses to the
-// end of the fold's first line. An undo or redo opens the folds hiding its selection's ends and
-// scrolls the caret's row into view.
+// Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes) keeps the selection
+// in document offsets and the document line on top of the view, at its offset in its row, and the
+// horizontal scroll (spec §3: the box does not jump); when the operation hides that line, the row
+// now holding it goes on top. A selection end a fold hides collapses to the end of the fold's first
+// line, and a caret so moved that was in view is scrolled back into view; a caret out of view stays
+// there, so an arrow click never jumps to it. An error anchor unfolds down to its line and centres
+// its row. An undo or redo opens the folds hiding its selection's ends and scrolls the caret's row
+// into view.
 
 import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
@@ -254,8 +258,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    }
 
    // render: the box shows the projection with sel (document offsets) selected, at the kept
-   // scroll, or with the caret's row scrolled into view.
-   function render(sel: Sel, keep: Scroll | null, dir: Dir = "none"): void {
+   // scroll, or with the caret's row scrolled into view (show; by default when no scroll is kept).
+   function render(sel: Sel, keep: Scroll | null, dir: Dir = "none", show = keep === null): void {
       const at = keep ?? scroll()
       box.value = model.projection()
       prev = box.value
@@ -263,23 +267,37 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       box.scrollTop = at.top
       box.scrollLeft = at.left
       measure()
-      if (!keep) reveal(dir === "backward" ? sel.start : sel.end)
+      if (show) reveal(dir === "backward" ? sel.start : sel.end)
       draw()
    }
 
-   // refold runs a fold operation, keeping the selection and the scroll.
+   // refold runs a fold operation, keeping the selection and the document line on top of the view
+   // (its row's offset too while it stays shown; the row now holding it when it is hidden). A caret
+   // in view that the operation moved (a fold hid it) is scrolled back into view.
    function refold(op: () => void): void {
       if (composing) return
       const dir = box.selectionDirection
       let sel = toDoc(boxSel())
-      const keep = scroll()
+      const left = box.scrollLeft
+      let top = box.scrollTop
+      const rows = model.rows()
+      const topRow = Math.max(0, Math.min(rows.length - 1, Math.floor((top - padTop) / lh)))
+      const topLine = rows[topRow]
+      const within = top - (padTop + topRow * lh)
+      const [a, b] = inView()
+      const caretRow = rowOfDoc(dir === "backward" ? sel.start : sel.end)
+      const seen = a <= caretRow && caretRow <= b
       op()
       const lost = hidden(sel.start) ? sel.start : hidden(sel.end) ? sel.end : -1
       if (lost >= 0) {
          const c = model.boxToDoc(model.docToBox(lost))
          sel = { start: c, end: c }
       }
-      render(sel, keep, dir)
+      if (topLine >= 0) {
+         const s = model.lineStart(topLine)
+         top = padTop + rowOfDoc(s) * lh + (hidden(s) ? 0 : within)
+      }
+      render(sel, { top, left }, dir, lost >= 0 && seen)
    }
 
    function commit(c: Change, kind: StepKind, before: Sel): void {
