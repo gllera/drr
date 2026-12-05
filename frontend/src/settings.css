@@ -468,6 +468,12 @@ dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources
 
 /* ── recipes ── */
 
+/* The table and the preview panel use the whole width, as the dialog's
+   extra-wide box did. */
+.srr-settings-section[data-section="recipes"] {
+   max-width: none;
+}
+
 /* ── store ── */
 
 /* The rollup is the store card's body; the panels below are Maintenance's. */

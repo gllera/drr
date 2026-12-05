@@ -17,6 +17,7 @@
 import { mapi } from "./api"
 import {
    appendRecipeOptions,
+   type Closer,
    closeDialog,
    confirmDelete,
    dataTable,
@@ -35,7 +36,12 @@ import { overview, watch } from "./overview"
 import { previewState, renderPreviewInto } from "./preview"
 import type { Recipe } from "./types"
 
-function recipesTable(recipes: Record<string, Recipe>): HTMLTableElement {
+// recipesTable is the recipe table (the Settings section draws it too): each
+// row's Edit button calls onEdit with the recipe.
+export function recipesTable(
+   recipes: Record<string, Recipe>,
+   onEdit: (name: string, rcp: Recipe) => void,
+): HTMLTableElement {
    const body: HTMLElement[] = []
    // `default` first when the snapshot has one, then the rest alphabetically.
    const names = recipeNames(recipes)
@@ -53,7 +59,7 @@ function recipesTable(recipes: Record<string, Recipe>): HTMLTableElement {
             h(
                "td",
                { class: "actions" },
-               iconBtn("edit", "Edit", () => openRecipeEditor(name, rcp)),
+               iconBtn("edit", "Edit", () => onEdit(name, rcp)),
             ),
          ),
       )
@@ -70,7 +76,7 @@ export async function showRecipesDialog(): Promise<void> {
    const panel = previewPanel()
    function draw(): void {
       const recipes = overview()?.recipes ?? {}
-      tableBox.replaceChildren(recipesTable(recipes))
+      tableBox.replaceChildren(recipesTable(recipes, openRecipeEditor))
       panel.refill(recipes)
    }
    const dlg = openDialog(
@@ -94,7 +100,7 @@ export async function showRecipesDialog(): Promise<void> {
    dlg.addEventListener("close", unwatch)
 }
 
-async function deleteRecipe(name: string, from: HTMLDialogElement): Promise<boolean> {
+async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
    return confirmDelete(
       `Delete recipe "${name}"?`,
       "/api/recipes/" + encodeURIComponent(name),
@@ -103,13 +109,14 @@ async function deleteRecipe(name: string, from: HTMLDialogElement): Promise<bool
    )
 }
 
-// openRecipeEditor opens the recipe editor: on `name` and its recipe (the
-// name read-only), or, with name null, the New recipe form. Save PUTs the
+// recipeEditorKids builds the recipe editor's form: on `name` and its recipe
+// (the name read-only), or, with name null, the New recipe form. Save PUTs the
 // full-replace body {ingest, pipe, secrets} — the secret grant always ships
-// as an array, or a save would wipe it — and closes the editor alone; Delete
-// (every recipe but `default`) confirms, DELETEs and closes it. Either way
-// the open Recipes dialog, if any, redraws when the re-read snapshot is adopted.
-export function openRecipeEditor(name: string | null, rcp: Recipe | null): void {
+// as an array, or a save would wipe it — and leaves through `closer` alone;
+// Delete (every recipe but `default`) confirms, DELETEs and leaves the same
+// way. The Settings section draws the kids in place (closer = its
+// ctx.closer()); the old dialog draws them in a <dialog> (closer = the dialog).
+export function recipeEditorKids(name: string | null, rcp: Recipe | null, closer: Closer): Node[] {
    const isEdit = name !== null
    const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
    const ingestIn = h("input", {
@@ -152,7 +159,7 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
                secrets: splitScopes(secretsIn.value),
             }
             await saveDialog(
-               dlg,
+               closer,
                err,
                () => mapi("PUT", "/api/recipes/" + encodeURIComponent(nm), body),
                (isEdit ? "Updated " : "Created ") + "recipe " + nm,
@@ -162,8 +169,7 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
       "Save",
    )
 
-   const dlg = openDialog(
-      "recipe-editor",
+   return [
       h("h3", {}, isEdit ? "Edit recipe" : "New recipe"),
       h("label", { for: "r_name" }, "Name"),
       nameIn,
@@ -179,11 +185,19 @@ export function openRecipeEditor(name: string | null, rcp: Recipe | null): void 
          "drr.yaml secret scopes granted to this recipe's external commands. Blank = no secrets.",
       ),
       err,
-   )
-   dlg.append(dialogRow(dlg, save, isEdit && name !== "default" ? () => deleteRecipe(name, dlg) : null))
+      dialogRow(closer, save, isEdit && name !== "default" ? () => deleteRecipe(name, closer) : null),
+   ]
 }
 
-interface PreviewPanel {
+// openRecipeEditor opens the editor in its own dialog (the Recipes dialog's
+// door, until it goes); either way the open Recipes dialog, if any, redraws
+// when the re-read snapshot is adopted.
+export function openRecipeEditor(name: string | null, rcp: Recipe | null): void {
+   const dlg = openDialog("recipe-editor")
+   dlg.append(...recipeEditorKids(name, rcp, dlg))
+}
+
+export interface PreviewPanel {
    el: HTMLElement
    // Refill the recipe select from a (new) recipes map. A previewState.recipe
    // that no longer exists falls back to the select's first option, default.
@@ -193,7 +207,7 @@ interface PreviewPanel {
 // previewPanel builds the "preview a recipe against a URL" section: the URL
 // input and recipe select (both remembered in previewState), the Preview
 // button and its output box.
-function previewPanel(): PreviewPanel {
+export function previewPanel(): PreviewPanel {
    const url = h("input", {
       type: "url",
       class: "preview-url",

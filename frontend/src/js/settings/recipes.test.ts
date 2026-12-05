@@ -1,0 +1,424 @@
+// settings/recipes.ts: the Recipes section (D206). The table
+// (`default` first) and the preview panel at the top; a recipe's editor in
+// place at sub <name> or `new`; Save, Cancel and a confirmed Delete back to
+// the table through ctx.closer(). A tiny stand-in for the page's moves
+// drives the section: go() shows the sub-view, closer() is bound to its visit.
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { shimDialog } from "../testkit/dialog"
+import type { OverviewView, Recipe } from "../manage/types"
+
+vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+
+import { setNotice } from "../manage/kit"
+import { invalidate } from "../manage/overview"
+import { previewState } from "../manage/preview"
+import { mount } from "./recipes"
+import type { SectionCtx, SectionView } from "./types"
+
+const json = (status: number, body: unknown): Response =>
+   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+
+const snap = (recipes: Record<string, Recipe>): OverviewView => ({
+   feeds: [],
+   tags: [],
+   recipes,
+   gen: 1,
+   last_id: -1,
+   fetched_at: 0,
+   total: 0,
+   dedup_days: 30,
+   version: "test",
+})
+
+// `default` in the middle alphabetically, so the pin shows.
+const RECIPES: Record<string, Recipe> = {
+   zeta: { pipe: ["#sanitize", "webify"] },
+   default: { pipe: ["#sanitize"] },
+   alpha: { ingest: "srr-telegram", secrets: ["tg", "alerts"] },
+}
+
+interface Call {
+   path: string
+   method?: string
+   body?: unknown
+}
+
+function stubFetch(current: { snap: OverviewView }, writeStatus = 200, writeBody: unknown = {}): Call[] {
+   const calls: Call[] = []
+   vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+         const u = new URL(input, "http://localhost")
+         calls.push({
+            path: u.pathname,
+            method: init?.method,
+            body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+         })
+         if (init?.method === "GET" && u.pathname === "/api/overview") return json(200, current.snap)
+         return json(writeStatus, writeBody)
+      }),
+   )
+   return calls
+}
+
+let host: HTMLElement
+let view: SectionView
+let place: string | null
+let visit: number
+let shown: string[]
+
+// The page's moves in miniature.
+function start(sub: string | null = null): void {
+   host = document.createElement("section")
+   document.body.append(host)
+   place = null
+   visit = 0
+   const ctx: SectionCtx = {
+      hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
+      go: (sub) => {
+         if (sub === place) return
+         place = sub
+         visit++
+         view.show(sub)
+      },
+      open: vi.fn(),
+      closer: () => {
+         const mine = visit
+         return () => {
+            if (visit === mine) ctx.go(null)
+         }
+      },
+   }
+   view = mount(host, ctx)
+   place = sub
+   visit++
+   view.show(sub)
+}
+
+const names = (): string[] =>
+   [...host.querySelectorAll("tbody tr")].map((tr) => tr.querySelector("td")!.textContent ?? "")
+const button = (text: string): HTMLButtonElement => {
+   const b = [...host.querySelectorAll("button")].find((x) => x.textContent === text)
+   if (!b) throw new Error(`no button "${text}"`)
+   return b
+}
+const editBtn = (i: number): HTMLButtonElement => host.querySelectorAll<HTMLButtonElement>("td.actions button")[i]
+const inputs = (): Record<string, HTMLInputElement> => {
+   const out: Record<string, HTMLInputElement> = {}
+   for (const i of host.querySelectorAll<HTMLInputElement>("input[name]")) out[i.name] = i
+   return out
+}
+const type = (i: HTMLInputElement, value: string): void => {
+   i.value = value
+   i.dispatchEvent(new Event("input", { bubbles: true }))
+}
+const tableUp = () => vi.waitFor(() => expect(host.querySelector("table")).not.toBeNull())
+const editorUp = (title: string) =>
+   vi.waitFor(() => expect(host.querySelector(".recipe-editor h3")?.textContent).toBe(title))
+
+beforeAll(shimDialog)
+
+beforeEach(() => {
+   document.body.replaceChildren()
+   invalidate()
+   shown = []
+   setNotice((t) => shown.push(t))
+   previewState.url = ""
+   previewState.recipe = "default"
+})
+
+afterEach(() => {
+   view?.dispose()
+   vi.unstubAllGlobals()
+})
+
+describe("the Recipes section", () => {
+   it("the section shows the table (default first) and the preview panel", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      expect(host.classList.contains("recipes")).toBe(true)
+      expect(host.querySelector("h3.section-head")!.textContent).toBe("Preview a recipe against a URL")
+      expect(button("+ New recipe").className).toBe("btn primary")
+      expect(names()).toEqual(["default", "alpha", "zeta"])
+      const rows = [...host.querySelectorAll("tbody tr")]
+      expect(rows[0].querySelectorAll("td")[1].textContent).toBe("#feed")
+      expect([...rows[1].querySelectorAll("td")[3].querySelectorAll(".chip")].map((c) => c.textContent)).toEqual([
+         "tg",
+         "alerts",
+      ])
+      expect([...host.querySelectorAll(".preview-panel select option")].map((o) => o.textContent)).toEqual([
+         "default",
+         "alpha",
+         "zeta",
+      ])
+   })
+
+   it("Edit opens sub <name> in place; + New recipe opens sub new", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      editBtn(1).click()
+      expect(place).toBe("alpha")
+      await editorUp("Edit recipe")
+      expect(host.querySelector("table")).toBeNull()
+      expect(host.querySelector(".recipe-editor")).not.toBeNull()
+      expect(inputs().name.value).toBe("alpha")
+      expect(inputs().name.disabled).toBe(true)
+      expect(inputs().secrets.value).toBe("tg, alerts")
+
+      button("Cancel").click()
+      expect(place).toBeNull()
+      await tableUp()
+      button("+ New recipe").click()
+      expect(place).toBe("new")
+      await editorUp("New recipe")
+      expect(inputs().name.disabled).toBe(false)
+      expect(inputs().name.value).toBe("")
+   })
+
+   it("a recipe name that needs encoding opens its editor by the decoded sub", async () => {
+      stubFetch({ snap: snap({ default: {}, "a/b c": { ingest: "x" } }) })
+      start("a/b c")
+      await editorUp("Edit recipe")
+      expect(inputs().name.value).toBe("a/b c")
+   })
+
+   it("an unknown name shows the table and a notice, as text", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start("<b>nope</b>")
+      await tableUp()
+      expect(shown).toEqual(["No recipe named <b>nope</b>"])
+      expect(host.querySelector("b")).toBeNull()
+      expect(names()).toEqual(["default", "alpha", "zeta"])
+   })
+
+   it("Save returns to the table with the focus on that row's Edit button", async () => {
+      const current = { snap: snap(RECIPES) }
+      const calls = stubFetch(current)
+      start()
+      await tableUp()
+      editBtn(1).click()
+      await editorUp("Edit recipe")
+      type(inputs().ingest, " srr-x ")
+      button("Save").click()
+      await tableUp()
+      expect(calls.map((c) => [c.path, c.method])).toEqual([
+         ["/api/overview", "GET"],
+         ["/api/recipes/alpha", "PUT"],
+         ["/api/overview", "GET"],
+      ])
+      expect(calls[1].body).toEqual({ ingest: "srr-x", pipe: [], secrets: ["tg", "alerts"] })
+      expect(place).toBeNull()
+      expect(shown).toEqual(["Updated recipe alpha"])
+      await vi.waitFor(() => expect(document.activeElement).toBe(editBtn(1)))
+   })
+
+   it("Save of a new recipe focuses its row's Edit button", async () => {
+      const current = { snap: snap({ default: {} }) }
+      stubFetch(current)
+      start()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      type(inputs().name, "fresh")
+      current.snap = snap({ default: {}, fresh: {} })
+      button("Save").click()
+      await vi.waitFor(() => expect(names()).toEqual(["default", "fresh"]))
+      await vi.waitFor(() => expect(document.activeElement).toBe(editBtn(1)))
+   })
+
+   it("Cancel of a new recipe focuses + New recipe", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      button("Cancel").click()
+      await tableUp()
+      await vi.waitFor(() => expect(document.activeElement).toBe(button("+ New recipe")))
+   })
+
+   it("a confirmed Delete returns to the redrawn table; default has no Delete", async () => {
+      const current = { snap: snap({ default: {}, gone: { ingest: "srr-x" } }) }
+      const calls = stubFetch(current)
+      start()
+      await tableUp()
+      editBtn(0).click()
+      await editorUp("Edit recipe")
+      expect(inputs().name.value).toBe("default")
+      expect(host.querySelector("button.delete-left")).toBeNull()
+      button("Cancel").click()
+      await tableUp()
+
+      editBtn(1).click()
+      await editorUp("Edit recipe")
+      host.querySelector<HTMLButtonElement>("button.delete-left")!.click()
+      const confirm = document.querySelector("dialog.confirm-dialog")!
+      expect(confirm.querySelector(".confirm-msg")!.textContent).toBe('Delete recipe "gone"?')
+      current.snap = snap({ default: {} })
+      confirm.querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+      await vi.waitFor(() => expect(names()).toEqual(["default"]))
+      expect(place).toBeNull()
+      expect(calls.map((c) => [c.path, c.method]).filter((c) => c[1] === "DELETE")).toEqual([
+         ["/api/recipes/gone", "DELETE"],
+      ])
+      expect(shown).toEqual(["Deleted recipe gone"])
+   })
+
+   it("a late Save does not pull the operator out of an editor opened meanwhile", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      editBtn(1).click()
+      await editorUp("Edit recipe")
+      button("Save").click()
+      // Before the PUT comes back, the operator moves to another recipe.
+      view.show("zeta")
+      place = "zeta"
+      visit++
+      await editorUp("Edit recipe")
+      await vi.waitFor(() => expect(shown).toEqual(["Updated recipe alpha"]))
+      expect(place).toBe("zeta")
+   })
+
+   it("the table redraws on adopted without losing the preview inputs", async () => {
+      const current = { snap: snap({ default: {} }) }
+      stubFetch(current)
+      start()
+      await tableUp()
+      const url = host.querySelector<HTMLInputElement>("input.preview-url")!
+      type(url, "https://example.org/feed")
+      expect(previewState.url).toBe("https://example.org/feed")
+
+      current.snap = snap({ default: {}, fresh: {} })
+      const { mutated } = await import("../manage/overview")
+      await mutated()
+      expect(names()).toEqual(["default", "fresh"])
+      expect(host.querySelector("input.preview-url")).toBe(url)
+      expect(url.value).toBe("https://example.org/feed")
+      expect([...host.querySelectorAll(".preview-panel select option")].map((o) => o.textContent)).toEqual([
+         "default",
+         "fresh",
+      ])
+   })
+
+   it("opening an editor focuses its first field: the name for new, the first editable one for an edit", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      expect(document.activeElement).toBe(inputs().name)
+      button("Cancel").click()
+      await tableUp()
+      editBtn(1).click()
+      await editorUp("Edit recipe")
+      expect(document.activeElement).toBe(inputs().ingest)
+   })
+
+   it("a blank name is refused in place; a 409 stays in the editor and never calls the closer", async () => {
+      const calls = stubFetch({ snap: snap(RECIPES) }, 409, { error: "store busy" })
+      start()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      button("Save").click()
+      expect(host.querySelector(".formerr")!.textContent).toBe("name required")
+      expect(calls.filter((c) => c.method === "PUT")).toEqual([])
+
+      type(inputs().name, "fresh")
+      button("Save").click()
+      await vi.waitFor(() =>
+         expect(host.querySelector(".formerr")!.textContent).toBe(
+            "the fetch loop holds the store lock — retry (store busy)",
+         ),
+      )
+      expect(place).toBe("new")
+      expect(host.querySelector(".recipe-editor")).not.toBeNull()
+      expect(calls.filter((c) => c.method === "PUT").map((c) => [c.path, c.body])).toEqual([
+         ["/api/recipes/fresh", { ingest: "", pipe: [], secrets: [] }],
+      ])
+      expect(shown).toEqual([])
+   })
+
+   it("Save trims the ingest and the steps and splits the secrets into an array", async () => {
+      const calls = stubFetch({ snap: snap(RECIPES) })
+      start("alpha")
+      await editorUp("Edit recipe")
+      type(inputs().ingest, " srr-x ")
+      button("+ step").click()
+      type(host.querySelectorAll<HTMLInputElement>(".steps .step input")[0], " webify ")
+      type(inputs().secrets, "tg, alerts  x")
+      button("Save").click()
+      await tableUp()
+      expect(calls.find((c) => c.method === "PUT")!.body).toEqual({
+         ingest: "srr-x",
+         pipe: ["webify"],
+         secrets: ["tg", "alerts", "x"],
+      })
+   })
+
+   it("the empty-pipe note says what an empty pipe means", async () => {
+      stubFetch({ snap: snap({ default: {}, other: {} }) })
+      start("other")
+      await editorUp("Edit recipe")
+      expect(host.querySelector(".steps .muted")!.textContent).toBe("inherits the default recipe's pipe")
+      start("default")
+      await editorUp("Edit recipe")
+      expect(host.querySelector(".steps .muted")!.textContent).toBe("no steps — articles pass through unchanged")
+   })
+
+   it("a failed overview read notices errText and leaves a line, not a table", async () => {
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async () => json(409, { error: "store busy" })),
+      )
+      start()
+      await vi.waitFor(() => expect(host.textContent).toBe("The recipes could not be read."))
+      expect(shown).toEqual(["the fetch loop holds the store lock — retry (store busy)"])
+      expect(host.querySelector("table")).toBeNull()
+   })
+
+   it("dispose stops the table following the snapshot", async () => {
+      const current = { snap: snap({ default: {} }) }
+      stubFetch(current)
+      start()
+      await tableUp()
+      view.dispose()
+      current.snap = snap({ default: {}, late: {} })
+      const { mutated } = await import("../manage/overview")
+      await mutated()
+      expect(names()).toEqual(["default"])
+   })
+
+   it("a recipe named new or recipe:x is edited by its escaped sub, and the shell's sub opens it", async () => {
+      stubFetch({ snap: snap({ default: {}, new: { ingest: "a" }, "recipe:x": { ingest: "b" }, plain: {} }) })
+      start()
+      await tableUp()
+      expect(names()).toEqual(["default", "new", "plain", "recipe:x"])
+      editBtn(1).click()
+      expect(place).toBe("recipe:new")
+      await editorUp("Edit recipe")
+      expect(inputs().name.value).toBe("new")
+      button("Cancel").click()
+      await tableUp()
+      editBtn(3).click()
+      expect(place).toBe("recipe:recipe:x")
+      await editorUp("Edit recipe")
+      expect(inputs().name.value).toBe("recipe:x")
+      button("Cancel").click()
+      await tableUp()
+      editBtn(2).click()
+      expect(place).toBe("plain")
+      await editorUp("Edit recipe")
+      expect(inputs().name.value).toBe("plain")
+      button("Cancel").click()
+      await tableUp()
+      button("+ New recipe").click()
+      expect(place).toBe("new")
+      await editorUp("New recipe")
+      expect(inputs().name.value).toBe("")
+   })
+})
