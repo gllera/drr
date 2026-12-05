@@ -907,9 +907,10 @@ model's, and its sub-branches inherit it; a branch with no tier of its own and n
 the model's judgment. Fixed tiers need no profile: they are written whenever an article is filed in
 such a branch, while the model's tiers need one.
 
-In the reader, Settings › Reading has a **Relevance threshold** control (and `t` cycles it) that
-steps a **per-device threshold** through all, maybe and above, read and above, and must: lanes list
-only the articles at or above it, newest first as before, the counts follow it, and Mark all read
+In the reader, Settings › Reading's **Relevance threshold** control sets a **per-device
+threshold**, its choices from the loosest: All, Maybe+ (maybe and above), Read+ (read and above) and
+Must. The `t` key steps the same threshold strictest first: all, must, read and above, maybe and
+above, then all again. Lanes list only the articles at or above it, newest first as before, the counts follow it, and Mark all read
 marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles
 are hidden under any threshold, and the saved lane ignores it; the daily digest's edition is stored
 as `must` so it always shows. A profile set while `drr serve` runs without `--categorize-key-file`

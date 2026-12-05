@@ -19,7 +19,7 @@ import { plainClickLink } from "./sanitize"
 // leak with every re-render.
 //
 // The viewer is built lazily and reused, NOT declared in index.html, like the
-// reader's cards.
+// Settings page.
 //
 // Motion: the fade/zoom transitions are plain CSS, so the global
 // prefers-reduced-motion rule in styles.css already flattens them; nothing here

@@ -4332,8 +4332,8 @@ dialog.srr-dialog {
    color: var(--muted);
 }
 /* A flagged status (stale store / search rebuilding / sync failure): amber
-   caution to match the graded-health warn used by the feed-error dots and the
-   feed info card. */
+   caution to match the graded-health warn used by the feed rows' tint and the
+   feed editor's Status chip. */
 .srr-status-flag {
    display: flex;
    align-items: center;

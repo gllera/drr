@@ -1,5 +1,5 @@
-// settings/store.ts — the Store & data section (D206): today's
-// store card rollup and Maintenance panels moved onto the page, in this order:
+// settings/store.ts — the Store & data section (D206): what the
+// store card's rollup and the Maintenance dialog held, on the page, in order:
 // the rollup, Fetch all with its log, the Duplicate window, OPML and the config
 // export, the store check, the generation and the versions. The panels are
 // manage/maintenance.ts's builders; the rollup is group-card.ts's.

@@ -774,7 +774,8 @@ function fillWatch(rows: [HTMLAnchorElement, string][]): void {
 // ── Status ───────────────────────────────────────────────────────────────────
 
 // A flagged status — an amber caution row with a leading dot, matching the
-// graded-health "warn" used by the feed-error dots and the feed info card.
+// graded-health "warn" used by the feed rows' tint and the feed editor's
+// Status chip.
 function statusFlag(text: string): HTMLElement {
    const row = el("div", "srr-status-flag")
    const dot = el("span", "srr-status-dot")

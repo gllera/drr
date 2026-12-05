@@ -50,7 +50,8 @@ export function countBadge(n: number): string {
    return n > 999 ? "999+" : String(n)
 }
 
-// Human-readable byte size for the info cards' storage rows: decimal units
+// Human-readable byte size for the store and tag rollups' storage rows
+// (manage/group-card.ts, in Settings › Store & data and Feeds): decimal units
 // (KB = 1000 — the consumer-storage convention), one decimal that drops when
 // zero ("1.2 MB", "12 MB"). The counters it renders are approximations by
 // design (uncompressed content bytes, cross-feed-shared assets), so binary

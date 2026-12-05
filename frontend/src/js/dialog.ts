@@ -32,8 +32,8 @@
 // then `onClose` runs.
 
 export interface DialogOpts {
-   // A press outside the card closes it (the reader's cards, the popup); a
-   // management form keeps what was typed and leaves it off.
+   // A press outside the card closes it (the error popup); the Settings page
+   // and a management form keep what was typed and leave it off.
    lightDismiss?: boolean
    // What a dismiss does instead of closing.
    dismiss?: () => void

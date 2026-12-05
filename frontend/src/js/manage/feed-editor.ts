@@ -11,9 +11,10 @@
 // Delete leave the editor through the host's `leave`. In edit mode the card's
 // head carries the status block and the content line built by feed-health.ts
 // from the resident state's feed, and "Fetch now" sits in the footer; the
-// host's dispose (the section moving on) aborts a fetch in flight. Nothing here writes a model atom: a saved mutation ends in
-// overview.mutated(), which asks the reader for a refresh — how the picker
-// and the Feeds section learn of a renamed or added feed.
+// host's dispose (the section moving on) aborts a fetch in flight. Nothing
+// here writes a model atom: a saved mutation ends in overview.mutated(),
+// which asks the reader for a refresh — how the picker and the Feeds section
+// learn of a renamed or added feed.
 
 import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
