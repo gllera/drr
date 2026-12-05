@@ -1,6 +1,7 @@
-// manage/maintenance.ts — the Maintenance dialog (admin-integration design
-// §4.5): admin's Tools tab as one settings-menu dialog
-// over the kit. Six panels: Fetch (the per-feed log over the one "Fetch all"
+// manage/maintenance.ts — the Maintenance panels (admin-integration design
+// §4.5), exported as builders for Settings › Store & data (D206),
+// and showMaintenanceDialog, the old dialog as a thin wrapper over them until
+// the page's cut-over. Six panels: Fetch (the per-feed log over the one "Fetch all"
 // runner the store card shares, manage/fetch.ts), OPML (the import review
 // sheet and the two export downloads), Dedup pool (the store-wide horizon),
 // Generation (read-only, D26), Store check (D25, read-only: the repair is the
@@ -11,6 +12,7 @@
 // mutated(), the fetch cycle's refresh is the runner's.
 
 import { VERSION } from "../base"
+import { apiRequest } from "../api"
 import { errText, mapi, LONG_TIMEOUT_MS } from "./api"
 import { fetchAll, fetchAllRunning } from "./fetch"
 import {
@@ -40,17 +42,17 @@ export async function showMaintenanceDialog(): Promise<void> {
    const dlg = openDialog(
       "maintenance srr-mdlg-lg",
       h("h3", {}, "Maintenance"),
-      fetchPanel(),
+      fetchPanel().el,
       opmlPanel(),
       dedupPanel(ov),
       generationPanel(ov),
-      storeCheckPanel(),
+      storeCheckPanel().el,
       aboutPanel(ov),
    )
    dlg.append(h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")))
 }
 
-function panel(title: string, ...kids: Node[]): HTMLElement {
+export function panel(title: string, ...kids: Node[]): HTMLElement {
    return h("section", { class: "panel" }, h("h3", {}, title), ...kids)
 }
 
@@ -60,57 +62,69 @@ function panel(title: string, ...kids: Node[]): HTMLElement {
 // all" while this page streams one — from here or the store card — is refused
 // in place; one started after a Cancel waits on the server for the cycle still
 // running, then runs its own.
-function fetchPanel(): HTMLElement {
+export interface FetchPanel {
+   el: HTMLElement
+   log: HTMLElement
+   // The button's own action: one run, or "a fetch is already running" and nothing started.
+   run(): Promise<void>
+   // Stop watching the stream (the cycle runs on); nothing is written after.
+   stop(): void
+}
+
+export function fetchPanel(): FetchPanel {
    const log = h("pre", { class: "log", "data-placeholder": "Idle — press Fetch all to stream the fetch log." })
    let aborter: AbortController | null = null
+   let stopped = false
    const cancelBtn = h("button", { class: "btn", hidden: true, onclick: () => aborter?.abort() }, "Cancel")
-   const fetchBtn = h(
-      "button",
-      {
-         class: "btn primary",
-         disabled: fetchAllRunning(),
-         onclick: async () => {
-            if (fetchAllRunning()) {
-               log.textContent += "a fetch is already running\n"
-               return
-            }
-            log.textContent = ""
-            fetchBtn.disabled = true
-            cancelBtn.hidden = false
-            aborter = new AbortController()
-            try {
-               const r = await fetchAll(
-                  {
-                     onFeed: (p) => {
-                        log.textContent += `#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}\n`
-                     },
-                  },
-                  aborter.signal,
-               )
-               log.textContent +=
-                  r.error === ""
-                     ? "done.\n"
-                     : r.error === "cancelled"
-                       ? "stopped watching: the cycle runs on to its end on the server.\n"
-                       : "stream error: " + r.error + "\n"
-            } catch (e) {
-               // A pre-stream failure: the lock's 409, an expired session.
-               log.textContent += errText(e) + "\n"
-            } finally {
-               fetchBtn.disabled = false
-               cancelBtn.hidden = true
-            }
-         },
+   const run = async (): Promise<void> => {
+      if (fetchAllRunning()) {
+         log.textContent += "a fetch is already running\n"
+         return
+      }
+      log.textContent = ""
+      fetchBtn.disabled = true
+      cancelBtn.hidden = false
+      aborter = new AbortController()
+      try {
+         const r = await fetchAll(
+            {
+               onFeed: (p) => {
+                  log.textContent += `#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}\n`
+               },
+            },
+            aborter.signal,
+         )
+         if (stopped) return
+         log.textContent +=
+            r.error === ""
+               ? "done.\n"
+               : r.error === "cancelled"
+                 ? "stopped watching: the cycle runs on to its end on the server.\n"
+                 : "stream error: " + r.error + "\n"
+      } catch (e) {
+         // A pre-stream failure: the lock's 409, an expired session.
+         if (!stopped) log.textContent += errText(e) + "\n"
+      } finally {
+         fetchBtn.disabled = false
+         cancelBtn.hidden = true
+      }
+   }
+   const fetchBtn = h("button", { class: "btn primary", disabled: fetchAllRunning(), onclick: run }, "Fetch all")
+   return {
+      el: panel("Fetch", h("div", { class: "toolbar" }, fetchBtn, cancelBtn), log),
+      log,
+      run,
+      stop: () => {
+         stopped = true
+         aborter?.abort()
       },
-      "Fetch all",
-   )
-   return panel("Fetch", h("div", { class: "toolbar" }, fetchBtn, cancelBtn), log)
+   }
 }
 
 // OPML — the feed set as a portable document. Import is a two-step flow: a dry
 // run first, then the review sheet. Export has two shapes: OPML 2.0 (the feed
 // set) and the lossless whole-configuration JSON document.
-function opmlPanel(): HTMLElement {
+export function opmlPanel(): HTMLElement {
    const importInput = h("input", {
       type: "file",
       hidden: true,
@@ -287,9 +301,9 @@ async function openImportReview(dry: ImportDryRun): Promise<void> {
    })
 }
 
-// Dedup pool — the store-wide default dedup horizon (the fallback for feeds
+// Duplicate window — the store-wide default dedup horizon (the fallback for feeds
 // whose own dedup-days is 0). No off switch here (min 0, 0 resets to default).
-function dedupPanel(ov: OverviewView): HTMLElement {
+export function dedupPanel(ov: OverviewView): HTMLElement {
    const dedupIn = h("input", {
       class: "dedup-in",
       type: "number",
@@ -310,7 +324,7 @@ function dedupPanel(ov: OverviewView): HTMLElement {
                const snap = overview()
                if (snap) snap.dedup_days = r.dedup_days
                dedupIn.value = String(r.dedup_days) // re-show the effective default after a 0 reset
-               notice.show("Dedup default set to " + r.dedup_days + " days")
+               notice.show("Duplicate window set to " + r.dedup_days + " days")
             } catch (e) {
                notice.show(errText(e))
             } finally {
@@ -321,11 +335,11 @@ function dedupPanel(ov: OverviewView): HTMLElement {
       "Save",
    )
    return panel(
-      "Dedup pool",
+      "Duplicate window",
       h(
          "div",
          { class: "toolbar" },
-         h("span", {}, "Store default horizon"),
+         h("span", {}, "Store default"),
          h("div", { class: "inline-field" }, dedupIn, h("span", { class: "unit" }, "days")),
          dedupSave,
       ),
@@ -338,7 +352,7 @@ function dedupPanel(ov: OverviewView): HTMLElement {
 }
 
 // Store generation (read-only: the change counter, D26).
-function generationPanel(ov: OverviewView): HTMLElement {
+export function generationPanel(ov: OverviewView): HTMLElement {
    return panel(
       "Generation",
       h("div", { class: "toolbar" }, h("span", { class: "gen-readout" }, "gen ", h("b", {}, String(ov.gen ?? 0)))),
@@ -352,29 +366,39 @@ function generationPanel(ov: OverviewView): HTMLElement {
 
 // Store check (POST /api/store/check, D25): read-only, never repairs. A failure
 // to run the check at all lands in the catch, like any other failure.
-function storeCheckPanel(): HTMLElement {
+export function storeCheckPanel(): { el: HTMLElement; stop(): void } {
+   let ctl: AbortController | null = null
    const out = h("pre", { class: "log", "data-placeholder": "No report yet — check the store." })
    const runCheck = async () => {
+      ctl?.abort()
+      const mine = (ctl = new AbortController())
       out.textContent = "running…"
       try {
-         const r = await mapi<InspectResult>("POST", "/api/store/check", undefined, undefined, {
-            timeoutMs: LONG_TIMEOUT_MS,
-         })
+         const r = (
+            await apiRequest<InspectResult>("POST", "/api/store/check", undefined, {
+               timeoutMs: LONG_TIMEOUT_MS,
+               signal: mine.signal,
+            })
+         ).body as InspectResult
+         if (mine.signal.aborted) return
          out.textContent = (r.ok ? "" : "FAILED: " + (r.error || "") + "\n\n") + r.report
       } catch (e) {
-         out.textContent = errText(e)
+         if (!mine.signal.aborted) out.textContent = errText(e)
       }
    }
-   return panel(
-      "Store check",
-      h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: runCheck }, "Check store")),
-      out,
-   )
+   return {
+      el: panel(
+         "Store check",
+         h("div", { class: "toolbar" }, h("button", { class: "btn", onclick: runCheck }, "Check store")),
+         out,
+      ),
+      stop: () => ctl?.abort(),
+   }
 }
 
 // About: the server's version (the overview's) beside the reader's (the
 // build's label) — the pair a bug report wants.
-function aboutPanel(ov: OverviewView): HTMLElement {
+export function aboutPanel(ov: OverviewView): HTMLElement {
    return panel(
       "About",
       h(

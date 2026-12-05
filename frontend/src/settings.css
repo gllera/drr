@@ -470,4 +470,9 @@ dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources
 
 /* ── store ── */
 
+/* The rollup is the store card's body; the panels below are Maintenance's. */
+.srr-settings-section[data-section="store"] .srr-store-rollup {
+   margin-bottom: 1.1em;
+}
+
 /* ── config ── */

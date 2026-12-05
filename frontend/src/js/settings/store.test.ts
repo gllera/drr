@@ -1,0 +1,411 @@
+// settings/store.ts: the Store & data section (D206), ported from the Maintenance dialog tests —
+// admin's Tools tab as one settings-menu dialog over the kit. admin/tools.test.ts's
+// cases, rewritten over showMaintenanceDialog: the store check (D25) POSTs
+// /api/store/check with no body and prints the report; the generation readout
+// is the store's gen (D26); the OPML review sheet labels a duplicate entry as
+// a duplicate, not as unresolved. Plus the two export downloads, which go
+// through the `nav` wrapper so a test can spy on them, and the Fetch panel's
+// per-feed log over the one fetch runner. The fetch is stubbed: the routes'
+// own tests are Go's.
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { shimDialog } from "../testkit/dialog"
+import type { OverviewView } from "../manage/types"
+
+vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+vi.mock("../api", async (importOriginal) => ({
+   ...(await importOriginal<typeof import("../api")>()),
+   apiStream: vi.fn(),
+}))
+
+import { apiStream } from "../api"
+import { setNotice } from "../manage/kit"
+import { invalidate } from "../manage/overview"
+import { nav } from "../manage/maintenance"
+import { mount } from "./store"
+import type { SectionCtx, SectionView } from "./types"
+
+const SNAPSHOT: OverviewView = {
+   feeds: [],
+   tags: [],
+   recipes: { default: {} },
+   gen: 7,
+   last_id: -1,
+   fetched_at: 0,
+   total: 0,
+   dedup_days: 30,
+   version: "0.9-test",
+}
+
+const json = (status: number, body: unknown): Response =>
+   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
+
+// The stubbed fetch: /api/overview answers the snapshot, anything else the
+// given status and body.
+function stubFetch(status = 200, body: unknown = {}) {
+   const f = vi.fn<FetchFn>(async (url) =>
+      json(url === "/api/overview" ? 200 : status, url === "/api/overview" ? SNAPSHOT : body),
+   )
+   vi.stubGlobal("fetch", f)
+   return f
+}
+
+let view: SectionView | null = null
+const open = vi.fn()
+const ctx = {
+   hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
+   go: vi.fn(),
+   open,
+   closer: () => () => {},
+} as SectionCtx
+
+// Mounts the section into the page and waits for the overview-fed panels.
+async function showMaintenanceDialog(sub: string | null = null): Promise<void> {
+   const host = document.createElement("section")
+   host.dataset.section = "store"
+   document.body.append(host)
+   view = mount(host, ctx)
+   view.show(sub)
+   await vi.waitFor(() => expect(panel("Duplicate window")).toBeDefined())
+}
+const dialog = (): HTMLElement => document.querySelector<HTMLElement>("section[data-section=store]")!
+const panels = (): HTMLElement[] => [...dialog().querySelectorAll<HTMLElement>("section.panel")]
+const panel = (heading: string): HTMLElement => panels().find((s) => s.querySelector("h3")?.textContent === heading)!
+const buttons = (): HTMLButtonElement[] => [...dialog().querySelectorAll<HTMLButtonElement>("button")]
+const button = (label: string): HTMLButtonElement => buttons().find((b) => b.textContent === label)!
+
+// The report <pre> is the store-check panel's only log.
+const report = (): string => panel("Store check").querySelector("pre")?.textContent ?? ""
+
+// Clicking runs an async handler; wait for its fetch → json → render chain.
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+const enc = new TextEncoder()
+const frame = (event: string, data: unknown): string => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+const streamOf = (text: string): ReadableStream<Uint8Array> =>
+   new ReadableStream<Uint8Array>({
+      start(c) {
+         c.enqueue(enc.encode(text))
+         c.close()
+      },
+   })
+
+beforeAll(shimDialog)
+
+beforeEach(() => {
+   document.body.replaceChildren()
+   invalidate()
+   setNotice(() => {})
+   vi.mocked(apiStream).mockReset()
+})
+
+afterEach(() => {
+   view?.dispose()
+   view = null
+   vi.unstubAllGlobals()
+})
+
+describe("the Store & data section", () => {
+   it("shows the store rollup, Fetch all with its log, Duplicate window, OPML and config exports, the store check, the generation and the versions, in that order", async () => {
+      const f = stubFetch()
+      await showMaintenanceDialog()
+      expect(f.mock.calls.map((c) => c[0])).toEqual(["/api/overview"])
+      expect(dialog().classList.contains("maintenance")).toBe(true)
+      const kids = [...dialog().children]
+      expect(kids[0].className).toBe("srr-store-rollup")
+      // The card's own actions row is not drawn: Fetch all is the panel below.
+      expect(dialog().querySelector(".srr-info-actions")).toBeNull()
+      expect(panels().map((p) => p.querySelector("h3")?.textContent)).toEqual([
+         "Fetch",
+         "Duplicate window",
+         "OPML",
+         "Store check",
+         "Generation",
+         "About",
+      ])
+      expect(dialog().querySelector("h3")?.textContent).not.toBe("Maintenance")
+   })
+
+   it("has no from-hash lookup and no inspect panel", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      expect(dialog().querySelector("input.hash-in")).toBeNull()
+      const labels = buttons().map((b) => b.textContent)
+      expect(labels).not.toContain("From hash")
+      expect(labels).not.toContain("Validate store")
+      expect(labels).toEqual(
+         expect.arrayContaining([
+            "Fetch all",
+            "Cancel",
+            "Import OPML",
+            "Export OPML",
+            "Export config (JSON)",
+            "Save",
+            "Check store",
+         ]),
+      )
+   })
+})
+
+describe("store check", () => {
+   it("POSTs /api/store/check with no body and prints the report", async () => {
+      const f = stubFetch(200, { ok: true, report: "store ok: 3 articles" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+
+      const call = f.mock.calls.find((c) => c[0] === "/api/store/check")!
+      expect(call).toBeDefined()
+      expect(call[1]?.method).toBe("POST")
+      expect(call[1]?.body).toBeUndefined()
+      expect(report()).toBe("store ok: 3 articles")
+   })
+
+   it("prefixes a failed check with FAILED and its error", async () => {
+      stubFetch(200, { ok: false, error: "2 errors", report: "feed 1: cb drift" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+      expect(report()).toBe("FAILED: 2 errors\n\nfeed 1: cb drift")
+   })
+
+   it("prints the server's error when the route is missing", async () => {
+      stubFetch(404, { error: "not found" })
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await settle()
+      expect(report()).toBe("not found")
+   })
+})
+
+describe("generation readout and About", () => {
+   it("shows the store's gen (D26), not srr's manifest number", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      expect(panel("Generation").querySelector(".gen-readout")?.textContent).toBe("gen 7")
+   })
+
+   it("names the server's version from the overview and the reader's from the build", async () => {
+      stubFetch()
+      await showMaintenanceDialog()
+      const lines = [...panel("About").querySelectorAll(".gen-readout")].map((e) => e.textContent)
+      expect(lines).toEqual(["server 0.9-test", "reader test"])
+   })
+})
+
+describe("exports", () => {
+   it("Export OPML navigates to /api/export", async () => {
+      stubFetch()
+      const assign = vi.spyOn(nav, "assign").mockImplementation(() => {})
+      await showMaintenanceDialog()
+      button("Export OPML").click()
+      expect(assign).toHaveBeenCalledWith("/api/export")
+      button("Export config (JSON)").click()
+      expect(assign).toHaveBeenCalledWith("/api/export?format=json")
+      assign.mockRestore()
+   })
+})
+
+describe("OPML review sheet", () => {
+   // The dry run marks an entry that resolves to the feed an earlier entry
+   // brings in (duplicate: true). It is an unchecked row like an unresolvable
+   // one, but labelled "duplicate" and counted apart.
+   it("labels a duplicate entry as a duplicate, not as unresolved", async () => {
+      const f = stubFetch(200, {
+         feeds: [{ title: "Blog feed", url: "https://blog.example.com/feed.xml" }],
+         skipped: [
+            {
+               title: "Blog home",
+               url: "https://blog.example.com/",
+               error: 'duplicate of an entry earlier in this file ("Blog feed"): both resolve to https://blog.example.com/feed.xml',
+               duplicate: true,
+            },
+            { title: "Gone", url: "https://gone.example.com/", error: "no feed found" },
+         ],
+      })
+      await showMaintenanceDialog()
+      const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, "files", { value: [new File(["<opml/>"], "feeds.opml")], configurable: true })
+      input.dispatchEvent(new Event("change"))
+      await vi.waitFor(() => expect(document.querySelectorAll("dialog.import-dialog .import-row")).toHaveLength(3))
+
+      const dry = f.mock.calls.find((c) => c[0] === "/api/import?dry_run=1")!
+      expect(dry[1]?.method).toBe("POST")
+      expect(dry[1]?.body).toBe("<opml/>")
+      expect((dry[1]?.headers as Record<string, string>)["Content-Type"]).toBe("application/xml")
+
+      const review = document.querySelector<HTMLDialogElement>("dialog.import-dialog")!
+      expect(review.className).toBe("srr-mdlg import-dialog srr-mdlg-lg")
+      expect(review.open).toBe(true)
+      const badges = [...review.querySelectorAll(".import-row")].map((row) =>
+         [...row.querySelectorAll(".import-url .dup, .import-url .unres")].map((b) => b.textContent).join(","),
+      )
+      expect(badges).toEqual(["", "duplicate", "unresolved"])
+      expect(review.querySelector(".count")?.textContent).toBe("1 of 3 selected · 1 unresolved · 1 duplicate")
+      // It opens over the page, which stays where it is.
+      expect(dialog().isConnected).toBe(true)
+   })
+})
+
+describe("Fetch all", () => {
+   it("streams the per-feed log over the one runner and ends with done.", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockResolvedValueOnce(
+         streamOf(
+            frame("feed", { id: 0, title: "Zero", new: 2 }) +
+               frame("feed", { id: 7, title: "Seven", error: "boom", new: 0 }) +
+               frame("done", {}),
+         ),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      expect(log.textContent).toBe("")
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(log.textContent).toContain("done."))
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(apiStream).mock.calls[0][0]).toBe("/api/fetch")
+      expect(log.textContent).toBe("#0 Zero: 2 new\n#7 Seven: ERROR boom\ndone.\n")
+      expect(button("Fetch all").disabled).toBe(false)
+      expect(button("Cancel").hidden).toBe(true)
+   })
+
+   // The cycle runs under the server's fetch loop, not the request (D104):
+   // Cancel only stops this stream, and the log says so.
+   it("Cancel stops watching the stream and says the cycle runs on", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockImplementationOnce(
+         async (_p, _q, o) =>
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  c.enqueue(new TextEncoder().encode(frame("feed", { id: 0, title: "Zero", new: 1 })))
+                  o?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")))
+               },
+            }),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(log.textContent).toContain("#0 Zero: 1 new"))
+      button("Cancel").click()
+      await vi.waitFor(() => expect(button("Cancel").hidden).toBe(true))
+      expect(log.textContent).toBe("#0 Zero: 1 new\nstopped watching: the cycle runs on to its end on the server.\n")
+   })
+})
+
+describe("Duplicate window", () => {
+   it('PUTs /api/dedup {days}, 0 resets, and notices "Duplicate window set to N days"', async () => {
+      const notices: string[] = []
+      setNotice((m) => notices.push(m))
+      const f = stubFetch(200, { dedup_days: 14 })
+      await showMaintenanceDialog()
+      const input = panel("Duplicate window").querySelector<HTMLInputElement>("input.dedup-in")!
+      expect(input.value).toBe("30")
+      input.value = "14"
+      button("Save").click()
+      await vi.waitFor(() => expect(notices).toEqual(["Duplicate window set to 14 days"]))
+      const put = f.mock.calls.find((c) => c[0] === "/api/dedup")!
+      expect(put[1]?.method).toBe("PUT")
+      expect(JSON.parse(put[1]?.body as string)).toEqual({ days: 14 })
+
+      // 0 is a value, never "empty": it resets, and the effective default shows.
+      f.mockImplementation(async (url) => json(200, url === "/api/overview" ? SNAPSHOT : { dedup_days: 30 }))
+      input.value = "0"
+      button("Save").click()
+      await vi.waitFor(() => expect(notices).toHaveLength(2))
+      expect(JSON.parse(f.mock.calls.filter((c) => c[0] === "/api/dedup")[1][1]?.body as string)).toEqual({ days: 0 })
+      expect(notices[1]).toBe("Duplicate window set to 30 days")
+      expect(input.value).toBe("30")
+   })
+})
+
+describe("sub fetch", () => {
+   it("starts a Fetch all on arrival and scrolls to its log", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockResolvedValueOnce(
+         streamOf(frame("feed", { id: 3, title: "Three", new: 1 }) + frame("done", {})),
+      )
+      const scroll = vi.fn()
+      Element.prototype.scrollIntoView = scroll
+      await showMaintenanceDialog("fetch")
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      await vi.waitFor(() => expect(log.textContent).toBe("#3 Three: 1 new\ndone.\n"))
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      expect(scroll).toHaveBeenCalled()
+      // Back to the top keeps the section and its log.
+      view!.show(null)
+      expect(log.textContent).toBe("#3 Three: 1 new\ndone.\n")
+      expect(apiStream).toHaveBeenCalledTimes(1)
+   })
+
+   it('with a cycle already running shows "a fetch is already running" and starts nothing', async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockImplementationOnce(
+         async (_p, _q, o) =>
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  o?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")))
+               },
+            }),
+      )
+      await showMaintenanceDialog()
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      view!.show("fetch")
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      expect(log.textContent).toBe("a fetch is already running\n")
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      view!.dispose()
+      await settle()
+      view = null
+   })
+})
+
+describe("leaving", () => {
+   it("during a Fetch all stops watching the stream without a word", async () => {
+      stubFetch()
+      let aborted = false
+      vi.mocked(apiStream).mockImplementationOnce(
+         async (_p, _q, o) =>
+            new ReadableStream<Uint8Array>({
+               start(c) {
+                  o?.signal?.addEventListener("abort", () => {
+                     aborted = true
+                     c.error(new DOMException("aborted", "AbortError"))
+                  })
+               },
+            }),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      view!.dispose()
+      await vi.waitFor(() => expect(aborted).toBe(true))
+      await settle()
+      expect(log.textContent).toBe("")
+      view = null
+   })
+
+   it("during a store check abandons it and prints nothing", async () => {
+      let signal: AbortSignal | undefined
+      const f = vi.fn<FetchFn>((url, init) => {
+         if (url === "/api/overview") return Promise.resolve(json(200, SNAPSHOT))
+         signal = init?.signal ?? undefined
+         return new Promise<Response>((_res, rej) =>
+            init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))),
+         )
+      })
+      vi.stubGlobal("fetch", f)
+      await showMaintenanceDialog()
+      button("Check store").click()
+      await vi.waitFor(() => expect(signal).toBeDefined())
+      expect(report()).toBe("running…")
+      view!.dispose()
+      await settle()
+      expect(signal!.aborted).toBe(true)
+      expect(report()).toBe("running…")
+      view = null
+   })
+})

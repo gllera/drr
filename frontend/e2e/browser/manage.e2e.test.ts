@@ -466,7 +466,7 @@ describe("browser: the management dialogs", () => {
          await waitDialog(page, "maintenance", "Maintenance")
          expect(
             await page.$$eval("dialog.srr-mdlg.maintenance section.panel > h3", (els) => els.map((e) => e.textContent)),
-         ).toEqual(["Fetch", "OPML", "Dedup pool", "Generation", "Store check", "About"])
+         ).toEqual(["Fetch", "OPML", "Duplicate window", "Generation", "Store check", "About"])
          const labels = await page.$$eval("dialog.srr-mdlg.maintenance button", (els) => els.map((e) => e.textContent))
          for (const l of [
             "Fetch all",
