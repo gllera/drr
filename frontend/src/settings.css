@@ -1,0 +1,235 @@
+/* settings.css — the full-page Settings view (settings/page.ts,
+   D206): one dialog.srr-mdlg.srr-settings drawn as a page, never
+   as a box: the header, then the section list beside the open section (a
+   desktop), or one of the two (a phone, under the split breakpoint; page.ts
+   hides the other). It carries srr-mdlg, so manage.css's rules match inside
+   it; the rules here undo that file's dialog box and lay out the page.
+   Imported by styles.css right after manage.css. A section's own rules go in
+   its marked region below. */
+
+dialog.srr-mdlg.srr-settings {
+   padding: 0;
+   border: 0;
+   border-radius: 0;
+   box-shadow: none;
+   min-width: 0;
+   color: var(--fg);
+   background: var(--bg);
+   font-family: var(--font-sans);
+
+   /* Scoped to [open]: a display on a closed <dialog> shows it. */
+   &[open] {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      width: 100vw;
+      max-width: 100vw;
+      height: 100dvh;
+      max-height: 100dvh;
+      margin: 0;
+   }
+
+   /* --- the header -------------------------------------------------------- */
+   & .srr-settings-head {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.4rem 1rem;
+      padding: max(0.6rem, env(safe-area-inset-top)) 1.25rem 0.6rem;
+      background: var(--surface-raised);
+      border-bottom: 1px solid var(--faint);
+   }
+   & .srr-settings-back,
+   & .srr-settings-done {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font: inherit;
+      font-size: var(--text-sm);
+      color: var(--fg);
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.35rem 0.8rem 0.35rem 0.55rem;
+      cursor: pointer;
+      &:hover {
+         background: var(--hover);
+      }
+   }
+   /* The phone's arrow: a 44px target, no frame. */
+   & .srr-settings-back {
+      justify-content: center;
+      width: 2.75rem;
+      height: 2.75rem;
+      margin: -0.3rem 0 -0.3rem -0.75rem;
+      padding: 0;
+      border: 0;
+   }
+   & .srr-settings-arrow {
+      width: 1.1rem;
+      height: 1.1rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+   }
+   & .srr-settings-back .srr-settings-arrow {
+      width: 1.4rem;
+      height: 1.4rem;
+   }
+   & .srr-settings-title {
+      margin: 0;
+      font-size: var(--text-lg);
+      font-weight: 600;
+   }
+   /* The ··· menu footer's readout (picker.renderStatus), on one line. */
+   & .srr-settings-status {
+      margin-left: auto;
+      font-size: 0.75rem;
+      color: var(--muted);
+      & > div {
+         display: flex;
+         flex-wrap: wrap;
+         align-items: baseline;
+         justify-content: flex-end;
+         gap: 0.1rem 0.75rem;
+      }
+      & .srr-status-version {
+         margin-top: 0;
+      }
+   }
+
+   /* --- the body: the section list beside the open section ----------------- */
+   & .srr-settings-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+   }
+   & .srr-settings-nav {
+      flex: none;
+      width: 15rem;
+      overflow-y: auto;
+      padding: 1rem 0.6rem;
+      border-right: 1px solid var(--faint);
+   }
+   & .srr-settings-group + .srr-settings-group {
+      margin-top: 1.1rem;
+   }
+   & .srr-settings-caption {
+      margin: 0 0 0.35rem;
+      padding: 0 0.6rem;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-2);
+   }
+   & .srr-settings-row {
+      display: block;
+      width: 100%;
+      text-align: left;
+      font: inherit;
+      color: var(--fg);
+      background: none;
+      border: 0;
+      border-radius: var(--radius);
+      padding: 0.45rem 0.6rem;
+      cursor: pointer;
+      &:hover {
+         background: var(--hover);
+      }
+      &[aria-current="page"] {
+         background: color-mix(in srgb, var(--accent) 12%, transparent);
+         font-weight: 600;
+      }
+   }
+   & .srr-settings-label {
+      display: block;
+   }
+   /* The phone list's second line; a desktop's column shows names alone. */
+   & .srr-settings-sub {
+      display: none;
+   }
+   /* The open section scrolls on its own, between the header and the foot. */
+   & .srr-settings-main {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 1.5rem 2rem max(2rem, env(safe-area-inset-bottom));
+   }
+   & .srr-settings-heading {
+      margin: 0 0 1rem;
+      font-size: var(--text-xl);
+      font-weight: 600;
+      &:focus {
+         outline: none;
+      }
+   }
+   & .srr-settings-section {
+      flex: 1 0 auto;
+      max-width: 60rem;
+   }
+   & .srr-settings-building {
+      margin: 0;
+      color: var(--fg-2);
+   }
+
+   /* --- a phone: one column, the list or the section ----------------------- */
+   @media (max-width: 999px) {
+      & .srr-settings-head {
+         padding-left: 1rem;
+         padding-right: 1rem;
+      }
+      & .srr-settings-body {
+         display: block;
+         overflow-y: auto;
+      }
+      & .srr-settings-nav {
+         width: auto;
+         overflow: visible;
+         padding: 1rem 0.75rem;
+         border-right: 0;
+      }
+      & .srr-settings-row {
+         min-height: 3.25rem;
+         padding: 0.55rem 0.75rem;
+         border-top: 1px solid var(--faint);
+         border-radius: 0;
+         &[aria-current="page"] {
+            background: none;
+            font-weight: inherit;
+         }
+      }
+      & .srr-settings-group .srr-settings-caption + .srr-settings-row {
+         border-top: 0;
+      }
+      & .srr-settings-sub {
+         display: block;
+         margin-top: 0.15rem;
+         font-size: var(--text-sm);
+         color: var(--fg-2);
+      }
+      & .srr-settings-main {
+         overflow: visible;
+         padding: 1.25rem 1rem max(2rem, env(safe-area-inset-bottom));
+      }
+   }
+}
+
+/* ── reading ── */
+
+/* ── shortcuts ── */
+
+/* ── feeds ── */
+
+/* ── categories ── */
+
+/* ── recipes ── */
+
+/* ── store ── */
+
+/* ── config ── */

@@ -144,6 +144,29 @@ export function openDialog(cls: string, ...kids: Node[]): HTMLDialogElement {
 // closeDialog closes and removes; a second call is a no-op.
 export const closeDialog = dialog.closeDialog
 
+// A Closer is what a form leaves by on Cancel, a Save or a confirmed Delete:
+// the dialog it sits in, or, for an editor drawn in place (a Settings
+// section's sub-view, D206), the function that leaves it. The
+// kit calls it at most once per Cancel, Save or Delete: a Delete from
+// dialogRow whose onDelete leaves through confirmDelete's `from` (the same
+// closer) is not left a second time (`deleting`, below). A Save's or a
+// Delete's call comes after the request's round trip, when the operator may
+// have moved on: a function closer must then do nothing, which a Settings
+// section's ctx.closer() guarantees (settings/types.ts).
+export type Closer = HTMLDialogElement | (() => void)
+
+// The Deletes dialogRow has in flight, each with the closer its form leaves
+// by and whether confirmDelete, given that closer as `from`, has left it
+// already. A record lives for one Delete click, so a Cancel or another Delete
+// on the same closer meanwhile is unaffected.
+const deleting = new Set<{ closer: Closer; left: boolean }>()
+
+// closeWith leaves by `c`: closes the dialog, or calls the function.
+export function closeWith(c: Closer): void {
+   if (typeof c === "function") c()
+   else closeDialog(c)
+}
+
 // confirmDialog is the modal confirm (never window.confirm). It stacks above
 // whatever dialog is open. Resolves true on the verb button ("Delete" unless
 // another is given), false on Cancel, Escape or the browser's own cancel.
@@ -174,13 +197,8 @@ export function confirmDialog(question: string, verb = "Delete"): Promise<boolea
 // `from` names it, since that dialog is the top one once the confirm closed).
 // A landed delete closes `from` before the notice, so the notice lands in the
 // dialog beneath it (the Recipes table, say) or in the app, not in an editor
-// about to go.
-export async function confirmDelete(
-   question: string,
-   path: string,
-   okMsg: string,
-   from?: HTMLDialogElement,
-): Promise<boolean> {
+// about to go; an editor in place (a function closer) is left the same way.
+export async function confirmDelete(question: string, path: string, okMsg: string, from?: Closer): Promise<boolean> {
    if (!(await confirmDialog(question))) return false
    try {
       await mapi("DELETE", path)
@@ -188,19 +206,20 @@ export async function confirmDelete(
       notice.show(errText(e))
       return false
    }
-   if (from) closeDialog(from)
+   if (from !== undefined) {
+      closeWith(from)
+      for (const d of deleting) if (d.closer === from) d.left = true
+   }
    await settle(okMsg)
    return true
 }
 
 // dialogRow builds the modal footer: Cancel + Save on the right, plus — when
 // an onDelete is given (an existing, deletable item) — a Delete button on the
-// left. onDelete resolves true on a confirmed delete, and the dialog closes.
-export function dialogRow(
-   dlg: HTMLDialogElement,
-   saveBtn: HTMLElement,
-   onDelete?: (() => Promise<boolean>) | null,
-): HTMLElement {
+// left. onDelete resolves true on a confirmed delete, and the dialog closes
+// (given a function closer, the editor in place is left), unless onDelete's
+// confirmDelete has left it already through `from`: once per Delete.
+export function dialogRow(dlg: Closer, saveBtn: HTMLElement, onDelete?: (() => Promise<boolean>) | null): HTMLElement {
    const kids: Node[] = []
    if (onDelete) {
       kids.push(
@@ -209,24 +228,30 @@ export function dialogRow(
             {
                class: "btn danger delete-left",
                onclick: async () => {
-                  if (await onDelete()) closeDialog(dlg)
+                  const d = { closer: dlg, left: false }
+                  deleting.add(d)
+                  try {
+                     if ((await onDelete()) && !d.left) closeWith(dlg)
+                  } finally {
+                     deleting.delete(d)
+                  }
                },
             },
             "Delete",
          ),
       )
    }
-   kids.push(h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Cancel"), saveBtn)
+   kids.push(h("button", { class: "btn", onclick: () => closeWith(dlg) }, "Cancel"), saveBtn)
    return h("div", { class: "row" }, ...kids)
 }
 
 // saveDialog is the shared try / refresh / close / notice / catch of every
 // modal's Save. Validation and the request body stay in the caller. True once
-// saved and closed; false when the dialog stays open showing errText in its
-// error box (a 409 while the fetch loop holds the lock, a validation 400, an
-// expired session beside the reload prompt).
+// saved and closed (a function closer called); false when the form stays open
+// showing errText in its error box (a 409 while the fetch loop holds the
+// lock, a validation 400, an expired session beside the reload prompt).
 export async function saveDialog(
-   dlg: HTMLDialogElement,
+   dlg: Closer,
    errBox: HTMLElement,
    doApi: () => Promise<unknown>,
    okMsg: string,
@@ -237,7 +262,7 @@ export async function saveDialog(
       errBox.textContent = errText(e)
       return false
    }
-   closeDialog(dlg)
+   closeWith(dlg)
    await settle(okMsg)
    return true
 }

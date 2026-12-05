@@ -294,14 +294,18 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
-   // RDR10 — the shortcuts card is a <dialog> built entirely in JS (no index.html
-   // skeleton to eyeball), so its roles/name have no other reviewer.
-   it("the keyboard-shortcuts card has no serious/critical violations", async () => {
+   // RDR10 — `?` opens the Settings page at Shortcuts (D206): a
+   // <dialog> built entirely in JS (no index.html skeleton to eyeball), its
+   // header, section list and the keys listing, so its roles and names have no
+   // other reviewer.
+   it("the Settings page at Shortcuts (the ? key) has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
          await page.keyboard.press("?")
-         await page.waitForSelector("dialog.srr-keys-dialog[open]")
-         await audit(page, "shortcuts card")
+         await page.waitForSelector(
+            'dialog.srr-settings[open] .srr-settings-section[data-section="shortcuts"] .srr-keys-group',
+         )
+         await audit(page, "settings page (shortcuts)")
       } finally {
          await close()
       }

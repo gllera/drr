@@ -375,6 +375,19 @@ export const clickMenuItem = (p: Page, label: string) =>
       return btn !== undefined
    }, label)
 
+// Open the Settings page the way the operator does (D206): ··· →
+// Settings…, then, when `section` is named (a section id: "feeds",
+// "config", …), its row in the section list, once that section is up.
+export async function openSettings(p: Page, section?: string): Promise<void> {
+   await p.click(".srr-settings")
+   await p.waitForSelector(".srr-ctxmenu")
+   if (!(await clickMenuItem(p, "Settings…"))) throw new Error("the ··· menu has no Settings…")
+   await p.waitForSelector("dialog.srr-settings[open]")
+   if (section === undefined) return
+   await p.click(`dialog.srr-settings .srr-settings-row[data-section="${section}"]`)
+   await p.waitForSelector(`dialog.srr-settings .srr-settings-section[data-section="${section}"]`)
+}
+
 // The snackbar's text once it shows `text`, and its action button's click.
 export const waitSnackbar = (p: Page, text: string) =>
    p.waitForFunction(

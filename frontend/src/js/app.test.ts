@@ -147,6 +147,9 @@ const nav = vi.hoisted(() => {
       // The effective relevance threshold and its cycle (D189).
       minTier: vi.fn(() => 0),
       cycleMinTier: vi.fn(),
+      // The Settings page's writes, through app.ts's hooks (D206).
+      setMinTier: vi.fn(),
+      setCategoryMode: vi.fn(),
       cardTier: vi.fn<(id: number) => number | null>(() => null),
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
       // answers readstate's handle, or null when nothing is offered.
@@ -332,6 +335,16 @@ const manage = vi.hoisted(() => ({
 }))
 vi.mock("./manage/recipes", () => ({ showRecipesDialog: manage.showRecipesDialog }))
 vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: manage.showMaintenanceDialog }))
+
+// The Settings page (settings/page.test.ts owns it, D206): app.ts
+// hands it the reader hooks and the status readout, opens it from `?`, and
+// keeps its readout live beside the menu footer's.
+const settingsPage = vi.hoisted(() => ({
+   setup: vi.fn(),
+   openSettings: vi.fn(),
+   refreshStatus: vi.fn(),
+}))
+vi.mock("./settings/page", () => settingsPage)
 
 // Live content sync: app.ts only wires it (refresh.init with the background
 // guard and the instance re-route). The polls themselves are refresh.test.ts's
@@ -3861,6 +3874,50 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       expect(picker.close).not.toHaveBeenCalled()
    })
 
+   // The Settings page's Reading section changes the same three reader
+   // settings through hooks app.ts hands it (D206): nav's own
+   // writes, plus the placeholder re-entry Show read and the threshold make.
+   // The page is a dialog over the reader, never the lane sheet, so nothing
+   // here keeps a sheet open.
+   it("hands the Settings page hooks over nav's writes, re-deriving a reader placeholder", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
+      hashTo("#2")
+      await flush()
+      seedCursor(-1)
+      expect(settingsPage.setup).toHaveBeenCalledTimes(1)
+      const { hooks, status } = settingsPage.setup.mock.calls[0][0] as {
+         hooks: { setShowRead(on: boolean): void; setCategoryMode(on: boolean): void; setMinTier(t: number): void }
+         status: () => HTMLElement
+      }
+      nav.setUnreadOnly.mockClear()
+      nav.reenterLane.mockClear()
+      hooks.setShowRead(true)
+      await flush()
+      expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
+      expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+      hooks.setMinTier(0)
+      await flush()
+      expect(nav.setMinTier).toHaveBeenCalledWith(0)
+      expect(nav.reenterLane).toHaveBeenCalledTimes(2)
+      hooks.setCategoryMode(true)
+      expect(nav.setCategoryMode).toHaveBeenCalledWith(true)
+      // The readout is the menu footer's: picker.renderStatus over a fresh box.
+      picker.renderStatus.mockClear()
+      const box = status()
+      expect(picker.renderStatus).toHaveBeenCalledWith(box)
+   })
+
+   // The Settings header's readout is the menu footer's, kept live by the
+   // same pickerStatus effect (D206).
+   it("the effect that refreshes the menu footer refreshes the Settings readout too", async () => {
+      await boot()
+      settingsPage.refreshStatus.mockClear()
+      M!.refreshError.set("boom")
+      await flush()
+      expect(settingsPage.refreshStatus).toHaveBeenCalledTimes(1)
+   })
+
    // `t` steps the same threshold from the keyboard, on any surface, and only
    // with a relevance profile (D189).
    describe("the T key", () => {
@@ -4168,7 +4225,18 @@ describe("settings menu — the ··· button", () => {
          "Maintenance…",
          "—",
          "Shortcuts and gestures…",
+         "—",
+         "Settings…",
       ])
+   })
+
+   it("'Settings…' opens the Settings page", async () => {
+      await boot()
+      openMenu()
+      menuCall()
+         .items.find((i) => i.label === "Settings…")!
+         .action()
+      expect(settingsPage.openSettings).toHaveBeenCalledWith()
    })
 
    // RDR10 — the shortcuts card must be reachable without already knowing the
@@ -5004,15 +5072,20 @@ describe("surface-agnostic keys — / and ?", () => {
       nav.searchScope.mockReturnValue("")
    })
 
-   it("? opens the shortcuts card from either surface", async () => {
+   // `?` opens Settings at Shortcuts (D206), the page that holds
+   // the listing the shortcuts card was.
+   it("? opens Settings at Shortcuts from either surface", async () => {
       await boot()
       const e = key("?")
       expect(e.defaultPrevented).toBe(true)
-      expect(dropdown.showShortcutsDialog).toHaveBeenCalledTimes(1)
+      expect(settingsPage.openSettings).toHaveBeenCalledTimes(1)
+      expect(settingsPage.openSettings).toHaveBeenCalledWith("shortcuts")
       hashTo("#3") // reader
       await flush()
       key("?")
-      expect(dropdown.showShortcutsDialog).toHaveBeenCalledTimes(2)
+      expect(settingsPage.openSettings).toHaveBeenCalledTimes(2)
+      expect(settingsPage.openSettings).toHaveBeenLastCalledWith("shortcuts")
+      expect(dropdown.showShortcutsDialog).not.toHaveBeenCalled()
    })
 
    it("both keys are inert while typing in a text field", async () => {
@@ -5021,7 +5094,7 @@ describe("surface-agnostic keys — / and ?", () => {
       nav.applyFilter.mockClear()
       const q = key("?", input)
       const slash = key("/", input)
-      expect(dropdown.showShortcutsDialog).not.toHaveBeenCalled()
+      expect(settingsPage.openSettings).not.toHaveBeenCalled()
       expect(nav.applyFilter).not.toHaveBeenCalled()
       // Not merely ignored — not swallowed either, so the characters still type.
       expect(q.defaultPrevented).toBe(false)
@@ -5032,7 +5105,7 @@ describe("surface-agnostic keys — / and ?", () => {
       await boot()
       picker.isOpen.mockReturnValue(true)
       key("?")
-      expect(dropdown.showShortcutsDialog).not.toHaveBeenCalled()
+      expect(settingsPage.openSettings).not.toHaveBeenCalled()
    })
 })
 

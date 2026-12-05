@@ -26,9 +26,13 @@ vi.mock("./els", () => ({ el: { settings: document.createElement("button") } }))
 vi.mock("./manage/recipes", () => ({ showRecipesDialog: vi.fn(async () => {}) }))
 vi.mock("./manage/categories", () => ({ showCategoriesDialog: vi.fn(async () => {}) }))
 vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: vi.fn(async () => {}) }))
+// The Settings page is its own module's (settings/page.test.ts,
+// D206); the menu only opens it.
+vi.mock("./settings/page", () => ({ openSettings: vi.fn() }))
 
 import * as menus from "./menus"
 import * as picker from "./picker"
+import * as settings from "./settings/page"
 
 const showSnackbar = vi.fn<(text: string, action?: { label: string; run: () => void }) => void>()
 const hideSnackbar = vi.fn()
@@ -123,6 +127,7 @@ describe("the settings menu's mark all read", () => {
          "Categories…",
          "Maintenance…",
          "Shortcuts and gestures…",
+         "Settings…",
       ])
       expect(row("Search articles…").disabled).toBe(false)
    })
@@ -148,8 +153,23 @@ describe("the settings menu's mark all read", () => {
          "Maintenance…",
          "—",
          "Shortcuts and gestures…",
+         "—",
+         "Settings…",
       ])
-      expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(3)
+      expect(menu.querySelectorAll('[role="separator"]')).toHaveLength(4)
+   })
+
+   it("the menu ends with a rule and Settings…, which opens Settings", () => {
+      openSettings()
+      const menu = document.querySelector(".srr-ctxmenu")!
+      const items = [...menu.children].filter(
+         (n) => n.classList.contains("srr-ctxmenu-item") || n.classList.contains("srr-ctxmenu-sep"),
+      )
+      expect(items.at(-2)!.classList.contains("srr-ctxmenu-sep")).toBe(true)
+      expect(items.at(-1)!.textContent).toBe("Settings…")
+      row("Settings…").click()
+      expect(settings.openSettings).toHaveBeenCalledTimes(1)
+      expect(settings.openSettings).toHaveBeenCalledWith()
    })
 
    it("'Manage feeds…' opens the picker in Manage mode", () => {

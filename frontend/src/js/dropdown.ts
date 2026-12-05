@@ -279,7 +279,10 @@ const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; touch?: boolean; rows: Rea
    },
 ]
 
-function shortcutsContent(close: () => void): DocumentFragment {
+// The listing, as the card shows it with a Close (`close`), and as the
+// Settings page's Shortcuts section shows it without one: a page has its own
+// way out (D206).
+export function shortcutsContent(close?: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
    for (const group of SHORTCUT_GROUPS) {
       const section = el("div", "srr-keys-group")
@@ -312,6 +315,7 @@ function shortcutsContent(close: () => void): DocumentFragment {
       section.appendChild(dl)
       frag.appendChild(section)
    }
+   if (close === undefined) return frag
    const actions = el("div", "srr-keys-actions")
    // The card is pure reading, so this button is also where showModal puts
    // the focus (the card's first focusable): a card with none would land it

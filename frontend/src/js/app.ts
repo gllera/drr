@@ -4,16 +4,16 @@
 // snackbar, the unread badge / document.title readout, the keyboard
 // map, the boot wiring, and the service-worker registration.
 //
-// The four controllers it wires — reader.ts (the article surface), pin-ui.ts (the
-// offline-pin + SW message protocol), search-ui.ts (title search) and menus.ts
-// (the settings + mark menus) — never import this module. Whatever they need
+// The controllers it wires — reader.ts (the article surface), pin-ui.ts (the
+// offline-pin + SW message protocol), search-ui.ts (title search), menus.ts
+// (the settings + mark menus) and settings/page.ts (the full-page Settings
+// view, D206) — never import this module. Whatever they need
 // from here arrives through their setup() deps or as explicit arguments, which is
 // what keeps the module graph acyclic; the shared DOM reference map lives in the
 // leaf els.ts for the same reason.
 import * as data from "./data"
 import * as digestRead from "./digest-read"
 import { closeDialog, showDialog, topDialog, type DialogOpts } from "./dialog"
-import { showShortcutsDialog } from "./dropdown"
 import { el } from "./els"
 import { registerEffects } from "./effects"
 import { countBadge } from "./fmt"
@@ -41,6 +41,8 @@ import * as refresh from "./refresh"
 import { collapseBrokenMedia, handleFragmentClick, handleRouteClick } from "./sanitize"
 import { elementScroller, windowScroller } from "./scroller"
 import * as searchUI from "./search-ui"
+import * as settings from "./settings/page"
+import type { ReaderHooks } from "./settings/types"
 import { initSplit, isSplit, onSplitChange } from "./split"
 import { arrayEqual, effect, onChange } from "./signals"
 import { lsGet, lsSet } from "./storage"
@@ -766,6 +768,23 @@ function cycleTier() {
    void keepingSheet(rerunPlaceholder)
 }
 
+// The Settings page's Reading section sets the same three reader settings
+// (D206): nav's writes, then the reconciliation Show read and
+// the threshold make (a reader placeholder re-derived). The page is a dialog
+// over the reader, never the lane sheet, so there is no sheet to keep open.
+// The list switch's mode needs none: the lane on screen stays.
+const settingsHooks: ReaderHooks = {
+   setShowRead: (on) => {
+      nav.setUnreadOnly(!on)
+      void rerunPlaceholder()
+   },
+   setMinTier: (t) => {
+      nav.setMinTier(t)
+      void rerunPlaceholder()
+   },
+   setCategoryMode: (on) => nav.setCategoryMode(on),
+}
+
 // A modal over the reader (the picker, the image lightbox, the player view, any
 // <dialog>) owns input while up. A dialog's keys never reach app.ts
 // (dialog.ts); this is for the touch input the document's gesture machine
@@ -1060,6 +1079,16 @@ async function init() {
       showSnackbar,
       hideSnackbar,
    })
+   // The full-page Settings view (D206): the reader settings'
+   // hooks, and its header's readout, the menu footer's (picker.renderStatus).
+   settings.setup({
+      hooks: settingsHooks,
+      status: () => {
+         const box = document.createElement("div")
+         picker.renderStatus(box)
+         return box
+      },
+   })
    // A digest edition's action shares mark all read's Undo snackbar (D167).
    digestRead.setup({ showSnackbar, hideSnackbar })
    // The management dialogs' outcome notice is the snackbar (no action).
@@ -1227,9 +1256,10 @@ async function init() {
       // `/` is search (RDR8): on the list it toggles the bar, and from the reader
       // it switches to the list in search mode — search is a list filter mode, so
       // reaching it from an article used to mean going back by hand first.
-      // `?` is the shortcuts card (RDR10) — the app's two keymaps had no in-UI
-      // listing at all, and a key that only works on one surface is a poor place
-      // to document keys that work on both.
+      // `?` is the shortcuts listing (RDR10), Settings' Shortcuts section since
+      // D206 — the app's two keymaps had no in-UI listing at all,
+      // and a key that only works on one surface is a poor place to document
+      // keys that work on both.
       if (e.key === "/") {
          e.preventDefault()
          searchUI.toggleSearch()
@@ -1237,7 +1267,7 @@ async function init() {
       }
       if (e.key === "?") {
          e.preventDefault()
-         showShortcutsDialog()
+         settings.openSettings("shortcuts")
          return
       }
       // `t` steps the relevance threshold (D189) as the lane sheet's
@@ -1333,7 +1363,11 @@ async function init() {
          unreadTotal: nav.allUnread,
          setListTitle: () => setTitle(listTitle()),
          applyUnreadTotal,
-         refreshSettingsStatus: menus.refreshSettingsStatus,
+         // The menu footer's readout, and the Settings header's, the same one.
+         refreshSettingsStatus: () => {
+            menus.refreshSettingsStatus()
+            settings.refreshStatus()
+         },
          chromeOf: nav.chromeOf,
          applyChrome: reader.applyChrome,
          paintSaveButton: reader.paintSaveButton,

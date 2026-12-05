@@ -41,8 +41,8 @@ let fetching: AbortController | null = null
 // `unread` is the group's badge number (nav.allUnread or nav.tagUnread).
 // Freshness and the search-index state stay out (the settings menu's status
 // footer owns both), and pack internals (generation, latest-pack names) never
-// show.
-function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): DocumentFragment {
+// show. Exported for the Settings page's sections (D206).
+export function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): DocumentFragment {
    const frag = document.createDocumentFragment()
 
    // The store's own heartbeat first (admin's pulse alarm, moved here: Part B
@@ -100,7 +100,7 @@ function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number): Docu
 // read when the card opens. The card itself paints from the resident state, so
 // the row joins once the overview is in hand (at once when it already is); a
 // failed read leaves the card without the row.
-async function addSortingRow(dl: HTMLDListElement): Promise<void> {
+export async function addSortingRow(dl: HTMLDListElement): Promise<void> {
    const snap = overview() ?? (await loadOverview().catch(() => null))
    if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting, noSourcesAnywhere(snap)))
 }

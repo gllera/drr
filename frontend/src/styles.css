@@ -1,5 +1,6 @@
 @import "./tokens.css";
 @import "./manage.css";
+@import "./settings.css";
 
 /* The one hidden rule. A class's `display` (flex, grid, inline-flex) beats the
    UA's [hidden]{display:none} by origin, which used to be re-fixed rule by rule

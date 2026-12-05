@@ -5,7 +5,8 @@
 // lane (search, mark all read), this device (the reading and image-proxy
 // dialogs, the category-mode toggle), the server (the three management surfaces — the picker's Manage
 // mode, Recipes, Maintenance; admin-integration design §4) and help (the
-// shortcuts card), over the freshness status footer. The
+// shortcuts card), then Settings…, the full-page Settings view, over the
+// freshness status footer. The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
 // dropdown.showContextMenu, so nothing here re-renders in place.
@@ -30,6 +31,7 @@ import { showRecipesDialog } from "./manage/recipes"
 import * as nav from "./nav"
 import * as picker from "./picker"
 import { enterSearch } from "./search-ui"
+import { openSettings } from "./settings/page"
 
 export interface MenuDeps {
    // The retryable error popup (the pin row's only app-level need).
@@ -100,7 +102,8 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 // surface owned minus the filter picker (its own overlay now, opened from the
 // lane capsule's name), the Show-read toggle (moved to the picker's header) and
 // the category mode (the picker's list switch, D152).
-// Four groups, separated by rules and ordered by how often each is reached for:
+// Four groups and Settings…, separated by rules and ordered by how often each
+// is reached for:
 //
 //   this lane     Search articles… · [Mark all as read]
 //   this device   Reading… · Image proxy…  (device preferences)
@@ -108,6 +111,7 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 //                 writes shared config — set apart from the device rows above)
 //   help          Shortcuts and gestures…, next to the status footer (freshness,
 //                 version), so the tail reads as "about"
+//   Settings…     the full-page Settings view (settings/page.ts)
 //
 // Items derive fresh on every open (the mark gate), so nothing needs
 // re-rendering in place.
@@ -136,6 +140,10 @@ function settingsMenuItems(): MenuItem[] {
       // shortcut is the one place a keymap must not be the ONLY way in. It also
       // lists the touch gestures, each of which is otherwise invisible.
       { label: "Shortcuts and gestures…", action: showShortcutsDialog },
+      // The full-page Settings view (D206), last, after its own
+      // rule: every setting above moves into it, section by section.
+      { separator: true },
+      { label: "Settings…", action: () => openSettings() },
    )
    return items
 }

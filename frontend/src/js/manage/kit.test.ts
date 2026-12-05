@@ -301,6 +301,31 @@ describe("confirmDelete", () => {
       await expect(failed).resolves.toBe(false)
       expect(shown).toEqual(["the fetch loop holds the store lock — retry (store busy)"])
    })
+
+   // An editor drawn in place (a Settings section's sub-view,
+   // D206) has no dialog to close: its closer is the function
+   // that leaves it, called once the delete landed, before the notice.
+   it("confirmDelete with a function closer calls it after the delete lands", async () => {
+      const calls: string[] = []
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async (url: string, init?: RequestInit) => {
+            calls.push(`${init?.method} ${url}`)
+            return json(200, url === "/api/overview" ? OVERVIEW : {})
+         }),
+      )
+      setNotice((t) => calls.push(`notice ${t}`))
+      const leave = vi.fn(() => calls.push("leave"))
+      const declined = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+      dialogs()[0].dispatchEvent(key("Escape"))
+      await expect(declined).resolves.toBe(false)
+      expect(leave).not.toHaveBeenCalled()
+      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+      dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+      await expect(p).resolves.toBe(true)
+      expect(leave).toHaveBeenCalledTimes(1)
+      expect(calls).toEqual(["DELETE /api/feeds/0", "leave", "GET /api/overview", "notice Deleted Zero"])
+   })
 })
 
 describe("saveDialog", () => {
@@ -340,6 +365,31 @@ describe("saveDialog", () => {
       expect(shown).toEqual(["Saved Zero"])
    })
 
+   it("saveDialog with a function closer calls it instead of closing a dialog", async () => {
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async () => json(200, OVERVIEW)),
+      )
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      const leave = vi.fn()
+      const err = h("div")
+      const failed = await saveDialog(
+         leave,
+         err,
+         async () => {
+            throw new ApiError("http", 409, "PUT /api/feeds/0: 409 store busy", "store busy")
+         },
+         "Saved",
+      )
+      expect(failed).toBe(false)
+      expect(leave).not.toHaveBeenCalled()
+      await expect(saveDialog(leave, err, async () => ({}), "Saved Zero")).resolves.toBe(true)
+      expect(leave).toHaveBeenCalledTimes(1)
+      expect(dialogs()).toEqual([])
+      expect(shown).toEqual(["Saved Zero"])
+   })
+
    it("notice is a no-op until app.ts sets it", () => {
       setNotice(() => {})
       expect(() => notice.show("x")).not.toThrow()
@@ -367,6 +417,77 @@ describe("dialogRow", () => {
       expect([...row2.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Cancel", "Save"])
       row2.querySelector("button")!.click()
       expect(e.isConnected).toBe(false)
+   })
+
+   it("dialogRow's Cancel calls a function closer", async () => {
+      const leave = vi.fn()
+      const save = h("button", { class: "btn primary" }, "Save")
+      let answer = false
+      const row = dialogRow(leave, save, async () => answer)
+      const [del, cancel] = [...row.querySelectorAll("button")]
+      cancel.click()
+      expect(leave).toHaveBeenCalledTimes(1)
+      del.click()
+      await Promise.resolve()
+      expect(leave).toHaveBeenCalledTimes(1)
+      answer = true
+      del.click()
+      await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(2))
+   })
+
+   // Every in-place editor hands its closer to both dialogRow and its
+   // onDelete's confirmDelete (D206). confirmDelete leaves before
+   // the settle; dialogRow must not leave again after it, a round trip later,
+   // when the operator may be in another editor by then.
+   it("Delete through dialogRow over confirmDelete calls a function closer exactly once", async () => {
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async (url: string) => json(200, url === "/api/overview" ? OVERVIEW : {})),
+      )
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      const leave = vi.fn()
+      const save = h("button", { class: "btn primary" }, "Save")
+      // An onDelete that awaits before it confirms is the same Delete.
+      const row = dialogRow(leave, save, async () => {
+         await Promise.resolve()
+         return confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+      })
+      row.querySelector<HTMLButtonElement>("button.delete-left")!.click()
+      await vi.waitFor(() => expect(dialogs()).toHaveLength(1))
+      dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+      await vi.waitFor(() => expect(shown).toEqual(["Deleted Zero"]))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(leave).toHaveBeenCalledTimes(1)
+   })
+
+   it("a Cancel on the same closer during a Delete's settle still leaves, and the Delete adds no leave", async () => {
+      let release: () => void = () => {}
+      const held = new Promise<void>((r) => (release = r))
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async (url: string) => {
+            if (url === "/api/overview") await held
+            return json(200, url === "/api/overview" ? OVERVIEW : {})
+         }),
+      )
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      const leave = vi.fn()
+      const save = h("button", { class: "btn primary" }, "Save")
+      const first = dialogRow(leave, save, () => confirmDelete("Delete?", "/api/feeds/0", "Deleted Zero", leave))
+      first.querySelector<HTMLButtonElement>("button.delete-left")!.click()
+      dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+      await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(1))
+      // The overview re-read is held: the operator opens another editor drawn
+      // with the same closer and cancels it.
+      const second = dialogRow(leave, save, null)
+      second.querySelector<HTMLButtonElement>("button")!.click()
+      expect(leave).toHaveBeenCalledTimes(2)
+      release()
+      await vi.waitFor(() => expect(shown).toEqual(["Deleted Zero"]))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(leave).toHaveBeenCalledTimes(2)
    })
 })
 
