@@ -3,6 +3,7 @@
 // entries, the summaries and the line locator.
 import { describe, expect, it } from "vitest"
 import { entrySummary, joinDoc, lineCount, locateLine, sectionSummary, splitDoc } from "./config-outline"
+import type { Outline } from "./config-outline"
 
 const DOC = [
    "# drr configuration",
@@ -199,6 +200,21 @@ describe("summaries", () => {
       expect(label.endsWith("…")).toBe(true)
    })
 
+   it("an entry holding only whitespace reads (empty) and leaves the section's count", () => {
+      const o = splitDoc(DOC)
+      const f = o.sections.find((s) => s.key === "feeds")!
+      f.entries[1].text = "  \n\n"
+      expect(entrySummary(f, f.entries[1])).toEqual({ label: "(empty)", detail: "" })
+      expect(sectionSummary(f)).toBe("feeds (2)")
+      f.entries[2].text = ""
+      expect(entrySummary(f, f.entries[2])).toEqual({ label: "(empty)", detail: "" })
+      expect(sectionSummary(f)).toBe("feeds (1)")
+      const r = o.sections.find((s) => s.key === "recipes")!
+      r.entries[0].text = " \t\n"
+      expect(entrySummary(r, r.entries[0])).toEqual({ label: "(empty)", detail: "" })
+      expect(sectionSummary(r)).toBe("recipes (1)")
+   })
+
    it("describes a block scalar by its first line and a lead entry by name", () => {
       const p = sec("relevance_profile: |\n  I like Go\n  and Rust\n", "relevance_profile")
       expect(sectionSummary(p)).toBe("relevance_profile: I like Go")
@@ -233,6 +249,85 @@ describe("locateLine", () => {
       const target = lineOf(DOC, "url: https://a.example.com/feed")
       o.sections[ri].entries[0].text += "    extra: 1\n    more: 2\n"
       expect(locateLine(o, target + 2)).toEqual({ section: fi, entry: 0, line: 3 })
+   })
+})
+
+// A box can lose its final newline (a paste without one, a Backspace on its
+// last empty line): joinDoc then ends it with one when a non-empty piece
+// follows, so the next block never continues its last line, and locateLine
+// counts the lines the same way.
+describe("a piece without a final newline (D205)", () => {
+   const pieceOf = (o: Outline, at: { section: number; entry: number }): string =>
+      at.entry < 0 ? o.sections[at.section].head : o.sections[at.section].entries[at.entry].text
+   // Every line of the joined text is, whole, the line locateLine names in its piece.
+   function agrees(o: Outline): void {
+      const joined = joinDoc(o)
+      const rows = joined.split("\n")
+      const n = lineCount(joined)
+      for (let i = 1; i <= n; i++) {
+         const at = locateLine(o, i)
+         expect(at, `line ${i}`).not.toBeNull()
+         expect(pieceOf(o, at!).split("\n")[at!.line - 1], `line ${i}`).toBe(rows[i - 1])
+      }
+      expect(locateLine(o, n + 1)).toBeNull()
+   }
+   const find = (o: Outline, key: string) => o.sections.find((s) => s.key === key)!
+
+   it("a middle entry ends with a newline before the next entry", () => {
+      const o = splitDoc(DOC)
+      find(o, "feeds").entries[0].text = "  - id: 0\n    title: Alpha"
+      const joined = joinDoc(o)
+      expect(joined).toBe(DOC.replace("    title: Alpha\n    url: https://a.example.com/feed\n", "    title: Alpha\n"))
+      expect(joined).toContain("    title: Alpha\n  # was: Beta old\n  - id: 12\n")
+      agrees(o)
+   })
+
+   it("a section's last entry ends with a newline before the next section", () => {
+      const o = splitDoc(DOC)
+      find(o, "transforms").entries[0].text = "  deals: |\n    New prompt from clipboard"
+      find(o, "relevance_profile").entries[0].text = "relevance_profile: |\n  Me"
+      const joined = joinDoc(o)
+      expect(joined).toContain("  deals: |\n    New prompt from clipboard\ncategories:\n")
+      expect(joined).toContain("relevance_profile: |\n  Me\ncategory_sources:\n")
+      expect(splitDoc(joined).sections.map((s) => s.key)).toEqual(o.sections.map((s) => s.key))
+      agrees(o)
+   })
+
+   it("an empty piece between changes nothing: the next non-empty one starts its own line", () => {
+      const o = splitDoc(DOC)
+      const feeds = find(o, "feeds")
+      feeds.entries[0].text = "  - id: 0"
+      feeds.entries[1].text = ""
+      expect(joinDoc(o).endsWith("  - id: 0\n  - title: Gamma\n    url: https://g.example.com/rss\n")).toBe(true)
+      agrees(o)
+   })
+
+   it("the document's last non-empty piece is joined as it is", () => {
+      const o = splitDoc(DOC)
+      const feeds = find(o, "feeds")
+      feeds.entries[2].text = "  - title: Gamma"
+      expect(joinDoc(o).endsWith('    title: "Beta \\"B\\""\n  - title: Gamma')).toBe(true)
+      agrees(o)
+      feeds.entries[2].text = ""
+      feeds.entries[1].text = "  - id: 12"
+      expect(joinDoc(o).endsWith("    url: https://a.example.com/feed\n  - id: 12")).toBe(true)
+      agrees(o)
+   })
+
+   it("locateLine agrees with joinDoc over random cuts of the pieces", () => {
+      const rnd = mulberry32(4)
+      for (let n = 0; n < 200; n++) {
+         const o = splitDoc(DOC)
+         for (const s of o.sections) {
+            for (const e of s.entries) {
+               const r = rnd()
+               if (r < 0.2) e.text = ""
+               else if (r < 0.5) e.text = e.text.replace(/\n$/, "")
+               else if (r < 0.6) e.text = " \t"
+            }
+         }
+         agrees(o)
+      }
    })
 })
 

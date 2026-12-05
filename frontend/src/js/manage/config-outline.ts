@@ -8,6 +8,13 @@
 // line lands in exactly one piece (a section's head or one of its entries).
 // Nothing is dropped, added or normalised.
 //
+// A box can lose its final newline (a paste without one, a Backspace on its
+// last, empty line), which splitDoc never leaves on a piece another follows.
+// So joinDoc ends a non-empty piece that lacks one with "\n" when a later piece
+// is non-empty: the next block starts its own line instead of continuing the
+// box's last one, and the text Review posts is the blocks as shown. The last
+// non-empty piece is joined as it is. locateLine counts lines the same way.
+//
 // It never parses YAML. It only decides where a block begins and ends, from
 // each line's indent and its first characters, in one linear pass over the
 // lines; the server is the only parser. That is why a block scalar's
@@ -46,6 +53,8 @@ const BLOCK_INDICATOR = /^[|>][+\-\d]{0,2}$/
 
 const splitLines = (t: string): string[] => t.match(/[^\n]*\n|[^\n]+/g) ?? []
 const isBlank = (l: string): boolean => l.trim() === ""
+// A whole entry's text that holds only whitespace: an emptied box. It stops at the first other character.
+const isBlankText = (t: string): boolean => !/\S/.test(t)
 const isComment = (l: string): boolean => l.trim().startsWith("#")
 const indentOf = (l: string): number => /^[ \t]*/.exec(l)![0].length
 const isDash = (l: string): boolean => {
@@ -138,11 +147,20 @@ function cutSection(sl: string[], topIdx: number): OutlineSection {
    return { key, kind: "collection", list, head: sl.slice(0, topIdx + 1).join(""), entries }
 }
 
+// The pieces in document order: each section's head, then its entries' texts.
+function* pieces(o: Outline): Generator<string> {
+   for (const s of o.sections) {
+      yield s.head
+      for (const e of s.entries) yield e.text
+   }
+}
+
 export function joinDoc(o: Outline): string {
    let out = ""
-   for (const s of o.sections) {
-      out += s.head
-      for (const e of s.entries) out += e.text
+   for (const p of pieces(o)) {
+      if (p === "") continue
+      if (out !== "" && !out.endsWith("\n")) out += "\n" // the piece before lost its final newline
+      out += p
    }
    return out
 }
@@ -159,6 +177,7 @@ function isBlockOrEmpty(v: string): boolean {
 
 export function entrySummary(s: OutlineSection, e: OutlineEntry): Summary {
    if (s.kind === "about") return { label: "About this document", detail: "" }
+   if (isBlankText(e.text)) return { label: "(empty)", detail: "" }
    if (e.key === LEAD && s.kind === "collection") return { label: "(before the first entry)", detail: "" }
    const lines = splitLines(e.text)
    const at = lines.findIndex(isContent)
@@ -183,24 +202,25 @@ export function entrySummary(s: OutlineSection, e: OutlineEntry): Summary {
    })
    const name = f.title || f.path || f.name || startLine.trim()
    const id = f.id
-   return { label: cut(id ? `${id} ${name}` : `new ${name}`), detail: cut(f.url ?? "") }
+   return { label: cut(id !== undefined && id !== "" ? `${id} ${name}` : `new ${name}`), detail: cut(f.url ?? "") }
 }
 
 export function sectionSummary(s: OutlineSection): string {
    if (s.kind === "about") return "About this document"
-   if (s.kind === "collection") return cut(`${s.key} (${s.entries.filter((e) => e.key !== LEAD).length})`)
+   if (s.kind === "collection")
+      return cut(`${s.key} (${s.entries.filter((e) => e.key !== LEAD && !isBlankText(e.text)).length})`)
    const d = entrySummary(s, s.entries[0]).detail
    return cut(d === "" ? s.key : `${s.key}: ${d}`)
 }
 
 export function locateLine(o: Outline, line: number): { section: number; entry: number; line: number } | null {
-   // next: the document line the next piece's first character lands on. A piece without a final newline
-   // leaves its last line open, and the following piece continues it.
+   // next: the document line the next piece's first character lands on. Every piece's lines are whole
+   // lines of the joined text: one without a final newline gets one from joinDoc when a piece follows.
    let next = 1
    const hit = (piece: string): number => {
       const n = lineCount(piece)
       const at = line >= next && line < next + n ? line - next + 1 : 0
-      next += piece.endsWith("\n") ? n : Math.max(n - 1, 0)
+      next += n
       return at
    }
    for (let si = 0; si < o.sections.length; si++) {
