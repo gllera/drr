@@ -494,6 +494,17 @@ export function cycleRate(): void {
    ratePref.set(next)
 }
 
+// Set the speed outright (Settings' Player speed), with or without an episode:
+// the preference is stored and painted, and the active media takes it at once;
+// every later claim reads it back. A value off the ladder changes nothing.
+export function setRate(r: number): void {
+   if (!RATES.includes(r)) return
+   lsSet(PLAYER_RATE_KEY, String(r))
+   ratePref.set(r)
+   const a = active()
+   if (a) a.media.playbackRate = r
+}
+
 // The ✕. Pauses, hands the position to FEB2 (so the article still resumes) and
 // forgets the episode AND the queue — including the persisted entry, since
 // closing is an explicit "I am done with this"; a mistapped ✕ costs re-tapping

@@ -6,13 +6,13 @@ import { isValidHttpish, normalizeHttpish } from "./urlish"
 
 // editorInput builds an editor's <input> — typing clears any invalid marker,
 // and the initial focus is scheduled for after the row is attached.
-function editorInput(type: string, className: string, ariaLabel: string): HTMLInputElement {
+function editorInput(type: string, className: string, ariaLabel: string, focus = true): HTMLInputElement {
    const input = document.createElement("input")
    input.type = type
    input.className = className
    input.setAttribute("aria-label", ariaLabel)
    input.addEventListener("input", () => input.classList.remove("srr-input-invalid"))
-   queueMicrotask(() => input.focus())
+   if (focus) queueMicrotask(() => input.focus())
    return input
 }
 
@@ -69,16 +69,28 @@ export function svgIcon(d: string, className?: string): SVGSVGElement {
 // the srr-imgproxy-* classes. The proxy only affects reader images, so a
 // commit just persists the prefix for the next reader open; there's nothing
 // on screen to re-render.
-function imgProxyBody(close: () => void): DocumentFragment {
+//
+// The Settings page draws the same body without a close (D206):
+// the page stays, so there is no Cancel, a commit re-seeds the field with what
+// was stored and redraws the actions (Disable follows whether a proxy is set),
+// Escape is the page's, the field takes no focus on its own, and an invalid
+// prefix says so on a line under the field.
+export function imgProxyBody(close?: () => void): DocumentFragment {
    const frag = document.createDocumentFragment()
-   const input = editorInput("url", "srr-imgproxy-input", "Image proxy URL prefix (empty disables)")
+   const input = editorInput("url", "srr-imgproxy-input", "Image proxy URL prefix (empty disables)", !!close)
    input.placeholder = "proxy.example/?url="
    input.value = getImgProxy()
+   const error = el("p", "srr-imgproxy-error")
+   error.setAttribute("role", "alert")
+   error.hidden = true
+   error.textContent = "Only an http or https address works here (the scheme is optional)."
+   const actions = el("div", "srr-imgproxy-actions")
 
    const commit = (raw: string) => {
       const next = raw.trim()
       if (!isValidHttpish(next)) {
          input.classList.add("srr-input-invalid")
+         error.hidden = false
          input.focus()
          return
       }
@@ -89,19 +101,34 @@ function imgProxyBody(close: () => void): DocumentFragment {
       // normalizes before storing.
       const value = normalizeHttpish(next, true)
       if (value !== getImgProxy()) setImgProxy(value)
-      close()
+      if (close) return close()
+      input.value = getImgProxy()
+      drawActions()
    }
-   editorKeys(input, () => commit(input.value), close)
+   input.addEventListener("input", () => (error.hidden = true))
+   if (close) editorKeys(input, () => commit(input.value), close)
+   else {
+      input.addEventListener("keydown", (e) => {
+         if (e.key !== "Enter") return
+         e.preventDefault()
+         commit(input.value)
+      })
+   }
 
-   const actions = el("div", "srr-imgproxy-actions")
-   if (getImgProxy()) {
-      actions.append(btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit("")))
+   function drawActions(): void {
+      actions.replaceChildren()
+      if (getImgProxy()) {
+         actions.append(btn("srr-dialog-btn srr-imgproxy-clear", "disable image proxy", "Disable", () => commit("")))
+      }
+      if (close) actions.append(btn("srr-dialog-btn srr-imgproxy-cancel", "cancel", "Cancel", close))
+      actions.append(
+         btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () =>
+            commit(input.value),
+         ),
+      )
    }
-   actions.append(
-      btn("srr-dialog-btn srr-imgproxy-cancel", "cancel", "Cancel", close),
-      btn("srr-dialog-btn srr-dialog-primary srr-imgproxy-save", "save image proxy", "Save", () => commit(input.value)),
-   )
-   frag.append(input, actions)
+   drawActions()
+   frag.append(input, error, actions)
    return frag
 }
 
@@ -191,7 +218,7 @@ export function openCard(
    return d
 }
 
-const IMG_PROXY_DESC =
+export const IMG_PROXY_DESC =
    "Route article images through a proxy URL (the https:// prefix is optional) — useful for upgrading insecure images to HTTPS. Leave it empty to load images straight from the source."
 
 // showImgProxyDialog opens the image-proxy editor (the settings menu's "Image
@@ -381,7 +408,10 @@ const READING_CHOICES: ReadonlyArray<Choice<keyof ReadingPrefs>> = [
    },
 ] as ReadonlyArray<Choice<keyof ReadingPrefs>>
 
-function readingContent(close: () => void): DocumentFragment {
+// The preview paragraph and one fieldset per preference, each re-seeded from
+// storage by `sync` (the Reset button's half). Shared by the Reading card and
+// the Settings page's Reading section.
+export function readingFieldsets(): { frag: DocumentFragment; sync: () => void } {
    const frag = document.createDocumentFragment()
    const preview = el("div", "srr-reading-preview")
    preview.textContent =
@@ -426,7 +456,11 @@ function readingContent(close: () => void): DocumentFragment {
    }
    const sync = () => groups.forEach((g) => g())
    sync()
+   return { frag, sync }
+}
 
+function readingContent(close: () => void): DocumentFragment {
+   const { frag, sync } = readingFieldsets()
    const actions = el("div", "srr-reading-actions")
    actions.append(
       btn("srr-dialog-btn srr-reading-reset", "Reset reading preferences", "Reset", () => {

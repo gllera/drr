@@ -544,6 +544,24 @@ describe("transport", () => {
       expect(m.playbackRate).toBe(1) // wraps back to normal
    })
 
+   it("setRate applies to the playing media and to the next episode", async () => {
+      const { setRate } = await import("./player/engine")
+      const [m, next] = putAudio(2)
+      setRate(1.5) // nothing playing: stored and remembered, nothing to apply to
+      expect(localStorage.getItem("srr-player-rate")).toBe("1.5")
+      claim(m)
+      expect(m.playbackRate).toBe(1.5)
+      setRate(2) // playing: the media takes it at once
+      expect(m.playbackRate).toBe(2)
+      expect(q<HTMLButtonElement>(".srr-player-rate").textContent).toBe("2×")
+      setRate(3) // off the ladder: ignored
+      expect(m.playbackRate).toBe(2)
+      expect(localStorage.getItem("srr-player-rate")).toBe("2")
+      enqueue(next) // the next episode is claimed at the stored speed
+      q<HTMLButtonElement>(".srr-player-next").click()
+      expect(next.playbackRate).toBe(2)
+   })
+
    it("applies a stored speed on claim, but leaves an untouched element alone at 1", () => {
       localStorage.setItem("srr-player-rate", "1.5")
       claim(putAudio()[0])
