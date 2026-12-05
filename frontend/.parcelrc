@@ -6,6 +6,6 @@
     "**/design.html": ["./parcel/transformer-skeleton.js", "..."]
   },
   "optimizers": {
-    "*.html": ["./parcel/optimizer-preload-db.js", "..."]
+    "*.html": ["./parcel/optimizer-preload-db.js", "./parcel/optimizer-no-importmap.js", "..."]
   }
 }

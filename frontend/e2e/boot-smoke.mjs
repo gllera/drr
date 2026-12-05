@@ -60,6 +60,30 @@ for (const ref of refs) {
    }
 }
 
+// No inline script: drr serves the shell with `script-src 'self'`, so the
+// browser refuses any <script> without a src and logs a CSP violation on every
+// boot. Parcel writes one, an import map (parcel/optimizer-no-importmap.js drops
+// it). And no bare specifier in import.meta.resolve: only an import map could
+// serve one, and the page has none, so a bundle that needs one is broken.
+for (const tag of html.matchAll(/<script\b[^>]*>/gi)) {
+   if (!/\bsrc=/i.test(tag[0])) {
+      console.error(
+         `boot-smoke: index.html holds an inline script (${tag[0]}) — drr's CSP (script-src 'self') refuses it`,
+      )
+      failed = true
+   }
+}
+for (const ref of refs) {
+   const file = join(DIST, ref)
+   if (!existsSync(file)) continue
+   for (const m of readFileSync(file, "utf8").matchAll(/import\.meta\.resolve\(\s*["'`]([^"'`]*)/g)) {
+      if (!/^(\.{1,2}\/|\/)/.test(m[1])) {
+         console.error(`boot-smoke: ${ref} resolves the bare specifier "${m[1]}", which only an import map could serve`)
+         failed = true
+      }
+   }
+}
+
 // The document-level referrer policy must survive into the built page: <video>
 // has no referrerpolicy attribute (unlike <img>, handled in sanitize.ts), so this
 // meta is the only thing keeping the reader's origin out of media requests —
@@ -103,5 +127,5 @@ if (preloads.some((t) => t.includes("db.gz"))) {
 
 if (failed) process.exit(1)
 console.log(
-   `boot-smoke: OK — ${refs.length} loaded bundle(s) inlined all build-time defines + referrer meta + /api/state preload present`,
+   `boot-smoke: OK — ${refs.length} loaded bundle(s) inlined all build-time defines + no inline script + referrer meta + /api/state preload present`,
 )

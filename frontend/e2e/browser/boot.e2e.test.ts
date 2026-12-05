@@ -63,6 +63,36 @@ describe("browser: boot over the read API", () => {
       await feeds?.close()
    })
 
+   // drr serves the shell with `script-src 'self'`; Parcel once wrote an inline
+   // import map into it, which the browser refused on every boot (a CSP
+   // violation in the console) while nothing needed it
+   // (parcel/optimizer-no-importmap.js). A boot breaks no CSP rule, and the
+   // service worker, resolved by a relative URL, still installs and controls.
+   it("breaks no rule of the shell's CSP and still installs the service worker", async () => {
+      const ctx = await browser.createBrowserContext()
+      const p = await ctx.newPage()
+      const logged: string[] = []
+      p.on("console", (m) => {
+         if (/Content Security Policy/i.test(m.text())) logged.push(m.text())
+      })
+      await p.evaluateOnNewDocument(() => {
+         const seen: string[] = []
+         ;(window as unknown as { __csp: string[] }).__csp = seen
+         document.addEventListener("securitypolicyviolation", (e) =>
+            seen.push(`${e.violatedDirective} ${e.blockedURI}`),
+         )
+      })
+      try {
+         await p.goto(`${d.baseUrl}#!`, { waitUntil: "load" })
+         await waitList(p)
+         await waitController(p)
+         expect(await p.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([])
+         expect(logged).toEqual([])
+      } finally {
+         await ctx.close()
+      }
+   })
+
    it("with a persisted instance, sends the landing list and the #pos article beside the state, which it fetches once", async () => {
       // The first visit persists the instance (drr-instance) and installs the
       // service worker, which controls every load after it.
