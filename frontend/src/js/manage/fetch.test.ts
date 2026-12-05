@@ -1,5 +1,5 @@
-// manage/fetch.ts: the one "Fetch all" runner the store card and the
-// Maintenance dialog share. One cycle at a time — a
+// manage/fetch.ts: the one "Fetch all" runner, Settings › Store & data's Fetch
+// panel's (D206). One cycle at a time — a
 // second call while one runs is refused, not queued — and every stream that
 // OPENED ends by asking the reader for a refresh and dropping the overview
 // snapshot, whatever the cycle's outcome.
@@ -17,7 +17,7 @@ vi.mock("../api", async (importOriginal) => ({
 import { apiStream, ApiError } from "../api"
 import * as refresh from "../refresh"
 import { invalidate } from "./overview"
-import { fetchAll, fetchAllRunning } from "./fetch"
+import { fetchAll, fetchAllEnded, fetchAllRunning } from "./fetch"
 
 const enc = new TextEncoder()
 
@@ -97,6 +97,26 @@ describe("fetchAll", () => {
       expect(fetchAllRunning()).toBe(false)
       // The refusal asked for nothing: one refresh for the one cycle.
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   // A panel drawn while a cycle runs waits on fetchAllEnded to offer Fetch
+   // all again (D206).
+   it("fetchAllEnded resolves at once with no cycle, and when the running one ends", async () => {
+      let none = false
+      await fetchAllEnded().then(() => (none = true))
+      expect(none).toBe(true)
+      const s = openStream()
+      mockStream.mockResolvedValueOnce(s.stream)
+      const run = fetchAll({})
+      let ended = false
+      void fetchAllEnded().then(() => (ended = true))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(ended).toBe(false)
+      expect(fetchAllRunning()).toBe(true)
+      s.end()
+      await run
+      await new Promise((r) => setTimeout(r, 0))
+      expect(ended).toBe(true)
    })
 
    it("a pre-stream ApiError rejects, with no refresh asked and the runner free", async () => {

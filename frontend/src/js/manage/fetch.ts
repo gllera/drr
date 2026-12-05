@@ -7,7 +7,10 @@
 // queued. Every stream that OPENED ends — clean, failed or cancelled — by
 // asking the reader for a refresh (the cycle moved feed health and counts;
 // the picker adopts the new gen through its own writer) and dropping the
-// overview snapshot. This module writes no model atom.
+// overview snapshot. fetchAllEnded() is the end of the cycle running now: a
+// Fetch panel drawn while one runs (the stream of a visit the operator left is
+// still read to its end) offers Fetch all again once it resolves. This module
+// writes no model atom.
 
 import { apiStream } from "../api"
 import * as refresh from "../refresh"
@@ -27,15 +30,23 @@ export interface FetchAllResult {
    error: string // "" when clean, "cancelled" on abort, else the cycle-level error
 }
 
-let running = false
+// The cycle running now, resolved when its stream ends; null when none runs.
+let running: Promise<void> | null = null
 
 export function fetchAllRunning(): boolean {
-   return running
+   return running !== null
+}
+
+// fetchAllEnded resolves once the cycle running now has ended (at once when
+// none runs).
+export function fetchAllEnded(): Promise<void> {
+   return running ?? Promise.resolve()
 }
 
 export async function fetchAll(hd: FetchAllHandlers, signal?: AbortSignal): Promise<FetchAllResult> {
-   if (running) throw new Error("a fetch is already running")
-   running = true
+   if (running !== null) throw new Error("a fetch is already running")
+   let ended!: () => void
+   running = new Promise<void>((r) => (ended = r))
    const r: FetchAllResult = { feeds: 0, failed: 0, fresh: 0, error: "" }
    let opened = false
    try {
@@ -62,7 +73,8 @@ export async function fetchAll(hd: FetchAllHandlers, signal?: AbortSignal): Prom
       r.error = signal?.aborted ? "cancelled" : e instanceof Error ? e.message : String(e)
       hd.onError?.(r.error)
    } finally {
-      running = false
+      running = null
+      ended()
       if (opened) {
          refresh.requestRefresh()
          invalidate()

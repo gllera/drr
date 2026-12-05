@@ -1,11 +1,11 @@
 // manage/maintenance.ts — the Maintenance panels (admin-integration design
 // §4.5), exported as builders for Settings › Store & data (D206).
-// Six panels: Fetch (the per-feed log over the one "Fetch all"
-// runner, manage/fetch.ts), OPML (the import review
-// sheet and the two export downloads), Dedup pool (the store-wide horizon),
-// Generation (read-only, D26), Store check (D25, read-only: the repair is the
-// operator's `drr store check --repair`) and About (the server's version from
-// the overview, the reader's from the build). Opened lazily on the overview
+// Six panels: Fetch (the per-feed log over the one "Fetch all" runner,
+// manage/fetch.ts), OPML (the import review sheet and the two export
+// downloads), Duplicate window (the store-wide dedup horizon, which a feed's
+// own Dedup pool overrides), Generation (read-only, D26), Store check (D25,
+// read-only: the repair is the operator's `drr store check --repair`) and
+// About (the server's version from the overview, the reader's from the build). Opened lazily on the overview
 // snapshot; never redrawn in place, which would wipe the streamed logs. This
 // module writes no model atom: the import's apply ends in saveDialog's
 // mutated(), the fetch cycle's refresh is the runner's.
@@ -13,7 +13,7 @@
 import { VERSION } from "../base"
 import { apiRequest } from "../api"
 import { errText, mapi, LONG_TIMEOUT_MS } from "./api"
-import { fetchAll, fetchAllRunning } from "./fetch"
+import { fetchAll, fetchAllEnded, fetchAllRunning } from "./fetch"
 import { appendRecipeOptions, dialogRow, h, notice, openDialog, saveDialog } from "./kit"
 import { loadOverview, overview } from "./overview"
 import type { ImportDryRun, ImportFeed, InspectResult, OverviewView } from "./types"
@@ -29,16 +29,20 @@ export function panel(title: string, ...kids: Node[]): HTMLElement {
 
 // Fetch always covers every feed. The cycle runs under the server's fetch
 // loop, not the request (D104): Cancel only stops this stream, and the
-// cycle runs on, committing, to its end. One runner at a time: a second "Fetch
-// all" while this page streams one is refused
-// in place; one started after a Cancel waits on the server for the cycle still
-// running, then runs its own.
+// cycle runs on, committing, to its end; one started after a Cancel waits on
+// the server for the cycle still running, then runs its own. One runner at a
+// time: a second "Fetch all" while a stream is read is refused in place.
+// stop() (the section left) is not a Cancel: the panel writes nothing more,
+// but the stream is still read to its end, so "a cycle is running" holds for
+// as long as the server's does, and a visit back at Store & data's `fetch`
+// says so instead of queueing a second cycle behind it (D206). A
+// panel drawn while a cycle runs offers Fetch all once that cycle has ended.
 export interface FetchPanel {
    el: HTMLElement
    log: HTMLElement
    // The button's own action: one run, or "a fetch is already running" and nothing started.
    run(): Promise<void>
-   // Stop watching the stream (the cycle runs on); nothing is written after.
+   // Write nothing more (the stream is read on to its end, silently).
    stop(): void
 }
 
@@ -46,10 +50,13 @@ export function fetchPanel(): FetchPanel {
    const log = h("pre", { class: "log", "data-placeholder": "Idle — press Fetch all to stream the fetch log." })
    let aborter: AbortController | null = null
    let stopped = false
+   const write = (line: string): void => {
+      if (!stopped) log.textContent += line + "\n"
+   }
    const cancelBtn = h("button", { class: "btn", hidden: true, onclick: () => aborter?.abort() }, "Cancel")
    const run = async (): Promise<void> => {
       if (fetchAllRunning()) {
-         log.textContent += "a fetch is already running\n"
+         write("a fetch is already running")
          return
       }
       log.textContent = ""
@@ -58,36 +65,35 @@ export function fetchPanel(): FetchPanel {
       aborter = new AbortController()
       try {
          const r = await fetchAll(
-            {
-               onFeed: (p) => {
-                  log.textContent += `#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}\n`
-               },
-            },
+            { onFeed: (p) => write(`#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}`) },
             aborter.signal,
          )
-         if (stopped) return
-         log.textContent +=
+         write(
             r.error === ""
-               ? "done.\n"
+               ? "done."
                : r.error === "cancelled"
-                 ? "stopped watching: the cycle runs on to its end on the server.\n"
-                 : "stream error: " + r.error + "\n"
+                 ? "stopped watching: the cycle runs on to its end on the server."
+                 : "stream error: " + r.error,
+         )
       } catch (e) {
          // A pre-stream failure: the lock's 409, an expired session.
-         if (!stopped) log.textContent += errText(e) + "\n"
+         write(errText(e))
       } finally {
          fetchBtn.disabled = false
          cancelBtn.hidden = true
       }
    }
    const fetchBtn = h("button", { class: "btn primary", disabled: fetchAllRunning(), onclick: run }, "Fetch all")
+   if (fetchAllRunning())
+      void fetchAllEnded().then(() => {
+         if (!stopped && !fetchAllRunning()) fetchBtn.disabled = false
+      })
    return {
       el: panel("Fetch", h("div", { class: "toolbar" }, fetchBtn, cancelBtn), log),
       log,
       run,
       stop: () => {
          stopped = true
-         aborter?.abort()
       },
    }
 }
@@ -272,8 +278,9 @@ async function openImportReview(dry: ImportDryRun): Promise<void> {
    })
 }
 
-// Duplicate window — the store-wide default dedup horizon (the fallback for feeds
-// whose own dedup-days is 0). No off switch here (min 0, 0 resets to default).
+// Duplicate window — the store-wide default dedup horizon (the fallback for
+// feeds whose own Dedup pool, the feed editor's field, is 0). No off switch
+// here (min 0, 0 resets to default).
 export function dedupPanel(ov: OverviewView): HTMLElement {
    const dedupIn = h("input", {
       class: "dedup-in",
@@ -317,7 +324,7 @@ export function dedupPanel(ov: OverviewView): HTMLElement {
       h(
          "p",
          { class: "hint" },
-         "Fallback for feeds whose own dedup-days is 0. Set a feed's to -1 to disable the pool for it, or a positive horizon to override. 0 here resets to the built-in default.",
+         "Used by every feed whose own Dedup pool (in the feed editor) is 0 days. A feed's own Dedup pool overrides it: a positive number of days, or -1 to disable the pool for that feed. 0 here resets to the built-in default.",
       ),
    )
 }

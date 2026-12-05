@@ -8,10 +8,16 @@
 // "Fetch all…") starts a run on arrival, or says one is already running, and
 // scrolls to the log. It is an action address: once acted on, the entry is
 // settled at the section's top (ctx.settle), so Back, Forward or a reload
-// never start another run. A move back to the top keeps the section mounted,
-// so the logs stay. dispose() stops watching both streams (the server's cycle
-// runs on, D104) and writes nothing. The overview-fed panels (Duplicate window,
-// generation, versions) join their slots once the snapshot is in hand.
+// never start another run from that entry. A bookmarked or typed
+// `#settings/store/fetch` is an action too, by design: it starts a run each
+// time it is opened (then reads `#settings/store`). A move back to the top
+// keeps the section mounted, so the logs stay. dispose() writes nothing more:
+// the store check is abandoned, and a Fetch all's stream is still read to its
+// end, silently, so a cycle counts as running while the server's runs (D104:
+// it runs on to its end) and a visit back at `fetch` says "a fetch is already
+// running" instead of starting a second one. The overview-fed panels
+// (Duplicate window, generation, versions) join their slots once the snapshot
+// is in hand.
 
 import * as data from "../data"
 import * as nav from "../nav"

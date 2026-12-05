@@ -5,8 +5,9 @@
 // is the store's gen (D26); the OPML review sheet labels a duplicate entry as
 // a duplicate, not as unresolved. Plus the two export downloads, which go
 // through the `nav` wrapper so a test can spy on them, and the Fetch panel's
-// per-feed log over the one fetch runner. The fetch is stubbed: the routes'
-// own tests are Go's.
+// per-feed log over the one fetch runner, its failure lines, and a run that
+// outlives the visit that started it. The fetch is stubbed: the routes' own
+// tests are Go's.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
@@ -18,7 +19,8 @@ vi.mock("../api", async (importOriginal) => ({
    apiStream: vi.fn(),
 }))
 
-import { apiStream } from "../api"
+import { ApiError, apiStream } from "../api"
+import { fetchAllEnded, fetchAllRunning } from "../manage/fetch"
 import { setNotice } from "../manage/kit"
 import { invalidate } from "../manage/overview"
 import { nav } from "../manage/maintenance"
@@ -93,6 +95,44 @@ const streamOf = (text: string): ReadableStream<Uint8Array> =>
       },
    })
 
+// A stream the test feeds and ends by hand, erroring when its signal aborts
+// (a Cancel), as apiStream's does. Every one is ended after the test, so no
+// cycle outlives it.
+interface Held {
+   push(text: string): void
+   end(): void
+   aborted(): boolean
+}
+const held: Held[] = []
+function holdStream(): Held {
+   let ctl!: ReadableStreamDefaultController<Uint8Array>
+   let aborted = false
+   let ended = false
+   const h: Held = {
+      push: (text) => ctl.enqueue(enc.encode(text)),
+      end: () => {
+         if (ended || ctl === undefined) return
+         ended = true
+         ctl.close()
+      },
+      aborted: () => aborted,
+   }
+   vi.mocked(apiStream).mockImplementationOnce(
+      async (_p, _q, o) =>
+         new ReadableStream<Uint8Array>({
+            start(c) {
+               ctl = c
+               o?.signal?.addEventListener("abort", () => {
+                  aborted = ended = true
+                  c.error(new DOMException("aborted", "AbortError"))
+               })
+            },
+         }),
+   )
+   held.push(h)
+   return h
+}
+
 beforeAll(shimDialog)
 
 beforeEach(() => {
@@ -102,9 +142,11 @@ beforeEach(() => {
    vi.mocked(apiStream).mockReset()
 })
 
-afterEach(() => {
+afterEach(async () => {
    view?.dispose()
    view = null
+   for (const h of held.splice(0)) h.end()
+   await fetchAllEnded()
    vi.unstubAllGlobals()
 })
 
@@ -276,22 +318,49 @@ describe("Fetch all", () => {
    // Cancel only stops this stream, and the log says so.
    it("Cancel stops watching the stream and says the cycle runs on", async () => {
       stubFetch()
-      vi.mocked(apiStream).mockImplementationOnce(
-         async (_p, _q, o) =>
-            new ReadableStream<Uint8Array>({
-               start(c) {
-                  c.enqueue(new TextEncoder().encode(frame("feed", { id: 0, title: "Zero", new: 1 })))
-                  o?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")))
-               },
-            }),
+      const s = holdStream()
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      s.push(frame("feed", { id: 0, title: "Zero", new: 1 }))
+      await vi.waitFor(() => expect(log.textContent).toContain("#0 Zero: 1 new"))
+      button("Cancel").click()
+      await vi.waitFor(() => expect(button("Cancel").hidden).toBe(true))
+      expect(s.aborted()).toBe(true)
+      expect(log.textContent).toBe("#0 Zero: 1 new\nstopped watching: the cycle runs on to its end on the server.\n")
+   })
+
+   // A pre-stream failure (the server's lock, a cycle another client runs)
+   // is written in the log, in place, and Fetch all is offered again.
+   it("a refused Fetch all shows the server's error in the log and stays usable", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockRejectedValueOnce(
+         new ApiError("http", 409, "POST /api/fetch: 409", "a fetch is already running"),
       )
       await showMaintenanceDialog()
       const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
       button("Fetch all").click()
-      await vi.waitFor(() => expect(log.textContent).toContain("#0 Zero: 1 new"))
-      button("Cancel").click()
-      await vi.waitFor(() => expect(button("Cancel").hidden).toBe(true))
-      expect(log.textContent).toBe("#0 Zero: 1 new\nstopped watching: the cycle runs on to its end on the server.\n")
+      await vi.waitFor(() =>
+         expect(log.textContent).toBe("the fetch loop holds the store lock — retry (a fetch is already running)\n"),
+      )
+      expect(button("Fetch all").disabled).toBe(false)
+      expect(button("Cancel").hidden).toBe(true)
+      expect(fetchAllRunning()).toBe(false)
+   })
+
+   // The cycle's own `error` frame ends the log as a stream error, after the
+   // feeds it did report.
+   it("a cycle-level error ends the log with stream error and its message", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockResolvedValueOnce(
+         streamOf(frame("feed", { id: 2, title: "Two", new: 1 }) + frame("error", { error: "the fetch failed" })),
+      )
+      await showMaintenanceDialog()
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(log.textContent).toBe("#2 Two: 1 new\nstream error: the fetch failed\n"))
+      expect(button("Fetch all").disabled).toBe(false)
    })
 })
 
@@ -355,14 +424,7 @@ describe("sub fetch", () => {
 
    it('with a cycle already running shows "a fetch is already running" and starts nothing', async () => {
       stubFetch()
-      vi.mocked(apiStream).mockImplementationOnce(
-         async (_p, _q, o) =>
-            new ReadableStream<Uint8Array>({
-               start(c) {
-                  o?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")))
-               },
-            }),
-      )
+      holdStream()
       await showMaintenanceDialog()
       button("Fetch all").click()
       await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
@@ -373,36 +435,54 @@ describe("sub fetch", () => {
       expect(apiStream).toHaveBeenCalledTimes(1)
       // Refused is acted on too: the address is the section's top now.
       expect(ctx.settle).toHaveBeenCalledExactlyOnceWith(null)
-      view!.dispose()
-      await settle()
-      view = null
    })
 })
 
 describe("leaving", () => {
-   it("during a Fetch all stops watching the stream without a word", async () => {
+   // Leaving is not a Cancel (D206): the section writes nothing
+   // more, but the stream is read on to its end, so the cycle still counts as
+   // running for as long as the server's runs (D104).
+   it("during a Fetch all writes nothing more and reads the stream on to its end", async () => {
       stubFetch()
-      let aborted = false
-      vi.mocked(apiStream).mockImplementationOnce(
-         async (_p, _q, o) =>
-            new ReadableStream<Uint8Array>({
-               start(c) {
-                  o?.signal?.addEventListener("abort", () => {
-                     aborted = true
-                     c.error(new DOMException("aborted", "AbortError"))
-                  })
-               },
-            }),
-      )
+      const s = holdStream()
       await showMaintenanceDialog()
       const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
       button("Fetch all").click()
       await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      s.push(frame("feed", { id: 0, title: "Zero", new: 1 }))
+      await vi.waitFor(() => expect(log.textContent).toBe("#0 Zero: 1 new\n"))
       view!.dispose()
-      await vi.waitFor(() => expect(aborted).toBe(true))
-      await settle()
-      expect(log.textContent).toBe("")
       view = null
+      s.push(frame("feed", { id: 1, title: "One", new: 2 }))
+      await settle()
+      expect(s.aborted()).toBe(false)
+      expect(fetchAllRunning()).toBe(true)
+      s.end()
+      await fetchAllEnded()
+      expect(fetchAllRunning()).toBe(false)
+      expect(log.textContent).toBe("#0 Zero: 1 new\n")
+   })
+
+   // Plan Review Focus 5, spec §3.5: coming back at `fetch` while the run a
+   // left visit started is still going starts no second cycle.
+   it("then coming back at fetch says a fetch is already running and starts no second run", async () => {
+      stubFetch()
+      const s = holdStream()
+      await showMaintenanceDialog()
+      button("Fetch all").click()
+      await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      view!.dispose()
+      document.body.replaceChildren()
+
+      await showMaintenanceDialog("fetch")
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      expect(log.textContent).toBe("a fetch is already running\n")
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      expect(button("Fetch all").disabled).toBe(true)
+      // The cycle ends: this visit offers Fetch all again.
+      s.end()
+      await vi.waitFor(() => expect(button("Fetch all").disabled).toBe(false))
+      expect(apiStream).toHaveBeenCalledTimes(1)
    })
 
    it("during a store check abandons it and prints nothing", async () => {
