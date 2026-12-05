@@ -458,6 +458,12 @@ watch rules are keyed by name, so renaming one removes it and adds another. Comm
 the document is rebuilt from the store each time it is opened. Saving it unchanged, or with only
 its line endings or a byte-order mark changed, is no change and writes nothing.
 
+A description or the profile too long for one line is written as a folded block (`>-`), wrapped at
+single spaces within 100 columns. YAML reads its lines back joined by one space, so the value is
+the one stored, and moving a break to another single space, at the same indent, changes nothing.
+A break at a double space, a line indented further or a blank line inside the block changes the
+value. Every other text (a pipe step, a pattern, a URL) keeps its one line.
+
 Sources name feeds by URL, while the document names a feed by its `id`. So when you change the URL
 of a feed that a branch's `feeds` or the tree's `category_sources` claim, write the new URL there
 too, and when you remove such a feed, remove its URL from them; otherwise drr refuses the document

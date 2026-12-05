@@ -6,6 +6,8 @@ package main
 // Writing walks the JSON tokens into a yaml.Node tree, never through a map, so the members keep
 // the export's order and the output is byte-stable. Every string is tagged !!str, which makes
 // yaml.v3 quote whatever would otherwise read back as another type (yes, null, 1.0, 0x10, ...).
+// A string with line breaks is a literal block; a long one-line description or profile is a folded
+// block wrapped within yamlFoldWidth columns (yamlFold, D210), and the value never changes.
 //
 // Reading is the hostile side: the YAML arrives over HTTP too. The yaml.Node tree is checked
 // before anything is expanded: aliases, anchors, merge keys, duplicate keys, non-string keys,
@@ -20,12 +22,32 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
 
 // yamlMaxDepth is the deepest nesting of mappings and sequences docFromYAML accepts.
 const yamlMaxDepth = 64
+
+// yamlFoldWidth is the column a long prose string is wrapped within (D210).
+const yamlFoldWidth = 100
+
+// yamlProsePath reports whether the value at path (member names and sequence indexes from the
+// root) is prose an operator writes for a model to read: the relevance profile or a category's
+// description. Only these are folded (D210). Every other string is code or a name (pipe
+// steps, selectors, patterns, URLs, commands, titles), where a line break reads as two things, so
+// it keeps its one line however long. The position decides, not the name: a watch rule or a
+// transform the operator names description is code like the rest.
+func yamlProsePath(path []string) bool {
+	switch len(path) {
+	case 1:
+		return path[0] == "relevance_profile"
+	case 3:
+		return path[0] == "categories" && path[2] == "description"
+	}
+	return false
+}
 
 // yamlError is a refusal of a YAML document, with the 1-based line it concerns (0 when none
 // is known). It is errValidation: the operator's document is wrong (D204).
@@ -93,6 +115,14 @@ func docToYAML(jsonDoc []byte, header []string, notes map[string][]string) ([]by
 	if len(header) > 0 {
 		root.HeadComment = commentBlock(header)
 	}
+	plain, err := yamlEncode(root)
+	if err != nil {
+		return nil, err
+	}
+	return yamlFold(root, plain), nil
+}
+
+func yamlEncode(root *yaml.Node) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
@@ -103,6 +133,198 @@ func docToYAML(jsonDoc []byte, header []string, notes map[string][]string) ([]by
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// yamlFold rewrites plain, root's encoding, with each long one-line string at a yamlProsePath as a
+// folded block (`>-`) wrapped within yamlFoldWidth columns (D210). yaml.v3 has no line
+// width to set and writes a folded scalar on one line, so drr wraps it: it reads plain back to find
+// each foldable value whose line runs past the width, encodes again with those folded, reads that
+// back to find each one's content line, and cuts the line at single spaces between non-spaces. A
+// folded block joins its lines with one space, and each cut line is non-empty with no edge space
+// (yamlFoldable, yamlWrap), so the value reads back unchanged. The whole result is read back once
+// more, and plain is returned unless it is the same document.
+func yamlFold(root *yaml.Node, plain []byte) []byte {
+	got, err := yamlParse(plain)
+	if err != nil {
+		return plain
+	}
+	lines, _ := yamlLines(string(plain))
+	folded := 0
+	ok := yamlPair(root, got, nil, func(path []string, b, g *yaml.Node) bool {
+		// yamlFoldable admits one-line strings with a space only: no number, bool or null.
+		if yamlProsePath(path) && yamlFoldable(b.Value) && g.Line >= 1 && g.Line <= len(lines) &&
+			utf8.RuneCountInString(lines[g.Line-1]) > yamlFoldWidth {
+			b.Style = yaml.FoldedStyle
+			folded++
+		}
+		return true
+	})
+	if !ok || folded == 0 {
+		return plain
+	}
+	text, err := yamlEncode(root)
+	if err != nil {
+		return plain
+	}
+	if got, err = yamlParse(text); err != nil {
+		return plain
+	}
+	lines, seps := yamlLines(string(text))
+	wraps := make(map[int][]string, folded)
+	ok = yamlPair(root, got, nil, func(_ []string, b, g *yaml.Node) bool {
+		if b.Style != yaml.FoldedStyle {
+			return true
+		}
+		// The header `>-` is on g.Line (1-based) and the one content line right below it.
+		if g.Style != yaml.FoldedStyle || g.Line < 1 || g.Line >= len(lines) {
+			return false
+		}
+		l := lines[g.Line]
+		body := strings.TrimLeft(l, " ")
+		pad := l[:len(l)-len(body)]
+		if body != b.Value {
+			return false
+		}
+		w := yamlWrap(body, yamlFoldWidth-len(pad))
+		for i := range w {
+			w[i] = pad + w[i]
+		}
+		wraps[g.Line] = w
+		return true
+	})
+	if !ok {
+		return plain
+	}
+	var res bytes.Buffer
+	for i, l := range lines {
+		if w, ok := wraps[i]; ok {
+			l = strings.Join(w, "\n")
+		}
+		res.WriteString(l)
+		res.WriteString(seps[i])
+	}
+	want, err := docFromYAML(plain)
+	if err != nil {
+		return plain
+	}
+	if back, err := docFromYAML(res.Bytes()); err != nil || !bytes.Equal(back, want) {
+		return plain
+	}
+	return res.Bytes()
+}
+
+// yamlLines splits text into lines where yaml.v3's parser counts them, so that a node's Line n is
+// lines[n-1]: at \n, \r\n, \r, U+0085, U+2028 and U+2029. The encoder writes U+2028 and U+2029
+// as themselves inside a single-quoted string or a literal block (it escapes \r and U+0085 in a
+// scalar), and a header or note comment may hold any of them. seps[i] is the break after lines[i],
+// "" after the last.
+func yamlLines(text string) (lines, seps []string) {
+	from := 0
+	for i := 0; i < len(text); {
+		w := 0
+		switch {
+		case strings.HasPrefix(text[i:], "\r\n"):
+			w = 2
+		case text[i] == '\n' || text[i] == '\r':
+			w = 1
+		case strings.HasPrefix(text[i:], "\u0085"):
+			w = len("\u0085")
+		case strings.HasPrefix(text[i:], "\u2028") || strings.HasPrefix(text[i:], "\u2029"):
+			w = len("\u2028")
+		default:
+			i++
+			continue
+		}
+		lines, seps = append(lines, text[from:i]), append(seps, text[i:i+w])
+		i += w
+		from = i
+	}
+	return append(lines, text[from:]), append(seps, "")
+}
+
+// yamlPair walks built, the tree yamlBuild made, beside got, the tree read back from its encoding,
+// and calls fn with each scalar mapping value: its path (yamlProsePath's), the value and the value's
+// twin in got. It stops, false, when fn does or the two trees differ in shape.
+func yamlPair(built, got *yaml.Node, path []string, fn func(path []string, b, g *yaml.Node) bool) bool {
+	if built.Kind != got.Kind || len(built.Content) != len(got.Content) {
+		return false
+	}
+	at := func(tok string) []string { return append(path[:len(path):len(path)], tok) }
+	switch built.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(built.Content); i += 2 {
+			b, g, p := built.Content[i+1], got.Content[i+1], at(built.Content[i].Value)
+			if b.Kind == yaml.ScalarNode {
+				if g.Kind != yaml.ScalarNode || !fn(p, b, g) {
+					return false
+				}
+			} else if !yamlPair(b, g, p, fn) {
+				return false
+			}
+		}
+	case yaml.SequenceNode:
+		for i, b := range built.Content {
+			if b.Kind != yaml.ScalarNode && !yamlPair(b, got.Content[i], at(strconv.Itoa(i)), fn) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// yamlFoldable reports whether s can be a folded block cut at its spaces: one line, no edge space,
+// at least one single space between two non-spaces, and every rune one yaml.v3 writes as itself
+// in a block (it writes the others only escaped, in double quotes). The tab and the other line
+// breaks (U+0085, U+2028, U+2029) are out: folding would read them differently.
+func yamlFoldable(s string) bool {
+	if s == "" || s[0] == ' ' || s[len(s)-1] == ' ' {
+		return false
+	}
+	breakable := false
+	for i, r := range s {
+		switch {
+		case r == ' ':
+			breakable = breakable || (s[i-1] != ' ' && s[i+1] != ' ')
+		case r > ' ' && r < 0x7f, r >= 0xa0 && r <= 0xd7ff && r != 0x2028 && r != 0x2029,
+			r >= 0xe000 && r <= 0xfffd && r != 0xfeff:
+		default:
+			return false
+		}
+	}
+	return breakable
+}
+
+// yamlWrap cuts s, which yamlFoldable accepts, at single spaces between two non-spaces into lines
+// of at most width code points, greedily: each line takes as many words as fit, and a word longer
+// than width is a line of its own.
+func yamlWrap(s string, width int) []string {
+	var words []string
+	from := 0
+	for i := 1; i+1 < len(s); i++ {
+		if s[i] == ' ' && s[i-1] != ' ' && s[i+1] != ' ' {
+			words = append(words, s[from:i])
+			from = i + 1
+		}
+	}
+	words = append(words, s[from:])
+	var lines []string
+	var line strings.Builder
+	n := 0
+	for _, w := range words {
+		wn := utf8.RuneCountInString(w)
+		if n > 0 && n+1+wn > width {
+			lines = append(lines, line.String())
+			line.Reset()
+			n = 0
+		}
+		if n > 0 {
+			line.WriteByte(' ')
+			n++
+		}
+		line.WriteString(w)
+		n += wn
+	}
+	return append(lines, line.String())
 }
 
 func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*yaml.Node, error) {

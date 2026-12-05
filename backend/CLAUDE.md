@@ -165,7 +165,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`digest_source.go`).
 - **The config editor** (D204) — `cmd_config_export.go` (`configDoc`, the document;
   `drr store export`, `-f yaml` too, and `store import`, which reads JSON or YAML and never
-  deletes), `config_yaml.go` (the YAML codec: `docToYAML`, `docFromYAML`, which refuses aliases,
+  deletes), `config_yaml.go` (the YAML codec: `docToYAML`, which writes a long description or
+  profile as a folded `>-` block within 100 columns and reads it back to prove the value unchanged
+  (D210), `docFromYAML`, which refuses aliases,
   anchors, merge keys, non-string keys and nesting past 64 levels before anything expands, and
   `yamlLineOf`), `config_merge.go` (`mergeDocs`, the three-way merge by item and field, and
   `diffDocs`), `config_validate.go` (`validateEndState`: every error of the end state as
