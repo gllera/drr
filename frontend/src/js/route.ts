@@ -3,7 +3,9 @@
 // token list: nav passes its tokens (and cursor) in, app.ts's route() and its
 // boot foreign-hash guard classify through the parse half. drr has one store,
 // so srr's `@mid` half of the grammar is gone (D37); `pos` is the article id.
+// One position is reserved: `settings`, the Settings page's addresses (below).
 import type { LaneSpec } from "./core-types"
+import type { SectionId } from "./settings/types"
 
 // The reserved hash tokens: ★ Saved (alone, or with one companion, the feed or
 // tag it is scoped to, D84), a title query (`q:<query>`, with at most one
@@ -113,8 +115,70 @@ export function laneOf(tokens: readonly string[], known: (apiToken: string) => b
 }
 
 // Write the reader's cursor + filter into the fragment. `pos` < 0 (no article on
-// screen — the placeholder states) emits the filter alone.
+// screen — the placeholder states) emits the filter alone. Nothing while the
+// URL holds a Settings address (D206): those entries are the
+// page's, and the reader's position stays in the entry beneath them. That is
+// a landing that ends under Settings — one in flight when it opened, a
+// placeholder re-derived by a reader setting, the boot under a reloaded
+// Settings page — leaving Settings' history as it is.
 export function updateHash(pos: number, tokens: readonly string[], replace = false) {
+   if (settingsOf(location.hash.substring(1)) !== null) return
    const hash = pos >= 0 ? `#${pos}${tokensSuffix(tokens)}` : `#${tokensSuffix(tokens)}`
    history[replace ? "replaceState" : "pushState"](null, "", hash)
+}
+
+// ── The Settings page's addresses (D206) ───────────────────────
+// `#settings`, `#settings/<section>` and `#settings/<section>/<sub>`: the
+// full-page Settings view's (settings/page.ts), never the reader's. Its
+// position is reserved: a reader position is a canonical id (isPosInt) and a
+// lane is named only after the `!`, so neither ever spells it. A <sub> is its
+// section's own (a feed id, `new`, `tag:<tag>`, …), URI-encoded, its `!` too,
+// so an address the page writes is one position with no `!tokens`; a
+// hand-written one that has some keeps its position and drops them. app.ts's
+// route() hands an address to the page; the boot routes the reader to its
+// stored position first (srr-hash, never an address).
+export const SETTINGS_POS = "settings"
+
+// Every section id, once: a Record, so a SectionId missing here fails the
+// typecheck.
+const SECTION_IDS: Record<SectionId, true> = {
+   reading: true,
+   shortcuts: true,
+   feeds: true,
+   categories: true,
+   recipes: true,
+   store: true,
+   config: true,
+}
+
+export interface SettingsAddress {
+   section: SectionId | null
+   sub: string | null
+}
+
+// The Settings address a hash (no leading `#`) names, or null for any other
+// hash. An unknown section is Settings with no section (its sub dropped); a
+// <sub> that does not decode (a malformed %-escape) is none.
+export function settingsOf(hash: string): SettingsAddress | null {
+   const pos = hashPos(hash)
+   if (pos !== SETTINGS_POS && !pos.startsWith(SETTINGS_POS + "/")) return null
+   const [, section = "", ...rest] = pos.split("/")
+   if (!Object.hasOwn(SECTION_IDS, section)) return { section: null, sub: null }
+   const raw = rest.join("/")
+   let sub: string | null = null
+   if (raw !== "")
+      try {
+         sub = decodeURIComponent(raw)
+      } catch {
+         sub = null
+      }
+   return { section: section as SectionId, sub }
+}
+
+// The address of a place in Settings (section null: none, the phone's section
+// list), with its `#`; settingsOf reads it back.
+export function settingsHash(section: SectionId | null, sub: string | null = null): string {
+   if (section === null) return `#${SETTINGS_POS}`
+   const tail = sub === null ? "" : "/" + encodeURIComponent(sub).replaceAll("!", "%21")
+   return `#${SETTINGS_POS}/${section}${tail}`
 }

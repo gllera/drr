@@ -1,8 +1,20 @@
 // @vitest-environment node
 // No DOM: this suite is pure logic, so it skips jsdom construction (~0.7s/file).
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { LaneSpec } from "./core-types"
-import { CATEGORY_PREFIX, feedIdOf, hashPos, isPosInt, laneOf, parseHashTokens, tokensSuffix } from "./route"
+import {
+   CATEGORY_PREFIX,
+   feedIdOf,
+   hashPos,
+   isPosInt,
+   laneOf,
+   parseHashTokens,
+   settingsHash,
+   settingsOf,
+   SETTINGS_POS,
+   tokensSuffix,
+   updateHash,
+} from "./route"
 
 // route.ts is the `#pos[!tokens]` grammar and the token → lane map (step-5
 // design §7.1). nav's suite drives the WRITE side (updateHash's
@@ -237,5 +249,81 @@ describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
       expect(laneOf(["~saved", "q:x"], known)).toMatchObject({ kind: "search", scope: null }) // a query wins the pair
       expect(laneOf(["q:x", "gone"], known)).toMatchObject({ kind: "search", scope: null })
       expect(laneOf(["q:x", "q:y"], known)).toMatchObject({ kind: "search", q: "x", scope: null })
+   })
+})
+
+// The Settings page's addresses (D206): `#settings`,
+// `#settings/<section>` and `#settings/<section>/<sub>`, a reserved position
+// the reader's grammar never names (a position is a canonical id; a lane is
+// named after the `!`).
+describe("settingsOf — the Settings page's addresses", () => {
+   it("reads #settings, a section and a URI-encoded sub", () => {
+      expect(SETTINGS_POS).toBe("settings")
+      expect(settingsOf("settings")).toEqual({ section: null, sub: null })
+      expect(settingsOf("settings/recipes")).toEqual({ section: "recipes", sub: null })
+      expect(settingsOf("settings/feeds/0")).toEqual({ section: "feeds", sub: "0" })
+      expect(settingsOf("settings/feeds/tag%3Anews")).toEqual({ section: "feeds", sub: "tag:news" })
+      // A sub is the section's, slashes and all.
+      expect(settingsOf("settings/recipes/a%2Fb/c")).toEqual({ section: "recipes", sub: "a/b/c" })
+   })
+
+   it("an unknown section is Settings with no section; a malformed escape is no sub", () => {
+      expect(settingsOf("settings/nope")).toEqual({ section: null, sub: null })
+      expect(settingsOf("settings/nope/7")).toEqual({ section: null, sub: null })
+      expect(settingsOf("settings/")).toEqual({ section: null, sub: null })
+      expect(settingsOf("settings/feeds/")).toEqual({ section: "feeds", sub: null })
+      expect(settingsOf("settings/feeds/%E0%A4%A")).toEqual({ section: "feeds", sub: null })
+   })
+
+   it("is null for every reader hash and foreign fragment", () => {
+      for (const h of ["", "12", "12!news", "!~saved", "!settings", "settingsx", "settingsx/feeds", "access_token=x"])
+         expect(settingsOf(h)).toBeNull()
+   })
+
+   it("takes the position only: `!tokens` after it are no part of an address", () => {
+      expect(settingsOf("settings!~saved")).toEqual({ section: null, sub: null })
+      expect(settingsOf("settings/feeds/7!news")).toEqual({ section: "feeds", sub: "7" })
+   })
+})
+
+describe("settingsHash — the address of a place", () => {
+   it("writes #settings, a section, and a sub URI-encoded, its `!` too, so settingsOf reads it back", () => {
+      expect(settingsHash(null)).toBe("#settings")
+      expect(settingsHash(null, "x")).toBe("#settings")
+      expect(settingsHash("store")).toBe("#settings/store")
+      expect(settingsHash("feeds", "0")).toBe("#settings/feeds/0")
+      expect(settingsHash("feeds", "tag:news")).toBe("#settings/feeds/tag%3Anews")
+      for (const sub of ["0", "new", "tag:news", "sources:tree", "a b/c!d+e%f"])
+         expect(settingsOf(settingsHash("recipes", sub).substring(1))).toEqual({ section: "recipes", sub })
+   })
+})
+
+describe("updateHash — the reader's hash writer", () => {
+   afterEach(() => vi.unstubAllGlobals())
+   const stub = (hash: string) => {
+      const h = { pushState: vi.fn(), replaceState: vi.fn() }
+      vi.stubGlobal("location", { hash })
+      vi.stubGlobal("history", h)
+      return h
+   }
+
+   it("writes `#pos!tokens`, pushed or replaced", () => {
+      const h = stub("#3")
+      updateHash(7, ["news"])
+      updateHash(-1, [], true)
+      expect(h.pushState).toHaveBeenCalledWith(null, "", "#7!news")
+      expect(h.replaceState).toHaveBeenCalledWith(null, "", "#")
+   })
+
+   // A landing that ends under Settings (one in flight when it opened, a
+   // placeholder a reader setting re-derives, the boot under a reloaded
+   // Settings page) leaves Settings' history entries alone: the reader's
+   // position stays in the entry beneath them (D206).
+   it("writes nothing while the URL holds a Settings address", () => {
+      const h = stub("#settings/reading")
+      updateHash(7, ["news"])
+      updateHash(-1, [], true)
+      expect(h.pushState).not.toHaveBeenCalled()
+      expect(h.replaceState).not.toHaveBeenCalled()
    })
 })

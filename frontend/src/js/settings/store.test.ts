@@ -59,6 +59,7 @@ const ctx = {
    go: vi.fn(),
    open,
    closer: () => () => {},
+   settle: vi.fn(),
 } as SectionCtx
 
 // Mounts the section into the page and waits for the overview-fed panels.
@@ -339,6 +340,19 @@ describe("sub fetch", () => {
       expect(apiStream).toHaveBeenCalledTimes(1)
    })
 
+   it("is an action address: once the run starts, the entry is settled at the section's top (ctx.settle(null)), and the top settles nothing", async () => {
+      stubFetch()
+      vi.mocked(apiStream).mockResolvedValueOnce(streamOf(frame("done", {})))
+      vi.mocked(ctx.settle).mockClear()
+      await showMaintenanceDialog("fetch")
+      expect(apiStream).toHaveBeenCalledTimes(1)
+      expect(ctx.settle).toHaveBeenCalledExactlyOnceWith(null)
+      view!.show(null)
+      expect(ctx.settle).toHaveBeenCalledTimes(1)
+      const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
+      await vi.waitFor(() => expect(log.textContent).toBe("done.\n"))
+   })
+
    it('with a cycle already running shows "a fetch is already running" and starts nothing', async () => {
       stubFetch()
       vi.mocked(apiStream).mockImplementationOnce(
@@ -352,10 +366,13 @@ describe("sub fetch", () => {
       await showMaintenanceDialog()
       button("Fetch all").click()
       await vi.waitFor(() => expect(apiStream).toHaveBeenCalledTimes(1))
+      vi.mocked(ctx.settle).mockClear()
       view!.show("fetch")
       const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
       expect(log.textContent).toBe("a fetch is already running\n")
       expect(apiStream).toHaveBeenCalledTimes(1)
+      // Refused is acted on too: the address is the section's top now.
+      expect(ctx.settle).toHaveBeenCalledExactlyOnceWith(null)
       view!.dispose()
       await settle()
       view = null

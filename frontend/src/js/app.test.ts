@@ -337,12 +337,18 @@ vi.mock("./manage/recipes", () => ({ showRecipesDialog: manage.showRecipesDialog
 vi.mock("./manage/maintenance", () => ({ showMaintenanceDialog: manage.showMaintenanceDialog }))
 
 // The Settings page (settings/page.test.ts owns it, D206): app.ts
-// hands it the reader hooks and the status readout, opens it from `?`, and
-// keeps its readout live beside the menu footer's.
+// hands it the reader hooks and the status readout, opens it from `?`, keeps
+// its readout live beside the menu footer's, and hands it the URL's settings
+// addresses (showAddress) and the reader hashes that leave it (leaveSettings).
 const settingsPage = vi.hoisted(() => ({
    setup: vi.fn(),
    openSettings: vi.fn(),
    refreshStatus: vi.fn(),
+   showAddress: vi.fn(),
+   isSettingsOpen: vi.fn(() => false),
+   leaveSettings: vi.fn(async () => true),
+   isSettingsEntry: vi.fn<(state: unknown) => boolean>(() => false),
+   isReaderReturn: vi.fn<(hash: string) => boolean>(() => false),
 }))
 vi.mock("./settings/page", () => settingsPage)
 
@@ -3342,6 +3348,152 @@ describe("init() — a hash that moves while the store loads", () => {
       await flush()
       expect(nav.applyFilter).toHaveBeenLastCalledWith(["sport"])
       expect(nav.applyFilter).not.toHaveBeenCalledWith(["news"])
+   })
+})
+
+// The Settings page's addresses (D206): `#settings[/<section>
+// [/<sub>]]` is the page's, never the reader's. A boot on one routes the reader
+// to its stored position, then opens Settings there; the URL's moves (jsdom's
+// own hashchange, with its oldURL) open it, move it, or leave it.
+describe("Settings addresses", () => {
+   const at = (f: { mock: { invocationCallOrder: number[] } }) => f.mock.invocationCallOrder[0]
+   // A move of the URL's hash and the hashchange jsdom fires for it.
+   const moveTo = async (h: string) => {
+      window.location.hash = h
+      await flush()
+      await flush()
+   }
+   // A boot on `h` with no hashchange of jsdom's own in flight (a browser
+   // fires none for the URL a page loads with): the URL is there first.
+   const bootAt = async (h: string) => {
+      await moveTo(h)
+      await boot(h)
+   }
+   afterEach(() => {
+      settingsPage.isSettingsOpen.mockReset().mockReturnValue(false)
+      settingsPage.leaveSettings.mockReset().mockResolvedValue(true)
+      settingsPage.isSettingsEntry.mockReset().mockReturnValue(false)
+      settingsPage.isReaderReturn.mockReset().mockReturnValue(false)
+   })
+
+   it("a boot on #settings/recipes routes the reader to the stored srr-hash and opens Settings at Recipes, keeping the address", async () => {
+      localStorage.setItem("srr-hash", "#2")
+      // A reload: the entry is one the page wrote, kept as it is, its own
+      // entries and the reader's beneath them untouched.
+      settingsPage.isSettingsEntry.mockReturnValue(true)
+      await bootAt("#settings/recipes")
+      expect(nav.bootLanding).toHaveBeenCalledWith("2")
+      expect(nav.fromHash).toHaveBeenCalledWith("2")
+      expect(settingsPage.showAddress).toHaveBeenCalledTimes(1)
+      // The page remembers the hash the reader booted on as the reader's.
+      expect(settingsPage.showAddress).toHaveBeenCalledWith({ section: "recipes", sub: null }, "#2")
+      // After the reader's first route, which wrote no hash under the address.
+      expect(at(settingsPage.showAddress)).toBeGreaterThan(at(nav.fromHash))
+      expect(history.replaceState).not.toHaveBeenCalled()
+      expect(history.pushState).not.toHaveBeenCalled()
+      expect(location.hash).toBe("#settings/recipes")
+      expect(localStorage.getItem("srr-hash")).toBe("#2")
+   })
+
+   it("a bookmarked address puts the reader's stored entry beneath it; a malformed one opens Settings with no section", async () => {
+      localStorage.setItem("srr-hash", "#!news")
+      await bootAt("#settings/nope")
+      // The entry becomes the reader's (never the bare path a foreign hash
+      // gets), and the page pushes its address above it.
+      expect(history.replaceState).toHaveBeenCalledWith(null, "", "#!news")
+      expect(nav.applyFilter).toHaveBeenCalledWith(["news"])
+      expect(settingsPage.showAddress).toHaveBeenCalledWith({ section: null, sub: null }, "#!news")
+      expect(at(settingsPage.showAddress)).toBeGreaterThan(at(list.show))
+      expect(localStorage.getItem("srr-hash")).toBe("#!news")
+   })
+
+   it("a hashchange to #settings/store opens Settings; a hashchange to a reader hash while open closes it (after the leave check) and routes", async () => {
+      await boot("#!news")
+      await flush()
+      nav.applyFilter.mockClear()
+      nav.fromHash.mockClear()
+      await moveTo("#settings/store")
+      // The hash the URL left is the reader's, beneath the address.
+      expect(settingsPage.showAddress).toHaveBeenCalledWith({ section: "store", sub: null }, "#!news")
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(nav.fromHash).not.toHaveBeenCalled()
+      // Open: the leave check answers first, then the reader routes.
+      settingsPage.isSettingsOpen.mockReturnValue(true)
+      let answer!: (ok: boolean) => void
+      settingsPage.leaveSettings.mockImplementationOnce(() => new Promise<boolean>((r) => (answer = r)))
+      await moveTo("#2")
+      expect(settingsPage.leaveSettings).toHaveBeenCalledTimes(1)
+      expect(nav.fromHash).not.toHaveBeenCalled()
+      settingsPage.isSettingsOpen.mockReturnValue(false)
+      answer(true)
+      await flush()
+      expect(nav.fromHash).toHaveBeenCalledWith("2")
+      // A check that keeps Settings routes nothing (the page pushes its
+      // address back).
+      await moveTo("#settings/store")
+      settingsPage.isSettingsOpen.mockReturnValue(true)
+      settingsPage.leaveSettings.mockResolvedValueOnce(false)
+      nav.applyFilter.mockClear()
+      await moveTo("#!sport")
+      expect(settingsPage.leaveSettings).toHaveBeenCalledTimes(2)
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+   })
+
+   // Back past Settings' first entry, or Back to reading's step back, lands on
+   // the entry the page opened over: the reader is still there, as it was.
+   // Whether it is that entry is the page's to say (the reader's hash it
+   // remembered at open), never srr-hash, which every tab shares.
+   it("a step from a settings address back onto the reader's own entry routes nothing", async () => {
+      await boot("#!news")
+      await flush()
+      // Another tab moved srr-hash meanwhile: no matter.
+      localStorage.setItem("srr-hash", "#!other")
+      await moveTo("#settings/feeds")
+      nav.applyFilter.mockClear()
+      list.show.mockClear()
+      settingsPage.isReaderReturn.mockImplementation((h) => h === "#!news")
+      await moveTo("#!news")
+      expect(settingsPage.isReaderReturn).toHaveBeenLastCalledWith("#!news")
+      expect(nav.applyFilter).not.toHaveBeenCalled()
+      expect(list.show).not.toHaveBeenCalled()
+      expect(localStorage.getItem("srr-hash")).toBe("#!other")
+      // Any other reader hash is a route, and so is srr-hash's.
+      await moveTo("#settings/feeds")
+      await moveTo("#!other")
+      expect(nav.applyFilter).toHaveBeenCalledWith(["other"])
+      await moveTo("#settings/feeds")
+      await moveTo("#!sport")
+      expect(nav.applyFilter).toHaveBeenCalledWith(["sport"])
+      // Not from a settings address, the page is not asked: a route.
+      nav.applyFilter.mockClear()
+      await moveTo("#!news")
+      expect(nav.applyFilter).toHaveBeenCalledWith(["news"])
+   })
+
+   it("srr-hash is never written with a settings address", async () => {
+      localStorage.setItem("srr-hash", "#2")
+      await boot("#2")
+      await flush()
+      await moveTo("#settings/feeds")
+      settingsPage.isSettingsOpen.mockReturnValue(true)
+      // An instance change under Settings re-routes the reader's own position,
+      // and its render under the address stores nothing.
+      const onInstance = (refresh.init.mock.calls[0] as unknown as [unknown, () => void])[1]
+      nav.fromHash.mockClear()
+      onInstance()
+      await flush()
+      expect(nav.fromHash).toHaveBeenCalledWith("2")
+      expect(document.querySelector(".srr-title")!.textContent).toBe("Title")
+      expect(localStorage.getItem("srr-hash")).toBe("#2")
+      expect(location.hash).toBe("#settings/feeds")
+      // A list route under the address writes neither the URL nor srr-hash.
+      localStorage.setItem("srr-hash", "#!news")
+      vi.mocked(history.replaceState).mockClear()
+      onInstance()
+      await flush()
+      expect(nav.applyFilter).toHaveBeenLastCalledWith(["news"])
+      expect(history.replaceState).not.toHaveBeenCalled()
+      expect(localStorage.getItem("srr-hash")).toBe("#!news")
    })
 })
 

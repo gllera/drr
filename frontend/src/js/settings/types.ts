@@ -27,6 +27,12 @@
 // sub-view (an item's editor) leaves it through ctx.closer(), never a bare
 // `() => ctx.go(null)`: the kit calls its Closer after a request's round trip,
 // and only closer() is bound to the visit it was made for.
+//
+// Addresses. Every place has one, `#settings/<section>[/<sub>]` (route.ts),
+// and each move writes the browser's history (page.ts). A sub-view that is an
+// action, not a view (Store & data's `fetch`, which starts a Fetch all), calls
+// ctx.settle() once it has acted, so the entry on screen no longer names the
+// action and Back, Forward or a reload never act again.
 
 export type SectionId = "reading" | "shortcuts" | "feeds" | "categories" | "recipes" | "store" | "config"
 
@@ -49,14 +55,21 @@ export interface SectionCtx {
    // Move to another section (or another sub-view of this one).
    open(section: SectionId, sub?: string | null): void
    // A Closer for an editor drawn in place (manage/kit.ts's dialogRow,
-   // saveDialog, confirmDelete's `from`): a function that goes to this
-   // section's top, as go(null), from the visit of the sub-view on screen
-   // when closer() was called (call it in show or mount), and moves nothing
-   // once that visit is over: another sub-view, the same one opened again,
-   // another section, Settings closed. A Save or a Delete calls its closer
-   // after the request's round trip, so a plain `() => ctx.go(null)` could
-   // pull the operator out of the editor they opened meanwhile.
+   // saveDialog, confirmDelete's `from`): a function that goes up to this
+   // section's top from the visit of the sub-view on screen when closer() was
+   // called (call it in show or mount), and moves nothing once that visit is
+   // over: another sub-view, the same one opened again, another section,
+   // Settings closed. Up, as Escape: the browser's history steps back onto the
+   // top's entry when that is the one below, and otherwise the editor's entry
+   // is rewritten to the top's, so Back after a Save never opens the editor
+   // again. A Save or a Delete calls its closer after the request's round
+   // trip, so a plain `() => ctx.go(null)` could pull the operator out of the
+   // editor they opened meanwhile.
    closer(): () => void
+   // Rewrite the entry on screen to this section's `sub` (null = its top)
+   // with no move: no leave check, no show(), no new history entry. For an
+   // action address once acted on (above); nothing once the section is gone.
+   settle(sub: string | null): void
 }
 
 export interface SectionView {

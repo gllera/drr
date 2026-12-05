@@ -38,6 +38,7 @@ import * as pinUI from "./pin-ui"
 import * as player from "./player"
 import * as reader from "./reader"
 import * as refresh from "./refresh"
+import { settingsOf, type SettingsAddress } from "./route"
 import { collapseBrokenMedia, handleFragmentClick, handleRouteClick } from "./sanitize"
 import { elementScroller, windowScroller } from "./scroller"
 import * as searchUI from "./search-ui"
@@ -214,7 +215,11 @@ async function enterReader() {
    return anchor >= 0 ? guard(() => nav.goTo(anchor)) : guard(() => nav.last())
 }
 
+// srr-hash is the reader's position, which a Settings address never is
+// (D206): a render under Settings, whose URL holds its address,
+// stores nothing.
 function persistHash(hash: string) {
+   if (settingsOf(hash.substring(1)) !== null) return
    lsSet(HASH_KEY, hash)
 }
 
@@ -550,8 +555,11 @@ function followListCursor(): void {
 // reload-restore key in ONE act — the two must always name the same thing, or a
 // reload lands somewhere the URL never showed (the desync class openArticle's
 // comment documents). Every list-hash writer routes through here; search-ui
-// gets it as a dep.
+// gets it as a dep. Under a Settings address it writes neither, as nav's
+// writer does not (route.ts updateHash): the reader's position stays in the
+// entry beneath Settings' (D206).
 function commitListHash(push: boolean): void {
+   if (holdsSettings()) return
    const h = "#" + nav.tokensSuffix()
    history[push ? "pushState" : "replaceState"](null, "", h)
    persistHash(h)
@@ -565,13 +573,43 @@ function routesToReader(hash: string): boolean {
    return pos !== "" && nav.isPosInt(pos)
 }
 
+// Does the URL hold a Settings address (D206)? Its entries are
+// the Settings page's, never the reader's.
+const holdsSettings = (): boolean => settingsOf(location.hash.substring(1)) !== null
+
+// The hash the reader routes: the URL's, or, while the URL holds a Settings
+// address, the stored position beneath it (D206).
+function readerHash(): string {
+   return holdsSettings() ? lsGet(HASH_KEY).substring(1) : location.hash.substring(1)
+}
+
+// The Settings address the boot found in the URL (bootHash), opened once the
+// reader's first route is done, over the hash the reader booted on; null for
+// any other hash.
+let bootSettings: SettingsAddress | null = null
+let bootReader = ""
+
 // The hash the first route() takes. Foreign hashes (OAuth implicit-flow tokens
 // an auth provider in front of the app injected — OIDC implicit-flow
 // fragments and the like) are dropped so the page lands on the user's last
 // position instead of the latest article; drr hashes are `[integer][!tokens]`
-// or `!tokens`. An empty hash restores the stored one.
+// or `!tokens`. An empty hash restores the stored one. A Settings address (a
+// reload, a bookmark, D206) is kept, not dropped: the reader boots
+// on its stored position and Settings opens at the address after the first
+// route. A reload's entry is one the page wrote, left as it is, the reader's
+// entry still beneath it; a bookmark's (or a typed address's) becomes the
+// reader's entry, and Settings pushes the address above it, so Back returns to
+// the reader.
 function bootHash(): string {
    let hash = location.hash.substring(1)
+   bootSettings = settingsOf(hash)
+   if (bootSettings !== null) {
+      const stored = lsGet(HASH_KEY)
+      if (!settings.isSettingsEntry(history.state))
+         history.replaceState(null, "", stored !== "" ? stored : location.pathname + location.search)
+      bootReader = stored
+      return stored.substring(1)
+   }
    const posPart = nav.hashPos(hash)
    if (posPart && !nav.isPosInt(posPart)) {
       history.replaceState(null, "", location.pathname + location.search)
@@ -581,10 +619,50 @@ function bootHash(): string {
    return hash
 }
 
+// The URL's hash moved (a link, the address bar, Back and Forward)
+// (D206). A Settings address goes to the page with the hash the
+// URL left, the reader's beneath it. A reader hash while Settings is open
+// leaves it first, after its leave check: a check that keeps it routes
+// nothing (the page pushes its address back). A step from a Settings address
+// back onto the reader's own hash, the one the page remembered when it opened
+// (Back past Settings' first entry, Back to reading), routes nothing either:
+// the reader is still there, as it was, and srr-hash (every tab's) is not
+// asked.
+async function onHashChange(e: Event): Promise<void> {
+   const hash = location.hash.substring(1)
+   const old = oldHash(e)
+   const at = settingsOf(hash)
+   if (at !== null) return settings.showAddress(at, readerLeft(old))
+   if (settings.isSettingsOpen() && !(await settings.leaveSettings())) return
+   if (old !== null && settingsOf(old) !== null && settings.isReaderReturn(asHash(hash))) return
+   return route(hash)
+}
+
+// The fragment this hashchange left (no `#`), or null for a synthetic event,
+// which carries no URLs.
+function oldHash(e: Event): string | null {
+   if (!(e instanceof HashChangeEvent)) return null
+   const i = e.oldURL.indexOf("#")
+   return i < 0 ? "" : e.oldURL.substring(i + 1)
+}
+
+// A fragment as location.hash spells it: "" for none.
+const asHash = (frag: string): string => (frag === "" ? "" : "#" + frag)
+
+// The reader's hash beneath a Settings address a hashchange arrived at, from
+// the fragment it left: that one, or, when it left another Settings address
+// (or the event carries no URLs), the stored position.
+function readerLeft(old: string | null): string {
+   return old !== null && settingsOf(old) === null ? asHash(old) : lsGet(HASH_KEY)
+}
+
 // Hash → surface. A numeric position routes to the reader (deep-link or restored
 // reading position); anything else (empty, or just `!tokens`) is the list at
-// that filter.
+// that filter. A Settings address is the Settings page's (D206):
+// it opens there, or moves there when open, and the reader stays where it is.
 async function route(hash: string) {
+   const at = settingsOf(hash)
+   if (at !== null) return settings.showAddress(at)
    // The lightbox is a modal over the reader, so nothing in the UI can navigate
    // while it is up — but the BROWSER's back/forward can, and an enlarged image
    // left hanging over a different article is a lie. Every routed change closes
@@ -1217,7 +1295,7 @@ async function init() {
    // now an explicit pin/unpin this page asked for. The worker's only
    // outbound message is "pin-progress", so the branch had no sender at all.)
 
-   window.addEventListener("hashchange", () => void route(location.hash.substring(1)))
+   window.addEventListener("hashchange", (e) => void onHashChange(e))
    document.addEventListener("keydown", (e) => {
       // A widget that owns a key (the seek slider, a playlist handle, the pane
       // grip, the search bar's Escape…) claims it with preventDefault; this
@@ -1392,6 +1470,9 @@ async function init() {
    // The first route consumed what the boot memoized; whatever it did not is
    // stale now (design §4.4).
    data.bootDone()
+   // A boot on a Settings address (D206): the reader has its
+   // first surface beneath, and Settings opens over it at the address.
+   if (bootSettings !== null) settings.showAddress(bootSettings, bootReader)
    // RDR16 — offer back an episode a reload interrupted. After route() so the
    // active store is settled and the first surface has painted; PAUSED, never
    // auto-resumed (browsers block it, and audio starting by itself on a cold
@@ -1401,8 +1482,9 @@ async function init() {
    // ongoing triggers are wired — re-focus (throttled), reconnect, heartbeat, and
    // every refresh the core asks for. An adopted instance change re-routes the
    // current hash, which opens a fresh window (design §4.3); refresh calls it
-   // once the mutex is free, because route() goes through guard().
-   refresh.init(guardBg, () => void route(location.hash.substring(1)))
+   // once the mutex is free, because route() goes through guard(). Under
+   // Settings that is the reader's own hash, re-routed beneath it.
+   refresh.init(guardBg, () => void route(readerHash()))
 
    // A `let`, re-read after every takeover: a session long enough to see TWO
    // worker activations must be told about the second one too, and a value

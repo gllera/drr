@@ -6,9 +6,11 @@
 //
 // One Fetch all run and one view of it, here: the sub-view `fetch` (Feeds'
 // "Fetch all…") starts a run on arrival, or says one is already running, and
-// scrolls to the log. A move back to the top keeps the section mounted, so the
-// logs stay. dispose() stops watching both streams (the server's cycle runs on,
-// D104) and writes nothing. The overview-fed panels (Duplicate window,
+// scrolls to the log. It is an action address: once acted on, the entry is
+// settled at the section's top (ctx.settle), so Back, Forward or a reload
+// never start another run. A move back to the top keeps the section mounted,
+// so the logs stay. dispose() stops watching both streams (the server's cycle
+// runs on, D104) and writes nothing. The overview-fed panels (Duplicate window,
 // generation, versions) join their slots once the snapshot is in hand.
 
 import * as data from "../data"
@@ -16,9 +18,9 @@ import * as nav from "../nav"
 import { buildGroupInfo } from "../manage/group-card"
 import { h, loadOverviewOrNotice } from "../manage/kit"
 import { aboutPanel, dedupPanel, fetchPanel, generationPanel, opmlPanel, storeCheckPanel } from "../manage/maintenance"
-import type { SectionView } from "./types"
+import type { SectionCtx, SectionView } from "./types"
 
-export function mount(host: HTMLElement): SectionView {
+export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
    host.classList.add("maintenance")
    let disposed = false
 
@@ -48,7 +50,9 @@ export function mount(host: HTMLElement): SectionView {
    return {
       show: (sub) => {
          if (sub !== "fetch") return
+         // run() starts the stream, or refuses, before its first await.
          void fetchP.run()
+         ctx.settle(null)
          fetchP.el.scrollIntoView?.({ block: "start" })
       },
       dispose: () => {

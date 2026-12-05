@@ -2,7 +2,8 @@
 // dialog.srr-mdlg.srr-settings over the reader, its header, the section list
 // in two captioned groups, the open section, and the moves between them: up a
 // level (Escape, the browser's cancel, the phone's back arrow), another
-// section, a sub-view, closing, each asking the open view's leave check. The
+// section, a sub-view, closing, each asking the open view's leave check, and
+// the history entries those moves write (the addresses, Back and Forward). The
 // shell is tested alone: ./sections is a set of fake sections that record what
 // the shell asks of them, and ../split is a switch (a phone is isSplit()
 // false). The real sections have their own tests (shortcuts.test.ts, …).
@@ -39,6 +40,8 @@ const fake = vi.hoisted(() => {
       guarded: false,
       answer: (): Promise<boolean> => Promise.resolve(true),
       asked: 0,
+      // A sub-view that is an action: shown, it settles at the section's top.
+      settleOn: null as string | null,
    }
    const def = (id: string, label: string, group: "device" | "server"): SectionDef =>
       ({
@@ -53,6 +56,7 @@ const fake = vi.hoisted(() => {
                show: (sub) => {
                   m.shown.push(sub)
                   host.textContent = `${id}:${sub ?? "top"}`
+                  if (sub !== null && sub === state.settleOn) ctx.settle(null)
                },
                dispose: () => {
                   m.disposed++
@@ -77,7 +81,17 @@ const fake = vi.hoisted(() => {
 vi.mock("./sections", () => ({ SECTIONS: fake.sections }))
 
 import { closeDialog } from "../dialog"
-import { closeSettings, isSettingsOpen, openSettings, refreshStatus, setup } from "./page"
+import {
+   closeSettings,
+   isReaderReturn,
+   isSettingsEntry,
+   isSettingsOpen,
+   leaveSettings,
+   openSettings,
+   refreshStatus,
+   setup,
+   showAddress,
+} from "./page"
 
 const hooks = { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() }
 let statusN = 0
@@ -97,6 +111,22 @@ const row = (label: string): HTMLButtonElement =>
    rows().find((r) => r.querySelector(".srr-settings-label")!.textContent === label)!
 const mounted = (): (typeof fake.mounts)[number] => fake.state.mounts.at(-1)!
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
+// jsdom steps through history in a task of its own, as a browser does: these
+// resolve once the popstate that step fires has been handled.
+const popped = () =>
+   new Promise<void>((r) => window.addEventListener("popstate", () => void flush().then(r), { once: true }))
+const back = async () => {
+   const done = popped()
+   history.back()
+   await done
+}
+const forward = async () => {
+   const done = popped()
+   history.forward()
+   await done
+}
+// The depth Settings wrote into the entry on screen (null: not one of its own).
+const depth = (): unknown => (history.state as { srrSettings?: unknown } | null)?.srrSettings ?? null
 // What the page shows: "list" (a phone's section list), or the open section
 // and its sub-view as the fake drew it.
 const where = (): string => {
@@ -121,16 +151,24 @@ beforeEach(() => {
    fake.state.guarded = false
    fake.state.answer = () => Promise.resolve(true)
    fake.state.asked = 0
+   fake.state.settleOn = null
    split.on = true
    statusN = 0
    vi.clearAllMocks()
    setup({ hooks, status })
+   // The reader's entry, beneath whatever Settings pushes.
+   history.replaceState(null, "", "#12")
 })
 
 afterEach(async () => {
    fake.state.answer = () => Promise.resolve(true)
    await closeSettings()
    for (const d of document.querySelectorAll("dialog")) closeDialog(d)
+   vi.restoreAllMocks()
+   // A close steps back through history in a task of its own: let it land
+   // before the next case writes its reader entry.
+   await flush()
+   await flush()
 })
 
 describe("the page", () => {
@@ -422,5 +460,340 @@ describe("around the page", () => {
       changed(true)
       expect(where()).toBe("reading:top")
       expect(q(".srr-settings-done").hidden).toBe(false)
+   })
+})
+
+// Addresses and history (D206): route.ts's `#settings[/<section>
+// [/<sub>]]`. Each entry the page writes carries its depth above the reader's
+// entry ({srrSettings: n}).
+describe("addresses and history", () => {
+   it("opening pushes #settings/<section>; a section or sub move pushes one more entry", () => {
+      const push = vi.spyOn(history, "pushState")
+      openSettings("feeds")
+      expect(location.hash).toBe("#settings/feeds")
+      expect(depth()).toBe(1)
+      mounted().ctx.go("7")
+      expect(location.hash).toBe("#settings/feeds/7")
+      expect(depth()).toBe(2)
+      mounted().ctx.go("7") // already there: no entry
+      row("Configuration").click()
+      expect(location.hash).toBe("#settings/config")
+      mounted().ctx.open("feeds", "tag:news")
+      expect(location.hash).toBe("#settings/feeds/tag%3Anews")
+      expect(depth()).toBe(4)
+      expect(push).toHaveBeenCalledTimes(4)
+      expect(isSettingsEntry(history.state)).toBe(true)
+      expect(isSettingsEntry(null)).toBe(false)
+   })
+
+   it("with no section: a desktop's Reading, a phone's list at #settings, one entry either way", async () => {
+      const push = vi.spyOn(history, "pushState")
+      openSettings()
+      expect(where()).toBe("reading:top")
+      expect(location.hash).toBe("#settings/reading")
+      await closeSettings()
+      await popped()
+      split.on = false
+      openSettings()
+      expect(where()).toBe("list")
+      expect(location.hash).toBe("#settings")
+      expect(push).toHaveBeenCalledTimes(2)
+   })
+
+   it("Back (popstate) moves to the popped address without pushing", async () => {
+      openSettings("feeds")
+      mounted().ctx.go("7")
+      const feeds = mounted()
+      const leave7 = feeds.ctx.closer()
+      row("Configuration").click()
+      const push = vi.spyOn(history, "pushState")
+      const replace = vi.spyOn(history, "replaceState")
+      await back()
+      expect(where()).toBe("feeds:7")
+      expect(location.hash).toBe("#settings/feeds/7")
+      expect(fake.state.mounts.at(-1)!.shown).toEqual(["7"])
+      await back()
+      expect(where()).toBe("feeds:top")
+      await forward()
+      expect(where()).toBe("feeds:7")
+      expect(push).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+      // A Back that redraws a place is a new visit: a closer made in an
+      // earlier one moves nothing.
+      leave7()
+      expect(where()).toBe("feeds:7")
+      // A phone's Back from a section to the list hands the focus to its row.
+      split.on = false
+      await closeSettings()
+      await popped()
+      openSettings()
+      row("Shortcuts").click()
+      await back()
+      expect(where()).toBe("list")
+      expect(document.activeElement).toBe(row("Shortcuts"))
+   })
+
+   it("Back past the first entry closes Settings and does not route", async () => {
+      openSettings("feeds")
+      const feeds = mounted()
+      const push = vi.spyOn(history, "pushState")
+      const replace = vi.spyOn(history, "replaceState")
+      await back()
+      expect(isSettingsOpen()).toBe(false)
+      expect(page()).toBeNull()
+      expect(feeds.disposed).toBe(1)
+      // The reader's entry, as it was: nothing written over it, no step taken.
+      expect(location.hash).toBe("#12")
+      expect(history.state).toBeNull()
+      expect(push).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+      await flush()
+      expect(location.hash).toBe("#12")
+   })
+
+   it("Back to reading goes back past every entry this visit pushed", async () => {
+      openSettings("feeds")
+      mounted().ctx.go("7")
+      row("Configuration").click()
+      await back() // Back within Settings: two entries below, one ahead
+      expect(where()).toBe("feeds:7")
+      q<HTMLButtonElement>(".srr-settings-done").click()
+      expect(isSettingsOpen()).toBe(false)
+      await popped()
+      expect(location.hash).toBe("#12")
+      expect(history.state).toBeNull()
+      // Escape from a desktop section's top does the same.
+      openSettings("feeds")
+      row("Configuration").click()
+      page()!.dispatchEvent(key("Escape"))
+      expect(isSettingsOpen()).toBe(false)
+      await popped()
+      expect(location.hash).toBe("#12")
+      // So does the arrow at a phone's list, and a browser close.
+      split.on = false
+      openSettings()
+      row("Feeds").click()
+      q<HTMLButtonElement>(".srr-settings-back").click() // up to the list: a Back
+      await popped()
+      expect(where()).toBe("list")
+      q<HTMLButtonElement>(".srr-settings-back").click()
+      await popped()
+      expect(location.hash).toBe("#12")
+      openSettings("feeds")
+      page()!.close()
+      await popped()
+      expect(location.hash).toBe("#12")
+   })
+
+   it("up (Escape, an editor's closer) steps back onto the entry below when that is where it goes, else replaces this one", async () => {
+      openSettings("feeds")
+      mounted().ctx.go("7")
+      const push = vi.spyOn(history, "pushState")
+      page()!.dispatchEvent(key("Escape"))
+      expect(where()).toBe("feeds:top") // at once; the step back follows
+      await popped()
+      expect(location.hash).toBe("#settings/feeds")
+      expect(depth()).toBe(1)
+      mounted().ctx.go("8")
+      const leave8 = mounted().ctx.closer()
+      leave8() // a Save or a Cancel: back to the list, as Escape
+      expect(where()).toBe("feeds:top")
+      await popped()
+      expect(depth()).toBe(1)
+      // Opened straight at an editor there is nothing below to step back to:
+      // up rewrites the entry, so Back still leaves Settings next.
+      await closeSettings()
+      await popped()
+      openSettings("feeds", "9")
+      page()!.dispatchEvent(key("Escape"))
+      expect(location.hash).toBe("#settings/feeds")
+      expect(depth()).toBe(1)
+      expect(push).toHaveBeenCalledTimes(2) // feeds/8, then feeds/9
+      await back()
+      expect(isSettingsOpen()).toBe(false)
+   })
+
+   it("a move made while the page's own step back is in flight waits for it, so history ends where the page is", async () => {
+      openSettings("feeds")
+      mounted().ctx.go("7")
+      // A Cancel, then at once another editor: its push waits for the step
+      // back to land (it would land after the push, or a browser drops it).
+      mounted().ctx.closer()()
+      mounted().ctx.go("8")
+      expect(where()).toBe("feeds:8")
+      await popped()
+      await flush()
+      expect(location.hash).toBe("#settings/feeds/8")
+      expect(depth()).toBe(2)
+      expect(where()).toBe("feeds:8")
+      await back()
+      expect(where()).toBe("feeds:top")
+      expect(location.hash).toBe("#settings/feeds")
+      expect(depth()).toBe(1)
+      // Done, then Settings again at once: the reopening's push waits for the
+      // close's step back to the reader's entry.
+      await closeSettings()
+      openSettings("config")
+      await popped()
+      await flush()
+      expect(isSettingsOpen()).toBe(true)
+      expect(where()).toBe("config:top")
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(1)
+      await back()
+      expect(isSettingsOpen()).toBe(false)
+      expect(location.hash).toBe("#12")
+   })
+
+   it("opening remembers the reader's hash: the close's return to it is the reader's own (isReaderReturn), whatever srr-hash holds", async () => {
+      localStorage.setItem("srr-hash", "#99") // another tab's
+      openSettings("feeds")
+      await closeSettings()
+      await popped()
+      expect(location.hash).toBe("#12")
+      expect(isReaderReturn("#12")).toBe(true)
+      expect(isReaderReturn("#12")).toBe(false) // once per close
+      openSettings("feeds")
+      await closeSettings()
+      await popped()
+      expect(isReaderReturn("#99")).toBe(false)
+      // Back past the first entry: the same hash.
+      openSettings("config")
+      await back()
+      expect(isSettingsOpen()).toBe(false)
+      expect(isReaderReturn("#12")).toBe(true)
+      // Done, then Settings again before the step lands: the URL holds the
+      // old address still, and the new visit keeps the first one's hash.
+      openSettings("feeds")
+      await closeSettings()
+      openSettings("config")
+      await popped()
+      await flush()
+      expect(location.hash).toBe("#settings/config")
+      await closeSettings()
+      await popped()
+      expect(isReaderReturn("#12")).toBe(true)
+      // An entry the page takes over (a typed address): the hash app.ts names.
+      history.pushState(null, "", "#settings/feeds")
+      showAddress({ section: "feeds", sub: null }, "#12")
+      await closeSettings()
+      await popped()
+      expect(location.hash).toBe("#12")
+      expect(isReaderReturn("#12")).toBe(true)
+   })
+
+   it("a close whose step back finds no entry (a depth the entry's state overstates) rewrites the entry to the reader's hash", async () => {
+      history.replaceState({ srrSettings: 40 }, "", "#settings/feeds")
+      showAddress({ section: "feeds", sub: null }, "#7")
+      expect(isSettingsOpen()).toBe(true)
+      await closeSettings()
+      await flush()
+      expect(location.hash).toBe("#settings/feeds") // go(-40) went nowhere
+      await new Promise((r) => setTimeout(r, 1100))
+      expect(location.hash).toBe("#7")
+      expect(history.state).toBeNull()
+      expect(isReaderReturn("#7")).toBe(false) // no hashchange comes for it
+      // The writes after the step go: Settings opens again over the reader.
+      openSettings("config")
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(1)
+   })
+
+   it("ctx.settle rewrites the entry on screen to another sub-view with no move: no show, no new entry, and Back or Forward never shows the action again", async () => {
+      fake.state.settleOn = "act"
+      openSettings("feeds")
+      const feeds = mounted()
+      const push = vi.spyOn(history, "pushState")
+      // An action address from another section: one entry, settled at once.
+      feeds.ctx.open("config", "act")
+      const config = mounted()
+      expect(config.shown).toEqual(["act"])
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(2)
+      expect(push).toHaveBeenCalledTimes(1)
+      expect(where()).toBe("config:act") // drawn as it was
+      // The page is at the top now: going there is no move.
+      config.ctx.go(null)
+      expect(config.shown).toEqual(["act"])
+      await back()
+      expect(where()).toBe("feeds:top")
+      await forward()
+      expect(location.hash).toBe("#settings/config")
+      expect(mounted().shown).toEqual([null])
+      // Within the section: the action's entry is rewritten, not added to.
+      mounted().ctx.go("act")
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(3)
+      // A section gone settles nothing.
+      const gone = mounted()
+      gone.ctx.go("x")
+      row("Feeds").click()
+      gone.ctx.settle("y")
+      expect(location.hash).toBe("#settings/feeds")
+   })
+
+   it("a popstate away from a refusing leave check re-pushes the address", async () => {
+      fake.state.guarded = true
+      openSettings("feeds")
+      row("Configuration").click()
+      const config = mounted()
+      const ask = deferredAnswer()
+      await back()
+      expect(fake.state.asked).toBe(1)
+      expect(where()).toBe("config:top") // waiting for the answer
+      ask.resolve(false)
+      await flush()
+      expect(where()).toBe("config:top")
+      expect(config.disposed).toBe(0)
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(2)
+      // A true answer lets the next Back go on.
+      fake.state.answer = () => Promise.resolve(true)
+      await back()
+      await flush()
+      expect(where()).toBe("feeds:top")
+      expect(config.disposed).toBe(1)
+      // Past the first entry too: a refusal keeps Settings, its address pushed
+      // back over the reader's entry.
+      await closeSettings()
+      await popped()
+      openSettings("config")
+      fake.state.answer = () => Promise.resolve(false)
+      await back()
+      await flush()
+      expect(isSettingsOpen()).toBe(true)
+      expect(location.hash).toBe("#settings/config")
+      expect(depth()).toBe(1)
+   })
+
+   // app.ts's hashchange: a settings address the URL took without the page (a
+   // reload, a bookmark, the address bar, Forward into an earlier visit) and a
+   // reader hash it left Settings for.
+   it("showAddress takes the entry the URL holds; leaveSettings closes where the URL already is", async () => {
+      // Closed, on an entry another visit wrote (a reload): its depth is kept.
+      history.replaceState({ srrSettings: 2 }, "", "#settings/feeds/7")
+      const push = vi.spyOn(history, "pushState")
+      showAddress({ section: "feeds", sub: "7" })
+      expect(where()).toBe("feeds:7")
+      expect(depth()).toBe(2)
+      // Open, on an address typed over it: the entry becomes the page's, one up.
+      history.pushState(null, "", "#settings/config")
+      showAddress({ section: "config", sub: null })
+      expect(where()).toBe("config:top")
+      expect(depth()).toBe(3)
+      expect(push).toHaveBeenCalledTimes(1) // the test's own
+      // A reader hash: closed with no step through history.
+      history.pushState(null, "", "#5")
+      const go = vi.spyOn(history, "go")
+      await expect(leaveSettings()).resolves.toBe(true)
+      expect(isSettingsOpen()).toBe(false)
+      expect(go).not.toHaveBeenCalled()
+      expect(location.hash).toBe("#5")
+      // Closed, on a typed address: opens on it as the first entry.
+      history.pushState(null, "", "#settings")
+      showAddress({ section: null, sub: null })
+      expect(where()).toBe("reading:top") // a desktop's #settings
+      expect(location.hash).toBe("#settings")
+      expect(depth()).toBe(1)
    })
 })

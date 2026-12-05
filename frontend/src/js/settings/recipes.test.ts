@@ -89,6 +89,7 @@ function start(sub: string | null = null): void {
             if (visit === mine) ctx.go(null)
          }
       },
+      settle: vi.fn(),
    }
    view = mount(host, ctx)
    place = sub

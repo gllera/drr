@@ -36,6 +36,7 @@ import {
    sleep,
    waitSheetClosed,
    waitSnackbar,
+   waitSettingsAt,
    waitState,
    type StateLike,
 } from "./kit"
@@ -309,6 +310,13 @@ const reloadList = async (p: Page) => {
    await p.reload({ waitUntil: "load" })
    await waitList(p)
 }
+// A reload on Settings › Categories' address: the reader boots beneath, and
+// Settings reopens at the section (D206).
+const reloadCategories = async (p: Page) => {
+   expect(await p.evaluate(() => location.hash)).toBe("#settings/categories")
+   await reloadList(p)
+   await waitSettingsAt(p, "categories")
+}
 
 // The section, the editor and the Sources picker drawn in its place, and the
 // confirm a delete asks in, over the page.
@@ -492,7 +500,7 @@ describe("browser: a branch's sources in Settings › Categories", () => {
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources"])
          expect(await $rootNote(p)).toBe("")
 
-         await reloadList(p)
+         await reloadCategories(p)
          await openCategories(p)
          expect((await $catRows(p)).map((r) => [r[0], r[2]])).toEqual([
             ["Whole tree", "Sources"],
@@ -520,7 +528,7 @@ describe("browser: a branch's sources in Settings › Categories", () => {
          await p.click(`${SOURCES} input.closed-box`)
          await clickIn(p, SOURCES, "Save")
          await waitTree(p)
-         await reloadList(p)
+         await reloadCategories(p)
          await openCategories(p)
          expect((await $catRows(p)).map((r) => [r[0], r[2]])).toContainEqual(["ofertas", "Sources (1) · closed"])
          await clickCatRow(p, "ofertas", "sources-btn")
@@ -587,7 +595,7 @@ describe("browser: the whole tree's sources in Settings › Categories", () => {
          )
          expect(await $rootNote(p)).toBe("")
 
-         await reloadList(p)
+         await reloadCategories(p)
          await openCategories(p)
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources (1)"])
          await clickCatRow(p, "Whole tree", "sources-btn")

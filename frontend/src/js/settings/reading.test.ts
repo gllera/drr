@@ -22,7 +22,7 @@ vi.mock("../nav", () => ({
 }))
 
 const hooks = { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() }
-const ctx: SectionCtx = { hooks, go: vi.fn(), open: vi.fn(), closer: () => () => {} }
+const ctx: SectionCtx = { hooks, go: vi.fn(), open: vi.fn(), closer: () => () => {}, settle: vi.fn() }
 
 let host: HTMLElement
 let view: SectionView

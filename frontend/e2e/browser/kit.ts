@@ -377,15 +377,30 @@ export const clickMenuItem = (p: Page, label: string) =>
 
 // Open the Settings page the way the operator does (D206): ··· →
 // Settings…, then, when `section` is named (a section id: "feeds",
-// "config", …), its row in the section list, once that section is up.
+// "config", …), its row in the section list, once that section is up. Settings
+// already open (a reload on a settings address reopens it, over the reader's
+// ··· menu) skips the menu, and a section already on screen is not clicked
+// again.
 export async function openSettings(p: Page, section?: string): Promise<void> {
-   await p.click(".srr-settings")
-   await p.waitForSelector(".srr-ctxmenu")
-   if (!(await clickMenuItem(p, "Settings…"))) throw new Error("the ··· menu has no Settings…")
-   await p.waitForSelector("dialog.srr-settings[open]")
+   if ((await p.$("dialog.srr-settings[open]")) === null) {
+      await p.click(".srr-settings")
+      await p.waitForSelector(".srr-ctxmenu")
+      if (!(await clickMenuItem(p, "Settings…"))) throw new Error("the ··· menu has no Settings…")
+      await p.waitForSelector("dialog.srr-settings[open]")
+   }
    if (section === undefined) return
+   if ((await p.$(settingsAt(section))) !== null) return
    await p.click(`dialog.srr-settings .srr-settings-row[data-section="${section}"]`)
-   await p.waitForSelector(`dialog.srr-settings .srr-settings-section[data-section="${section}"]`)
+   await p.waitForSelector(settingsAt(section))
+}
+
+// The open Settings page's host for `section`, and a wait for Settings to be
+// open there with its address in the URL (a reload on `#settings/<section>`
+// reopens it there, D206).
+const settingsAt = (section: string) => `dialog.srr-settings[open] .srr-settings-section[data-section="${section}"]`
+export async function waitSettingsAt(p: Page, section: string): Promise<void> {
+   await p.waitForSelector(settingsAt(section))
+   await p.waitForFunction((s) => location.hash === `#settings/${s}`, { timeout: 20_000 }, section)
 }
 
 // The snackbar's text once it shows `text`, and its action button's click.

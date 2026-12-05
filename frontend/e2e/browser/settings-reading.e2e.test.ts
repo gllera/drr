@@ -10,7 +10,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, clickRow, launchBrowser, waitList, waitReader } from "./helpers"
-import { api, openPage, openSettings } from "./kit"
+import { api, openPage, openSettings, waitSettingsAt } from "./kit"
 
 const PAGE = "dialog.srr-settings"
 const items = nItems(3, "reading") // ids 0-2
@@ -98,9 +98,10 @@ describe("browser: Settings › Reading", () => {
          await p.click(`${PAGE} .srr-imgproxy-save`)
          await p.waitForFunction(() => localStorage.getItem("srr-img-proxy") === "https://proxy.example/?url=")
 
+         // A reload on the address reopens Settings there (D206).
          await p.reload({ waitUntil: "load" })
          await waitList(p)
-         await openSettings(p, "reading")
+         await waitSettingsAt(p, "reading")
          expect(await p.$eval(`${PAGE} .srr-imgproxy-input`, (e) => (e as HTMLInputElement).value)).toBe(
             "https://proxy.example/?url=",
          )
@@ -118,7 +119,7 @@ describe("browser: Settings › Reading", () => {
 
          await p.reload({ waitUntil: "load" })
          await waitList(p)
-         await openSettings(p, "reading")
+         await waitSettingsAt(p, "reading")
          expect(await p.$eval(radio("srr-set-rate", "1.5"), (e) => (e as HTMLInputElement).checked)).toBe(true)
       } finally {
          await close()

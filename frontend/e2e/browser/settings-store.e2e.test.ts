@@ -1,6 +1,8 @@
 // Settings › Store & data (D206) in a real browser over a real
-// `drr serve`: Fetch all from the section logs each feed, and the Duplicate
-// window is set, noticed and still there after a reload.
+// `drr serve`: Fetch all from the section logs each feed; `#settings/store/fetch`
+// starts one run and is rewritten to `#settings/store`, so a reload starts
+// none; and the Duplicate window is set, noticed and still there after a
+// reload, which reopens the section.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -8,7 +10,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList } from "./helpers"
-import { fetchInTurn, openPage, openSettings } from "./kit"
+import { fetchInTurn, openPage, openSettings, sleep, waitSettingsAt } from "./kit"
 
 const SECTION = 'dialog.srr-settings .srr-settings-section[data-section="store"]'
 
@@ -41,9 +43,13 @@ describe("browser: Settings › Store & data", () => {
          wait: waitList,
       })
       await openSettings(page, "store")
-      await page.waitForSelector(`${SECTION} section.panel`)
+      await ready(page)
       return [page, close]
    }
+   // The section and its overview-fed panels (the Duplicate window among
+   // them), which join once the snapshot is in hand.
+   const ready = (page: Page) => page.waitForSelector(`${SECTION} input.dedup-in`)
+   const logOf = (page: Page) => page.$eval(`${SECTION} pre.log`, (e) => e.textContent ?? "")
 
    it("Fetch all from Store & data logs each feed", async () => {
       const [page, close] = await open()
@@ -81,9 +87,35 @@ describe("browser: Settings › Store & data", () => {
          })
          await page.reload()
          await waitList(page)
-         await openSettings(page, "store")
-         await page.waitForSelector(`${SECTION} input.dedup-in`)
+         await waitSettingsAt(page, "store")
+         await ready(page)
          expect(await page.$eval(`${SECTION} input.dedup-in`, (e) => (e as HTMLInputElement).value)).toBe("21")
+      } finally {
+         await close()
+      }
+   })
+
+   it("#settings/store/fetch starts one Fetch all and reads #settings/store after, so a reload starts none", async () => {
+      const [page, close] = await openPage(browser, `${d.baseUrl}/#settings/store/fetch`, {
+         viewport: { width: 1280, height: 800 },
+      })
+      try {
+         await waitSettingsAt(page, "store")
+         await page.waitForFunction(
+            (s) => document.querySelector(`${s} pre.log`)?.textContent?.includes("done."),
+            { timeout: 30_000 },
+            SECTION,
+         )
+         expect(await logOf(page)).toMatch(/#0 Alpha: \d+ new/)
+         expect(await page.evaluate(() => location.hash)).toBe("#settings/store")
+         // The action is gone from history: a reload reopens the section idle.
+         await page.reload({ waitUntil: "load" })
+         await waitList(page)
+         await waitSettingsAt(page, "store")
+         await ready(page)
+         await sleep(500) // a run would have logged by now
+         expect(await logOf(page)).toBe("")
+         expect(await page.evaluate(() => location.hash)).toBe("#settings/store")
       } finally {
          await close()
       }

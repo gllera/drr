@@ -121,6 +121,7 @@ const ctx: SectionCtx = {
    go: vi.fn(),
    open: vi.fn(),
    closer: vi.fn(() => () => {}),
+   settle: vi.fn(),
 }
 
 let host: HTMLElement
