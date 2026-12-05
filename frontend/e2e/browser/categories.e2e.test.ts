@@ -786,7 +786,9 @@ describe("browser: the relevance profile in Settings › Categories", () => {
    // D189: saving a profile from the section's box turns rprof on in
    // the server's state, and the reader, asked to refresh, turns on
    // Settings › Reading's Relevance threshold (the lane sheet's threshold
-   // button until D206), its hint to set a profile gone.
+   // button until D206), its hint to set a profile gone. Reading
+   // follows the state while it is open, so going there at once is enough,
+   // however soon the reader adopts the refresh.
    it("saves a profile from the section: rprof turns true and Settings › Reading's threshold turns on", async () => {
       expect(((await api(d).state()) as { rprof?: boolean }).rprof).toBe(false)
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
@@ -802,15 +804,20 @@ describe("browser: the relevance profile in Settings › Categories", () => {
                   .textContent!.endsWith("no profile"),
             { timeout: 20_000 },
          )
-         await closeSettings(p)
+         // Up to the section list (a phone's), then Reading, the page open
+         // throughout.
+         await p.click("dialog.srr-settings .srr-settings-back")
+         await p.waitForSelector('dialog.srr-settings .srr-settings-row[data-section="reading"]', { visible: true })
          await openSettings(p, "reading")
          const tier = 'dialog.srr-settings input[name="srr-set-tier"]'
-         expect(await p.$$eval(tier, (es) => es.map((e) => (e as HTMLInputElement).disabled))).toEqual([
-            false,
-            false,
-            false,
-            false,
-         ])
+         await p.waitForFunction(
+            (sel) => {
+               const radios = [...document.querySelectorAll<HTMLInputElement>(sel)]
+               return radios.length === 4 && radios.every((r) => !r.disabled)
+            },
+            { timeout: 20_000 },
+            tier,
+         )
          expect(await p.$("dialog.srr-settings .srr-set-hint")).toBeNull()
       } finally {
          await close()

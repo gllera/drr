@@ -4,7 +4,13 @@
 //   Article list  Show read articles, List lanes by, Relevance threshold: the
 //                 lane sheet's own three controls, written through ctx.hooks
 //                 (app.ts's writes plus its reconciliation) and read from nav
-//                 each time the section is shown.
+//                 each time the section is shown. Two of them hang on the
+//                 server's state (List lanes by shows once a tree exists, the
+//                 threshold needs a profile, rprof), so the group follows
+//                 model.stateRev while mounted, as Feeds does, and is drawn
+//                 again when either moves: a profile saved in Categories
+//                 turns the threshold on here, however soon the operator
+//                 comes back. The focus stays on the same control.
 //   Article text  the Reading card's fieldsets, preview and Reset, over
 //                 reading.ts (srr-reading).
 //   Media         the image proxy (the Image proxy card's body, drawn here) and
@@ -15,10 +21,12 @@
 import * as data from "../data"
 import { IMG_PROXY_DESC, btn, imgProxyBody, readingFieldsets } from "../dropdown"
 import { el } from "../fmt"
+import * as model from "../model"
 import * as nav from "../nav"
 import { DEFAULTS, setPrefs } from "../reading"
 import { RATES, readRate } from "../player/state"
 import { setRate } from "../player/engine"
+import { onChange } from "../signals"
 import type { SectionCtx, SectionView } from "./types"
 
 // One captioned group of controls.
@@ -160,10 +168,45 @@ function mediaGroup(): HTMLElement {
    return group("Media", proxyBox, speed)
 }
 
+// What the Article list group is drawn from that the server's state moves.
+const listKey = (): string => `${data.db.rprof}|${data.categories().length > 0}`
+
+// The control in `next` that stands where `old` stood in the group it
+// replaces: the same radio, the switch, the hint's link; a link gone with its
+// hint (a profile set) hands over to the threshold it was about.
+function sameControl(next: HTMLElement, old: HTMLElement): HTMLElement | null {
+   if (old instanceof HTMLInputElement)
+      return next.querySelector(`input[name="${old.name}"][value="${old.value}"]`)
+   if (old.classList.contains("srr-set-showread")) return next.querySelector(".srr-set-showread")
+   return next.querySelector(".srr-set-hint button") ?? next.querySelector('input[name="srr-set-tier"]:checked')
+}
+
 export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
    host.classList.add("srr-set-reading")
+   let list: HTMLElement | null = null
+   let drawn = ""
+   const stop = onChange(
+      () => model.stateRev(),
+      () => {
+         if (list === null || listKey() === drawn) return
+         const old = list
+         const active = document.activeElement
+         const had = active instanceof HTMLElement && old.contains(active) ? active : null
+         list = listGroup(ctx)
+         drawn = listKey()
+         old.replaceWith(list)
+         if (had !== null) sameControl(list, had)?.focus()
+      },
+   )
    return {
-      show: () => host.replaceChildren(listGroup(ctx), textGroup(), mediaGroup()),
-      dispose: () => {},
+      show: () => {
+         list = listGroup(ctx)
+         drawn = listKey()
+         host.replaceChildren(list, textGroup(), mediaGroup())
+      },
+      dispose: () => {
+         list = null
+         stop()
+      },
    }
 }
