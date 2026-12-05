@@ -231,6 +231,66 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
+   // The keyboard's way through the Settings page (D206), the
+   // Manage face's Tab-order pin moved here: on a desktop, from the header's
+   // "Back to reading" through the section list, top to bottom, into the open
+   // section (Feeds: its head, the find box, then the list's captions and
+   // rows in order). The page's heading takes the focus only by script
+   // (tabindex -1), and the inert "Untagged" caption is no tab stop. Shift+Tab
+   // walks the same way back.
+   it("Settings' Tab order runs from the header through the section list into the open section", async () => {
+      const [page, close] = await openPage(browser, baseUrl, { viewport: { width: 1280, height: 800 }, wait: waitList })
+      try {
+         await openSettings(page, "feeds")
+         const FEEDS = 'dialog.srr-settings[open] .srr-settings-section[data-section="feeds"]'
+         await page.waitForSelector(`${FEEDS} a.srr-manage-row[data-value="1"]`)
+         const active = () =>
+            page.evaluate(() => {
+               const a = document.activeElement as HTMLElement | null
+               if (a === null) return null
+               const key = a.dataset.section ?? a.dataset.value ?? a.textContent?.trim() ?? ""
+               return `${a.className}|${key}`
+            })
+         await page.focus("dialog.srr-settings .srr-settings-done")
+         expect(await active()).toBe("srr-settings-done|Back to reading")
+         const forward = [
+            "srr-settings-row|reading",
+            "srr-settings-row|shortcuts",
+            "srr-settings-row|feeds",
+            "srr-settings-row|categories",
+            "srr-settings-row|recipes",
+            "srr-settings-row|store",
+            "srr-settings-row|config",
+            "btn srr-feeds-fetchall|Fetch all…",
+            "btn primary srr-feeds-add|Add feed…",
+            "srr-feeds-find|",
+            "srr-tag-header srr-manage-caption|world",
+            "srr-tag-item srr-feed-row srr-manage-row|0",
+            "srr-feed-row srr-manage-row|1",
+         ]
+         for (const want of forward) {
+            await page.keyboard.press("Tab")
+            expect(await active(), `Tab to ${want}`).toBe(want)
+         }
+         const backward = [
+            "srr-tag-item srr-feed-row srr-manage-row|0",
+            "srr-tag-header srr-manage-caption|world",
+            "srr-feeds-find|",
+            "btn primary srr-feeds-add|Add feed…",
+            "btn srr-feeds-fetchall|Fetch all…",
+            "srr-settings-row|config",
+         ]
+         await page.keyboard.down("Shift")
+         for (const want of backward) {
+            await page.keyboard.press("Tab")
+            expect(await active(), `Shift+Tab to ${want}`).toBe(want)
+         }
+         await page.keyboard.up("Shift")
+      } finally {
+         await close()
+      }
+   })
+
    it("the settings menu has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
