@@ -1,9 +1,11 @@
 // picker.ts — the feed / tag picker: the lane sheet (D97, spec §3.5), a bottom
 // sheet over a dimmed scrim holding the lanes to pick. Ephemeral (not
 // hash-routed) and fixed-position, so the list underneath keeps its scroll
-// position untouched while it's open. It holds lanes only: every setting it
-// once carried (Show read, the relevance threshold, the list switch, the
-// Manage face and its cards) lives in Settings (settings/, D206).
+// position untouched while it's open. It holds the lanes and the three list
+// filters (Show read, the relevance threshold, the list switch), which act on
+// the list being read and so live here alone (D207); every other
+// setting, the Manage face and its cards among them, lives in Settings
+// (settings/, D206).
 //
 // THE SHEET. The section (root) is the scrim, and a tap on it closes the sheet
 // (hooks.onClose, as ⌄ and Escape do). .srr-picker-sheet is the panel, at one
@@ -11,8 +13,8 @@
 // and "full". The grip row
 // on its top edge drags it between them (up to full, down to half, down from
 // half closes), and nothing else does: a finger on the list scrolls the list,
-// and the controls strip on the sheet's bottom edge (the title, ★, the
-// search), under the thumb, stays put. The sheet opens scrolled so the
+// and the controls strip on the sheet's bottom edge (the title, Show read,
+// the threshold, ★ and the list switch, the search), under the thumb, stays put. The sheet opens scrolled so the
 // current lane's row sits just above that strip. On
 // open a fine pointer lands in the search (type to filter at once), a coarse
 // one on the list's scroller (a keyboard would cover the list). It is a modal
@@ -24,14 +26,18 @@
 // saved lane as a toggle), the tag groups, WATCH and the feed rows —
 // source-color chips, health-tinted labels, unread badges.
 // Picking a row closes the sheet and re-filters the LIST (app.ts onSelect →
-// selectTokens). Its rows follow the device's unread-only mode (Show read,
-// set in Settings › Reading): with it on, fully-read rows hide. The settings
-// menu (menus.ts openSettingsMenu) borrows renderStatus() below for its status
-// footer, and the Settings page for its header's readout.
+// selectTokens). It also owns the strip's "Show read" toggle (the unread-only
+// view mode — onToggleShowRead flips it via app.ts, which reconciles the
+// surface underneath, then the picker re-renders its own rows: with the mode
+// on, fully-read rows hide) and the relevance threshold beside it (D189,
+// onCycleTier, the same path). The settings menu (menus.ts openSettingsMenu)
+// borrows renderStatus() below for its status footer, and the Settings page
+// for its header's readout.
 //
-// CATEGORY MODE (design §6.4, D136): with the device's setting on (Settings ›
-// Reading's List lanes by), the Filter face lists the category tree instead of
-// the tags and feeds — each
+// CATEGORY MODE (design §6.4, D136): with the device's setting on (the
+// strip's list switch sets it, D152: two icon halves right of ★, feeds and
+// tags or the tree, on the Filter and saved faces), the Filter face lists
+// the category tree instead of the tags and feeds — each
 // top branch a group folding like a tag group, its descendants depth first
 // under it, a branch's unread badge, then the Watch group and, closing the
 // list, "No category". The saved face lists no rows there.
@@ -39,8 +45,8 @@
 // While a SAVED lane is shown the Filter face is its SAVED face (D84): the
 // title counts the saved total and stands for the plain queue, the rows are
 // only the feeds with a saved article (and the tags that keep one), badged
-// with saved counts, every group open, no WATCH; the
-// active tint is on the row the saved set is scoped to (the title when it is
+// with saved counts, every group open, no WATCH, "Show read" and the
+// threshold hidden; the active tint is on the row the saved set is scoped to (the title when it is
 // not). A row tap picks that row's saved set (app.ts composes `~saved` + the
 // token) and ★ stays pressed.
 //
@@ -63,6 +69,7 @@ import { link, markGrade, rowMatches, rowTitle, srcChip, stampMatch } from "./ro
 // folding rule in the reader rather than a hand-synced second copy — the same
 // argument urlish.ts makes for its URL regexes.
 import { fold } from "./search"
+import { thresholdLabel, tierDots } from "./tier"
 
 // A feed as the resident /api/state lists it (data.ts, step-5 design §4.5).
 type Feed = data.Feed
@@ -75,11 +82,19 @@ export type PickerHooks = {
    // ⌄, a tap on the scrim or the grip dragged down from half height (and
    // Escape, app.ts's own) → close the sheet back to the surface underneath.
    onClose: () => void
+   // Flip the unread-only ("Show read") view mode. app.ts owns the nav flip + the
+   // surface reconciliation (list rebuild / the reader's chrome); the picker only
+   // re-renders its own rows afterward (their visibility tracks the mode).
+   onToggleShowRead: () => void
    // The strip's ★ toggle (D83, D84): ★ is a modifier on the lane shown —
    // All ⇄ the plain queue, a feed or tag lane ⇄ its saved set — app.ts
-   // composes the target. The sheet stays open; the picker re-renders
-   // through the pickerRows effect when the lane moves.
+   // composes the target. Like onToggleShowRead, the sheet stays open; the
+   // picker re-renders through the pickerRows effect when the lane moves.
    onToggleSaved: () => void
+   // The strip's relevance threshold (D189): step it All → Must read →
+   // Worth reading → Maybe → All (D194). app.ts owns the nav step and the surface
+   // underneath, as for Show read; the sheet stays open.
+   onCycleTier: () => void
 }
 
 // The section: the full-viewport scrim, and the element isOpen() reads.
@@ -106,9 +121,23 @@ let allCount: HTMLElement
 // The strip's ★ — the saved lane as a toggle (D83): pressed while the lane
 // is ★ Saved; absent while nothing is saved.
 let savedBtn: HTMLButtonElement
+// The strip's "Show read" toggle button — aria-pressed tracks the mode (pressed
+// = read articles shown = unread-only OFF), synced on every render(). Hidden
+// on the saved face, which the mode does not filter.
+let showReadBtn: HTMLElement
+// The strip's relevance threshold (D189): the threshold's dots,
+// pressed above All. Hidden on the saved face, and while the state has no
+// profile: without one nothing is scored, so there is nothing to choose.
+let tierBtn: HTMLButtonElement
+// The strip's list switch (D152) — the device's category mode as
+// two halves of one pill, each pressed while its face is the list's. Absent
+// while there is no tree with the mode off.
+let modeBox: HTMLElement
+let modeTags: HTMLButtonElement
+let modeCats: HTMLButtonElement
 // The category mode the rows were last built in (null before the first
-// build): a render that finds it moved on an open sheet (Settings › Reading
-// flipped it over the sheet) re-places the scroll, the rows being another set.
+// build): a render that finds it moved on an open sheet (the list switch
+// flipped it) re-places the scroll, the rows being another set.
 let rowsMode: boolean | null = null
 let hooks: PickerHooks
 // The type-to-filter row search (RDR9).
@@ -147,6 +176,29 @@ export function setup(el: HTMLElement, h: PickerHooks): void {
    savedBtn = el.querySelector(".srr-picker-saved") as HTMLButtonElement
    savedBtn.addEventListener("click", () => hooks.onToggleSaved())
    ;(el.querySelector(".srr-picker-close") as HTMLElement).addEventListener("click", () => hooks.onClose())
+   // The "Show read" toggle: flip the mode via app.ts. The rows re-render for
+   // the new mode through the pickerRows effect (model.unreadOnly moved); a
+   // render here as well would only build the panel twice. The sheet stays
+   // open — you keep browsing feeds after flipping.
+   showReadBtn = el.querySelector(".srr-picker-showread") as HTMLElement
+   showReadBtn.addEventListener("click", () => hooks.onToggleShowRead())
+   // The relevance threshold steps the same way: the lane and the rows follow
+   // through their effects (model.minTier moved), and the sheet stays open.
+   tierBtn = el.querySelector(".srr-picker-tier") as HTMLButtonElement
+   tierBtn.addEventListener("click", () => hooks.onCycleTier())
+   tierBtn.setAttribute("aria-keyshortcuts", "t")
+   // The list switch (D152): a press on the other half flips the
+   // device's mode through nav, and the pickerRows effect re-renders the rows
+   // (model.categoryMode moved). The lane on screen stays, so app.ts has
+   // nothing to reconcile; the pressed half does nothing; the sheet stays open.
+   modeBox = el.querySelector(".srr-picker-mode") as HTMLElement
+   modeTags = modeBox.querySelector(".srr-picker-mode-tags") as HTMLButtonElement
+   modeCats = modeBox.querySelector(".srr-picker-mode-cats") as HTMLButtonElement
+   const pickMode = (on: boolean): void => {
+      if (on !== nav.isCategoryMode()) nav.setCategoryMode(on)
+   }
+   modeTags.addEventListener("click", () => pickMode(false))
+   modeCats.addEventListener("click", () => pickMode(true))
    // The type-to-filter search (RDR9). No debounce: the work per keystroke is a
    // class toggle over rows already in the DOM, not a fetch or a rebuild.
    searchInput = el.querySelector(".srr-picker-search-input") as HTMLInputElement
@@ -352,6 +404,9 @@ export function close(): void {
 // The one render entry point (the pickerRows effect repaints an open panel
 // through it): the rows and the strip are rebuilt from the resident state.
 export function render(): void {
+   // Pressed = read articles are shown (unread-only OFF) — the button reads as
+   // "this option is active", the standard toggle-button semantic.
+   showReadBtn.setAttribute("aria-pressed", String(!nav.isUnreadOnly()))
    const key = nav.getCurrentFilterKey()
    // The saved face (D84): the Filter face while a saved lane is shown.
    const savedFace = key === nav.SAVED_TOKEN
@@ -367,10 +422,25 @@ export function render(): void {
    // The hidden PROPERTY, not a class: styles.css's [hidden] rules would
    // outrank a display override.
    savedBtn.hidden = nav.savedCount() === 0
+   // "Show read" is the Filter face's alone, and the saved set ignores it: the
+   // saved face hides it.
+   showReadBtn.hidden = savedFace
+   // The threshold too, and with no profile there is none (D189).
+   const t = nav.minTier()
+   tierBtn.replaceChildren(tierDots(t))
+   tierBtn.setAttribute("aria-pressed", String(t > 0))
+   tierBtn.setAttribute("aria-label", thresholdLabel(t))
+   tierBtn.hidden = savedFace || !data.db.rprof
    // The list's group name and the search's placeholder follow the category mode.
    const cats = nav.isCategoryMode()
    scroller.setAttribute("aria-label", cats ? "Categories" : "Feeds and tags")
    searchInput.placeholder = cats ? "Filter categories…" : "Filter feeds…"
+   // The list switch (D152) shows on the saved face too, where
+   // category mode lists no rows and the switch is the way back; with no tree
+   // there is nothing to switch to, unless the mode is on (the way back again).
+   modeTags.setAttribute("aria-pressed", String(!cats))
+   modeCats.setAttribute("aria-pressed", String(cats))
+   modeBox.hidden = !cats && data.categories().length === 0
    const moved = rowsMode !== cats
    rowsMode = cats
    renderFilterList()
@@ -489,7 +559,7 @@ function activeTag(): string {
 // token, WATCH_KEY for the Watch group. The rows are rebuilt on every repaint
 // of the open sheet (the pickerRows effect: a threshold step, a Show-read
 // flip, a count change), and a rebuild folding by the rule alone closed what
-// had just been opened (a threshold step, D189, was the case). A fold holds
+// had just been opened (D189's threshold button was the case). A fold holds
 // for one lane on one open: a fresh open starts from the rule (show), and so
 // does a lane moved under the open sheet (the ★ toggle), whose rule opens the
 // branch holding the new lane.

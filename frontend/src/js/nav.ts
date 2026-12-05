@@ -133,8 +133,8 @@ export function setMinTier(t: number) {
    lsSet(MIN_TIER_KEY, String(n))
    model.minTier.set(n)
 }
-// The `t` key's step, strictest first (D194): All → Must read →
-// Worth reading → Maybe → All.
+// The lane sheet's button and the `t` key's step, strictest first (D194):
+// All → Must read → Worth reading → Maybe → All.
 export function cycleMinTier() {
    setMinTier((untracked(() => model.minTier()) + TIER_MUST) % (TIER_MUST + 1))
 }

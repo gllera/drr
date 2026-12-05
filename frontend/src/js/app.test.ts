@@ -365,13 +365,6 @@ vi.mock("./picker", () => picker)
 // The hooks object app.ts passes to picker.setup (onSelect / onClose) —
 // captured for assertions.
 const pickerHooks = () => (picker.setup as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[1]
-// Settings › Reading's Show read (D206): flip the device's mode
-// through the hook app.ts hands the Settings page, as the section's checkbox
-// does (on = show read articles, so a flip passes the current unread-only).
-const flipShowRead = () => {
-   const { hooks } = settingsPage.setup.mock.calls.at(-1)![0] as { hooks: { setShowRead(on: boolean): void } }
-   hooks.setShowRead(nav.isUnreadOnly())
-}
 
 vi.mock("./fmt", async (importOriginal) => {
    const real = await importOriginal<typeof import("./fmt")>()
@@ -1085,7 +1078,7 @@ describe("split view (body.srr-split)", () => {
       // Mark-all-read's shape: nothing is unread ahead any more.
       nav.chromeOf.mockReturnValue(chrome({ has_left: false, has_right: false, right_count: 0 }))
       seedUnreadOnly(true)
-      flipShowRead()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nextBtn().disabled).toBe(true)
       expect(prevBtn().disabled).toBe(true)
@@ -1910,7 +1903,7 @@ describe("split view (body.srr-split)", () => {
       await flush()
       nav.chromeOf.mockClear()
       list.reconcile.mockClear()
-      flipShowRead()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       expect(list.reconcile).toHaveBeenCalledWith(true) // the pane rebuilds…
       expect(nav.chromeOf).toHaveBeenCalled() // …and the reader's chrome re-derives
@@ -3969,22 +3962,22 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       expect(list.show).not.toHaveBeenCalled() // no re-render, no navigation
    })
 
-   // Show read is Settings › Reading's (D206); app.ts's hook flips
-   // unread-only and reconciles whichever surface the page is open over (the
-   // picker re-renders its own rows itself).
-   it("Settings' Show read over the list flips unread-only and rebuilds the list", async () => {
+   // "Show read" is the lane sheet's (D207); app.ts wires the
+   // picker's onToggleShowRead hook to flip unread-only and reconcile whichever
+   // surface the overlay is open over (the picker re-renders its own rows itself).
+   it("onToggleShowRead over the list flips unread-only and rebuilds the list", async () => {
       await boot() // list surface
       seedUnreadOnly(false) // read shown → toggle turns unread-only on
       nav.setUnreadOnly.mockClear()
       list.reconcile.mockClear()
-      flipShowRead()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(true)
       expect(list.reconcile).toHaveBeenCalledWith(true) // visible list rebuilds now
       expect(nav.chromeOf).not.toHaveBeenCalled() // no reader on screen
    })
 
-   it("Settings' Show read over the reader (a real article) flips it, defers the hidden list, and re-derives the reader's chrome", async () => {
+   it("onToggleShowRead over the reader (a real article) flips it, defers the hidden list, and re-derives the reader's chrome", async () => {
       await boot()
       hashTo("#2")
       await flush()
@@ -3993,15 +3986,35 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       nav.setUnreadOnly.mockClear()
       list.reconcile.mockClear()
       nav.chromeOf.mockClear()
-      flipShowRead()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       expect(list.reconcile).toHaveBeenCalledWith(false) // hidden list: deferred rebuild
       expect(nav.chromeOf).toHaveBeenCalledTimes(1) // reader chrome re-derives
    })
 
-   // The `t` key's threshold step takes Show read's path (D189): nav moves
-   // the threshold, and a reader placeholder is re-entered.
+   // The lane sheet's relevance threshold takes Show read's path (D189):
+   // nav moves the threshold, and a reader placeholder is re-entered.
+   it("onCycleTier cycles nav's threshold; over a reader placeholder it re-enters the lane, as Show read does", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
+      hashTo("#2")
+      await flush()
+      seedCursor(-1)
+      nav.reenterLane.mockClear()
+      picker.close.mockClear()
+      pickerHooks()!.onCycleTier()
+      await flush()
+      expect(nav.cycleMinTier).toHaveBeenCalledTimes(1)
+      expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+      // The re-entry's landing renders through showReader, which would close
+      // the sheet: the step is made from the open sheet, and it stays open, as
+      // it does for ★ (pickerStays).
+      expect(picker.close).not.toHaveBeenCalled()
+   })
+
+   // The `t` key's step is the sheet's button's (the same cycleTier): nav
+   // moves the threshold, and a reader placeholder is re-entered.
    it("the T key cycles nav's threshold; over a reader placeholder it re-enters the lane, as Show read does", async () => {
       await boot()
       ;(data.db as { rprof?: boolean }).rprof = true
@@ -4105,7 +4118,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       })
    })
 
-   it("Settings' Show read over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
+   it("onToggleShowRead over a reader PLACEHOLDER (currentChron < 0) re-runs the switch, not a no-op re-projection", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
       hashTo("#2")
@@ -4115,15 +4128,18 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       nav.setUnreadOnly.mockClear()
       nav.reenterLane.mockClear()
       nav.chromeOf.mockClear()
-      flipShowRead()
+      picker.close.mockClear()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
       // chromeOf is null for pos < 0, so the surface must re-enter the lane
       expect(nav.reenterLane).toHaveBeenCalledTimes(1)
       expect(nav.chromeOf).not.toHaveBeenCalled()
+      // …and the landing's showReader leaves the open sheet up (pickerStays).
+      expect(picker.close).not.toHaveBeenCalled()
    })
 
-   it("Settings' Show read over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {
+   it("onToggleShowRead over a MULTI-token reader placeholder re-enters that lane, never [ALL]", async () => {
       await boot()
       nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
       hashTo("#2")
@@ -4135,18 +4151,20 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       seedUnreadOnly(true)
       nav.switchFilter.mockClear()
       nav.reenterLane.mockClear()
-      flipShowRead()
+      picker.close.mockClear()
+      pickerHooks()!.onToggleShowRead()
       await flush()
       // The lane re-enters AS ITSELF: a key-based switch ("") would re-filter to
       // [ALL] and teleport the reader off feeds 5+9.
       expect(nav.reenterLane).toHaveBeenCalledTimes(1)
       expect(nav.switchFilter).not.toHaveBeenCalled()
+      expect(picker.close).not.toHaveBeenCalled() // the sheet stays up (pickerStays)
    })
 
    // Under split the list pane claims the cursor beside a placeholder (nothing
    // live holds it), so "is the cursor set" no longer says whether the READER
    // shows an article.
-   it("Settings' Show read over a split reader PLACEHOLDER re-runs the switch after the list claimed the cursor", async () => {
+   it("onToggleShowRead over a split reader PLACEHOLDER re-runs the switch after the list claimed the cursor", async () => {
       await boot()
       await setSplit(true)
       try {
@@ -4156,15 +4174,17 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
          seedCursor(9) // the list pane's rebuild seeded its anchor row
          seedUnreadOnly(true)
          nav.reenterLane.mockClear()
-         flipShowRead()
+         picker.close.mockClear()
+         pickerHooks()!.onToggleShowRead()
          await flush()
          expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+         expect(picker.close).not.toHaveBeenCalled() // the sheet stays up (pickerStays)
       } finally {
          document.body.classList.remove("srr-split") // initSplit reads it back on the next boot
       }
    })
 
-   it("Settings' Show read leaves a split reader's real article to the chrome effect", async () => {
+   it("onToggleShowRead leaves a split reader's real article to the chrome effect", async () => {
       await boot()
       await setSplit(true)
       try {
@@ -4175,7 +4195,7 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
          hashTo("#2")
          await flush()
          nav.switchFilter.mockClear()
-         flipShowRead()
+         pickerHooks()!.onToggleShowRead()
          await flush()
          expect(nav.switchFilter).not.toHaveBeenCalled()
       } finally {

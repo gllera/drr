@@ -2721,9 +2721,10 @@ body.srr-view-list.srr-searching .srr-searchbar {
    margin-top: auto;
 }
 /* The controls strip on the sheet's bottom edge, under the thumb: row 1 the
-   title (All), then ★ at the far end (the title's margin takes the free
-   space); row 2 the search, full width (wrapping is what puts it there). A
-   hairline closes the list above it. */
+   title (All), then Show read, the threshold, ★ and the list switch at the
+   far end (the title's margin takes the free space); row 2 the search, full
+   width (wrapping is what puts it there). A hairline closes the list above
+   it. */
 .srr-picker-head {
    flex: none;
    display: flex;
@@ -2733,8 +2734,8 @@ body.srr-view-list.srr-searching .srr-searchbar {
    padding: 0.6rem 1rem 0.75rem;
    border-top: 1px solid var(--faint);
 }
-/* Its right margin takes the row's free space, so ★ after it closes up at
-   the far end (D154). */
+/* Its right margin takes the row's free space, so the controls after it close
+   up at the far end whichever of them show (D154). */
 .srr-picker-title {
    margin: 0 auto 0 0;
    font-size: var(--text-base);
@@ -2780,11 +2781,15 @@ body.srr-view-list.srr-searching .srr-searchbar {
       display: none;
    }
 }
-/* The strip's pill — ★, the saved lane as a toggle (D83), shown only while
-   something is saved (picker.ts, through the hidden property and the base
-   [hidden] rule). A compact wire-voice pill: muted outline when off,
-   accent-tinted when pressed — the same vocabulary as a selected picker row. */
-.srr-picker-saved {
+/* The strip's pills — ★ (the saved lane as a toggle, D83), the unread-only
+   view toggle ("Show read", an eye since D153) and the relevance threshold
+   (D189), the list filters the lane sheet alone holds (D207).
+   picker.ts shows each through the hidden property (the base [hidden] rule). A
+   compact wire-voice pill: muted outline when off, accent-tinted when pressed —
+   the same vocabulary as a selected picker row. */
+.srr-picker-saved,
+.srr-picker-showread,
+.srr-picker-tier {
    flex-shrink: 0;
    padding: 0.35rem 0.7rem;
    min-height: 2.2rem;
@@ -2805,18 +2810,63 @@ body.srr-view-list.srr-searching .srr-searchbar {
       border-color: var(--border);
       color: var(--fg);
    }
-   /* Pressed wears the SELECTED-ROW tint (.srr-active below): a mode you
-      are in, not an action to take, so it must not read as the screen's one
-      call to action the way a solid accent fill does. */
+   /* Pressed wears the SELECTED-ROW tint (.srr-active below): these are
+      modes you are in, not actions to take, so they must not read as the
+      screen's one call to action the way a solid accent fill does. */
    &[aria-pressed="true"] {
       background: color-mix(in srgb, var(--accent) 14%, transparent);
       border-color: var(--accent);
       color: var(--accent);
    }
 }
+/* The list switch (D152): the strip's pill split in two icon
+   halves — feeds and tags, the category tree — the half the list shows
+   wearing the pressed tint, as Show read does. The pill's outline is the
+   height the other pills are (its halves stretch inside it), so the row's
+   edges line up. */
+.srr-picker-mode {
+   flex-shrink: 0;
+   display: inline-flex;
+   min-height: 2.2rem;
+   border: 1px solid var(--faint);
+   border-radius: 999px;
+   & button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.35rem 0.6rem;
+      border: 0;
+      border-radius: 999px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transition:
+         background 0.15s,
+         color 0.15s;
+      &:hover {
+         color: var(--fg);
+      }
+      &[aria-pressed="true"] {
+         background: color-mix(in srgb, var(--accent) 14%, transparent);
+         color: var(--accent);
+      }
+   }
+}
+/* The strip's stroke icons: the list switch's tag and tree, Show read's eye. */
+.srr-picker-icon {
+   display: block;
+   width: 1.1rem;
+   height: 1.1rem;
+   fill: none;
+   stroke: currentColor;
+   stroke-width: 1.8;
+   stroke-linecap: round;
+   stroke-linejoin: round;
+}
 /* A relevance tier's glyph (tier.ts tierDots, D189): three dots in
    the ink around them, the first N filled, the rest hollow rings dimmed,
-   wherever a tier or a threshold shows. */
+   wherever a tier or a threshold shows, the lane sheet's threshold button
+   among them. */
 .srr-tier {
    display: inline-flex;
    align-items: center;
@@ -2835,10 +2885,13 @@ body.srr-view-list.srr-searching .srr-searchbar {
       opacity: 1;
    }
 }
-/* ★ is icon-only (its label lives in aria-label/title), so its pill rounds
-   up to a circle: equal padding, glyph centered. The author display:flex is
-   held off by the base [hidden] rule while it is hidden. */
-.srr-picker-saved {
+/* ★, Show read and the threshold are icon-only (their labels live in
+   aria-label/title), so their pills round up to circles: equal padding, glyph
+   centered. The author display:flex is held off by the base [hidden] rule when
+   one is hidden. */
+.srr-picker-saved,
+.srr-picker-showread,
+.srr-picker-tier {
    display: flex;
    align-items: center;
    justify-content: center;
@@ -2875,10 +2928,15 @@ body.srr-view-list.srr-searching .srr-searchbar {
    on the 28px row. */
 @media (pointer: coarse) {
    .srr-picker-all,
-   .srr-picker-saved {
+   .srr-picker-saved,
+   .srr-picker-mode,
+   .srr-picker-showread,
+   .srr-picker-tier {
       min-height: 2.75rem;
    }
-   .srr-picker-saved {
+   .srr-picker-saved,
+   .srr-picker-showread,
+   .srr-picker-tier {
       min-width: 2.75rem;
    }
    .srr-picker-filter a,

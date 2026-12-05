@@ -185,8 +185,10 @@
               .srr-picker-filter the tag groups (or the category tree), the watch
               rules and the feed rows (chips, health tints, inline ×N unread
               counts), scrolled so the current lane's row sits just above the
-              controls; picking one closes the sheet and re-filters the list. It
-              holds lanes only: the settings live in Settings (D206). -->
+              controls; picking one closes the sheet and re-filters the list. Its
+              strip holds the three list filters (Show read, the relevance
+              threshold, the list switch), here alone (D207); every
+              other setting lives in Settings (D206). -->
          <section class="srr-picker" role="dialog" aria-modal="true" aria-label="Feeds" hidden>
             <div class="srr-picker-sheet">
                <!-- The grip row: the handle says the sheet drags (picker.ts drags
@@ -206,7 +208,8 @@
                <div class="srr-picker-scroll" role="group" aria-label="Feeds and tags">
                   <div class="srr-picker-filter" aria-label="Filter"></div>
                </div>
-               <!-- The controls strip, in visual order: the title, then ★ at the
+               <!-- The controls strip, in visual order: the title, then "Show read",
+                    the relevance threshold, ★ and the list switch (D154), at the
                     row's far end; the search on its own row below. -->
                <header class="srr-picker-head">
                   <!-- The title is the All control (D83): "All" with the store-wide
@@ -214,16 +217,58 @@
                   <h2 class="srr-picker-title">
                      <button class="srr-picker-all" type="button" title="Show all feeds">All<span class="srr-picker-all-count"></span></button>
                   </h2>
+                  <!-- The unread-only view toggle: an eye, icon-only like ★ and the list
+                       switch (D153), its name in aria-label and title. aria-pressed tracks
+                       the mode — pressed = read articles shown; picker.ts syncs it, and
+                       hides it on the saved face, which the mode does not filter. A list
+                       filter, so the lane sheet's alone (D207). -->
+                  <button class="srr-picker-showread" aria-pressed="false" aria-label="Show read articles" title="Show read articles">
+                     <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+                        <circle cx="12" cy="12" r="3" />
+                     </svg>
+                  </button>
+                  <!-- The relevance threshold (D189): three dots, the first N
+                       filled for "N and above" (tier.ts tierDots, which picker.ts puts in
+                       on every render()), hollow and unpressed at All. A press steps All →
+                       Must read → Worth reading → Maybe → All (D194) with the sheet
+                       staying open (like Show read); the `t` key steps it too. Hidden on
+                       the saved face, and while the state has no relevance profile. -->
+                  <button class="srr-picker-tier" aria-pressed="false" aria-label="Relevance: all articles" title="Relevance" hidden></button>
                   <!-- ★ — the saved lane as a toggle (D83, D84): pressed while the lane
                        is a saved lane; a press is a modifier on the lane shown (All ⇄ the
                        plain queue, a feed or tag lane ⇄ its saved set, app.ts composes
-                       it) with the sheet staying open. While pressed the list is the
-                       saved face: the feeds with saved articles and their saved counts.
-                       Absent while nothing is saved; picker.ts syncs it on every
-                       render(). -->
+                       it) with the sheet staying open (like Show read). While pressed the
+                       list is the saved face: the feeds with saved articles and their
+                       saved counts, Show read hidden. Absent while nothing is saved;
+                       picker.ts syncs it on every render(). It sits in the end group
+                       between Show read and the list switch (D154; it sat by the title
+                       before). -->
                   <button class="srr-picker-saved" aria-pressed="false" aria-label="Saved articles" title="Saved articles" hidden>
                      <span class="srr-picker-saved-icon" aria-hidden="true">&#9733;</span>
                   </button>
+                  <!-- The list switch (D152): what the list shows, its feeds and tags
+                       or the category tree, i.e. the device's category mode. Two halves
+                       of one pill, each pressed while its face is the list's; a press on
+                       the other half flips the mode with the sheet staying open.
+                       picker.ts syncs them on every render() and hides the pair while
+                       there is no tree with the mode off. -->
+                  <div class="srr-picker-mode" role="group" aria-label="List by">
+                     <button class="srr-picker-mode-tags" type="button" aria-pressed="true" aria-label="Feeds and tags" title="Feeds and tags">
+                        <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
+                           <path d="M3 12V4h8l10 10-8 8z" />
+                           <circle cx="7.5" cy="8.5" r="1.4" />
+                        </svg>
+                     </button>
+                     <button class="srr-picker-mode-cats" type="button" aria-pressed="false" aria-label="Categories" title="Categories">
+                        <svg class="srr-picker-icon" viewBox="0 0 24 24" aria-hidden="true">
+                           <path d="M5 4v14M5 9h8M5 18h8" />
+                           <circle cx="16" cy="9" r="2.2" />
+                           <circle cx="16" cy="18" r="2.2" />
+                           <circle cx="5" cy="4" r="1.6" />
+                        </svg>
+                     </button>
+                  </div>
                   <!-- Type-to-filter (RDR9), the strip's second row, full width.
                        picker.ts narrows the ALREADY-RENDERED rows by folded substring (a
                        visibility pass, never a rebuild — the unread badges on them
