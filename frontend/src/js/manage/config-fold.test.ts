@@ -297,6 +297,26 @@ describe("edits through folds", () => {
       expect(x.folded(30)).toBe(false)
    })
 
+   // Folds that must be KEPT (final review, D209): a removal ending at S1, the folded
+   // line's line break, does not touch the fold.
+   it("a Backspace at the end of a folded line's text keeps the fold", () => {
+      const x = entries()
+      const s1 = x.lineStart(31) - 1
+      x.apply({ from: s1 - 1, to: s1, text: "" })
+      expect(x.lineText(30)).toBe("  - id: ")
+      expect(x.folded(30)).toBe(true)
+      expect(x.projection()).not.toContain("title: Alpha")
+      expect(x.foldedLines()).toEqual(ENTRY_FOLDS)
+   })
+
+   it("a removal above a fold shifts it and keeps it", () => {
+      const x = entries()
+      x.apply({ from: x.lineStart(3), to: x.lineStart(4), text: "" })
+      expect(x.foldedLines()).toEqual(ENTRY_FOLDS.map((l) => l - 1))
+      expect(x.lineText(29)).toBe("  - id: 0")
+      expect(x.projection()).not.toContain("title: Alpha")
+   })
+
    it("folds shift with lines inserted above them", () => {
       const x = entries()
       x.apply(x.boxChange(0, 0, "# x\n"))

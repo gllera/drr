@@ -18,10 +18,15 @@
 // hint after its line's text, at padLeft + (columns + 1) × charWidth. Both are measured on a hidden
 // 64-character span in the box's font: the line height as the layout snaps it (Chrome: 1.45 × the
 // font size to 1/64 px), since the computed line-height would put the rows 7 px off the box's lines
-// by its 1,000th (the computed value is the fallback, as in jsdom). Only the rows in view and 50 around them are drawn (all of them while the box
-// has no height, as in jsdom). The overlay covers the box's client area only, so the scrollbars
-// stay reachable, and only the hints in it take the pointer. Every position is set through CSSOM
-// (CSP style-src 'self').
+// by its 1,000th (the computed value is the fallback, as in jsdom). The span's box is read in
+// viewport pixels, so the measure assumes no ancestor transform (a scale would scale every row).
+// Only the rows in view and 50 around them are drawn. A box with no height draws none under a
+// ResizeObserver (the edit pane hidden during a Review), which redraws it when it gets its size
+// back; with no ResizeObserver (jsdom) it draws every row. The overlay covers the box's client area
+// only, so the scrollbars stay reachable, and only the hints in it take the pointer. The margin and
+// the overlay clip their content (overflow: clip) and are put back unscrolled at every placement
+// and whenever they scroll, since a browser's find may scroll an overflow: hidden box to a match.
+// Every position is set through CSSOM (CSP style-src 'self').
 //
 // The invariant: after every event the editor handles, the box's value is the model's projection,
 // and the document has changed only by a mapped edit, an undo or a redo. The one exception is a
@@ -56,20 +61,25 @@
 //     position (an IME's Backspace taking the line break before the caret) maps its end "before",
 //     so only that line break goes and the fold opens; a removal with a run inside is not applied,
 //     its composed text lost, the box rendered back and the fold opened.
-//   - keydown: Ctrl/Cmd+Z undo, with Shift redo, Ctrl+Y redo (nothing while read-only);
-//     BracketLeft with Ctrl+Shift or Cmd+Alt folds the innermost open region at the caret's line,
-//     BracketRight unfolds the fold on it. Tab is left alone: it moves the focus.
+//   - keydown: Ctrl/Cmd+Z undo, with Shift redo, and Ctrl+Y redo off macOS, where it is the text
+//     system's yank and left to it (nothing while read-only); BracketLeft with Ctrl+Shift or
+//     Cmd+Alt folds the innermost open region at the caret's line, BracketRight unfolds the fold on
+//     it. Tab is left alone: it moves the focus.
 //   - copy and cut of a non-empty selection carry the document's text, folded lines included; a cut
-//     then deletes it as one "other" step (not while read-only). A drag of a selection holding
+//     then deletes it as one "other" step (not while read-only). During a composition both are the
+//     browser's own: a copy then carries the visible text only. A drag of a selection holding
 //     folded lines is refused.
+//   - load() during a composition replaces the model and the box's text at once, as a replaced
+//     text must; the composition's selection is dropped, and its compositionend is diffed
+//     unbounded against the new projection, as from an unknown caret (above).
 // Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes) keeps the selection
 // in document offsets and the document line on top of the view, at its offset in its row, and the
 // horizontal scroll (spec §3: the box does not jump); when the operation hides that line, the row
 // now holding it goes on top. A selection end a fold hides collapses to the end of the fold's first
 // line, and a caret so moved that was in view is scrolled back into view; a caret out of view stays
-// there, so an arrow click never jumps to it. An error anchor unfolds down to its line and centres
-// its row. An undo or redo opens the folds hiding its selection's ends and scrolls the caret's row
-// into view.
+// there, so an arrow click never jumps to it. An error anchor unfolds down to its line, centres its
+// row and scrolls back to the line's start (scrollLeft 0). An undo or redo opens the folds hiding
+// its selection's ends and scrolls the caret's row into view.
 
 import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
@@ -97,6 +107,12 @@ const DESCRIPTION =
    "Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it."
 // Each editor's description takes its own id.
 let editors = 0
+
+// macOS (or iOS), as the browser reports its platform: there Ctrl+Y is the text system's yank.
+function onMac(): boolean {
+   const n = navigator as Navigator & { userAgentData?: { platform?: string } }
+   return /mac|iphone|ipad|ipod/i.test(n.userAgentData?.platform || n.platform || "")
+}
 
 interface Pending {
    sel: Sel
@@ -143,6 +159,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    let padLeft = 0
    let cw = 0
    let drawn: [number, number] = [0, -1]
+   // It redraws the rows when the box's size changes (one with no height draws none, see draw).
+   const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw())
 
    const boxSel = (): Sel => ({ start: box.selectionStart, end: box.selectionEnd })
    const toDoc = (s: Sel): Sel => ({ start: model.boxToDoc(s.start), end: model.boxToDoc(s.end) })
@@ -198,11 +216,16 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    function place(): void {
       rowsEl.style.transform = `translateY(${box.offsetTop + box.clientTop - box.scrollTop}px)`
       hintsEl.style.transform = `translate(${-box.scrollLeft}px, ${-box.scrollTop}px)`
+      for (const e of [margin, overlay]) {
+         if (e.scrollTop !== 0) e.scrollTop = 0
+         if (e.scrollLeft !== 0) e.scrollLeft = 0
+      }
    }
 
    function draw(): void {
-      const rows = model.rows()
       const all = box.clientHeight <= 0
+      if (all && ro !== null) return
+      const rows = model.rows()
       const [a, b] = inView()
       drawn = all ? [0, rows.length - 1] : [Math.max(0, a - AROUND), Math.min(rows.length - 1, b + AROUND)]
       const rowFrag = document.createDocumentFragment()
@@ -467,7 +490,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
            : e.code === "KeyY"
              ? "y"
              : ""
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && (letter === "z" || (letter === "y" && e.ctrlKey && !e.shiftKey))) {
+      const redoY = letter === "y" && e.ctrlKey && !e.shiftKey && !onMac()
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (letter === "z" || redoY)) {
          e.preventDefault()
          if (box.readOnly) return
          if (letter === "z" && !e.shiftKey) undo()
@@ -503,6 +527,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    })
 
    box.addEventListener("scroll", onScroll)
+   margin.addEventListener("scroll", place)
+   overlay.addEventListener("scroll", place)
 
    const closest = (e: Event, selector: string): HTMLElement | null =>
       e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null
@@ -525,7 +551,6 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       if (hint !== null) refold(() => model.unfold(Number(hint.dataset.line) - 1))
    })
 
-   const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw())
    ro?.observe(box)
 
    // A line, 1-based, clamped to the text now; 0-based out.
@@ -558,7 +583,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
             const line = a.live ? model.lineOf(a.pos) : lineIn(n)
             model.unfoldHiding(line)
             const s = model.lineStart(line)
-            render({ start: s, end: select ? s + model.lineText(line).length : s }, scroll())
+            render({ start: s, end: select ? s + model.lineText(line).length : s }, { top: box.scrollTop, left: 0 })
             box.focus()
             box.scrollTop = rowOfDoc(s) * lh - box.clientHeight / 2
             onScroll()

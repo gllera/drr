@@ -200,6 +200,10 @@ const hintAt = (p: Page, row: number) =>
       CONFIG,
       row,
    )
+// The margin's rows drawn: the editor draws them once its box has a size (its
+// ResizeObserver; a box with no height draws none), in the rendering step
+// before the first paint, so a case that reads the margin first waits for them.
+const marginDrawn = (p: Page) => p.waitForSelector(`${CONFIG} .srr-config-editor .srr-config-row`)
 // The focus in the box, and `len` characters selected from `from` past the
 // start of the box's first `find`.
 const selectIn = (p: Page, find: string, from: number, len: number) =>
@@ -662,6 +666,7 @@ describe("browser: the management dialogs", () => {
       try {
          await openSettings(page, "config")
          await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await marginDrawn(page)
          const folded = await $value(page, BOX)
          expect(folded).toContain("  - id: 0\n")
          expect(folded).not.toContain("    title: ")
@@ -798,6 +803,7 @@ describe("browser: the management dialogs", () => {
          // Back at Configuration: the document as the store has it, folded.
          await page.click(`${PAGE} .srr-settings-row[data-section="config"]`)
          await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await marginDrawn(page)
          expect(await hintAt(page, await rowOf(page, "  - id: 0"))).toBe("⋯ Alpha Folded")
          expect(since(d, at, /^POST \/api\/config\//)).toHaveLength(0)
       } finally {

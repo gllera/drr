@@ -1038,7 +1038,7 @@ describe("folding (D209)", () => {
       expect(posted(calls)).toEqual([{ base: OPENED, yaml: OPENED.replace("title: Foo", "title: Food") }])
    })
 
-   it("select all then Delete over the folded document empties it; select all then copy carries every hidden line", async () => {
+   it("select all then Backspace over the folded document empties it, and Review posts the empty text", async () => {
       const calls = stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
       draw()
       expect(doc()).toBe(OPENED)

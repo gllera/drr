@@ -2,7 +2,7 @@
 // margin's numbers and arrows, the hints, the keys, copy and cut, Backspace and Delete beside a
 // fold (cancelled and not), undo and redo across folds, IME input, the error anchor, read-only and
 // load. After every action the box shows the projection of the document by the folds (inv).
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { foldEditor, type FoldEditor } from "./config-editor"
 import { DOC, ENTRY_FOLDS, ENTRY_ROWS, bigDoc, naiveProjection } from "../testkit/config-doc"
 import { backspace, clip, compose, del, input, key, paste, selectAll, typeText } from "../testkit/textarea"
@@ -620,6 +620,30 @@ describe("undo and redo", () => {
       expect(ed.folded()).not.toContain(31)
       inv()
    })
+
+   // Final review M8 (D209): on macOS Ctrl+Y is the text system's yank, so it is redo off
+   // macOS only; Cmd+Shift+Z redoes there.
+   it("Ctrl+Y redoes off macOS only; on a Mac it is left to the browser, and Cmd+Shift+Z redoes", () => {
+      caret(rowEnd(3))
+      typeText(ed.box, "a")
+      const a = ed.text()
+      Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" })
+      try {
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+         expect(ctrl("y")).toBe(true)
+         expect(ed.text()).toBe(DOC)
+         expect(key(ed.box, { key: "z", code: "KeyZ", metaKey: true, shiftKey: true })).toBe(false)
+         expect(ed.text()).toBe(a)
+         expect(ctrl("z")).toBe(false)
+      } finally {
+         delete (navigator as { platform?: string }).platform
+      }
+      expect(navigator.platform).not.toBe("MacIntel")
+      expect(ctrl("y")).toBe(false)
+      expect(ed.text()).toBe(a)
+      inv()
+   })
 })
 
 describe("the error anchor", () => {
@@ -649,6 +673,17 @@ describe("the error anchor", () => {
       ed.anchor(0)(true)
       expect(selected()).toBe(lines[0])
       inv()
+   })
+
+   // Final review M7 (D209): the line's start is in view, whatever the sideways scroll.
+   it("scrolls back to the line's start: the horizontal scroll goes to 0", () => {
+      ed.box.scrollLeft = 50
+      ed.anchor(39)(true)
+      expect(selected()).toBe("    url: https://b.example.com/rss")
+      expect(ed.box.scrollLeft).toBe(0)
+      ed.box.scrollLeft = 50
+      ed.anchor(39)(false)
+      expect(ed.box.scrollLeft).toBe(0)
    })
 })
 
@@ -821,6 +856,59 @@ describe("layout", () => {
       expect(x).toBeGreaterThanOrEqual(ed.box.scrollLeft)
       expect(x + 8).toBeLessThanOrEqual(ed.box.scrollLeft + 300)
       inv()
+   })
+
+   // Final review M5 (D209): a browser's find may scroll the margin or the overlay; each
+   // placement puts them back.
+   it("keeps the margin and the overlay unscrolled", () => {
+      const margin = ed.el.querySelector<HTMLElement>(".srr-config-margin")!
+      const overlay = ed.el.querySelector<HTMLElement>(".srr-config-overlay")!
+      margin.scrollTop = 30
+      overlay.scrollTop = 30
+      overlay.scrollLeft = 12
+      expect(margin.scrollTop).toBe(30)
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect([margin.scrollTop, overlay.scrollTop, overlay.scrollLeft]).toEqual([0, 0, 0])
+      // Scrolled on their own, with the box still, they go back at once.
+      margin.scrollTop = 30
+      margin.dispatchEvent(new Event("scroll"))
+      expect(margin.scrollTop).toBe(0)
+      overlay.scrollTop = 30
+      overlay.dispatchEvent(new Event("scroll"))
+      expect(overlay.scrollTop).toBe(0)
+   })
+
+   // Final review M4 (D209): a hidden box (the edit pane during a Review) draws no row,
+   // where it used to draw every one; the ResizeObserver redraws when the box gets its size back.
+   it("draws no row while the box has no height under a ResizeObserver, and redraws at its size", () => {
+      let resized = (): void => {}
+      vi.stubGlobal(
+         "ResizeObserver",
+         class {
+            constructor(cb: () => void) {
+               resized = cb
+            }
+            observe(): void {}
+            disconnect(): void {}
+         },
+      )
+      const e = foldEditor()
+      document.body.append(e.el)
+      try {
+         e.load(bigDoc(200))
+         e.expandAll()
+         expect(e.el.querySelectorAll(".srr-config-row").length).toBe(0)
+         expect(e.el.querySelectorAll(".srr-config-fold-hint").length).toBe(0)
+         Object.defineProperty(e.box, "clientHeight", { configurable: true, get: () => 200 })
+         e.box.style.lineHeight = "20px"
+         resized()
+         // Rows 0..9 in view (200 px of 20 px rows), plus 50 below.
+         expect(e.el.querySelectorAll(".srr-config-row").length).toBe(60)
+      } finally {
+         vi.unstubAllGlobals()
+         e.dispose()
+         e.el.remove()
+      }
    })
 
    it("centres an anchor's row", () => {

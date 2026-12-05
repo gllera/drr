@@ -1014,7 +1014,9 @@ dialog.srr-mdlg {
       and the overlay take the box's font and fixed line height, so their rows
       line up with its lines; the script places every row (CSSOM only) and
       sets --digits, the largest line number's width. Only the hints take the
-      pointer: the rest of the overlay lets presses through to the box. */
+      pointer: the rest of the overlay lets presses through to the box. The
+      margin and the overlay clip rather than hide their overflow, so a
+      browser's find cannot scroll them off the box's lines. */
    & .srr-config-editor {
       display: flex;
       flex: 1;
@@ -1033,7 +1035,7 @@ dialog.srr-mdlg {
       box-sizing: content-box;
       width: calc(var(--digits, 3) * 1ch + 1.4em);
       padding-left: 0.4em;
-      overflow: hidden;
+      overflow: clip;
       user-select: none;
       color: var(--muted);
       text-align: right;
@@ -1068,7 +1070,7 @@ dialog.srr-mdlg {
    & .srr-config-overlay {
       position: absolute;
       pointer-events: none;
-      overflow: hidden;
+      overflow: clip;
    }
    & .srr-config-fold-hint {
       position: absolute;
