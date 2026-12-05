@@ -1,21 +1,36 @@
-// manage/categories.ts — the Categories dialog (the settings menu's
-// "Categories…"). The list is the whole dialog (D139): the sorter's
-// status line, then the Whole tree row (the tree's own sources, D138), the
-// branches depth first and indented, and a read-only No category row with its
-// count. Siblings come in the overview's order, which the server makes
-// alphabetical; the dialog never orders them and never sends `pos`. Each row
-// but No category has two buttons: Sources (n), n the tags plus feeds the row
-// claims, and ＋, a new branch under it (top level on Whole tree). A branch's
-// name opens Edit (name, description, Delete); ＋ opens the same form without
-// Delete and with no parent field, since the row decides where the branch
-// goes. With no source claimed anywhere, a line under the Whole tree row reads
-// "no sources: nothing is sorted" (the root row shows no count: no article
-// number belongs to the tree as a whole, D139). A row's button never
-// opens a popup over stale rows: a dropped snapshot is read again, and the rows
-// redrawn, first. After a delete the focus goes to the parent's row, else to a
-// sibling's, never to the page.
+// manage/categories.ts — the Categories view: Settings › Categories
+// (settings/categories.ts, D206), and the settings menu's
+// "Categories…" dialog over the same view until that door goes. Its top is one
+// list (D139): the sorter's status line, the relevance profile box, then the
+// Whole tree row (the tree's own sources, D138), the branches depth first and
+// indented, and a read-only No category row with its count. Siblings come in
+// the overview's order, which the server makes alphabetical; the view never
+// orders them and never sends `pos`. Each row but No category has two
+// buttons: Sources (n), n the tags plus feeds the row claims, and ＋, a new
+// branch under it (top level on Whole tree). A branch's name opens Edit (name,
+// description, Delete); ＋ opens the same form without Delete and with no
+// parent field, since the row decides where the branch goes. With no source
+// claimed anywhere, a line under the Whole tree row reads "no sources: nothing
+// is sorted" (the root row shows no count: no article number belongs to the
+// tree as a whole, D139).
 //
-// One Sources popup serves the tree and every branch (D137, D138's pickers
+// Sub-views. Edit, Add and the Sources picker are drawn in place of the top,
+// each at its own sub-view, which the row control that opens it carries as
+// data-sub: `<id>` a branch's Edit, `new:<parentId>` and `new:tree` an Add
+// under a branch or at the top level, `sources:<id>` and `sources:tree` the
+// Sources picker. Their Save, Cancel and confirmed Delete leave through the
+// nav's closer, made when the sub-view is drawn: the kit calls it after a
+// request's round trip, and it moves nothing once the operator has moved on.
+// Back on the top, the focus goes to the control that opened the sub-view
+// left (after a delete, to the parent's name, else a sibling's, else Whole
+// tree's ＋, never to the page), and a redraw from a re-read snapshot keeps
+// it on the same control in the new rows. A row's button never opens a
+// sub-view over stale rows: a dropped snapshot is read again, and the rows
+// redrawn, first. An address naming a branch the store lacks shows the top,
+// and a notice says so. A branch's delete still asks in a confirm dialog over
+// the page.
+//
+// One Sources picker serves the tree and every branch (D137, D138's pickers
 // folded into one): a sentence on what the sources mean, the chosen tags and
 // feeds as chips removable with ✕, and one search box whose suggestions are
 // the store's tags (with their feed counts) and feeds (with their tag),
@@ -23,21 +38,22 @@
 // keys and added with Enter or a click. A source another holder has is listed
 // greyed with `in <path>` (or `in the whole tree`) and can be picked neither
 // way; when every match is held, the live note under the list says so. The
-// picks live in the popup until Save, which sends both full lists (and, for a
+// picks live in the picker until Save, which sends both full lists (and, for a
 // branch, its closed checkbox, D141) (`PUT
 // /api/categories/{id}` for a branch, `PUT /api/category-sources` for the
 // tree); Cancel discards them.
 //
 // After recipes.ts's shape: read from the lazily loaded overview snapshot,
 // every write through mapi and the kit's saveDialog / confirmDelete (each
-// ending in overview.mutated()), the list redrawn from the re-read snapshot
-// with the focus handed to the same control in the new rows, no model atom
-// written here. The server validates a name (1–64 bytes trimmed, no "/" or
-// control characters, unique among siblings ignoring case) and a description
-// (≤ 600 code points, trimmed); the editor pre-checks the cheap ones for a
-// better message, and shows the server's own error as is for the rest.
+// ending in overview.mutated()), the top redrawn from every snapshot adopted
+// while the view is mounted, no model atom written here. The server validates
+// a name (1–64 bytes trimmed, no "/" or control characters, unique among
+// siblings ignoring case) and a description (≤ 600 code points, trimmed); the
+// editor pre-checks the cheap ones for a better message, and shows the
+// server's own error as is for the rest.
 
 import { fold } from "../search"
+import type { SectionView } from "../settings/types"
 import { TIER_NAMES, tierDots } from "../tier"
 import { errText, mapi } from "./api"
 import {
@@ -52,6 +68,7 @@ import {
    relTime,
    saveDialog,
    settle,
+   type Closer,
 } from "./kit"
 import { loadOverview, overview, watch } from "./overview"
 import type { CategoryView, OverviewView, SortingView } from "./types"
@@ -81,14 +98,16 @@ const CLOSED_LABEL = "Only articles from these sources"
 const CLOSED_HINT = "Claude won't file other articles in this branch, even when they fit its description."
 const NOTHING_SORTED = "no sources: nothing is sorted"
 
-// Ends the open dialog's watch of the overview, or null when none is open.
-let unwatch: (() => void) | null = null
-// The control to focus in the rows the next redraw builds (a delete names the
-// parent's or a sibling's row), or null: the redraw then keeps the focus where it is.
-let pendingFocus: string | null = null
-// The data-key of the row control that last opened a popup: the redraw after
-// its save gives that control in the new rows the focus the old one lost.
-let opener: string | null = null
+// The moves the view makes, which settings/types.ts's SectionCtx has: to a
+// sub-view (null: the top), and the Closer a form drawn in place leaves by,
+// bound to the sub-view on screen when it is made.
+export interface CategoriesNav {
+   go(sub: string | null): void
+   closer(): () => void
+}
+
+// A row control's press: open `sub` on the row's branch (null: the tree).
+type Open = (c: CategoryView | null, sub: string) => void
 
 // sortingSummary is the one-line sorter health: "off" without a sorter; "off ·
 // no sources" with one but nothing claimed anywhere (noSources, D138);
@@ -167,7 +186,7 @@ function placeOf(c: CategoryView, byId: Map<number, CategoryView>): Place {
 
 // Every branch's depth and path by id, walked once per snapshot and memoized
 // on it (a re-read is a new object), as data.ts memoizes the reader's tree:
-// the list, the editor's "Under …" and the Sources popup's holders all read
+// the list, the editor's "Under …" and the Sources picker's holders all read
 // it. Empty without a snapshot.
 type Place = { depth: number; path: string }
 const placeMemo = new WeakMap<OverviewView, ReadonlyMap<number, Place>>()
@@ -189,16 +208,17 @@ function sourcesLabel(tags: string[], feeds: number[], closed = false): string {
    return (n > 0 ? `Sources (${n})` : "Sources") + (closed ? " · closed" : "")
 }
 
-// A row's Sources and ＋ buttons. `id` keys them ("root" or the branch id) so
-// a redraw can find them again; `what` names the row, `claims` is what it
-// holds, and `holder` is the branch whose Sources popup opens and under which
-// ＋ adds (null: the tree's, and the top level).
+// A row's Sources and ＋ buttons. Each carries the sub-view it opens as
+// data-sub, by which the return to the top finds it again; `what` names the
+// row, `claims` is what it holds, and `holder` is the branch whose Sources it
+// opens and under which ＋ adds (null: the tree's, and the top level).
 function rowActions(
-   id: string,
    what: string,
    claims: { tags: string[]; feeds: number[] },
    holder: CategoryView | null,
+   open: Open,
 ): HTMLElement {
+   const id = holder === null ? "tree" : String(holder.id)
    const addLabel = holder === null ? "Add a top-level branch" : "Add a branch under " + what
    return h(
       "td",
@@ -208,9 +228,9 @@ function rowActions(
          {
             type: "button",
             class: "btn sources-btn",
-            "data-key": "src:" + id,
+            "data-sub": "sources:" + id,
             title: "Sources of " + what,
-            onclick: () => void fromRow("src:" + id, holder, openSourcesDialog),
+            onclick: () => open(holder, "sources:" + id),
          },
          sourcesLabel(claims.tags, claims.feeds, holder?.closed === true),
       ),
@@ -219,53 +239,31 @@ function rowActions(
          {
             type: "button",
             class: "btn add-btn",
-            "data-key": "add:" + id,
+            "data-sub": "new:" + id,
             title: addLabel,
             "aria-label": addLabel,
-            onclick: () => void fromRow("add:" + id, holder, (p) => openBranchEditor(p === null ? -1 : p.id, null)),
+            onclick: () => open(holder, "new:" + id),
          },
          "＋",
       ),
    )
 }
 
-// fromRow runs a row button's `open` on the row's branch (null: the tree) as
-// the current snapshot has it. The open dialog hears the overview, so it has
-// redrawn from every snapshot adopted; when the snapshot is dropped (a write
-// whose re-read failed, or a Fetch all that invalidated it) and its own read
-// has not landed, it is read again here first, so no popup opens over stale
-// rows. A failed read is noticed and opens nothing; so does a branch the
-// snapshot no longer has, and a dialog closed meanwhile.
-async function fromRow(key: string, c: CategoryView | null, open: (c: CategoryView | null) => void): Promise<void> {
-   opener = key
-   if (overview() === null) {
-      if ((await loadOverviewOrNotice()) === null) return
-      if (unwatch === null) return
-   }
-   if (c === null) return open(null)
-   const now = overview()?.categories.find((x) => x.id === c.id)
-   if (now === undefined) {
-      notice.show(`Branch "${c.name}" is no longer in the tree`)
-      return
-   }
-   open(now)
-}
-
-// Where the focus goes once `c` is deleted: its parent's name, else the name
-// of the sibling that takes its place, else of the one before it, else Whole
-// tree's ＋ (the tree is empty).
+// The sub-view whose control takes the focus once `c` is deleted: its
+// parent's name, else the name of the sibling that takes its place, else of
+// the one before it, else Whole tree's ＋ (the tree is empty).
 function focusAfterDelete(c: CategoryView): string {
-   if (c.parent !== -1) return "name:" + c.parent
+   if (c.parent !== -1) return String(c.parent)
    const tops = (overview()?.categories ?? []).filter((x) => x.parent === -1)
    const at = tops.findIndex((x) => x.id === c.id)
    const next = at < 0 ? undefined : (tops[at + 1] ?? tops[at - 1])
-   return next !== undefined ? "name:" + next.id : "add:root"
+   return next !== undefined ? String(next.id) : "new:tree"
 }
 
-function categoryList(snap: OverviewView | null): HTMLTableElement {
-   const cats = snap?.categories ?? []
+function categoryList(snap: OverviewView, open: Open): HTMLTableElement {
+   const cats = snap.categories
    const at = places(snap)
-   const tree = snap?.tree_sources ?? { tags: [], feeds: [] }
+   const tree = snap.tree_sources ?? { tags: [], feeds: [] }
    // The name cell's level: manage.css steps it in by --depth (the Whole tree
    // and No category rows 0, a top-level branch 1).
    const indent = (td: HTMLElement, level: number) => {
@@ -278,7 +276,7 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
          { class: "root", "data-row": "root" },
          indent(h("td", { class: "name" }, "Whole tree"), 0),
          h("td", { class: "total" }),
-         rowActions("root", "the whole tree", tree, null),
+         rowActions("the whole tree", tree, null, open),
       ),
    ]
    // Nothing claimed anywhere: a full-width line of its own under the Whole
@@ -296,13 +294,10 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
          {
             type: "button",
             class: "branch-name",
-            "data-key": "name:" + id,
+            "data-sub": id,
             title: "Edit " + path,
             "aria-label": "Edit " + path,
-            onclick: () =>
-               void fromRow("name:" + id, c, (now) => {
-                  if (now !== null) openBranchEditor(now.parent, now)
-               }),
+            onclick: () => open(c, id),
          },
          c.name,
          icon("edit"),
@@ -313,7 +308,7 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
             { class: "branch", "data-row": "branch", "data-id": id, "data-depth": String(depth) },
             indent(h("td", { class: "name" }, name, ...tierMark(c)), depth + 1),
             h("td", { class: "total" }, c.total.toLocaleString()),
-            rowActions(id, path, c, c),
+            rowActions(path, c, c, open),
          ),
       )
    }
@@ -322,7 +317,7 @@ function categoryList(snap: OverviewView | null): HTMLTableElement {
          "tr",
          { class: "none", "data-row": "none" },
          indent(h("td", { class: "name" }, "No category"), 0),
-         h("td", { class: "total" }, (snap?.uncategorized.total ?? 0).toLocaleString()),
+         h("td", { class: "total" }, snap.uncategorized.total.toLocaleString()),
          h("td", { class: "actions" }),
       ),
    )
@@ -337,8 +332,8 @@ function tierMark(c: CategoryView): HTMLElement[] {
 }
 
 // The profile box (D189): what the operator follows, saved whole.
-// Built once, so a redraw never eats what is being typed; counts code points
-// as the server does and shows the server's refusal as the dialogs do.
+// Built once per view, so a redraw never eats what is being typed; counts
+// code points as the server does and shows the server's refusal as the forms do.
 function profileBox(initial: string): HTMLElement {
    const ta = h("textarea", { id: "c_profile", name: "profile", rows: "4", "aria-describedby": "c_profile_hint" })
    ta.value = initial
@@ -377,70 +372,206 @@ function profileBox(initial: string): HTMLElement {
    )
 }
 
-async function deleteBranch(c: CategoryView, from?: HTMLDialogElement): Promise<boolean> {
-   const focus = focusAfterDelete(c)
-   // The re-read snapshot's adoption redraws the rows; `focus` rides along.
-   pendingFocus = focus
-   try {
-      return await confirmDelete(
-         `Delete "${c.name}" and its sub-branches? ${c.total.toLocaleString()} articles leave this lane.`,
-         "/api/categories/" + c.id,
-         "Deleted branch " + c.name,
-         from,
+// A sub-view's address, read: what it opens, and on which branch (null: the
+// tree, for `new:tree` and `sources:tree`); undefined when it is none of them.
+type Target = { kind: "edit"; id: number } | { kind: "new" | "sources"; id: number | null }
+function readSub(sub: string): Target | undefined {
+   const m = /^(?:(new|sources):)?(tree|\d+)$/.exec(sub)
+   if (m === null) return undefined
+   const id = m[2] === "tree" ? null : Number(m[2])
+   if (id !== null && !Number.isSafeInteger(id)) return undefined
+   if (m[1] === "new" || m[1] === "sources") return { kind: m[1], id }
+   return id === null ? undefined : { kind: "edit", id }
+}
+
+// A form drawn in place of the top: its element, and what takes the focus.
+interface Form {
+   el: HTMLElement
+   focus(): void
+}
+
+// categoriesView draws the Categories view into `host` (the Settings
+// section's, or the dialog's below) and moves through `nav`: show(sub) draws
+// the top or a sub-view (header comment), reading the snapshot first when it
+// is not there (a failure is noticed and nothing is drawn). From mount to
+// dispose the view hears the overview: a dropped snapshot is read again (a
+// save's own re-read shares that read; a failure there is the save's
+// notice), and every adopted one redraws the top, kept even while a form is
+// in its place. A failed read keeps the rows shown, not an empty tree
+// claiming nothing is sorted.
+export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionView {
+   const statusBox = h("div", {})
+   const listBox = h("div", {})
+   const top = h("div", {}, statusBox, listBox)
+   // The profile box, made at the first draw from that snapshot's profile.
+   let profile: HTMLElement | null = null
+   // The sub-view on screen (null: the top), and the count of shows: a show
+   // that waits for the snapshot draws only while it is the last one.
+   let at: string | null = null
+   let shows = 0
+   // A landed delete's choice of the control the return to the top focuses,
+   // in place of the one that opened the sub-view left.
+   let focusNext: string | null = null
+   let live = true
+
+   // The top's control that opens `sub`, if the rows have one.
+   const control = (sub: string): HTMLElement | undefined =>
+      [...listBox.querySelectorAll<HTMLElement>("[data-sub]")].find((b) => b.dataset.sub === sub)
+
+   // The status line and the rows from `snap`, the focus kept on the same
+   // control in the new rows when it was in the old ones.
+   function draw(snap: OverviewView): void {
+      const was = document.activeElement
+      const keep = was instanceof HTMLElement && listBox.contains(was) ? was.dataset.sub : undefined
+      if (profile === null) {
+         profile = profileBox(snap.relevance?.profile ?? "")
+         statusBox.after(profile)
+      }
+      statusBox.replaceChildren(
+         snap.sorting ? sortingStatus(snap.sorting, noSourcesAnywhere(snap), snap.relevance) : "",
       )
-   } finally {
-      pendingFocus = null
+      listBox.replaceChildren(categoryList(snap, (c, sub) => void fromRow(c, sub)))
+      if (keep !== undefined) control(keep)?.focus()
+   }
+
+   // The top in the host, drawn from `snap` (null: the rows it had), and the
+   // focus on the control that opened `left`, the sub-view just left.
+   function showTop(snap: OverviewView | null, left: string | null): void {
+      if (top.parentNode !== host) host.replaceChildren(top)
+      if (snap !== null) draw(snap)
+      const sub = focusNext ?? left
+      focusNext = null
+      if (sub !== null) control(sub)?.focus()
+   }
+
+   function render(snap: OverviewView, sub: string | null, left: string | null): void {
+      if (sub === null) return showTop(snap, left)
+      // A delete's choice of focus is for the return to the top it leaves by.
+      focusNext = null
+      const t = readSub(sub)
+      if (t === undefined) return showTop(snap, null)
+      const c = t.id === null ? null : snap.categories.find((x) => x.id === t.id)
+      if (c === undefined) {
+         showTop(snap, null)
+         notice.show(`No branch with id ${t.id}`)
+         return
+      }
+      const leave = nav.closer()
+      let form: Form
+      if (t.kind === "sources") form = sourcesForm(snap, c, leave)
+      else if (t.kind === "new") form = branchForm(snap, c === null ? -1 : c.id, null, leave, null)
+      else if (c !== null) form = branchForm(snap, c.parent, c, leave, () => deleteBranch(c, leave))
+      else return showTop(snap, null)
+      host.replaceChildren(form.el)
+      form.focus()
+   }
+
+   // A row control's press runs on the row's branch as the current snapshot
+   // has it. The view hears the overview, so it has redrawn from every
+   // snapshot adopted; when the snapshot is dropped (a write whose re-read
+   // failed, or a Fetch all that invalidated it) and its own read has not
+   // landed, it is read again here first, so no sub-view opens over stale
+   // rows. A failed read is noticed and opens nothing; so does a branch the
+   // snapshot no longer has, and a view left meanwhile.
+   async function fromRow(c: CategoryView | null, sub: string): Promise<void> {
+      if (overview() === null) {
+         if ((await loadOverviewOrNotice()) === null) return
+         if (!live || at !== null) return
+      }
+      const now = overview()
+      if (c !== null && now !== null && !now.categories.some((x) => x.id === c.id)) {
+         notice.show(`Branch "${c.name}" is no longer in the tree`)
+         return
+      }
+      nav.go(sub)
+   }
+
+   // The confirm, then the DELETE; the landed delete leaves through `leave`,
+   // whose return to the top focuses the control focusAfterDelete names
+   // (decided now, while the snapshot still has the branch's siblings).
+   async function deleteBranch(c: CategoryView, leave: () => void): Promise<boolean> {
+      focusNext = focusAfterDelete(c)
+      let landed = false
+      try {
+         landed = await confirmDelete(
+            `Delete "${c.name}" and its sub-branches? ${c.total.toLocaleString()} articles leave this lane.`,
+            "/api/categories/" + c.id,
+            "Deleted branch " + c.name,
+            leave,
+         )
+         return landed
+      } finally {
+         if (!landed) focusNext = null
+      }
+   }
+
+   const unwatch = watch((ev) => {
+      if (ev === "invalidated") {
+         loadOverview().catch(() => {})
+         return
+      }
+      const snap = overview()
+      if (snap !== null) draw(snap)
+   })
+
+   return {
+      show: (sub) => {
+         if (!live) return
+         const left = at
+         at = sub
+         const ticket = ++shows
+         const snap = overview()
+         if (snap !== null) return render(snap, sub, left)
+         // No snapshot: a top drawn before shows the rows it had while the
+         // watch reads it again; anything else waits for a read.
+         if (sub === null && profile !== null) return showTop(null, left)
+         void loadOverviewOrNotice().then((read) => {
+            if (read !== null && live && ticket === shows) render(read, sub, left)
+         })
+      },
+      dispose: () => {
+         live = false
+         unwatch()
+      },
    }
 }
 
-// showCategoriesDialog reads the snapshot (a failure is noticed and nothing
-// opens), then opens the dialog: the title, the status line and the list.
+// showCategoriesDialog is the settings menu's "Categories…" until Settings ›
+// Categories takes that door's place (D206): the snapshot read
+// (a failure is noticed and nothing opens), then the same view in a dialog of
+// its own under its title, with Close beneath. Its sub-views are drawn in
+// place there too, moved by the dialog as the Settings page moves a section:
+// a sub-view is shown unless it is on screen, and a closer moves nothing once
+// another sub-view was shown. The view stops hearing the overview when the
+// dialog closes.
 export async function showCategoriesDialog(): Promise<void> {
    if ((await loadOverviewOrNotice()) === null) return
-   opener = null
-   const statusBox = h("div", {})
-   const listBox = h("div", {})
-   function draw(): void {
-      const snap = overview()
-      // The control to focus in the new rows: the one holding the focus, or,
-      // when the focus fell to the page (the closing popup handed it to a
-      // control this redraw replaces, or to none), the popup's opener.
-      const at = document.activeElement
-      const key =
-         pendingFocus ??
-         (at instanceof HTMLElement && listBox.contains(at)
-            ? at.dataset.key
-            : at === null || at === document.body
-              ? opener
-              : null)
-      statusBox.replaceChildren(
-         snap?.sorting ? sortingStatus(snap.sorting, noSourcesAnywhere(snap), snap.relevance) : "",
-      )
-      listBox.replaceChildren(categoryList(snap))
-      if (key) listBox.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus()
+   const host = h("div", {})
+   let at: string | null = null
+   let visit = 0
+   const nav: CategoriesNav = {
+      go: (sub) => {
+         if (sub === at) return
+         at = sub
+         visit++
+         view.show(sub)
+      },
+      closer: () => {
+         const made = visit
+         return () => {
+            if (made === visit) nav.go(null)
+         }
+      },
    }
+   const view = categoriesView(host, nav)
    const dlg = openDialog(
       "categories srr-mdlg-md",
       h("h3", {}, "Categories"),
-      statusBox,
-      profileBox(overview()?.relevance?.profile ?? ""),
-      listBox,
+      host,
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => closeDialog(dlg) }, "Close")),
    )
-   draw()
-   // The dialog hears the overview for as long as it is open: a dropped
-   // snapshot is read again (a save's own re-read shares that read; a failure
-   // there is the save's notice), and every adopted one is drawn. A failed
-   // read keeps the rows shown, not an empty tree claiming nothing is sorted.
-   const stop = watch((ev) => {
-      if (ev === "adopted") draw()
-      else loadOverview().catch(() => {})
-   })
-   unwatch = stop
-   dlg.addEventListener("close", () => {
-      stop()
-      if (unwatch === stop) unwatch = null
-   })
+   dlg.addEventListener("close", () => view.dispose())
+   view.show(null)
 }
 
 // The pre-check: a message for what the server would refuse, "" when fine.
@@ -453,18 +584,26 @@ function checkName(name: string): string {
    return ""
 }
 
-// openBranchEditor opens Edit on a branch (name, description, Delete) or, with
-// null, Add under `parent` (-1 the top level): the same form without Delete,
-// saying where the branch goes. Edit saves the two texts only; the sources
-// are the Sources popup's. A save redraws the open Categories dialog.
-function openBranchEditor(parent: number, c: CategoryView | null): void {
-   const under = places(overview()).get(parent)
+// branchForm is Edit on a branch (name, description, tier, Delete) or, with
+// c null, Add under `parent` (-1 the top level): the same form without
+// Delete, saying where the branch goes. Edit saves the texts (and a changed
+// tier) only; the sources are the Sources picker's. Save, Cancel and a
+// confirmed Delete leave by `leave`.
+function branchForm(
+   snap: OverviewView,
+   parent: number,
+   c: CategoryView | null,
+   leave: Closer,
+   onDelete: (() => Promise<boolean>) | null,
+): Form {
+   const under = places(snap).get(parent)
    const nameIn = h("input", { id: "c_name", name: "name", value: c?.name ?? "", maxlength: "200" })
    // Up to DESCRIPTION_MAX characters of instructions to the sorter: a few
    // lines of text, not a one-line field.
    const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4", "aria-describedby": "c_desc_hint" })
    descIn.value = c?.description ?? ""
-   // The branch's fixed relevance tier (D189); sent only when changed.
+   // The branch's fixed relevance tier (D189); sent only when changed. Skip
+   // is a tier like the others: "none" alone means no fixed tier.
    const tierSel = h(
       "select",
       { id: "c_tier", name: "tier" },
@@ -494,23 +633,24 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
             }
             const tier = tierSel.value !== tierWas ? { tier: tierSel.value } : {}
             await saveDialog(
-               dlg,
+               leave,
                err,
                () =>
-                  c
+                  c !== null
                      ? mapi("PUT", "/api/categories/" + c.id, { name, description, ...tier })
                      : mapi("POST", "/api/categories", { parent, name, description, tags: [], feeds: [], ...tier }),
-               (c ? "Updated branch " : "Added branch ") + name,
+               (c !== null ? "Updated branch " : "Added branch ") + name,
             )
          },
       },
       "Save",
    )
 
-   const dlg = openDialog(
-      "category-editor",
-      h("h3", {}, c ? "Edit branch" : "New branch"),
-      ...(c ? [] : [h("p", { class: "hint where" }, where)]),
+   const el = h(
+      "div",
+      { class: "category-editor" },
+      h("h3", {}, c !== null ? "Edit branch" : "New branch"),
+      ...(c !== null ? [] : [h("p", { class: "hint where" }, where)]),
       h("label", { for: "c_name" }, "Name"),
       nameIn,
       h("label", { for: "c_desc" }, "Description"),
@@ -520,9 +660,9 @@ function openBranchEditor(parent: number, c: CategoryView | null): void {
       tierSel,
       h("p", { class: "hint tier-hint" }, TIER_HINT),
       err,
+      dialogRow(leave, save, onDelete),
    )
-   dlg.append(dialogRow(dlg, save, c ? () => deleteBranch(c, dlg) : null))
-   nameIn.focus()
+   return { el, focus: () => nameIn.focus() }
 }
 
 // The note under the suggestions: nothing when closed; that nothing matches;
@@ -552,7 +692,7 @@ interface SourcesPicker {
 
 let pickerSeq = 0
 
-// sourcesPicker builds the chips and the search box of the Sources popup over
+// sourcesPicker builds the chips and the search box of the Sources picker over
 // `tags` and `feeds`, which it edits in place: they are the selection. The
 // offers are every named tag (the untagged bucket is no source) and every
 // feed, minus what is chosen; `holder` names the holder of what another one
@@ -727,7 +867,7 @@ function sourcesPicker(
          e.preventDefault()
          pick(at)
       } else if (e.key === "Escape" && open) {
-         // The open list closes first; the next Escape dismisses the popup.
+         // The open list closes first; the next Escape leaves the picker.
          e.preventDefault()
          e.stopPropagation()
          open = false
@@ -748,18 +888,17 @@ function sourcesPicker(
    }
 }
 
-// openSourcesDialog opens the Sources popup of a branch, or of the whole tree
-// with null (D138): what a source of another holder is, the picker over a
-// copy of the row's lists, and Save sending both lists whole. A save redraws
-// the open Categories dialog.
-function openSourcesDialog(c: CategoryView | null): void {
-   const snap = overview()
-   const cats = snap?.categories ?? []
+// sourcesForm is the Sources picker of a branch, or of the whole tree with
+// null (D138): what a source of another holder is, the picker over a copy of
+// the row's lists, and Save sending both lists whole. Save and Cancel leave
+// by `leave`.
+function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer): Form {
+   const cats = snap.categories
    const at = places(snap)
    // The branch's path; `c` and every `x` below come from this snapshot
-   // (fromRow resolves the row's branch there).
+   // (the view resolves the sub-view's branch there).
    const pathIn = (x: CategoryView): string => at.get(x.id)?.path ?? x.name
-   const tree = snap?.tree_sources ?? { tags: [], feeds: [] }
+   const tree = snap.tree_sources ?? { tags: [], feeds: [] }
    const holder = new Map<string, string>()
    if (c !== null) {
       for (const t of tree.tags) holder.set("t:" + t, "the whole tree")
@@ -793,7 +932,7 @@ function openSourcesDialog(c: CategoryView | null): void {
             // A branch sends its closed flag with both lists (D141).
             const put = c === null ? body : { ...body, closed: closedBox.checked }
             await saveDialog(
-               dlg,
+               leave,
                err,
                () =>
                   c === null ? mapi("PUT", "/api/category-sources", body) : mapi("PUT", "/api/categories/" + c.id, put),
@@ -803,8 +942,9 @@ function openSourcesDialog(c: CategoryView | null): void {
       },
       "Save",
    )
-   const dlg = openDialog(
-      "category-sources srr-mdlg-md",
+   const el = h(
+      "div",
+      { class: "category-sources" },
       h("h3", {}, "Sources of " + what),
       h("p", { class: "hint sources-explain" }, c === null ? TREE_EXPLAIN : BRANCH_EXPLAIN),
       picker.el,
@@ -815,7 +955,7 @@ function openSourcesDialog(c: CategoryView | null): void {
               h("p", { class: "hint closed-hint", id: "c_closed_hint" }, CLOSED_HINT),
            ]),
       err,
+      dialogRow(leave, save),
    )
-   dlg.append(dialogRow(dlg, save))
-   picker.input.focus()
+   return { el, focus: () => picker.input.focus() }
 }

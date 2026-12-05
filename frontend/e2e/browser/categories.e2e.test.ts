@@ -8,11 +8,12 @@
 // lane, and a setting that survives a reload. Then `drr category sort` in a
 // second process files an older article into the open branch, and the reader's
 // state refresh shows it in the lane without a lane switch (the cgen reopen).
-// The Categories dialog's suites (D139) drive its one list against a
-// real serve: a branch added with a row's ＋ and its sources claimed through
-// the Sources popup's search box (D137), the tree's own sources (D138), and a
-// sub-branch's add, edit and delete plus a rename that moves a branch, in the
-// dialog and in the lane sheet (D136).
+// The Settings › Categories suites (D139, D206) drive its one
+// list against a real serve, its editors and Sources picker drawn in place:
+// a branch added with a row's ＋ and its sources claimed through the Sources
+// picker's search box (D137), the tree's own sources (D138), and a
+// sub-branch's add, edit and delete, a branch edited in place, and a rename
+// that moves a branch, in the section and in the lane sheet (D136).
 import { rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -31,6 +32,7 @@ import {
    fetchInTurn,
    openLaneSheet,
    openPage,
+   openSettings,
    sleep,
    waitSheetClosed,
    waitSnackbar,
@@ -281,11 +283,12 @@ describe("browser: categories end to end", () => {
    })
 })
 
-// ── The Categories dialog (D139) ──────────────────────────────────────
+// ── Settings › Categories (D139, D206) ─────────────────────
 // One list: the status line, a Whole tree row, the branches depth first, a
 // read-only No category row; each row's Sources (n) and ＋, a branch's name
-// opening Edit, and one Sources popup with a search box. No sorter runs in
-// these suites: a claim, a name and a place are data.
+// opening Edit, and one Sources picker with a search box, each drawn in place
+// of the list. No sorter runs in these suites: a claim, a name and a place are
+// data. The page is this suite's default 800-px viewport: a phone's Settings.
 
 interface LsBranch {
    id: number
@@ -307,15 +310,27 @@ const reloadList = async (p: Page) => {
    await waitList(p)
 }
 
+// The section, the editor and the Sources picker drawn in its place, and the
+// confirm a delete asks in, over the page.
+const CATS = "dialog.srr-settings .categories"
+const EDITOR = "dialog.srr-settings .category-editor"
+const SOURCES = "dialog.srr-settings .category-sources"
+const CONFIRM = "dialog.srr-mdlg.confirm-dialog[open]"
 const openCategories = async (p: Page) => {
-   await p.click(".srr-settings")
-   await p.waitForSelector(".srr-ctxmenu")
-   expect(await clickMenuItem(p, "Categories…")).toBe(true)
-   await p.waitForSelector("dialog.srr-mdlg.categories[open] .cat-tree tr.root")
+   await openSettings(p, "categories")
+   await p.waitForSelector(`${CATS} .cat-tree tr.root`)
+}
+// Settings closed from the section: on a phone, Escape goes up to the section
+// list, and again closes the page.
+const closeSettings = async (p: Page) => {
+   await p.keyboard.press("Escape")
+   await p.waitForSelector("dialog.srr-settings .srr-settings-nav:not([hidden])")
+   await p.keyboard.press("Escape")
+   await p.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 20_000 })
 }
 // The list's rows: each name, its count cell and its Sources label ("" for none).
 const $catRows = (p: Page) =>
-   p.$$eval("dialog.srr-mdlg.categories .cat-tree tr[data-row]", (trs) =>
+   p.$$eval("dialog.srr-settings .categories .cat-tree tr[data-row]", (trs) =>
       trs.map((tr) => [
          tr.querySelector("td.name")?.textContent ?? "",
          tr.querySelector("td.total")?.textContent ?? "",
@@ -326,13 +341,13 @@ const $catRows = (p: Page) =>
 // wait for an order that times out says which order the page last showed.
 // The line under the Whole tree row when nothing is claimed anywhere, "" when none.
 const $rootNote = (p: Page) =>
-   p.evaluate(() => document.querySelector("dialog.srr-mdlg.categories .cat-tree tr.note-row")?.textContent ?? "")
+   p.evaluate(() => document.querySelector("dialog.srr-settings .categories .cat-tree tr.note-row")?.textContent ?? "")
 const waitNames = async (p: Page, names: string[]) => {
    try {
       await p.waitForFunction(
          (want) =>
             JSON.stringify(
-               [...document.querySelectorAll("dialog.srr-mdlg.categories .cat-tree td.name")].map(
+               [...document.querySelectorAll("dialog.srr-settings .categories .cat-tree td.name")].map(
                   (td) => td.textContent,
                ),
             ) === JSON.stringify(want),
@@ -353,7 +368,7 @@ const $sheetTokens = (p: Page) =>
 const clickCatRow = async (p: Page, name: string, cls: string) => {
    const h = await p.evaluateHandle(
       (n, c) =>
-         [...document.querySelectorAll("dialog.srr-mdlg.categories .cat-tree tr")]
+         [...document.querySelectorAll("dialog.srr-settings .categories .cat-tree tr")]
             .find((tr) => tr.querySelector("td.name")?.textContent === n)
             ?.querySelector<HTMLElement>("button." + c) ?? null,
       name,
@@ -363,33 +378,39 @@ const clickCatRow = async (p: Page, name: string, cls: string) => {
    if (!el) throw new Error(`no ${cls} on the row "${name}"`)
    await el.click()
 }
-const waitOpen = (p: Page, cls: string) => p.waitForSelector(`dialog.srr-mdlg.${cls}[open]`)
-const waitGone = (p: Page, cls: string) =>
-   p.waitForFunction((c) => !document.querySelector(`dialog.srr-mdlg.${c}`), { timeout: 20_000 }, cls)
-const clickIn = async (p: Page, cls: string, label: string) => {
+// A form drawn in place of the list (EDITOR, SOURCES), or the confirm.
+const waitOpen = (p: Page, sel: string) => p.waitForSelector(sel)
+// The form gone and the list back in its place.
+const waitTree = (p: Page) =>
+   p.waitForFunction(
+      (e, s, c) => !document.querySelector(e) && !document.querySelector(s) && !!document.querySelector(c),
+      { timeout: 20_000 },
+      EDITOR,
+      SOURCES,
+      `${CATS} .cat-tree`,
+   )
+// Click (a real click) the button labelled `label` inside `scope`.
+const clickIn = async (p: Page, scope: string, label: string) => {
    const h = await p.evaluateHandle(
-      (c, l) =>
-         [...document.querySelectorAll<HTMLElement>(`dialog.srr-mdlg.${c}[open] button`)].find(
-            (b) => b.textContent === l,
-         ) ?? null,
-      cls,
+      (s, l) => [...document.querySelectorAll<HTMLElement>(`${s} button`)].find((b) => b.textContent === l) ?? null,
+      scope,
       label,
    )
    const el = h.asElement() as ElementHandle<Element> | null
-   if (!el) throw new Error(`no "${label}" in dialog.${cls}`)
+   if (!el) throw new Error(`no "${label}" in ${scope}`)
    await el.click()
 }
 const $chips = (p: Page) =>
-   p.$$eval("dialog.srr-mdlg.category-sources .source-chips .chip.source .label", (els) =>
+   p.$$eval("dialog.srr-settings .category-sources .source-chips .chip.source .label", (els) =>
       els.map((e) => e.textContent),
    )
-// Type `query` into the Sources popup's search box, wait for the suggestion
+// Type `query` into the Sources picker's search box, wait for the suggestion
 // `label` to be the active one, and press Enter to add it.
 const addSource = async (p: Page, query: string, label: string) => {
-   await p.type("dialog.srr-mdlg.category-sources input.source-search", query)
+   await p.type(`${SOURCES} input.source-search`, query)
    await p.waitForFunction(
       (l) =>
-         document.querySelector('dialog.srr-mdlg.category-sources li[role=option][aria-selected="true"] .label')
+         document.querySelector('dialog.srr-settings .category-sources li[role=option][aria-selected="true"] .label')
             ?.textContent === l,
       { timeout: 20_000 },
       label,
@@ -397,7 +418,7 @@ const addSource = async (p: Page, query: string, label: string) => {
    await p.keyboard.press("Enter")
    await p.waitForFunction(
       (l) =>
-         [...document.querySelectorAll("dialog.srr-mdlg.category-sources .source-chips .label")].some(
+         [...document.querySelectorAll("dialog.srr-settings .category-sources .source-chips .label")].some(
             (e) => e.textContent === l,
          ),
       { timeout: 20_000 },
@@ -406,8 +427,8 @@ const addSource = async (p: Page, query: string, label: string) => {
 }
 
 // D137: a branch added with the root's ＋ claims a tag through its Sources
-// popup; the claim survives a reload, counts on the button, and the CLI lists it.
-describe("browser: a branch's sources in the Categories dialog", () => {
+// picker; the claim survives a reload, counts on the button, and the CLI lists it.
+describe("browser: a branch's sources in Settings › Categories", () => {
    let dir: string
    let d: DrrServe
    let browser: Browser
@@ -444,23 +465,23 @@ describe("browser: a branch's sources in the Categories dialog", () => {
          expect(await $rootNote(p)).toBe("no sources: nothing is sorted")
 
          await clickCatRow(p, "Whole tree", "add-btn")
-         await waitOpen(p, "category-editor")
-         expect(await p.$("dialog.srr-mdlg.category-editor select:not(#c_tier)")).toBeNull()
-         await p.type("dialog.srr-mdlg.category-editor input[name=name]", "ofertas")
-         await p.type("dialog.srr-mdlg.category-editor textarea[name=description]", "Offers and bargains")
-         await clickIn(p, "category-editor", "Save")
-         await waitGone(p, "category-editor")
+         await waitOpen(p, EDITOR)
+         expect(await p.$(`${EDITOR} select:not(#c_tier)`)).toBeNull()
+         await p.type(`${EDITOR} input[name=name]`, "ofertas")
+         await p.type(`${EDITOR} textarea[name=description]`, "Offers and bargains")
+         await clickIn(p, EDITOR, "Save")
+         await waitTree(p)
          await waitNames(p, ["Whole tree", "ofertas", "No category"])
 
          await clickCatRow(p, "ofertas", "sources-btn")
-         await waitOpen(p, "category-sources")
+         await waitOpen(p, SOURCES)
          expect(await $chips(p)).toEqual([])
          await addSource(p, "ofer", "ofertas")
-         await clickIn(p, "category-sources", "Save")
-         await waitGone(p, "category-sources")
+         await clickIn(p, SOURCES, "Save")
+         await waitTree(p)
          await p.waitForFunction(
             () =>
-               [...document.querySelectorAll("dialog.srr-mdlg.categories .cat-tree tr")].some(
+               [...document.querySelectorAll("dialog.srr-settings .categories .cat-tree tr")].some(
                   (tr) =>
                      tr.querySelector("td.name")?.textContent === "ofertas" &&
                      tr.querySelector("button.sources-btn")?.textContent === "Sources (1)",
@@ -479,7 +500,7 @@ describe("browser: a branch's sources in the Categories dialog", () => {
             ["No category", ""],
          ])
          await clickCatRow(p, "ofertas", "sources-btn")
-         await waitOpen(p, "category-sources")
+         await waitOpen(p, SOURCES)
          expect(await $chips(p)).toEqual(["ofertas"])
       } finally {
          await close()
@@ -490,24 +511,21 @@ describe("browser: a branch's sources in the Categories dialog", () => {
    })
 
    // D141
-   it("closes the branch in its Sources popup: the row says closed after a reload and the CLI reports it", async () => {
+   it("closes the branch in its Sources picker: the row says closed after a reload and the CLI reports it", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
          await openCategories(p)
          await clickCatRow(p, "ofertas", "sources-btn")
-         await waitOpen(p, "category-sources")
-         await p.click("dialog.srr-mdlg.category-sources input.closed-box")
-         await clickIn(p, "category-sources", "Save")
-         await waitGone(p, "category-sources")
+         await waitOpen(p, SOURCES)
+         await p.click(`${SOURCES} input.closed-box`)
+         await clickIn(p, SOURCES, "Save")
+         await waitTree(p)
          await reloadList(p)
          await openCategories(p)
          expect((await $catRows(p)).map((r) => [r[0], r[2]])).toContainEqual(["ofertas", "Sources (1) · closed"])
          await clickCatRow(p, "ofertas", "sources-btn")
-         await waitOpen(p, "category-sources")
-         const ticked = await p.$eval(
-            "dialog.srr-mdlg.category-sources input.closed-box",
-            (e) => (e as HTMLInputElement).checked,
-         )
+         await waitOpen(p, SOURCES)
+         const ticked = await p.$eval(`${SOURCES} input.closed-box`, (e) => (e as HTMLInputElement).checked)
          expect(ticked).toBe(true)
       } finally {
          await close()
@@ -517,11 +535,11 @@ describe("browser: a branch's sources in the Categories dialog", () => {
    })
 })
 
-// D138: the Whole tree row's Sources popup claims a tag for the tree, the
+// D138: the Whole tree row's Sources picker claims a tag for the tree, the
 // claim survives a reload and `drr category sources` prints it.
 const TREE_X = '{"tags":["x"],"feeds":[]}'
 
-describe("browser: the whole tree's sources in the Categories dialog", () => {
+describe("browser: the whole tree's sources in Settings › Categories", () => {
    let dir: string
    let d: DrrServe
    let browser: Browser
@@ -550,22 +568,20 @@ describe("browser: the whole tree's sources in the Categories dialog", () => {
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources"])
          expect(await $rootNote(p)).toBe("no sources: nothing is sorted")
          await clickCatRow(p, "Whole tree", "sources-btn")
-         await waitOpen(p, "category-sources")
-         expect(await p.$eval("dialog.srr-mdlg.category-sources h3", (e) => e.textContent)).toBe(
-            "Sources of the whole tree",
-         )
+         await waitOpen(p, SOURCES)
+         expect(await p.$eval(`${SOURCES} h3`, (e) => e.textContent)).toBe("Sources of the whole tree")
          await addSource(p, "x", "x")
-         await clickIn(p, "category-sources", "Save")
+         await clickIn(p, SOURCES, "Save")
          for (
             const end = Date.now() + 20_000;
             (await d.drr("category", "sources")).replace(/\s/g, "") !== TREE_X;
             await sleep(100)
          )
             if (Date.now() > end) throw new Error("the tree's sources never held x")
-         await waitGone(p, "category-sources")
+         await waitTree(p)
          await p.waitForFunction(
             () =>
-               document.querySelector("dialog.srr-mdlg.categories .cat-tree tr.root button.sources-btn")
+               document.querySelector("dialog.srr-settings .categories .cat-tree tr.root button.sources-btn")
                   ?.textContent === "Sources (1)",
             { timeout: 20_000 },
          )
@@ -575,7 +591,7 @@ describe("browser: the whole tree's sources in the Categories dialog", () => {
          await openCategories(p)
          expect((await $catRows(p))[0]).toEqual(["Whole tree", "", "Sources (1)"])
          await clickCatRow(p, "Whole tree", "sources-btn")
-         await waitOpen(p, "category-sources")
+         await waitOpen(p, SOURCES)
          expect(await $chips(p)).toEqual(["x"])
       } finally {
          await close()
@@ -587,8 +603,9 @@ describe("browser: the whole tree's sources in the Categories dialog", () => {
 // D136's tree edits in the one list: a sub-branch added with its parent row's
 // ＋, its description edited and the branch deleted from Edit; then a rename
 // that moves a branch, since the server orders siblings by name (D139),
-// which the dialog and the lane sheet both show at its alphabetical place.
-describe("browser: the tree's branches in the Categories dialog", () => {
+// which the section and the lane sheet both show at its alphabetical place;
+// then a branch edited in place, the list back with the edit in it.
+describe("browser: the tree's branches in Settings › Categories", () => {
    let dir: string
    let d: DrrServe
    let browser: Browser
@@ -619,36 +636,36 @@ describe("browser: the tree's branches in the Categories dialog", () => {
          await waitNames(p, ["Whole tree", "alpha", "mid", "zeta", "No category"])
 
          await clickCatRow(p, "alpha", "add-btn")
-         await waitOpen(p, "category-editor")
-         expect(await p.$eval("dialog.srr-mdlg.category-editor .where", (e) => e.textContent)).toBe("Under alpha")
-         await p.type("dialog.srr-mdlg.category-editor input[name=name]", "child")
-         await clickIn(p, "category-editor", "Save")
-         await waitGone(p, "category-editor")
+         await waitOpen(p, EDITOR)
+         expect(await p.$eval(`${EDITOR} .where`, (e) => e.textContent)).toBe("Under alpha")
+         await p.type(`${EDITOR} input[name=name]`, "child")
+         await clickIn(p, EDITOR, "Save")
+         await waitTree(p)
          await waitNames(p, ["Whole tree", "alpha", "child", "mid", "zeta", "No category"])
          const child = (await ls(d)).find((b) => b.name === "child")!
          expect(child.parent).toBe(ids.alpha)
 
          await clickCatRow(p, "child", "branch-name")
-         await waitOpen(p, "category-editor")
-         expect(await p.$eval("dialog.srr-mdlg.category-editor h3", (e) => e.textContent)).toBe("Edit branch")
-         await p.type("dialog.srr-mdlg.category-editor textarea[name=description]", "Smaller things")
-         await clickIn(p, "category-editor", "Save")
-         await waitGone(p, "category-editor")
+         await waitOpen(p, EDITOR)
+         expect(await p.$eval(`${EDITOR} h3`, (e) => e.textContent)).toBe("Edit branch")
+         await p.type(`${EDITOR} textarea[name=description]`, "Smaller things")
+         await clickIn(p, EDITOR, "Save")
+         await waitTree(p)
          for (const end = Date.now() + 20_000; ; await sleep(100)) {
             if ((await ls(d)).find((b) => b.name === "child")?.description === "Smaller things") break
             if (Date.now() > end) throw new Error("the description never landed")
          }
 
          await clickCatRow(p, "child", "branch-name")
-         await waitOpen(p, "category-editor")
-         await clickIn(p, "category-editor", "Delete")
-         await waitOpen(p, "confirm-dialog")
-         await clickIn(p, "confirm-dialog", "Delete")
-         await waitGone(p, "category-editor")
+         await waitOpen(p, EDITOR)
+         await clickIn(p, EDITOR, "Delete")
+         await waitOpen(p, CONFIRM)
+         await clickIn(p, CONFIRM, "Delete")
+         await waitTree(p)
          await waitNames(p, ["Whole tree", "alpha", "mid", "zeta", "No category"])
-         // The focus lands on the parent's row, not on the page.
-         const focused = () => p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.key ?? "")
-         expect(await focused()).toBe(`name:${ids.alpha}`)
+         // The focus lands on the parent's name, not on the page.
+         const focused = () => p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.sub ?? "")
+         expect(await focused()).toBe(String(ids.alpha))
       } finally {
          await close()
       }
@@ -656,7 +673,7 @@ describe("browser: the tree's branches in the Categories dialog", () => {
    })
 
    // `zeta` renamed `beta` moves between `alpha` and `mid` (D139).
-   it("a rename moves the branch to its alphabetical place, in the dialog and in the lane sheet", async () => {
+   it("a rename moves the branch to its alphabetical place, in the section and in the lane sheet", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
          storage: { "drr-category-mode": "1", "srr-unread-only": "0" },
          wait: waitList,
@@ -664,14 +681,13 @@ describe("browser: the tree's branches in the Categories dialog", () => {
       try {
          await openCategories(p)
          await clickCatRow(p, "zeta", "branch-name")
-         await waitOpen(p, "category-editor")
-         await p.$eval("dialog.srr-mdlg.category-editor input[name=name]", (e) => ((e as HTMLInputElement).value = ""))
-         await p.type("dialog.srr-mdlg.category-editor input[name=name]", "beta")
-         await clickIn(p, "category-editor", "Save")
-         await waitGone(p, "category-editor")
+         await waitOpen(p, EDITOR)
+         await p.$eval(`${EDITOR} input[name=name]`, (e) => ((e as HTMLInputElement).value = ""))
+         await p.type(`${EDITOR} input[name=name]`, "beta")
+         await clickIn(p, EDITOR, "Save")
+         await waitTree(p)
          await waitNames(p, ["Whole tree", "alpha", "beta", "mid", "No category"])
-         await clickIn(p, "categories", "Close")
-         await waitGone(p, "categories")
+         await closeSettings(p)
 
          // The lane sheet orders siblings by the state's pos: the same place.
          const want = [ids.alpha, ids.zeta, ids.mid].map((id) => `c:${id}`)
@@ -697,9 +713,39 @@ describe("browser: the tree's branches in the Categories dialog", () => {
          await close()
       }
    })
+
+   // D206: the editor replaces the list in the section (no
+   // dialog opens over the page), and Save brings the list back, the edit in
+   // it and the focus on the branch's name.
+   it("edit a branch in place and see the tree update", async () => {
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
+      try {
+         await openCategories(p)
+         await waitNames(p, ["Whole tree", "alpha", "beta", "mid", "No category"])
+         await clickCatRow(p, "mid", "branch-name")
+         await waitOpen(p, EDITOR)
+         expect(await p.$(`${CATS} .cat-tree`)).toBeNull()
+         expect(await p.$$eval("dialog[open]", (ds) => ds.map((x) => x.className))).toEqual(["srr-mdlg srr-settings"])
+         expect(await p.$eval(`${EDITOR} input[name=name]`, (e) => (e as HTMLInputElement).value)).toBe("mid")
+         await p.$eval(`${EDITOR} input[name=name]`, (e) => ((e as HTMLInputElement).value = ""))
+         await p.type(`${EDITOR} input[name=name]`, "midway")
+         await p.type(`${EDITOR} textarea[name=description]`, "Halfway things")
+         await clickIn(p, EDITOR, "Save")
+         await waitTree(p)
+         await waitNames(p, ["Whole tree", "alpha", "beta", "midway", "No category"])
+         const focused = () => p.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.sub ?? "")
+         expect(await focused()).toBe(String(ids.mid))
+      } finally {
+         await close()
+      }
+      expect((await ls(d)).find((b) => b.id === ids.mid)).toMatchObject({
+         name: "midway",
+         description: "Halfway things",
+      })
+   })
 })
 
-describe("browser: the relevance profile in the Categories dialog", () => {
+describe("browser: the relevance profile in Settings › Categories", () => {
    let dir: string
    let d: DrrServe
    let browser: Browser
@@ -721,24 +767,25 @@ describe("browser: the relevance profile in the Categories dialog", () => {
       if (dir) rmSync(dir, { recursive: true, force: true })
    })
 
-   // D189: saving a profile from the dialog's box turns rprof on in
+   // D189: saving a profile from the section's box turns rprof on in
    // the server's state, and the reader, asked to refresh, shows the lane
    // sheet's threshold button.
-   it("saves a profile from the dialog: rprof turns true and the lane sheet gets its threshold button", async () => {
+   it("saves a profile from the section: rprof turns true and the lane sheet gets its threshold button", async () => {
       expect(((await api(d).state()) as { rprof?: boolean }).rprof).toBe(false)
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
          await openCategories(p)
-         await p.type("dialog.srr-mdlg.categories #c_profile", "I follow example things")
-         await clickIn(p, "categories", "Save")
+         await p.type(`${CATS} #c_profile`, "I follow example things")
+         await clickIn(p, `${CATS} .profile-box`, "Save")
          await waitState<StateLike & { rprof?: boolean }>(d, "profiled", (s) => s.rprof === true)
          await p.waitForFunction(
             () =>
-               !document.querySelector("dialog.srr-mdlg.categories .status-line")!.textContent!.endsWith("no profile"),
+               !document
+                  .querySelector("dialog.srr-settings .categories .status-line")!
+                  .textContent!.endsWith("no profile"),
             { timeout: 20_000 },
          )
-         await clickIn(p, "categories", "Close")
-         await waitGone(p, "categories")
+         await closeSettings(p)
          await openLaneSheet(p)
          await p.waitForSelector(".srr-picker-tier:not([hidden])", { timeout: 20_000 })
       } finally {

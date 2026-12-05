@@ -458,6 +458,13 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
 }
 
 /* ── categories ── */
+/* Settings › Categories (settings/categories.ts): the host carries the old
+   dialog's class, `categories`, and the forms drawn in place of its list
+   theirs (`category-editor`, `category-sources`), so manage.css's rules match
+   as they did in the dialogs. A form keeps the width its popup had. */
+dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources) {
+   max-width: 36em;
+}
 
 /* ── recipes ── */
 

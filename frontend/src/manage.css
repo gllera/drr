@@ -797,7 +797,8 @@ dialog.srr-mdlg {
    }
 
    /* --- categories ---------------------------------------------------------- */
-   /* The Categories dialog is one list (D139): the status line, then the
+   /* The Categories view (Settings › Categories, D206, and the
+      menu's dialog over it) is one list (D139): the status line, then the
       Whole tree row (and, with nothing claimed, its warning on a line of its
       own), the branches stepped in by --depth, and the read-only No category
       row. A branch's name is a button marked by a small pencil, underlined on
@@ -906,10 +907,10 @@ dialog.srr-mdlg {
       }
    }
 
-   /* The Sources popup: the chosen sources as chips with a ✕ each, then the
+   /* The Sources picker: the chosen sources as chips with a ✕ each, then the
       search box and its suggestions in the flow beneath it (an overlay could
-      be clipped by the dialog's own scroll). A source another holder has is
-      listed dimmed with where it is held, and cannot be picked. */
+      be clipped by the scrolling box around it). A source another holder has
+      is listed dimmed with where it is held, and cannot be picked. */
    & .source-chips {
       display: flex;
       flex-wrap: wrap;
@@ -1301,7 +1302,11 @@ dialog.srr-mdlg {
    }
 }
 
-/* D141: the Sources popup's "only these sources" checkbox; the kit's
+/* The Categories view's own rules, outside the dialog.srr-mdlg nest: each is
+   scoped by a class the view's host or form carries (the section host and
+   the menu's dialog `.categories`, the forms drawn in place of the list
+   `.category-editor` and `.category-sources`, D206).
+   D141: the Sources picker's "only these sources" checkbox; the kit's
    label.check lays it out and keeps the box its own size. */
 .category-sources .closed-label {
    margin-top: 1em;
@@ -1310,7 +1315,7 @@ dialog.srr-mdlg {
    margin: 0.25em 0 0;
 }
 
-/* D189: the Categories dialog's profile box between the status line
+/* D189: the Categories view's profile box between the status line
    and the list, the editor's tier select, and the dots after a fixed-tier
    branch's name (the lane sheet's size, a little apart from the name). */
 .categories .profile-box {
