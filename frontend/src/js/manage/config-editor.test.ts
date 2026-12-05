@@ -108,6 +108,24 @@ describe("the view", () => {
       inv()
    })
 
+   // Final review I3 (D209): the margin and the overlay are aria-hidden, so a screen
+   // reader learns that lines are hidden, and the keys, from the box's description.
+   it("the box is described by a visually hidden note on the folding and its keys, one id per editor", () => {
+      const id = ed.box.getAttribute("aria-describedby")!
+      expect(id).toMatch(/^srr-config-desc-\d+$/)
+      const desc = document.getElementById(id)!
+      expect(ed.el.contains(desc)).toBe(true)
+      expect(desc.closest("[aria-hidden]")).toBeNull()
+      expect(desc.classList.contains("srr-config-desc")).toBe(true)
+      expect(desc.textContent).toBe(
+         "List entries are folded. Expand all shows every line. Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it.",
+      )
+      const other = foldEditor()
+      expect(other.box.getAttribute("aria-describedby")).not.toBe(id)
+      expect(other.el.querySelector(".srr-config-desc")!.id).toBe(other.box.getAttribute("aria-describedby"))
+      other.dispose()
+   })
+
    it("the end row has no number, no arrow and no hint", () => {
       ed.load("a:\n  b")
       ed.collapseAll()

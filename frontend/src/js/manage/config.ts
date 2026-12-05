@@ -45,8 +45,9 @@
 //
 // The editor fills its host (the section's height, settings.css; the full-page
 // layout is D205's): its title row on top (Expand all and Collapse all, hidden
-// while the list shows), the edit pane taking the rest with its buttons at the
-// bottom, and each error's `line N` a link to that line.
+// while the list shows, their titles naming the fold keys), the edit pane
+// taking the rest with its buttons at the bottom, and each error's `line N` a
+// link to that line.
 //
 // The text is one folding editor (config-editor.ts, D209): a
 // textarea showing the document minus its folded lines, with line numbers,
@@ -146,8 +147,17 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       h("div", { class: "row" }, keepBtn, discardBtn),
    )
    // The title row: Expand all and Collapse all, while the editor is on show.
-   const expandBtn = h("button", { class: "btn" }, "Expand all")
-   const collapseBtn = h("button", { class: "btn" }, "Collapse all")
+   // Their titles name the fold keys, which nothing else on screen shows.
+   const expandBtn = h(
+      "button",
+      { class: "btn", title: "Unfold every block. Ctrl+Shift+] (Cmd+Alt+] on a Mac) unfolds the block at the cursor." },
+      "Expand all",
+   )
+   const collapseBtn = h(
+      "button",
+      { class: "btn", title: "Fold every block. Ctrl+Shift+[ (Cmd+Alt+[ on a Mac) folds the block at the cursor." },
+      "Collapse all",
+   )
    const fold = h("div", { class: "srr-config-fold" }, expandBtn, collapseBtn)
    const top = h("div", { class: "srr-config-top" }, fold)
    showView()

@@ -988,6 +988,20 @@ describe("folding (D209)", () => {
          .filter((c) => c.path === "/api/config/plan")
          .map((c) => c.body as { base: string; yaml: string })
 
+   it("Expand all and Collapse all name the fold keys in their titles; the box describes the folding", () => {
+      stubFetch({})
+      draw()
+      expect(button("Expand all").title).toBe(
+         "Unfold every block. Ctrl+Shift+] (Cmd+Alt+] on a Mac) unfolds the block at the cursor.",
+      )
+      expect(button("Collapse all").title).toBe(
+         "Fold every block. Ctrl+Shift+[ (Cmd+Alt+[ on a Mac) folds the block at the cursor.",
+      )
+      const desc = document.getElementById(text().getAttribute("aria-describedby")!)!
+      expect(root().contains(desc)).toBe(true)
+      expect(desc.textContent).toMatch(/^List entries are folded\. Expand all shows every line\./)
+   })
+
    it("Review with nothing edited posts GET's text byte for byte, after Expand all and Collapse all", async () => {
       const calls = stubFetch({ "POST /api/config/plan": [json(200, NO_CHANGES), json(200, NO_CHANGES)] })
       draw()

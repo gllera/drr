@@ -7,9 +7,12 @@
 //     div.srr-config-margin[aria-hidden] > div.srr-config-rows (translated by -scrollTop)
 //       div.srr-config-row[data-row][data-line]: span.srr-config-num, span.srr-config-arrow[data-line]
 //     div.srr-config-main
-//       textarea.srr-config-text[wrap=off]
+//       textarea.srr-config-text[wrap=off][aria-describedby=srr-config-desc-<n>]
 //       div.srr-config-overlay[aria-hidden] > div.srr-config-hints (translated by both scrolls)
 //         span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
+//     p.srr-config-desc#srr-config-desc-<n>: the box's description, visually hidden (n counts the
+//       editors): that list entries are folded, Expand all, and the fold keys, which nothing a
+//       screen reader reads says otherwise (the margin and the overlay are aria-hidden)
 // data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
 // under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight; a
 // hint after its line's text, at padLeft + (columns + 1) × charWidth. Both are measured on a hidden
@@ -89,6 +92,11 @@ export interface FoldEditor {
 
 const AROUND = 50
 const PROBE = 64
+const DESCRIPTION =
+   "List entries are folded. Expand all shows every line. " +
+   "Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it."
+// Each editor's description takes its own id.
+let editors = 0
 
 interface Pending {
    sel: Sel
@@ -106,6 +114,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    const model = new FoldModel()
    const history = new History()
 
+   const descId = `srr-config-desc-${++editors}`
+   const desc = h("p", { class: "srr-config-desc", id: descId }, DESCRIPTION)
    const box = h("textarea", {
       class: "srr-config-text",
       wrap: "off",
@@ -113,13 +123,15 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       autocapitalize: "off",
       autocomplete: "off",
       "aria-label": "Configuration document (YAML)",
+      "aria-describedby": descId,
    })
    const rowsEl = h("div", { class: "srr-config-rows" })
    const margin = h("div", { class: "srr-config-margin", "aria-hidden": "true" }, rowsEl)
    const hintsEl = h("div", { class: "srr-config-hints" })
    const probe = h("span", { class: "srr-config-probe" }, "0".repeat(PROBE))
    const overlay = h("div", { class: "srr-config-overlay", "aria-hidden": "true" }, hintsEl, probe)
-   const el = h("div", { class: "srr-config-editor" }, margin, h("div", { class: "srr-config-main" }, box, overlay))
+   const main = h("div", { class: "srr-config-main" }, box, overlay)
+   const el = h("div", { class: "srr-config-editor" }, margin, main, desc)
 
    let prev = ""
    let pending: Pending | null = null
