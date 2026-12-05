@@ -1,0 +1,632 @@
+// manage/config-editor.test.ts — the folding configuration editor's view (D209): the
+// margin's numbers and arrows, the hints, the keys, copy and cut, Backspace and Delete beside a
+// fold (cancelled and not), undo and redo across folds, IME input, the error anchor, read-only and
+// load. After every action the box shows the projection of the document by the folds (inv).
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { foldEditor, type FoldEditor } from "./config-editor"
+import { DOC, ENTRY_FOLDS, ENTRY_ROWS, bigDoc, naiveProjection } from "../testkit/config-doc"
+import { backspace, clip, compose, del, input, key, paste, selectAll, typeText } from "../testkit/textarea"
+
+let clock = 0
+let ed: FoldEditor
+
+beforeEach(() => {
+   clock = 0
+   ed = foldEditor({ now: () => clock })
+   ed.load(DOC)
+   document.body.append(ed.el)
+})
+afterEach(() => {
+   ed.dispose()
+   ed.el.remove()
+})
+
+const inv = (): void =>
+   expect(ed.box.value).toBe(
+      naiveProjection(
+         ed.text(),
+         ed.folded().map((l) => l - 1),
+      ),
+   )
+const nums = (): string[] => [...ed.el.querySelectorAll(".srr-config-row .srr-config-num")].map((e) => e.textContent!)
+const arrow = (line: number) => ed.el.querySelector<HTMLElement>(`.srr-config-arrow[data-line="${line}"]`)!
+const hint = (line: number) => ed.el.querySelector<HTMLElement>(`.srr-config-fold-hint[data-line="${line}"]`)
+const lines = DOC.split("\n")
+// The document offset where 0-based line l starts, in text t.
+const lineStart = (l: number, t = DOC): number => t.split("\n").slice(0, l).join("\n").length + (l > 0 ? 1 : 0)
+// Box offsets of row r's start and of the end of its text.
+const rowStart = (r: number): number => {
+   let off = 0
+   for (let i = 0; i < r; i++) off = ed.box.value.indexOf("\n", off) + 1
+   return off
+}
+const rowEnd = (r: number): number => {
+   const e = ed.box.value.indexOf("\n", rowStart(r))
+   return e < 0 ? ed.box.value.length : e
+}
+const caret = (p: number): void => ed.box.setSelectionRange(p, p)
+const selected = (): string => ed.box.value.slice(ed.box.selectionStart, ed.box.selectionEnd)
+// The document offset of box offset p, read through the margin: the row's data-line and the column.
+const toDoc = (p: number): number => {
+   const v = ed.box.value
+   const row = v.slice(0, p).split("\n").length - 1
+   const col = p - (v.lastIndexOf("\n", p - 1) + 1)
+   const el = ed.el.querySelector(`.srr-config-row[data-row="${row}"]`)!
+   return lineStart(Number(el.getAttribute("data-line")) - 1, ed.text()) + col
+}
+const ctrl = (k: string, more: KeyboardEventInit = {}) =>
+   key(ed.box, { key: k, code: "Key" + k.toUpperCase(), ctrlKey: true, ...more })
+const fold = (more: KeyboardEventInit = { ctrlKey: true, shiftKey: true }) =>
+   key(ed.box, { key: "[", code: "BracketLeft", ...more })
+const unfold = (more: KeyboardEventInit = { ctrlKey: true, shiftKey: true }) =>
+   key(ed.box, { key: "]", code: "BracketRight", ...more })
+const mousedown = (el: HTMLElement): boolean =>
+   el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+// The five lines of the feed with id 0 (0-based 30–34), each with its "\n".
+const FEED0 = lines.slice(30, 35).join("\n") + "\n"
+
+describe("the view", () => {
+   it("builds the box, the margin and the overlay", () => {
+      expect(ed.el.matches("div.srr-config-editor")).toBe(true)
+      expect(ed.box.matches("div.srr-config-main > textarea.srr-config-text")).toBe(true)
+      expect(ed.box.getAttribute("wrap")).toBe("off")
+      expect(ed.box.getAttribute("aria-label")).toBe("Configuration document (YAML)")
+      expect(ed.box.getAttribute("spellcheck")).toBe("false")
+      expect(ed.box.getAttribute("autocapitalize")).toBe("off")
+      expect(ed.box.getAttribute("autocomplete")).toBe("off")
+      const margin = ed.el.querySelector(".srr-config-margin")!
+      expect(margin.getAttribute("aria-hidden")).toBe("true")
+      expect(margin.querySelector(".srr-config-rows")).not.toBeNull()
+      const overlay = ed.el.querySelector(".srr-config-main > .srr-config-overlay")!
+      expect(overlay.getAttribute("aria-hidden")).toBe("true")
+      expect(overlay.querySelector(".srr-config-hints")).not.toBeNull()
+   })
+
+   it("opens with every entry folded", () => {
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.map((l) => l + 1))
+      expect(nums()).toEqual(ENTRY_ROWS.map((l) => String(l + 1)))
+      const rows = [...ed.el.querySelectorAll<HTMLElement>(".srr-config-row")]
+      expect(rows.map((r) => r.dataset.row)).toEqual(ENTRY_ROWS.map((_, i) => String(i)))
+      expect(arrow(31).textContent).toBe("▸")
+      expect(arrow(30).textContent).toBe("▾")
+      expect(arrow(4).textContent).toBe("")
+      inv()
+   })
+
+   it("a folded entry shows ⋯ and its title; a folded section its entry count", () => {
+      expect(hint(31)!.textContent).toBe("⋯ Alpha")
+      expect(hint(31)!.querySelector(".srr-config-fold-name")!.textContent).toBe("Alpha")
+      expect(hint(31)!.dataset.row).toBe("16")
+      expect(hint(37)!.textContent).toBe('⋯ Beta "B"')
+      expect(hint(40)!.textContent).toBe("⋯")
+      expect(hint(40)!.querySelector(".srr-config-fold-name")).toBeNull()
+      // Only folded rows carry a hint.
+      expect(hint(30)).toBeNull()
+      expect(ed.el.querySelectorAll(".srr-config-fold-hint").length).toBe(ENTRY_FOLDS.length)
+      ed.collapseAll()
+      expect(hint(30)!.textContent).toBe("⋯ (3)")
+      inv()
+   })
+
+   it("the end row has no number, no arrow and no hint", () => {
+      ed.load("a:\n  b")
+      ed.collapseAll()
+      expect(ed.box.value).toBe("a:\n")
+      expect(nums()).toEqual(["1"])
+      expect(ed.el.querySelectorAll(".srr-config-arrow").length).toBe(1)
+      expect(ed.el.querySelectorAll(".srr-config-fold-hint").length).toBe(1)
+      inv()
+   })
+})
+
+describe("folding", () => {
+   it("an arrow click unfolds and folds back, keeping the caret's place in the document", () => {
+      caret(rowStart(19))
+      const at = toDoc(ed.box.selectionStart)
+      expect(at).toBe(lineStart(39))
+      expect(mousedown(arrow(31))).toBe(false)
+      arrow(31).click()
+      expect(ed.box.value).toContain("    title: Alpha\n")
+      expect(arrow(31).textContent).toBe("▾")
+      expect(ed.box.selectionEnd).toBe(ed.box.selectionStart)
+      expect(toDoc(ed.box.selectionStart)).toBe(at)
+      inv()
+      arrow(31).click()
+      expect(arrow(31).textContent).toBe("▸")
+      expect(toDoc(ed.box.selectionStart)).toBe(at)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("an arrow click keeps the scroll position", () => {
+      ed.box.scrollTop = 40
+      ed.box.scrollLeft = 7
+      arrow(31).click()
+      expect(ed.box.scrollTop).toBe(40)
+      expect(ed.box.scrollLeft).toBe(7)
+   })
+
+   it("a hint click unfolds", () => {
+      expect(mousedown(hint(37)!)).toBe(false)
+      hint(37)!.click()
+      expect(ed.folded()).not.toContain(37)
+      expect(ed.folded()).toContain(40)
+      inv()
+   })
+
+   it("folding a region holding the selection moves the caret to the end of its first line", () => {
+      arrow(31).click()
+      const t = ed.box.value.indexOf("title: Alpha")
+      ed.box.setSelectionRange(rowStart(3), t)
+      arrow(31).click()
+      const end = ed.box.value.indexOf("  - id: 0") + "  - id: 0".length
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([end, end])
+      inv()
+   })
+
+   it("Ctrl+Shift+[ folds the innermost open region at the caret and Ctrl+Shift+] unfolds the caret's line; Cmd+Alt too", () => {
+      arrow(31).click()
+      caret(ed.box.value.indexOf("    title: Alpha") + 6)
+      expect(fold()).toBe(false)
+      expect(ed.folded()).toContain(31)
+      const end = ed.box.value.indexOf("  - id: 0") + "  - id: 0".length
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([end, end])
+      inv()
+      expect(unfold({ metaKey: true, altKey: true })).toBe(false)
+      expect(ed.folded()).not.toContain(31)
+      inv()
+      expect(fold({ metaKey: true, altKey: true })).toBe(false)
+      expect(ed.folded()).toContain(31)
+      expect(unfold()).toBe(false)
+      expect(ed.folded()).not.toContain(31)
+      // A plain bracket is typing, not a key of the editor's.
+      expect(key(ed.box, { key: "[", code: "BracketLeft" })).toBe(true)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("Expand all and Collapse all, and the conflict notes", () => {
+      ed.expandAll()
+      expect(ed.folded()).toEqual([])
+      expect(ed.box.value).toBe(DOC)
+      expect(nums().length).toBe(lines.length)
+      ed.collapseAll()
+      expect(ed.folded()).toEqual([5, 6, 8, 10, 11, 12, 17, 20, 21, 23, 25, 26, 28, 30, 31, 37, 40])
+      inv()
+      ed.load(DOC)
+      ed.openNotes((l) => l.trim().startsWith("# conflict:"))
+      expect(ed.folded()).not.toContain(37)
+      expect(ed.folded()).toContain(31)
+      inv()
+      expect(ed.text()).toBe(DOC)
+   })
+})
+
+describe("editing through folds", () => {
+   it("Backspace at the start of the line after a fold opens it and deletes nothing; Delete at the end of a folded line too", () => {
+      caret(rowStart(17))
+      expect(backspace(ed.box)).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).not.toContain(31)
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35))
+      inv()
+      ed.load(DOC)
+      caret(rowEnd(16))
+      expect(del(ed.box)).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).not.toContain(31)
+      inv()
+   })
+
+   it("a Backspace that cannot be cancelled deletes only the line break, and the fold opens", () => {
+      const joined = DOC.slice(0, lineStart(31) - 1) + DOC.slice(lineStart(31))
+      caret(rowStart(17))
+      expect(backspace(ed.box, { cancelable: false })).toBe(true)
+      expect(ed.text()).toBe(joined)
+      expect(ed.folded()).not.toContain(31)
+      inv()
+      // A Delete that cannot be cancelled, at the folded line's end, the same.
+      ed.load(DOC)
+      caret(rowEnd(16))
+      expect(del(ed.box, { cancelable: false })).toBe(true)
+      expect(ed.text()).toBe(joined)
+      inv()
+      // An input with no beforeinput before it, removing the line break after a folded line.
+      ed.load(DOC)
+      const p = rowEnd(16)
+      ed.box.setRangeText("", p, p + 1, "end")
+      ed.box.dispatchEvent(new InputEvent("input", { inputType: "deleteContentForward", bubbles: true }))
+      expect(ed.text()).toBe(joined)
+      inv()
+   })
+
+   // The controller's rule (D209, extending spec §4): a word or line deletion from a
+   // collapsed caret never crosses a fold. The browser's range is unknown at beforeinput (a
+   // textarea's getTargetRanges() is empty), so the input is undone from the model instead.
+   for (const cancelable of [true, false]) {
+      it(`a word deletion from a collapsed caret never crosses a fold (cancelable ${cancelable})`, () => {
+         // Backward, from inside the indentation of the line after feed 0's fold ("  |# conflict"):
+         // the browser takes the folded line's "0", its line break and the indentation.
+         const from = rowEnd(16) - 1
+         const back = rowStart(17) + 2
+         caret(back)
+         expect(input(ed.box, from, back, "", "deleteWordBackward", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(DOC)
+         expect(ed.folded()).not.toContain(31)
+         expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35) + 2)
+         inv()
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+         inv()
+         // Forward, from inside the folded line's text ("  - id: |0"): the "0", the line break
+         // and the next line's indentation.
+         ed.load(DOC)
+         caret(from)
+         expect(input(ed.box, from, back, "", "deleteWordForward", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(DOC)
+         expect(ed.folded()).not.toContain(31)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(30) + "  - id: ".length)
+         inv()
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+         // A word deletion that stays on one side of the fold is an ordinary edit.
+         ed.load(DOC)
+         caret(rowStart(17) + 4)
+         expect(input(ed.box, rowStart(17) + 2, rowStart(17) + 4, "", "deleteWordBackward", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(DOC.replace("  # conflict", "  conflict"))
+         expect(ed.folded()).toContain(31)
+         inv()
+      })
+   }
+
+   it("typing over a selection that holds a folded entry replaces the block", () => {
+      ed.box.setSelectionRange(rowStart(16), rowStart(17))
+      expect(typeText(ed.box, "x")).toBe(true)
+      expect(ed.text()).not.toContain("title: Alpha")
+      expect(ed.text()).toContain("x  # conflict")
+      inv()
+   })
+
+   it("text typed or pasted at the start of the line after a fold goes after the folded lines", () => {
+      caret(rowStart(17))
+      expect(typeText(ed.box, "y")).toBe(true)
+      expect(ed.text()).toBe(DOC.replace("  # conflict", "y  # conflict"))
+      expect(ed.folded()).toContain(31)
+      inv()
+      expect(paste(ed.box, "  - id: 99\n    title: New\n")).toBe(true)
+      expect(ed.text()).toContain("    - '#strip'\ny  - id: 99\n    title: New\n  # conflict")
+      expect(ed.folded()).toContain(31)
+      inv()
+   })
+
+   it("Enter at the end of a folded line opens its fold", () => {
+      caret(rowEnd(16))
+      expect(typeText(ed.box, "\n")).toBe(true)
+      expect(ed.text()).toBe(DOC.slice(0, lineStart(31) - 1) + "\n" + DOC.slice(lineStart(31) - 1))
+      expect(ed.folded()).not.toContain(31)
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(31))
+      inv()
+   })
+
+   it("copy carries the folded lines; cut removes them as one undo step", () => {
+      ed.box.setSelectionRange(rowStart(16), rowStart(17))
+      expect(clip(ed.box, "copy")).toBe(FEED0)
+      expect(ed.text()).toBe(DOC)
+      expect(clip(ed.box, "cut")).toBe(FEED0)
+      expect(ed.text()).toBe(DOC.replace(FEED0, ""))
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+      // An empty selection is left to the browser.
+      caret(0)
+      expect(clip(ed.box, "copy")).toBeNull()
+   })
+
+   it("select all carries the whole document; typing over it replaces it", () => {
+      selectAll(ed.box)
+      expect(clip(ed.box, "copy")).toBe(DOC)
+      expect(typeText(ed.box, "x")).toBe(true)
+      expect(ed.text()).toBe("x")
+      expect(ed.folded()).toEqual([])
+      inv()
+   })
+
+   // Fix round 1 (D209): a forward deletion whose removal ends exactly at a run position
+   // (the next visible line starts at column 0) crosses the fold too.
+   for (const cancelable of [true, false]) {
+      it(`a forward word deletion ending at a run position never crosses the fold (cancelable ${cancelable})`, () => {
+         // Row 11 "  - path: Science" is folded, row 12 "category_sources:" starts at column 0.
+         const c = rowStart(11) + "  - path: ".length
+         caret(c)
+         expect(input(ed.box, c, rowStart(12), "", "deleteWordForward", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(DOC)
+         expect(ed.folded()).not.toContain(23)
+         expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(22) + "  - path: ".length)
+         inv()
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+         inv()
+      })
+   }
+
+   it("an undo or redo the browser runs anyway is diffed without the selection: nothing folded is lost", () => {
+      // "x" typed at the end of row 3 needs no render, so it stays on the browser's own stack.
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      const q = rowEnd(3) - 1
+      // The caret moves away, then an undo that cannot be cancelled removes the "x" where it was.
+      caret(rowStart(17))
+      expect(input(ed.box, q, q + 1, "", "historyUndo", { cancelable: false })).toBe(true)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.map((l) => l + 1))
+      inv()
+      caret(rowStart(17))
+      expect(input(ed.box, q, q, "x", "historyRedo", { cancelable: false })).toBe(true)
+      expect(ed.text()).toBe(DOC.replace("version: 1", "version: 1x"))
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.map((l) => l + 1))
+      inv()
+      // Each was recorded as an ordinary edit of the editor's: its undo takes the last one back.
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("a drop is diffed without the selection: a stale one cannot stretch the change over a fold", () => {
+      // The selection the drop's beforeinput sees is the old caret, at 0; the text lands in row 17.
+      caret(0)
+      const at = rowStart(17) + 2
+      expect(input(ed.box, at, at, "x", "insertFromDrop")).toBe(true)
+      expect(ed.text()).toBe(DOC.replace("  # conflict", "  x# conflict"))
+      expect(ed.folded()).toContain(31)
+      inv()
+   })
+
+   it("a drag of a selection holding folded lines is refused, one without is not", () => {
+      const drag = (): boolean => ed.box.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }))
+      ed.box.setSelectionRange(rowStart(16), rowStart(17))
+      expect(drag()).toBe(false)
+      ed.box.setSelectionRange(rowStart(17), rowEnd(17))
+      expect(drag()).toBe(true)
+   })
+
+   it("a composition is applied once, at its end, as one step", () => {
+      caret(rowStart(17))
+      expect(compose(ed.box, "漢字")).toBe(true)
+      expect(ed.text()).toContain("    - '#strip'\n漢字  # conflict")
+      expect(ed.folded()).toContain(31)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("no input, fold or render touches the box during a composition", () => {
+      caret(rowEnd(3))
+      ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+      ed.box.setRangeText("k", rowEnd(3), rowEnd(3), "end")
+      ed.box.dispatchEvent(
+         new InputEvent("input", { inputType: "insertCompositionText", isComposing: true, bubbles: true }),
+      )
+      const during = ed.box.value
+      expect(ed.text()).toBe(DOC)
+      arrow(31).click()
+      expect(fold()).toBe(true)
+      expect(ed.box.value).toBe(during)
+      expect(ed.folded()).toContain(31)
+      ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "k" }))
+      expect(ed.text()).toBe(DOC.replace("version: 1", "version: 1k"))
+      inv()
+   })
+})
+
+describe("undo and redo", () => {
+   it("are the editor's, grouped by a second", () => {
+      caret(rowEnd(3))
+      typeText(ed.box, "a")
+      clock = 100
+      typeText(ed.box, "b")
+      clock = 200
+      typeText(ed.box, "c")
+      const abc = DOC.replace("version: 1", "version: 1abc")
+      expect(ed.text()).toBe(abc)
+      clock = 2000
+      typeText(ed.box, "d")
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(abc)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.box.selectionStart).toBe(rowEnd(3))
+      inv()
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(abc)
+      inv()
+      expect(key(ed.box, { key: "z", code: "KeyZ", metaKey: true })).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ctrl("y")).toBe(false)
+      expect(ed.text()).toBe(abc)
+      const undoEv = new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true })
+      expect(ed.box.dispatchEvent(undoEv)).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      const redoEv = new InputEvent("beforeinput", { inputType: "historyRedo", bubbles: true, cancelable: true })
+      expect(ed.box.dispatchEvent(redoEv)).toBe(false)
+      expect(ed.text()).toBe(abc)
+      inv()
+   })
+
+   it("Backspaces group as one step", () => {
+      caret(rowEnd(3))
+      backspace(ed.box)
+      backspace(ed.box)
+      expect(ed.text()).toBe(DOC.replace("version: 1", "version:"))
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("an undo that touches a folded entry unfolds it and returns the selection, other folds kept", () => {
+      arrow(31).click()
+      const t = ed.box.value.indexOf("title: Alpha") + "title: ".length
+      caret(t)
+      const at = toDoc(t)
+      expect(typeText(ed.box, "Z")).toBe(true)
+      expect(ed.text()).toContain("title: ZAlpha")
+      expect(fold()).toBe(false)
+      expect(ed.folded()).toContain(31)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.folded()).not.toContain(31)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+      expect(toDoc(ed.box.selectionStart)).toBe(at)
+      expect(ed.folded()).toContain(37)
+      expect(ed.folded()).toContain(40)
+      inv()
+      // The redo shows the change too.
+      expect(fold()).toBe(false)
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toContain("title: ZAlpha")
+      expect(ed.folded()).not.toContain(31)
+      inv()
+   })
+})
+
+describe("the error anchor", () => {
+   it("follows its line, unfolds down to it, and selects it or puts the caret at its start", () => {
+      const go = ed.anchor(39)
+      caret(0)
+      typeText(ed.box, "# top")
+      typeText(ed.box, "\n")
+      go(true)
+      expect(ed.folded()).not.toContain(38)
+      expect(selected()).toBe("    url: https://b.example.com/rss")
+      expect(document.activeElement).toBe(ed.box)
+      inv()
+      go(false)
+      expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+      expect(ed.box.value.slice(ed.box.selectionStart)).toMatch(/^ {4}url: https:\/\/b\.example\.com\/rss\n/)
+      inv()
+   })
+
+   it("a dead anchor uses its line in the text now; a line out of range is clamped", () => {
+      const go = ed.anchor(39)
+      ed.load(DOC)
+      go(true)
+      expect(selected()).toBe("    url: https://b.example.com/rss")
+      ed.anchor(999)(true)
+      expect(ed.box.selectionStart).toBe(ed.box.value.length)
+      ed.anchor(0)(true)
+      expect(selected()).toBe(lines[0])
+      inv()
+   })
+})
+
+describe("read-only, load", () => {
+   it("read-only: typing, undo and cut change nothing; folding still works", () => {
+      caret(rowEnd(3))
+      typeText(ed.box, "q")
+      const q = ed.text()
+      ed.setReadOnly(true)
+      expect(ed.box.readOnly).toBe(true)
+      expect(typeText(ed.box, "x")).toBe(false)
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(q)
+      ed.box.setSelectionRange(rowStart(16), rowStart(17))
+      expect(clip(ed.box, "cut")).toBe(FEED0)
+      expect(ed.text()).toBe(q)
+      arrow(31).click()
+      expect(ed.folded()).not.toContain(31)
+      ed.collapseAll()
+      inv()
+      ed.setReadOnly(false)
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("load normalizes CR LF, refolds, and clears the history", () => {
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      ed.expandAll()
+      ed.box.scrollTop = 50
+      ed.load(DOC.replaceAll("\n", "\r\n"))
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.map((l) => l + 1))
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([0, 0])
+      expect(ed.box.scrollTop).toBe(0)
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+      ed.load("a:\r  b\r")
+      expect(ed.text()).toBe("a:\n  b\n")
+      inv()
+   })
+})
+
+describe("layout", () => {
+   // jsdom has no layout: give the box a size, a line height, a padding and a character width.
+   function sized(h: number): void {
+      Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => h })
+      Object.defineProperty(ed.box, "clientWidth", { configurable: true, get: () => 300 })
+      ed.box.style.lineHeight = "20px"
+      ed.box.style.paddingTop = "4px"
+      ed.box.style.paddingLeft = "6px"
+      const probe = ed.el.querySelector<HTMLElement>(".srr-config-probe")!
+      expect(probe.textContent!.length).toBe(64)
+      probe.getBoundingClientRect = () => ({ width: 64 * 8 }) as DOMRect
+   }
+
+   it("places rows and hints on the box's lines, and moves them with its scroll", () => {
+      sized(200)
+      ed.expandAll()
+      ed.collapseAll()
+      // "feeds:" is row 9 with every region folded.
+      const row = ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!
+      expect(row.dataset.row).toBe("9")
+      expect(row.style.top).toBe(`${4 + 9 * 20}px`)
+      const hint30 = hint(30)!
+      expect(hint30.style.top).toBe(`${4 + 9 * 20}px`)
+      expect(hint30.style.left).toBe(`${6 + "feeds:".length * 8 + 8}px`)
+      const overlay = ed.el.querySelector<HTMLElement>(".srr-config-overlay")!
+      expect(overlay.style.height).toBe("200px")
+      expect(overlay.style.width).toBe("300px")
+      ed.box.scrollTop = 30
+      ed.box.scrollLeft = 5
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(ed.el.querySelector<HTMLElement>(".srr-config-rows")!.style.transform).toBe("translateY(-30px)")
+      expect(ed.el.querySelector<HTMLElement>(".srr-config-hints")!.style.transform).toBe("translate(-5px, -30px)")
+   })
+
+   it("draws only the rows in view and 50 around them", () => {
+      ed.load(bigDoc(200))
+      ed.expandAll()
+      sized(200)
+      ed.box.dispatchEvent(new Event("scroll"))
+      ed.expandAll()
+      // Rows 0..9 in view (200 px of 20 px rows under a 4 px padding), plus 50 below.
+      expect(nums()[0]).toBe("1")
+      expect(nums().length).toBe(60)
+      // Scrolled to 10000 px: rows 499..509 in view, so 449..559 drawn (lines 450..560).
+      ed.box.scrollTop = 20 * 500
+      ed.box.dispatchEvent(new Event("scroll"))
+      const shown = nums().map(Number)
+      expect(shown[0]).toBe(450)
+      expect(shown[shown.length - 1]).toBe(560)
+      expect(shown.length).toBe(111)
+      inv()
+   })
+
+   it("centres an anchor's row", () => {
+      ed.load(bigDoc(200))
+      sized(200)
+      // Line 707 is feed 100's title, hidden in its fold: the fold opens and the line is row
+      // 5 + 100 + 1, centred in the 200 px box.
+      ed.anchor(707)(false)
+      expect(ed.folded()).not.toContain(706)
+      expect(ed.box.scrollTop).toBe(106 * 20 - 100)
+      expect(ed.box.value.slice(ed.box.selectionStart)).toMatch(/^ {4}title: Feed 100\n/)
+   })
+})

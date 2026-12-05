@@ -1,0 +1,508 @@
+// manage/config-editor.ts — the folding configuration editor's view (D209): one text box
+// that folds the YAML document by indentation, as VS Code does, over the DOM-free model
+// (config-fold.ts) and its own undo history (config-history.ts).
+//
+// The DOM:
+//   div.srr-config-editor
+//     div.srr-config-margin[aria-hidden] > div.srr-config-rows (translated by -scrollTop)
+//       div.srr-config-row[data-row][data-line]: span.srr-config-num, span.srr-config-arrow[data-line]
+//     div.srr-config-main
+//       textarea.srr-config-text[wrap=off]
+//       div.srr-config-overlay[aria-hidden] > div.srr-config-hints (translated by both scrolls)
+//         span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
+// data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
+// under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight; a
+// hint after its line's text, at padLeft + (columns + 1) × charWidth, the width measured on a hidden
+// 64-character span. Only the rows in view and 50 around them are drawn (all of them while the box
+// has no height, as in jsdom). The overlay covers the box's client area only, so the scrollbars
+// stay reachable, and only the hints in it take the pointer. Every position is set through CSSOM
+// (CSP style-src 'self').
+//
+// The invariant: after every event the editor handles, the box's value is the model's projection,
+// and the document has changed only by a mapped edit, an undo or a redo. The one exception is a
+// composition: from compositionstart to compositionend no input, fold or render touches the box.
+//
+// The events (spec §4–§5). `prev` is the box value last seen or written; `pending` what the last
+// beforeinput saw (the box selection, the inputType, and `safe`).
+//   - beforeinput (ignored while read-only): historyUndo/historyRedo are cancelled and run by the
+//     editor (when they cannot be cancelled, the browser's step is an ordinary input). A
+//     delete…Backward from a collapsed caret at a run's box position, or a delete…Forward from one
+//     at a folded line's end, is cancelled and opens that fold; when it cannot be cancelled it is
+//     marked safe instead. Anything else is recorded.
+//   - input: the change is diffText(prev, box) bounded by the pending selection. A drop's and a
+//     browser history step's selection is not where their change is, so those are diffed
+//     unbounded: a misplaced selection would stretch the change over every fold up to it. It is
+//     mapped by boxChange with the end bias "before" when safe, or when no beforeinput came and a
+//     delete… removed just the line break beside a fold; else "after". It is applied and pushed to
+//     the history ("type", "delBack", "delFwd" or "other"), and the box re-rendered when the
+//     projection moved (a fold opened).
+//   - Rule added by the controller (D209, extending spec §4's anti-goal): a deletion
+//     from a collapsed caret (a word or line deletion) never crosses a fold. When its box removal
+//     holds a run position inside, or at its end for a forward deletion (the next visible line
+//     starts at column 0; the safe Delete at a folded line's end maps "before" instead), nothing
+//     is applied or recorded: the box is rendered back from the unchanged model, with the caret
+//     where it was, and every fold so crossed opens.
+//     A textarea's getTargetRanges() is empty, so beforeinput cannot see that range coming.
+//   - compositionstart records the selection; compositionend applies the composed change as one
+//     "other" step.
+//   - keydown: Ctrl/Cmd+Z undo, with Shift redo, Ctrl+Y redo (nothing while read-only);
+//     BracketLeft with Ctrl+Shift or Cmd+Alt folds the innermost open region at the caret's line,
+//     BracketRight unfolds the fold on it. Tab is left alone: it moves the focus.
+//   - copy and cut of a non-empty selection carry the document's text, folded lines included; a cut
+//     then deletes it as one "other" step (not while read-only). A drag of a selection holding
+//     folded lines is refused.
+// Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes, an anchor) keeps
+// the selection in document offsets and the scroll; a selection end a fold hides collapses to the
+// end of the fold's first line. An undo or redo opens the folds hiding its selection's ends and
+// scrolls the caret's row into view.
+
+import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
+import { History, type Change, type Sel, type StepKind } from "./config-history"
+import { h } from "./kit"
+
+export interface FoldEditor {
+   el: HTMLElement
+   box: HTMLTextAreaElement
+   text(): string
+   folded(): number[]
+   load(text: string): void
+   setReadOnly(on: boolean): void
+   expandAll(): void
+   collapseAll(): void
+   openNotes(isNote: (line: string) => boolean): void
+   anchor(line: number): (select: boolean) => void
+   focus(): void
+   dispose(): void
+}
+
+const AROUND = 50
+const PROBE = 64
+
+interface Pending {
+   sel: Sel
+   inputType: string
+   safe: boolean
+}
+interface Scroll {
+   top: number
+   left: number
+}
+type Dir = "forward" | "backward" | "none"
+
+export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
+   const now = o.now ?? (() => performance.now())
+   const model = new FoldModel()
+   const history = new History()
+
+   const box = h("textarea", {
+      class: "srr-config-text",
+      wrap: "off",
+      spellcheck: "false",
+      autocapitalize: "off",
+      autocomplete: "off",
+      "aria-label": "Configuration document (YAML)",
+   })
+   const rowsEl = h("div", { class: "srr-config-rows" })
+   const margin = h("div", { class: "srr-config-margin", "aria-hidden": "true" }, rowsEl)
+   const hintsEl = h("div", { class: "srr-config-hints" })
+   const probe = h("span", { class: "srr-config-probe" }, "0".repeat(PROBE))
+   const overlay = h("div", { class: "srr-config-overlay", "aria-hidden": "true" }, hintsEl, probe)
+   const el = h("div", { class: "srr-config-editor" }, margin, h("div", { class: "srr-config-main" }, box, overlay))
+
+   let prev = ""
+   let pending: Pending | null = null
+   let composing = false
+   let compSel: Sel | null = null
+   // The metrics (measured at each redraw) and the rows drawn.
+   let lh = 16
+   let padTop = 0
+   let padLeft = 0
+   let cw = 0
+   let drawn: [number, number] = [0, -1]
+
+   const boxSel = (): Sel => ({ start: box.selectionStart, end: box.selectionEnd })
+   const toDoc = (s: Sel): Sel => ({ start: model.boxToDoc(s.start), end: model.boxToDoc(s.end) })
+   const collapsed = (s: Sel): boolean => s.start === s.end
+   // A document position no row shows: mapped to the box and back, it lands elsewhere.
+   const hidden = (pos: number): boolean => model.boxToDoc(model.docToBox(pos)) !== pos
+   const scroll = (): Scroll => ({ top: box.scrollTop, left: box.scrollLeft })
+
+   // The row showing a document position (a hidden one: its fold's first line).
+   function rowOfDoc(pos: number): number {
+      const line = model.lineOf(pos)
+      const rows = model.rows()
+      let lo = 0
+      let hi = rows[rows.length - 1] < 0 ? rows.length - 2 : rows.length - 1
+      while (lo < hi) {
+         const mid = (lo + hi + 1) >> 1
+         if (rows[mid] <= line) lo = mid
+         else hi = mid - 1
+      }
+      return lo
+   }
+
+   function measure(): void {
+      const cs = getComputedStyle(box)
+      const raw = cs.lineHeight
+      const fs = parseFloat(cs.fontSize)
+      lh = raw.endsWith("px") && parseFloat(raw) > 0 ? parseFloat(raw) : fs > 0 ? fs * 1.45 : 16
+      padTop = parseFloat(cs.paddingTop) || 0
+      padLeft = parseFloat(cs.paddingLeft) || 0
+      cw = probe.getBoundingClientRect().width / PROBE
+   }
+
+   // The rows in view, first and last.
+   function inView(): [number, number] {
+      const n = model.rows().length
+      const ch = box.clientHeight
+      if (ch <= 0) return [0, n - 1]
+      const top = box.scrollTop - padTop
+      const clamp = (r: number): number => Math.max(0, Math.min(n - 1, r))
+      return [clamp(Math.floor(top / lh)), clamp(Math.ceil((top + ch) / lh) - 1)]
+   }
+
+   function place(): void {
+      rowsEl.style.transform = `translateY(${box.offsetTop + box.clientTop - box.scrollTop}px)`
+      hintsEl.style.transform = `translate(${-box.scrollLeft}px, ${-box.scrollTop}px)`
+   }
+
+   function draw(): void {
+      const rows = model.rows()
+      const all = box.clientHeight <= 0
+      const [a, b] = inView()
+      drawn = all ? [0, rows.length - 1] : [Math.max(0, a - AROUND), Math.min(rows.length - 1, b + AROUND)]
+      const rowFrag = document.createDocumentFragment()
+      const hintFrag = document.createDocumentFragment()
+      for (let r = drawn[0]; r <= drawn[1]; r++) {
+         const line = rows[r]
+         if (line < 0) continue
+         const num = String(line + 1)
+         const top = `${padTop + r * lh}px`
+         const folded = model.folded(line)
+         const glyph = model.regionEnd(line) < 0 ? "" : folded ? "▸" : "▾"
+         const row = h(
+            "div",
+            { class: "srr-config-row", "data-row": r, "data-line": num },
+            h("span", { class: "srr-config-num" }, num),
+            h("span", { class: "srr-config-arrow", "data-line": num }, glyph),
+         )
+         row.style.top = top
+         rowFrag.append(row)
+         if (!folded) continue
+         const name = model.hint(line)
+         const hint = h(
+            "span",
+            { class: "srr-config-fold-hint", "data-row": r, "data-line": num },
+            name === "" ? "⋯" : "⋯ ",
+            name === "" ? "" : h("span", { class: "srr-config-fold-name" }, name),
+         )
+         hint.style.top = top
+         hint.style.left = `${padLeft + (columns(model.lineText(line)) + 1) * cw}px`
+         hintFrag.append(hint)
+      }
+      rowsEl.replaceChildren(rowFrag)
+      hintsEl.replaceChildren(hintFrag)
+      margin.style.setProperty("--digits", String(String(model.lineCount()).length))
+      overlay.style.left = `${box.offsetLeft + box.clientLeft}px`
+      overlay.style.top = `${box.offsetTop + box.clientTop}px`
+      overlay.style.width = `${box.clientWidth}px`
+      overlay.style.height = `${box.clientHeight}px`
+      place()
+   }
+
+   function redraw(): void {
+      measure()
+      draw()
+   }
+
+   function onScroll(): void {
+      place()
+      const [a, b] = inView()
+      if (a < drawn[0] || b > drawn[1]) draw()
+   }
+
+   // Scroll the row (and the column) of a document position into view.
+   function reveal(pos: number): void {
+      const ch = box.clientHeight
+      if (ch <= 0) return
+      const at = model.boxToDoc(model.docToBox(pos))
+      const y = padTop + rowOfDoc(at) * lh
+      if (y < box.scrollTop) box.scrollTop = Math.max(0, y - padTop)
+      else if (y + lh > box.scrollTop + ch) box.scrollTop = y + lh + padTop - ch
+      if (cw <= 0) return
+      const x = padLeft + columns(model.text.slice(model.lineStart(model.lineOf(at)), at)) * cw
+      if (x < box.scrollLeft) box.scrollLeft = Math.max(0, x - padLeft)
+      else if (x + cw > box.scrollLeft + box.clientWidth) box.scrollLeft = x + cw + padLeft - box.clientWidth
+   }
+
+   // render: the box shows the projection with sel (document offsets) selected, at the kept
+   // scroll, or with the caret's row scrolled into view.
+   function render(sel: Sel, keep: Scroll | null, dir: Dir = "none"): void {
+      const at = keep ?? scroll()
+      box.value = model.projection()
+      prev = box.value
+      box.setSelectionRange(model.docToBox(sel.start), model.docToBox(sel.end), dir)
+      box.scrollTop = at.top
+      box.scrollLeft = at.left
+      measure()
+      if (!keep) reveal(dir === "backward" ? sel.start : sel.end)
+      draw()
+   }
+
+   // refold runs a fold operation, keeping the selection and the scroll.
+   function refold(op: () => void): void {
+      if (composing) return
+      const dir = box.selectionDirection
+      let sel = toDoc(boxSel())
+      const keep = scroll()
+      op()
+      const lost = hidden(sel.start) ? sel.start : hidden(sel.end) ? sel.end : -1
+      if (lost >= 0) {
+         const c = model.boxToDoc(model.docToBox(lost))
+         sel = { start: c, end: c }
+      }
+      render(sel, keep, dir)
+   }
+
+   function commit(c: Change, kind: StepKind, before: Sel): void {
+      const inverse = model.apply(c)
+      const at = c.from + c.text.length
+      const after = { start: at, end: at }
+      history.push(c, inverse, kind, before, after, now())
+      if (model.projection() !== box.value) render(after, null)
+      else {
+         prev = box.value
+         redraw()
+      }
+   }
+
+   function travel(sel: Sel): void {
+      model.unfoldHiding(model.lineOf(sel.start))
+      model.unfoldHiding(model.lineOf(sel.end))
+      render(sel, null)
+   }
+
+   function undo(): void {
+      const s = history.undo()
+      if (s === null) return
+      for (let i = s.inverses.length - 1; i >= 0; i--) model.apply(s.inverses[i])
+      travel(s.before)
+   }
+
+   function redo(): void {
+      const s = history.redo()
+      if (s === null) return
+      for (const c of s.changes) model.apply(c)
+      travel(s.after)
+   }
+
+   // The folds whose run position lies inside the box removal [from, to) of prev (after from),
+   // or at its end too when atEnd.
+   function runsInside(from: number, to: number, atEnd: boolean): number[] {
+      const out: number[] = []
+      const last = atEnd ? to : to - 1
+      for (let i = prev.indexOf("\n", from); i >= 0 && i + 1 <= last; i = prev.indexOf("\n", i + 1)) {
+         const f = model.runBefore(i + 1)
+         if (f >= 0) out.push(f)
+      }
+      return out
+   }
+
+   box.addEventListener("beforeinput", (e) => {
+      if (box.readOnly || composing) return
+      const t = e.inputType
+      if ((t === "historyUndo" || t === "historyRedo") && e.cancelable) {
+         e.preventDefault()
+         pending = null
+         if (t === "historyUndo") undo()
+         else redo()
+         return
+      }
+      const sel = boxSel()
+      let f = -1
+      if (collapsed(sel) && t.startsWith("delete")) {
+         if (t.endsWith("Backward")) f = model.runBefore(sel.start)
+         else if (t.endsWith("Forward")) f = model.lineEndFold(sel.start)
+      }
+      if (f >= 0 && e.cancelable) {
+         e.preventDefault()
+         pending = null
+         refold(() => model.unfold(f))
+         return
+      }
+      pending = { sel, inputType: t, safe: f >= 0 }
+   })
+
+   box.addEventListener("input", (e) => {
+      if (composing) return
+      const p = pending
+      pending = null
+      const t = (e as InputEvent).inputType || p?.inputType || ""
+      // A drop and a history step the browser ran anyway change the text away from the selection
+      // (D209): diffed unbounded, their change cannot stretch over a fold.
+      const bound = t === "insertFromDrop" || t.startsWith("history") ? undefined : p?.sel
+      const d = diffText(prev, box.value, bound, t.endsWith("Backward"))
+      if (d.from === d.to && d.text === "") return
+      if (p !== null && collapsed(p.sel) && p.inputType.startsWith("delete")) {
+         // A forward deletion ending at a run position crosses its fold too (D209), but
+         // the safe one, from the folded line's end, maps its end before the run instead.
+         const crossed = runsInside(d.from, d.to, p.inputType.endsWith("Forward") && !p.safe)
+         if (crossed.length > 0) {
+            const at = model.boxToDoc(p.sel.start)
+            for (const f of crossed) model.unfold(f)
+            render({ start: at, end: at }, scroll())
+            return
+         }
+      }
+      let bias: Bias = "after"
+      if (p?.safe) bias = "before"
+      else if (
+         p === null &&
+         t.startsWith("delete") &&
+         d.text === "" &&
+         prev.slice(d.from, d.to) === "\n" &&
+         (model.lineEndFold(d.from) >= 0 || model.runBefore(d.to) >= 0)
+      )
+         bias = "before"
+      const before = p === null ? null : toDoc(p.sel)
+      const c = model.boxChange(d.from, d.to, d.text, bias)
+      const caret = p !== null && collapsed(p.sel)
+      const kind: StepKind =
+         t === "insertText" && !c.text.includes("\n")
+            ? "type"
+            : caret && t === "deleteContentBackward"
+              ? "delBack"
+              : caret && t === "deleteContentForward"
+                ? "delFwd"
+                : "other"
+      commit(c, kind, before ?? { start: c.from, end: c.to })
+   })
+
+   box.addEventListener("compositionstart", () => {
+      composing = true
+      compSel = boxSel()
+      pending = null
+   })
+
+   box.addEventListener("compositionend", () => {
+      if (!composing) return
+      composing = false
+      const sel = compSel
+      compSel = null
+      pending = null
+      const d = diffText(prev, box.value, sel ?? undefined)
+      if (d.from === d.to && d.text === "") return
+      const c = model.boxChange(d.from, d.to, d.text)
+      commit(c, "other", sel === null ? { start: c.from, end: c.to } : toDoc(sel))
+   })
+
+   box.addEventListener("keydown", (e) => {
+      if (composing || e.isComposing) return
+      const letter = /^[a-z]$/i.test(e.key)
+         ? e.key.toLowerCase()
+         : e.code === "KeyZ"
+           ? "z"
+           : e.code === "KeyY"
+             ? "y"
+             : ""
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (letter === "z" || (letter === "y" && e.ctrlKey && !e.shiftKey))) {
+         e.preventDefault()
+         if (box.readOnly) return
+         if (letter === "z" && !e.shiftKey) undo()
+         else redo()
+         return
+      }
+      if (!((e.ctrlKey && e.shiftKey) || (e.metaKey && e.altKey))) return
+      if (e.code !== "BracketLeft" && e.code !== "BracketRight") return
+      e.preventDefault()
+      const caretPos = box.selectionDirection === "backward" ? box.selectionStart : box.selectionEnd
+      const line = model.lineOf(model.boxToDoc(caretPos))
+      if (e.code === "BracketLeft") {
+         const s = model.innermostUnfolded(line)
+         if (s >= 0) refold(() => model.fold(s))
+      } else if (model.folded(line)) refold(() => model.unfold(line))
+   })
+
+   const onClip = (e: ClipboardEvent): void => {
+      const sel = boxSel()
+      if (composing || collapsed(sel) || !e.clipboardData) return
+      const c = model.boxChange(sel.start, sel.end, "")
+      e.preventDefault()
+      e.clipboardData.setData("text/plain", model.text.slice(c.from, c.to))
+      if (e.type === "cut" && !box.readOnly) commit(c, "other", { start: c.from, end: c.to })
+   }
+   box.addEventListener("copy", onClip)
+   box.addEventListener("cut", onClip)
+
+   box.addEventListener("dragstart", (e) => {
+      const sel = boxSel()
+      const doc = toDoc(sel)
+      if (doc.end - doc.start !== sel.end - sel.start) e.preventDefault()
+   })
+
+   box.addEventListener("scroll", onScroll)
+
+   const closest = (e: Event, selector: string): HTMLElement | null =>
+      e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null
+   // A press on an arrow or a hint leaves the focus and the selection in the box.
+   margin.addEventListener("mousedown", (e) => {
+      if (closest(e, ".srr-config-arrow")) e.preventDefault()
+   })
+   overlay.addEventListener("mousedown", (e) => {
+      if (closest(e, ".srr-config-fold-hint")) e.preventDefault()
+   })
+   margin.addEventListener("click", (e) => {
+      const a = closest(e, ".srr-config-arrow")
+      if (a === null) return
+      const line = Number(a.dataset.line) - 1
+      if (model.regionEnd(line) < 0) return
+      refold(() => (model.folded(line) ? model.unfold(line) : model.fold(line)))
+   })
+   overlay.addEventListener("click", (e) => {
+      const hint = closest(e, ".srr-config-fold-hint")
+      if (hint !== null) refold(() => model.unfold(Number(hint.dataset.line) - 1))
+   })
+
+   const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw())
+   ro?.observe(box)
+
+   // A line, 1-based, clamped to the text now; 0-based out.
+   const lineIn = (n: number): number => Math.max(1, Math.min(n, model.lineCount())) - 1
+
+   return {
+      el,
+      box,
+      text: () => model.text,
+      folded: () => model.foldedLines().map((l) => l + 1),
+      load(text: string): void {
+         model.load(text.replace(/\r\n?/g, "\n"))
+         model.foldEntries()
+         history.clear()
+         pending = null
+         // A composition in flight ends against the new text: unbounded, its diff is the minimal one.
+         compSel = null
+         render({ start: 0, end: 0 }, { top: 0, left: 0 })
+      },
+      setReadOnly(on: boolean): void {
+         box.readOnly = on
+      },
+      expandAll: () => refold(() => model.unfoldAll()),
+      collapseAll: () => refold(() => model.foldAll()),
+      openNotes: (isNote) => refold(() => model.unfoldNotes(isNote)),
+      anchor(n: number): (select: boolean) => void {
+         const a: Anchor = model.anchor(model.lineStart(lineIn(n)))
+         return (select) => {
+            if (composing) return
+            const line = a.live ? model.lineOf(a.pos) : lineIn(n)
+            model.unfoldHiding(line)
+            const s = model.lineStart(line)
+            render({ start: s, end: select ? s + model.lineText(line).length : s }, scroll())
+            box.focus()
+            box.scrollTop = rowOfDoc(s) * lh - box.clientHeight / 2
+            onScroll()
+         }
+      },
+      focus: () => box.focus(),
+      dispose: () => ro?.disconnect(),
+   }
+}

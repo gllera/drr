@@ -1005,7 +1005,85 @@ dialog.srr-mdlg {
       line-height: 1.45;
       white-space: pre;
       overflow: auto;
+      resize: none;
       tab-size: 2;
+   }
+   /* The folding editor (manage/config-editor.ts, D209): the box
+      in .srr-config-main, the margin of line numbers and fold arrows left of
+      it, and over the box's client area the overlay of ⋯ hints. The margin
+      and the overlay take the box's font and fixed line height, so their rows
+      line up with its lines; the script places every row (CSSOM only) and
+      sets --digits, the largest line number's width. Only the hints take the
+      pointer: the rest of the overlay lets presses through to the box. */
+   & .srr-config-editor {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      position: relative;
+   }
+   & .srr-config-margin,
+   & .srr-config-overlay {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+   }
+   & .srr-config-margin {
+      flex: none;
+      position: relative;
+      box-sizing: content-box;
+      width: calc(var(--digits, 3) * 1ch + 1.4em);
+      padding-left: 0.4em;
+      overflow: hidden;
+      user-select: none;
+      color: var(--muted);
+      text-align: right;
+   }
+   & .srr-config-rows,
+   & .srr-config-hints {
+      position: relative;
+   }
+   & .srr-config-row {
+      position: absolute;
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: flex-end;
+      white-space: pre;
+   }
+   & .srr-config-arrow {
+      flex: none;
+      width: 1.4em;
+      text-align: center;
+      cursor: pointer;
+   }
+   & .srr-config-arrow:empty {
+      cursor: default;
+   }
+   & .srr-config-main {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+   }
+   & .srr-config-overlay {
+      position: absolute;
+      pointer-events: none;
+      overflow: hidden;
+   }
+   & .srr-config-fold-hint {
+      position: absolute;
+      pointer-events: auto;
+      cursor: pointer;
+      white-space: pre;
+      color: var(--signal);
+   }
+   & .srr-config-fold-name {
+      color: var(--muted);
+   }
+   & .srr-config-probe {
+      position: absolute;
+      visibility: hidden;
+      white-space: pre;
    }
    /* The outline view (manage/config-outline-view.ts, D205):
       one collapsible block per section, entries indented under their section,
