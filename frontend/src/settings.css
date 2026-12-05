@@ -333,6 +333,129 @@ dialog.srr-mdlg.srr-settings {
 /* ── shortcuts ── */
 
 /* ── feeds ── */
+/* Settings › Feeds (settings/feeds.ts): the head (the count, Fetch all…, Add
+   feed…), the find box, and the lane sheet's Manage-face rows as they were
+   drawn there (styles.css's .srr-picker-filter rules, copied: every feed
+   under its tag's caption, the chip, the title, the host, the grade tint).
+   The editor in place is manage.css's, under this page's dialog.srr-mdlg; the
+   tag rollup is styles.css's .srr-info-* grids. */
+dialog.srr-settings .srr-settings-section[data-section="feeds"] {
+   & .srr-feeds-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+   }
+   & .srr-feeds-count {
+      margin-right: auto;
+      font-size: var(--text-sm);
+      color: var(--muted);
+   }
+   & .srr-feeds-find {
+      box-sizing: border-box;
+      width: 100%;
+      margin-bottom: 0.5rem;
+   }
+   & .srr-feeds-list {
+      & a {
+         display: flex;
+         align-items: center;
+         padding: 0.45rem 0.75rem;
+         border-radius: var(--radius);
+         color: var(--fg);
+         font-size: var(--text-sm);
+         text-decoration: none;
+         white-space: nowrap;
+         overflow: hidden;
+         cursor: pointer;
+         transition: background 0.1s;
+         &:hover {
+            background: var(--hover);
+         }
+      }
+      & a.srr-tag-item {
+         padding-left: 1.25rem;
+      }
+      & .srr-src-chip {
+         display: inline-block;
+         flex-shrink: 0;
+         width: 0.5rem;
+         height: 0.5rem;
+         border-radius: 50%;
+         background: var(--src, var(--muted));
+         margin-right: 0.5rem;
+      }
+      & .srr-row-title {
+         flex: 0 1 auto;
+         min-width: 0;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+      }
+      & a[data-grade="warn"] .srr-row-title {
+         color: #c98000;
+      }
+      & a[data-grade="crit"] .srr-row-title {
+         color: var(--accent);
+      }
+      & .srr-row-host {
+         flex: 0 1 auto;
+         min-width: 0;
+         margin-left: 0.5rem;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         font-size: 0.75rem;
+         color: var(--muted);
+      }
+      /* A caption: a muted line over its feeds, the tag capitalized (D155). */
+      & .srr-manage-caption {
+         display: flex;
+         align-items: center;
+         padding: 0.45rem 0.75rem;
+         font-size: var(--text-sm);
+         color: var(--muted);
+         text-transform: capitalize;
+      }
+      /* A caption's rule parts it from the group above; the first shown has none. */
+      & > .srr-tag-group:not(.srr-qhidden) ~ .srr-tag-group > .srr-tag-header,
+      & > .srr-tag-group:not(.srr-qhidden) ~ .srr-tag-header {
+         border-top: 1px solid var(--faint);
+         margin-top: 0.2rem;
+      }
+   }
+   & .srr-feeds-empty {
+      margin: 0;
+      padding: 1.2rem 0.75rem;
+      color: var(--muted);
+      font-size: var(--text-sm);
+      text-align: center;
+   }
+   /* The tag's rollup: its title and the way back on one row, then the grids. */
+   & .srr-feeds-tag .card-head {
+      align-items: center;
+      margin-bottom: 1rem;
+   }
+   /* The editor's five footer buttons fit a phone's width (manage.css's rule
+      for the dialog, which this page is not). */
+   @media (max-width: 480px) {
+      & .feed-editor .row {
+         gap: 0.35em;
+      }
+      & .feed-editor .row button.btn {
+         font-size: 0.72rem;
+         padding-inline: 0.5em;
+         letter-spacing: 0.01em;
+      }
+   }
+   @media (pointer: coarse) {
+      & .srr-feeds-list a,
+      & .srr-feeds-list .srr-manage-caption {
+         min-height: 2.75rem;
+      }
+   }
+}
 
 /* ── categories ── */
 

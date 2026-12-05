@@ -1,23 +1,28 @@
 // manage/feed-editor.ts — the feed editor, which is the one feed card (D82):
 // admin's add / edit feed modal (admin/feeds.ts's openFeedModal) over the
-// kit, as a native <dialog> above the picker (admin-integration design §4.1,
-// §4.6). Opened from the picker's Manage face (a feed row tap → editFeed,
-// the header's "Add feed…" → addFeed). The tag chips ("untagged", the
-// vocabulary, a bare "+" chip named "New tag" opening the name box) and the recipe chips come
-// from the overview snapshot, read lazily by the two entry points; the
-// save is a full-replace PUT / POST through saveDialog, so every override
-// rides the body; Delete confirms first; Preview opens the sandboxed preview
-// above the editor. In edit mode the card's head carries the status block
-// and the content line built by feed-health.ts from the resident state's
-// feed, and "Fetch now" sits in the footer; the dialog's close aborts a
-// fetch in flight. Nothing here writes a model atom: a saved mutation ends
-// in overview.mutated(), which asks the reader for a refresh — how the
-// picker learns of a renamed or added feed.
+// kit. buildFeedEditor builds it as an element its host shows: Settings ›
+// Feeds draws it in place of its list (settings/feeds.ts, D206),
+// and openFeedEditor, with its editFeed / addFeed doors from the picker's
+// Manage face, opens it as a native <dialog> above the picker
+// (admin-integration design §4.1, §4.6) until those doors go. The tag chips
+// ("untagged", the vocabulary, a bare "+" chip named "New tag" opening the
+// name box) and the recipe chips come from the overview snapshot, which the
+// host reads first; the save is a full-replace PUT / POST through saveDialog,
+// so every override rides the body; Delete confirms first; Preview opens the
+// sandboxed preview above the editor. Cancel, a landed Save and a confirmed
+// Delete leave the editor through the host's `leave`. In edit mode the card's
+// head carries the status block and the content line built by feed-health.ts
+// from the resident state's feed, and "Fetch now" sits in the footer; the
+// host's dispose (the dialog's close, the section moving on) aborts a fetch
+// in flight. Nothing here writes a model atom: a saved mutation ends in
+// overview.mutated(), which asks the reader for a refresh — how the picker
+// and the Feeds section learn of a renamed or added feed.
 
 import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
 import { buildFeedContent, buildFeedHealth } from "./feed-health"
 import {
+   closeDialog,
    confirmDelete,
    dialogRow,
    h,
@@ -43,7 +48,7 @@ export function deleteConfirmQuestion(f: FeedListView): string {
    return `Delete feed "${f.title}" and its ${n} stored ${arts}${saved}?`
 }
 
-function deleteFeed(f: FeedListView, from: HTMLDialogElement): Promise<boolean> {
+function deleteFeed(f: FeedListView, from: () => void): Promise<boolean> {
    return confirmDelete(deleteConfirmQuestion(f), `/api/feeds/${f.id}`, "Deleted " + f.title, from)
 }
 
@@ -116,13 +121,26 @@ export function checkChip(min: number): string {
    return min % 60 === 0 ? `every ${min / 60}h` : `every ${min}m`
 }
 
-// openFeedEditor is both halves of feed CRUD. Add mode (f null) is URL-first:
+// The built editor: its element (div.feed-editor, the card's parts as its
+// children), focus() for its first field, and dispose(), which its host calls
+// however the editor goes: it aborts a "Fetch now" in flight.
+export interface FeedEditor {
+   el: HTMLElement
+   focus(): void
+   dispose(): void
+}
+
+// buildFeedEditor is both halves of feed CRUD. Add mode (f null) is URL-first:
 // paste a site or feed URL and checkURL reads the wire's own label (POST
 // /api/resolve). Edit mode keeps the familiar title-first order; the same
 // probe runs on a repointed URL. Tags and recipes come from overview(), so
-// the callers load the snapshot first (editFeed / addFeed below). Field ids
-// are admin's (f_title, f_url, f_tag, …).
-export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
+// the host loads the snapshot first. Field ids are admin's (f_title, f_url,
+// f_tag, …). `leave` is the kit's Closer the form leaves by: Cancel, a landed
+// Save and a confirmed Delete call it, once each (a Settings section's
+// ctx.closer(), the dialog wrapper's close). `onSaved`, when given, hears the
+// saved feed's id just before a Save leaves: an add learns its new id from
+// the answer, so its host can find the new row (D206).
+export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSaved?: (id: number) => void): FeedEditor {
    const isEdit = f !== null
    const snap = overview()
    const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
@@ -350,13 +368,19 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
                summarize: summarize.checked,
             }
             save.disabled = true // save re-resolves the URL server-side — it can take a moment
+            // The id the save landed on, heard before the leave: the feed's own,
+            // or the one the add's answer (the stored feed) carries.
+            const put = async () => {
+               if (f) {
+                  await mapi("PUT", `/api/feeds/${f.id}`, body)
+                  onSaved?.(f.id)
+                  return
+               }
+               const r = await mapi<Partial<FeedListView> | null>("POST", "/api/feeds", body)
+               if (typeof r?.id === "number") onSaved?.(r.id)
+            }
             try {
-               await saveDialog(
-                  dlg,
-                  err,
-                  () => (f ? mapi("PUT", `/api/feeds/${f.id}`, body) : mapi("POST", "/api/feeds", body)),
-                  (f ? "Updated " : "Added ") + body.title,
-               )
+               await saveDialog(leave, err, put, (f ? "Updated " : "Added ") + body.title)
             } finally {
                save.disabled = false
             }
@@ -467,8 +491,9 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       h("div", { class: "field" }, h("label", { for: "f_tag" }, "Tag"), tagChips, tag),
       h("div", { class: "field" }, h("label", {}, "Recipe"), recipeChips),
    )
-   const dlg = openDialog(
-      "feed-editor srr-mdlg-md",
+   const el = h(
+      "div",
+      { class: "feed-editor" },
       head,
       ...readouts,
       ...(isEdit ? [...titleField, ...urlField] : [...urlField, ...titleField]),
@@ -476,20 +501,37 @@ export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
       adv,
       err,
    )
-   // A "Fetch now" stream dies with the dialog, however it closes.
-   if (health) dlg.addEventListener("close", health.abort)
    // The footer: Delete on the left, then Preview (the preview runs the SAVED
    // feed, as admin's row action did) and Fetch now beside it in edit mode,
-   // Cancel + Save on the right. dialogRow needs the dialog it closes, so the
-   // row is appended once the dialog exists.
-   const row = dialogRow(dlg, save, f ? () => deleteFeed(f, dlg) : null)
+   // Cancel + Save on the right. The Delete's confirm leaves by the same
+   // `leave` as the row, so the kit leaves once.
+   const row = dialogRow(leave, save, f ? () => deleteFeed(f, leave) : null)
    if (f) {
       const preview = h("button", { class: "btn", onclick: () => openPreviewDialog(f) }, "Preview")
       row.children[0].after(preview)
       if (health) preview.after(health.fetchBtn)
    }
-   dlg.append(row)
-   ;(isEdit ? title : url).focus()
+   el.append(row)
+   return {
+      el,
+      focus: () => (isEdit ? title : url).focus(),
+      // A "Fetch now" stream dies with the editor, however it goes.
+      dispose: () => health?.abort(),
+   }
+}
+
+// openFeedEditor opens the editor as a dialog (the Manage face's door, until
+// Settings › Feeds replaces it): the editor's parts are the dialog's own
+// children, its leave closes the dialog, and the dialog's close, however it
+// comes, disposes it.
+export function openFeedEditor(f: FeedListView | null): HTMLDialogElement {
+   let dlg: HTMLDialogElement | null = null
+   const ed = buildFeedEditor(f, () => {
+      if (dlg !== null) closeDialog(dlg)
+   })
+   dlg = openDialog("feed-editor srr-mdlg-md", ...ed.el.childNodes)
+   dlg.addEventListener("close", ed.dispose)
+   ed.focus()
    return dlg
 }
 

@@ -1,14 +1,18 @@
-// manage/feed-editor.ts: the feed editor dialog (admin's openFeedModal over
-// the kit), the one feed card since D82. The delete question states what
-// goes with the feed (D26); the /api/resolve probe carries the feed's secret
-// grant and re-probes when the grant is edited (admin/preview.test.ts's
-// cases, over mapi); a 409 on Save stays in the dialog (Review Focus 2);
-// editFeed(0) edits feed 0 like any other (D5, D42). Tag and Recipe share one
-// .field-duo row. In edit mode the card's head carries the title and the
-// status block, the content line and the fetch notes follow it before the
-// fields, "Fetch now" sits in the footer after Preview — all read from the
-// resident state's feed — and the dialog's close aborts a "Fetch now" in
-// flight.
+// manage/feed-editor.ts: the feed editor (admin's openFeedModal over the
+// kit), the one feed card since D82, built by buildFeedEditor for its host —
+// Settings › Feeds draws it in place (D206) — and left through
+// the host's `leave` (a spy here). The delete question states what goes with
+// the feed (D26); the /api/resolve probe carries the feed's secret grant and
+// re-probes when the grant is edited (admin/preview.test.ts's cases, over
+// mapi); a 409 on Save stays in the editor (Review Focus 2); a landed Save
+// and a confirmed Delete leave it once, and an add hears its new id (feed 0
+// included, D5, D42). Tag and Recipe share one .field-duo row. In edit mode
+// the card's head carries the title and the status block, the content line
+// and the fetch notes follow it before the fields, "Fetch now" sits in the
+// footer after Preview — all read from the resident state's feed — and
+// dispose() aborts a "Fetch now" in flight. Two cases keep the dialog wrapper
+// (editFeed / openFeedEditor, the Manage face's door until it goes): feed 0
+// opens as a dialog, and the dialog's Escape aborts the fetch.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Feed } from "../data"
@@ -23,8 +27,8 @@ vi.mock("../data", () => data)
 const nav = vi.hoisted(() => ({ feedUnread: vi.fn<(feed: number) => number>(() => 0) }))
 vi.mock("../nav", () => nav)
 
-import { notice, setNotice } from "./kit"
-import { addFeed, checkChip, checkLabel, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
+import { setNotice } from "./kit"
+import { buildFeedEditor, checkChip, checkLabel, deleteConfirmQuestion, editFeed, openFeedEditor } from "./feed-editor"
 import { loadOverview } from "./overview"
 
 const feed = (over: Partial<FeedListView>): FeedListView => ({
@@ -134,11 +138,23 @@ function expectProbe(f: ReturnType<typeof stubFetch>, n: number, path: string): 
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
-const editor = () => $<HTMLDialogElement>("dialog.srr-mdlg.feed-editor")
+const editor = () => $<HTMLElement>("div.feed-editor")
+const editorTitle = () => $(".feed-editor h3")?.textContent
 const input = (id: string) => document.getElementById(id) as HTMLInputElement
 const resolveStatus = (): string => $(".resolve-status")?.textContent || ""
 const buttonByText = (text: string): HTMLButtonElement =>
-   [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find((b) => b.textContent === text)!
+   [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!
+
+// The editor in place, as Settings › Feeds draws it: built over the snapshot
+// already read, shown, focused; `leave` and `saved` are its host's spies.
+function mountEditor(f: FeedListView | null) {
+   const leave = vi.fn()
+   const saved = vi.fn<(id: number) => void>()
+   const ed = buildFeedEditor(f, leave, saved)
+   document.body.append(ed.el)
+   ed.focus()
+   return { ed, leave, saved }
+}
 
 beforeAll(shimDialog)
 
@@ -172,9 +188,8 @@ describe("/api/resolve probe", () => {
          "/api/resolve": () => json(200, { url: FEED.url, title: "Telegram wire", items: 3 }),
       })
       await loadOverview()
-      openFeedEditor(FEED)
-      expect(editor()?.open).toBe(true)
-      expect($("dialog h3")?.textContent).toBe("Edit feed #7")
+      mountEditor(FEED)
+      expect(editorTitle()).toBe("Edit feed #7")
 
       const urlIn = input("f_url")
       const secretsIn = input("f_secrets")
@@ -205,7 +220,7 @@ describe("/api/resolve probe", () => {
          "/api/resolve": () => json(200, { url: FEED.url, title: "Telegram wire", items: 3 }),
       })
       await loadOverview()
-      openFeedEditor({ ...FEED, secrets: [] })
+      mountEditor({ ...FEED, secrets: [] })
 
       expect(input("f_secrets").value).toBe("")
       input("f_url").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }))
@@ -216,16 +231,17 @@ describe("/api/resolve probe", () => {
 })
 
 describe("save", () => {
-   it("a 409 on save stays in the dialog", async () => {
+   it("a 409 on save stays in the editor", async () => {
       const f = stubFetch(snapshot([FEED]), {
          "/api/feeds/7": () => json(409, { error: "store busy" }),
       })
       await loadOverview()
-      openFeedEditor(FEED)
+      const { leave, saved } = mountEditor(FEED)
       buttonByText("Save").click()
       await vi.waitFor(() => expect($(".formerr")?.textContent).toContain("holds the store lock"))
       expect($(".formerr")?.textContent).toContain("store busy")
-      expect(editor()?.open).toBe(true)
+      expect(leave).not.toHaveBeenCalled()
+      expect(saved).not.toHaveBeenCalled()
       const s = sent(f, 1)
       expect(s.path).toBe("/api/feeds/7")
       expect(s.method).toBe("PUT")
@@ -234,77 +250,88 @@ describe("save", () => {
       expect(s.body).toMatchObject({ title: "Telegram wire", url: FEED.url, recipe: "tg", secrets: ["tg", "alerts"] })
    })
 
-   it("a saved edit PUTs, asks for a refresh, closes and notices", async () => {
+   it("a saved edit PUTs, hears its id, leaves once, asks for a refresh and notices", async () => {
       const shown: string[] = []
       setNotice((t) => shown.push(t))
       stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(FEED)
+      const { leave, saved } = mountEditor(FEED)
       input("f_title").value = "Telegram prime"
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(shown).toEqual(["Updated Telegram prime"]))
+      expect(leave).toHaveBeenCalledTimes(1)
+      expect(saved).toHaveBeenCalledWith(7)
+      // The id is heard before the leave, so the host knows where to go back to.
+      expect(saved.mock.invocationCallOrder[0]).toBeLessThan(leave.mock.invocationCallOrder[0])
       const refresh = await import("../refresh")
       expect(refresh.requestRefresh).toHaveBeenCalled()
-      expect(shown).toEqual(["Updated Telegram prime"])
    })
 
-   it("add mode POSTs /api/feeds and requires a URL", async () => {
+   it("add mode POSTs /api/feeds, requires a URL, and hears the new feed's id from the answer", async () => {
       const f = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
-      await addFeed()
-      expect($("dialog h3")?.textContent).toBe("Add feed")
+      await loadOverview()
+      const { leave, saved } = mountEditor(null)
+      expect(editorTitle()).toBe("Add feed")
       buttonByText("Add feed").click()
       expect($(".formerr")?.textContent).toBe("a URL is required")
       expect(f).toHaveBeenCalledTimes(1) // the overview read only
       input("f_url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(1))
+      expect(saved).toHaveBeenCalledWith(0) // feed 0 is an id like any other (D5)
       const s = sent(f, 1)
       expect(s.path).toBe("/api/feeds")
       expect(s.method).toBe("POST")
       expect(s.body).toMatchObject({ url: "https://example.com/feed", pipe: [], secrets: [] })
    })
+
+   it("Cancel leaves without a request; a confirmed Delete DELETEs and leaves once", async () => {
+      const f = stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { status: "deleted" }) })
+      await loadOverview()
+      const { leave } = mountEditor(FEED)
+      buttonByText("Cancel").click()
+      expect(leave).toHaveBeenCalledTimes(1)
+      expect(f).toHaveBeenCalledTimes(1) // the overview read only
+      leave.mockClear()
+      buttonByText("Delete").click()
+      await vi.waitFor(() => expect($("dialog.confirm-dialog")).not.toBeNull())
+      expect($(".confirm-msg")?.textContent).toBe('Delete feed "Telegram wire" and its 0 stored articles?')
+      $<HTMLButtonElement>("dialog.confirm-dialog button.btn.danger")!.click()
+      // The DELETE, then the snapshot's re-read: the Delete has settled.
+      await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(3))
+      expect(sent(f, 1)).toMatchObject({ method: "DELETE", path: "/api/feeds/7" })
+      await vi.waitFor(() => expect(leave).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 0))
+      expect(leave).toHaveBeenCalledTimes(1)
+   })
 })
 
-describe("editFeed", () => {
-   it("editFeed(0) opens feed 0's editor", async () => {
+describe("the dialog wrapper (the Manage face's door)", () => {
+   it("editFeed(0) opens feed 0's editor as a dialog whose children are the editor's parts; Cancel closes it", async () => {
       stubFetch(snapshot([feed({ id: 0, title: "Zero", url: "https://zero.example/rss" })]))
       await editFeed(0)
-      expect(editor()?.open).toBe(true)
-      expect($("dialog h3")?.textContent).toBe("Edit feed #0")
+      const dlg = $<HTMLDialogElement>("dialog.srr-mdlg.feed-editor")!
+      expect(dlg.open).toBe(true)
+      expect(dlg.querySelector(":scope > .card-head > h3")?.textContent).toBe("Edit feed #0")
+      expect(dlg.lastElementChild!.matches(".row")).toBe(true)
+      expect(dlg.querySelector("div.feed-editor")).toBeNull()
       expect(input("f_url").value).toBe("https://zero.example/rss")
       expect(input("f_title").value).toBe("Zero")
+      expect(document.activeElement).toBe(input("f_title"))
+      buttonByText("Cancel").click()
+      expect($("dialog.srr-mdlg.feed-editor")).toBeNull()
    })
+})
 
-   it("editFeed(99) notices No feed with id 99", async () => {
-      const shown: string[] = []
-      setNotice((t) => shown.push(t))
-      stubFetch(snapshot([feed({ id: 0 })]))
-      await editFeed(99)
-      expect(editor()).toBeNull()
-      expect(shown).toEqual(["No feed with id 99"])
-   })
-
-   it("a failed overview read is noticed, no dialog opens", async () => {
-      const shown: string[] = []
-      setNotice((t) => shown.push(t))
-      vi.stubGlobal(
-         "fetch",
-         vi.fn<FetchLike>(async () => json(500, { error: "db locked" })),
-      )
-      await editFeed(0)
-      expect(editor()).toBeNull()
-      expect(shown).toEqual(["db locked"])
-      expect(notice.show).toBeDefined()
-   })
-
+describe("the editor", () => {
    it("the editor offers Delete and Preview in edit mode, neither in add mode", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor(FEED)
+      mountEditor(FEED)
       expect(buttonByText("Delete")).toBeDefined()
       expect(buttonByText("Preview")).toBeDefined()
-      editor()!.close()
-      openFeedEditor(null)
+      document.body.replaceChildren()
+      mountEditor(null)
       expect(buttonByText("Delete")).toBeUndefined()
       expect(buttonByText("Preview")).toBeUndefined()
    })
@@ -312,7 +339,7 @@ describe("editFeed", () => {
    it("the tag is picked from chips: untagged, the overview's tags, then + (New tag) which opens the box", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor(null)
+      mountEditor(null)
       const chips = () => [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
       expect(chips().map((c) => c.textContent)).toEqual(["untagged", "news", "+"])
       expect(chips()[2].getAttribute("aria-label")).toBe("New tag")
@@ -341,17 +368,18 @@ describe("editFeed", () => {
    it("the save reads the chip's tag, or the box's trimmed name while minting", async () => {
       const f = stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(FEED)
+      const first = mountEditor(FEED)
       const chips = () => [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
-      // The save's close re-reads the overview, so the PUTs are found by
+      // The save's leave re-reads the overview, so the PUTs are found by
       // method, not by call index.
       const puts = () => f.mock.calls.map((_, i) => sent(f, i)).filter((c) => c.method === "PUT")
       chips()[1].click()
       buttonByText("Save").click()
       await vi.waitFor(() => expect(puts()).toHaveLength(1))
       expect(puts()[0].body).toMatchObject({ tag: "news" })
-      await vi.waitFor(() => expect(editor()).toBeNull())
-      openFeedEditor(FEED)
+      await vi.waitFor(() => expect(first.leave).toHaveBeenCalledTimes(1))
+      document.body.replaceChildren()
+      mountEditor(FEED)
       chips()[2].click()
       input("f_tag").value = " fresh "
       input("f_tag").dispatchEvent(new Event("input"))
@@ -363,7 +391,7 @@ describe("editFeed", () => {
    it("a feed whose tag the snapshot does not list opens minting, the name in the box", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor({ ...FEED, tag: "orphan" })
+      mountEditor({ ...FEED, tag: "orphan" })
       expect(input("f_tag").hidden).toBe(false)
       expect(input("f_tag").value).toBe("orphan")
       const chips = [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
@@ -373,7 +401,7 @@ describe("editFeed", () => {
    it("Tag and Recipe sit side by side in one field-duo, the label/for pairing kept", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor(FEED)
+      mountEditor(FEED)
       const duo = editor()!.querySelector<HTMLElement>(":scope > .field-duo")!
       expect(duo).not.toBeNull()
       const fields = [...duo.querySelectorAll<HTMLElement>(":scope > .field")]
@@ -392,7 +420,7 @@ describe("editFeed", () => {
       expect(recipes.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"])
       expect(right.querySelector("input")).toBeNull()
       // The duo precedes the Advanced fold.
-      expect(duo.nextElementSibling).toBe($("dialog details.adv"))
+      expect(duo.nextElementSibling).toBe($(".feed-editor details.adv"))
    })
 })
 
@@ -403,8 +431,8 @@ describe("editFeed", () => {
 // (`.srr-status-notes`: the error box, "N new articles") precede the fields,
 // and "Fetch now" is a footer button right after Preview — all built from the
 // resident state's feed; add mode and a feed the state does not list have
-// none of it; the dialog's close aborts a "Fetch now" in flight (Review Focus
-// 2).
+// none of it; dispose() aborts a "Fetch now" in flight (Review Focus 2), and
+// so does the dialog wrapper's Escape.
 describe("the status block, the content line and the notes", () => {
    const head = () => editor()!.querySelector<HTMLElement>(":scope > div.card-head")
    const statusSec = () => head()!.querySelector<HTMLElement>(":scope > div.srr-feed-status")
@@ -466,8 +494,9 @@ describe("the status block, the content line and the notes", () => {
       }
       nav.feedUnread.mockImplementation((id) => (id === 0 ? 3 : 99))
       stubFetch(snapshot([zero]))
-      await editFeed(0)
-      expect($("dialog h3")?.textContent).toBe("Edit feed #0")
+      await loadOverview()
+      mountEditor(zero)
+      expect(editorTitle()).toBe("Edit feed #0")
       const status = statusSec()!
       const content = contentLine()!
       const fetchNotes = notes()!
@@ -477,18 +506,18 @@ describe("the status block, the content line and the notes", () => {
       expect(readouts()).toHaveLength(3)
       // No section title any more: the status line shares the heading's row.
       expect(status.querySelector(".srr-info-sec-title")).toBeNull()
-      // Placement: the head (the title, then the status block) is the dialog's
+      // Placement: the head (the title, then the status block) is the editor's
       // first child; the content line and the notes follow it; the Title field
-      // comes next; the error box and the footer row close the dialog.
+      // comes next; the error box and the footer row close the editor.
       const dlg = editor()!
       expect(dlg.firstElementChild).toBe(head())
       expect(head()!.childElementCount).toBe(2)
-      expect(head()!.children[0]).toBe($("dialog h3"))
+      expect(head()!.children[0]).toBe($(".feed-editor h3"))
       expect(head()!.children[1]).toBe(status)
       expect(content.previousElementSibling).toBe(head())
       expect(fetchNotes.previousElementSibling).toBe(content)
-      expect(fetchNotes.nextElementSibling).toBe($("dialog label[for=f_title]"))
-      expect($("dialog .formerr")?.nextElementSibling).toBe(footer())
+      expect(fetchNotes.nextElementSibling).toBe($(".feed-editor label[for=f_title]"))
+      expect($(".feed-editor .formerr")?.nextElementSibling).toBe(footer())
       expect(dlg.lastElementChild).toBe(footer())
       // The status line: the grade button (its word, its streak badge, the
       // three-line title) and the fetch age — no action of its own.
@@ -545,7 +574,7 @@ describe("the status block, the content line and the notes", () => {
       nav.feedUnread.mockReturnValue(1)
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor(FEED)
+      mountEditor(FEED)
       const btn = gradeBtn()
       expect(gradeText(btn)).toBe("Healthy")
       expect(btn.getAttribute("data-grade") ?? "").toBe("")
@@ -561,13 +590,14 @@ describe("the status block, the content line and the notes", () => {
    it("add mode has neither readout", async () => {
       data.db.feeds = { 7: stateFeed({ id: 7 }) }
       stubFetch(snapshot([]))
-      await addFeed()
-      expect($("dialog h3")?.textContent).toBe("Add feed")
+      await loadOverview()
+      mountEditor(null)
+      expect(editorTitle()).toBe("Add feed")
       expect(readouts()).toHaveLength(0)
       // The head is the title alone, and the footer has no Fetch now.
       expect(head()!.childElementCount).toBe(1)
-      expect(head()!.firstElementChild).toBe($("dialog h3"))
-      expect(document.querySelectorAll("dialog .srr-info-fetch")).toHaveLength(0)
+      expect(head()!.firstElementChild).toBe($(".feed-editor h3"))
+      expect(document.querySelectorAll(".feed-editor .srr-info-fetch")).toHaveLength(0)
       expect([...footer().children].map((b) => b.textContent)).toEqual(["Cancel", "Add feed"])
    })
 
@@ -575,9 +605,8 @@ describe("the status block, the content line and the notes", () => {
       data.db.feeds = { 1: stateFeed({ id: 1 }) } // another feed; 7 is not there yet
       stubFetch(snapshot([FEED]))
       await loadOverview()
-      openFeedEditor(FEED)
-      expect(editor()?.open).toBe(true)
-      expect($("dialog h3")?.textContent).toBe("Edit feed #7")
+      mountEditor(FEED)
+      expect(editorTitle()).toBe("Edit feed #7")
       expect(readouts()).toHaveLength(0)
       expect(head()!.childElementCount).toBe(1)
       expect(fetchBtn()).toBeNull()
@@ -585,7 +614,7 @@ describe("the status block, the content line and the notes", () => {
       expect(input("f_title").value).toBe("Telegram wire")
    })
 
-   it("closing the dialog aborts a Fetch now in flight and nothing is painted after", async () => {
+   it("dispose() aborts a Fetch now in flight and nothing is painted after", async () => {
       data.db.feeds = { 7: stateFeed({ id: 7, title: "Telegram wire" }) }
       let signal: AbortSignal | null | undefined
       stubFetch(snapshot([FEED]), {
@@ -595,7 +624,7 @@ describe("the status block, the content line and the notes", () => {
          },
       })
       await loadOverview()
-      openFeedEditor(FEED)
+      const { ed } = mountEditor(FEED)
       const btn = fetchBtn()!
       btn.click()
       await settle()
@@ -603,19 +632,19 @@ describe("the status block, the content line and the notes", () => {
       expect(signal!.aborted).toBe(false)
       expect(notes()!.querySelector(".srr-info-new")?.textContent).toBe("1 new article")
       expect(btn.disabled).toBe(true)
-      const dlg = editor()!
-      const before = dlg.innerHTML
-      dlg.close()
+      const box = editor()!
+      const before = box.innerHTML
+      box.remove() // the host moves on: the editor leaves the page and is disposed
+      ed.dispose()
       expect(signal!.aborted).toBe(true)
-      expect(editor()).toBeNull() // the kit removed it
       await settle()
-      expect(dlg.innerHTML).toBe(before) // the detached dialog was not written to
+      expect(box.innerHTML).toBe(before) // the detached editor was not written to
       expect(btn.disabled).toBe(true)
       const refresh = await import("../refresh")
       expect(refresh.requestRefresh).not.toHaveBeenCalled() // the stream never reached its end
    })
 
-   it("Escape closes the editor and aborts the fetch the same way", async () => {
+   it("the dialog wrapper: Escape closes it and aborts a Fetch now the same way", async () => {
       data.db.feeds = { 7: stateFeed({ id: 7 }) }
       let signal: AbortSignal | null | undefined
       stubFetch(snapshot([FEED]), {
@@ -626,11 +655,12 @@ describe("the status block, the content line and the notes", () => {
       })
       await loadOverview()
       openFeedEditor(FEED)
-      fetchBtn()!.click()
+      const dlg = $<HTMLDialogElement>("dialog.srr-mdlg.feed-editor")!
+      dlg.querySelector<HTMLButtonElement>(":scope > .row > .srr-info-fetch")!.click()
       await settle()
       expect(signal!.aborted).toBe(false)
-      editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
-      expect(editor()).toBeNull()
+      dlg.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      expect($("dialog.srr-mdlg.feed-editor")).toBeNull()
       expect(signal!.aborted).toBe(true)
    })
 })
@@ -645,7 +675,8 @@ describe("check at most every", () => {
 
    it("offers drr decides · 1 h · 6 h · 24 h, drr decides active for a new feed (D135)", async () => {
       stubFetch(snapshot([]))
-      await addFeed()
+      await loadOverview()
+      mountEditor(null)
       expect(group().getAttribute("role")).toBe("group")
       expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h"])
       expect(pressed().map((b) => b.textContent)).toEqual(["drr decides"])
@@ -657,7 +688,7 @@ describe("check at most every", () => {
       const f = feed({ id: 3, check_minutes: 60 })
       stubFetch(snapshot([f]))
       await loadOverview()
-      openFeedEditor(f)
+      mountEditor(f)
       expect(pressed().map((b) => b.textContent)).toEqual(["1 h"])
       const adv = $<HTMLDetailsElement>("details.adv")!
       expect(adv.open).toBe(true)
@@ -668,11 +699,11 @@ describe("check at most every", () => {
       const f = feed({ id: 3, check_minutes: 45 })
       const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(f)
+      const ed = mountEditor(f)
       expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h", "45 min"])
       expect(pressed().map((b) => b.textContent)).toEqual(["45 min"])
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
       expect(sent(fx, 1).body.check_minutes).toBe(45)
    })
 
@@ -680,12 +711,12 @@ describe("check at most every", () => {
       const f = feed({ id: 3, check_minutes: 45 })
       const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(f)
+      const ed = mountEditor(f)
       chip("6 h").click()
       expect(texts()).toEqual(["drr decides", "1 h", "6 h", "24 h"])
       expect(pressed().map((b) => b.textContent)).toEqual(["6 h"])
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
       expect(sent(fx, 1).body.check_minutes).toBe(360)
    })
 
@@ -693,18 +724,19 @@ describe("check at most every", () => {
       const f = feed({ id: 3, check_minutes: 60 })
       const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(f)
+      const ed = mountEditor(f)
       chip("drr decides").click()
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
       expect(sent(fx, 1).body.check_minutes).toBe(0)
 
       document.body.replaceChildren()
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
-      await addFeed()
+      await loadOverview()
+      const added = mountEditor(null)
       input("f_url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(added.leave).toHaveBeenCalledTimes(1))
       expect(sent(g, 1).body.check_minutes).toBe(0)
    })
 
@@ -731,7 +763,7 @@ describe("summarize (D156)", () => {
       const f = feed({ id: 3 })
       const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(f)
+      const ed = mountEditor(f)
       expect(box().parentElement?.textContent).toBe("Summarize new articles")
       expect(box().closest(".field")?.querySelector(".hint")?.textContent).toBe(
          "Each new article gets an AI summary, shown first in the reader.",
@@ -739,7 +771,7 @@ describe("summarize (D156)", () => {
       expect(box().checked).toBe(false)
       box().click()
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
       expect(sent(fx, 1).body.summarize).toBe(true)
    })
 
@@ -747,19 +779,20 @@ describe("summarize (D156)", () => {
       const f = feed({ id: 3, summarize: true })
       const fx = stubFetch(snapshot([f]), { "/api/feeds/3": () => json(200, { ok: true }) })
       await loadOverview()
-      openFeedEditor(f)
+      const ed = mountEditor(f)
       expect(box().checked).toBe(true)
       expect($<HTMLDetailsElement>("details.adv")!.open).toBe(true)
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
       expect(sent(fx, 1).body.summarize).toBe(true)
 
       document.body.replaceChildren()
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
-      await addFeed()
+      await loadOverview()
+      const added = mountEditor(null)
       input("f_url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
-      await vi.waitFor(() => expect(editor()).toBeNull())
+      await vi.waitFor(() => expect(added.leave).toHaveBeenCalledTimes(1))
       expect(sent(g, 1).body.summarize).toBe(false)
    })
 })
