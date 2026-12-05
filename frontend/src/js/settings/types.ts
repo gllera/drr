@@ -36,18 +36,10 @@
 
 export type SectionId = "reading" | "shortcuts" | "feeds" | "categories" | "recipes" | "store" | "config"
 
-// The reader settings a section changes through app.ts, which no module
-// imports: each is the lane sheet's own write plus the reader's
-// reconciliation (a reader placeholder re-derived). Nothing under settings/
-// writes a model atom.
-export interface ReaderHooks {
-   setShowRead(on: boolean): void // on = show read articles (nav.setUnreadOnly(!on))
-   setCategoryMode(on: boolean): void
-   setMinTier(t: number): void // 0..3
-}
-
+// Nothing under settings/ writes a model atom: the list filters that do
+// (Show read, the relevance threshold, the list switch) are the lane sheet's
+// alone (picker.ts, D207), so a section needs no reader hooks.
 export interface SectionCtx {
-   readonly hooks: ReaderHooks
    // Move within this section; null = its top. The page asks the leave check,
    // then calls view.show(sub). A move to where the section already is does
    // nothing.

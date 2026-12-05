@@ -147,7 +147,6 @@ const nav = vi.hoisted(() => {
       // The effective relevance threshold and its cycle (D189).
       minTier: vi.fn(() => 0),
       cycleMinTier: vi.fn(),
-      // The Settings page's writes, through app.ts's hooks (D206).
       setMinTier: vi.fn(),
       setCategoryMode: vi.fn(),
       cardTier: vi.fn<(id: number) => number | null>(() => null),
@@ -325,7 +324,7 @@ const dropdown = vi.hoisted(() => {
 vi.mock("./dropdown", async (importOriginal) => ({ ...(await importOriginal<object>()), ...dropdown }))
 
 // The Settings page (settings/page.test.ts owns it, D206): app.ts
-// hands it the reader hooks and the status readout, opens it from `?`, keeps
+// hands it the status readout, opens it from `?`, keeps
 // its readout live beside the menu footer's, and hands it the URL's settings
 // addresses (showAddress) and the reader hashes that leave it (leaveSettings).
 const settingsPage = vi.hoisted(() => ({
@@ -4034,37 +4033,18 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
       }
    })
 
-   // The Settings page's Reading section changes the same three reader
-   // settings through hooks app.ts hands it (D206): nav's own
-   // writes, plus the placeholder re-entry Show read and the threshold make.
-   // The page is a dialog over the reader, never the lane sheet, so nothing
-   // here keeps a sheet open.
-   it("hands the Settings page hooks over nav's writes, re-deriving a reader placeholder", async () => {
+   // The Settings page gets its header's readout from app.ts, and nothing
+   // else: the reader settings it held went back to the lane sheet, whose
+   // hooks reconcile them (D207), so there are no reader hooks
+   // to hand it.
+   it("hands the Settings page the menu footer's readout, and no reader hooks", async () => {
       await boot()
-      nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
-      hashTo("#2")
-      await flush()
-      seedCursor(-1)
       expect(settingsPage.setup).toHaveBeenCalledTimes(1)
-      const { hooks, status } = settingsPage.setup.mock.calls[0][0] as {
-         hooks: { setShowRead(on: boolean): void; setCategoryMode(on: boolean): void; setMinTier(t: number): void }
-         status: () => HTMLElement
-      }
-      nav.setUnreadOnly.mockClear()
-      nav.reenterLane.mockClear()
-      hooks.setShowRead(true)
-      await flush()
-      expect(nav.setUnreadOnly).toHaveBeenCalledWith(false)
-      expect(nav.reenterLane).toHaveBeenCalledTimes(1)
-      hooks.setMinTier(0)
-      await flush()
-      expect(nav.setMinTier).toHaveBeenCalledWith(0)
-      expect(nav.reenterLane).toHaveBeenCalledTimes(2)
-      hooks.setCategoryMode(true)
-      expect(nav.setCategoryMode).toHaveBeenCalledWith(true)
+      const deps = settingsPage.setup.mock.calls[0][0] as { status: () => HTMLElement }
+      expect(Object.keys(deps)).toEqual(["status"])
       // The readout is the menu footer's: picker.renderStatus over a fresh box.
       picker.renderStatus.mockClear()
-      const box = status()
+      const box = deps.status()
       expect(picker.renderStatus).toHaveBeenCalledWith(box)
    })
 

@@ -18,7 +18,7 @@ export const SECTIONS: readonly SectionDef[] = [
       id: "reading",
       label: "Reading",
       group: "device",
-      subtitle: "Show read, relevance, text, image proxy, player speed",
+      subtitle: "Article text, image proxy, player speed",
       mount: mountReading,
    },
    { id: "shortcuts", label: "Shortcuts", group: "device", subtitle: "Keys and touch gestures", mount: mountShortcuts },

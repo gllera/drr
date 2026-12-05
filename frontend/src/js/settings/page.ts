@@ -72,15 +72,17 @@
 // once acted on, so Back, Forward and a reload never act again.
 // A desktop has no list level: `#settings` there is Reading.
 //
-// Nothing here writes a model atom: the reader settings go through the hooks
-// app.ts hands setup().
+// Nothing here writes a model atom: the settings a section holds are stored
+// by the section itself (localStorage, the server), and the list filters,
+// which do write the reader's atoms, are the lane sheet's (picker.ts,
+// D207).
 
 import { closeDialog, openDialog, showDialog, topDialog, type DialogOpts } from "../dialog"
 import { el } from "../fmt"
 import { settingsHash, settingsOf, type SettingsAddress } from "../route"
 import { isSplit, onSplitChange } from "../split"
 import { SECTIONS } from "./sections"
-import type { ReaderHooks, SectionCtx, SectionDef, SectionId, SectionView } from "./types"
+import type { SectionCtx, SectionDef, SectionId, SectionView } from "./types"
 
 // Where the page is: a section and its sub-view (null = the section's top);
 // section null is the phone's section list.
@@ -102,7 +104,6 @@ interface Page {
    dlg: HTMLDialogElement
    // What dialog.ts shows it with, again after a browser close.
    opts: DialogOpts
-   hooks: ReaderHooks
    back: HTMLButtonElement
    done: HTMLButtonElement
    status: HTMLElement
@@ -145,7 +146,7 @@ const GROUPS: ReadonlyArray<[SectionDef["group"], string]> = [
    ["server", "Server, all devices"],
 ]
 
-let deps: { hooks: ReaderHooks; status: () => HTMLElement } | null = null
+let deps: { status: () => HTMLElement } | null = null
 let page: Page | null = null
 // A leave check's answer is pending: no other move starts.
 let asking = false
@@ -159,10 +160,9 @@ let steps = 0
 // for that step asks (isReaderReturn).
 let returned: string | null = null
 
-// setup takes app.ts's hooks (the reader settings' writes) and the status
-// readout's builder, and follows the split breakpoint and the browser's Back
-// and Forward from then on.
-export function setup(d: { hooks: ReaderHooks; status: () => HTMLElement }): void {
+// setup takes the status readout's builder (app.ts's), and follows the split
+// breakpoint and the browser's Back and Forward from then on.
+export function setup(d: { status: () => HTMLElement }): void {
    deps = d
    if (following) return
    following = true
@@ -425,7 +425,7 @@ function up(): Promise<boolean> {
 // the address) taken at that depth, over the reader's hash it names.
 function open(next: Place, adopt: { depth: number; reader: string } | null): void {
    if (deps === null) throw new Error("settings: setup() has not run")
-   const p = build(deps.hooks)
+   const p = build()
    page = p
    refreshStatus()
    if (adopt === null) {
@@ -514,7 +514,6 @@ function mount(p: Page, id: SectionId): void {
    const token = {}
    const live = () => page === p && p.token === token
    const ctx: SectionCtx = {
-      hooks: p.hooks,
       go: (sub) => {
          if (live()) void move({ section: def.id, sub }, "sub")
       },
@@ -570,7 +569,7 @@ function layout(p: Page): void {
       else row.removeAttribute("aria-current")
 }
 
-function build(hooks: ReaderHooks): Page {
+function build(): Page {
    const back = button("srr-settings-back")
    back.append(arrow())
    back.addEventListener("click", () => void up())
@@ -624,7 +623,6 @@ function build(hooks: ReaderHooks): Page {
    const p: Page = {
       dlg: openDialog("srr-mdlg srr-settings", [head, body], { ...opts, label: "Settings" }),
       opts,
-      hooks,
       back,
       done,
       status,

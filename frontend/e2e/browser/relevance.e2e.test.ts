@@ -4,11 +4,13 @@
 // for M, "skip" for S, "maybe" for the rest). With a relevance profile set by
 // the CLI, the startup sorting round scores the feed, and the state says so
 // (rprof, the feed's unread buckets). In the reader the T key steps the
-// threshold strictest first, and Settings › Reading's Relevance threshold
-// (the lane sheet's threshold button until D206) picks Read+: the
-// list beneath it shows only the must rows and the sheet's All count is
-// theirs, and the capsule repeats the dots. Mark all as read then marks what the threshold shows and nothing it
-// hides, and the threshold survives a reload. Then a profile edit and the
+// threshold strictest first, and so does the lane sheet's threshold button,
+// its one home (D207): All → Must read → Worth reading: pressed,
+// the list beneath it shows only the must rows and the All count is theirs,
+// and the capsule repeats the dots. Mark all as read then marks what the
+// threshold shows and nothing it hides, and the threshold survives a reload.
+// On a phone the sheet's strip holds its five controls on one row with no
+// horizontal overflow. Then a profile edit and the
 // CLI's sort in a second process score an older article must, below the
 // lane's top: the reader's state refresh sees tgen move and reopens the lane,
 // which lists it, and Mark all as read reads it and no hidden article.
@@ -31,7 +33,6 @@ import {
    fetchInTurn,
    openLaneSheet,
    openPage,
-   openSettings,
    waitFlag,
    waitSheetClosed,
    waitSnackbar,
@@ -107,19 +108,14 @@ async function fakeMessages(): Promise<Fake> {
 const same = (a: readonly unknown[] | undefined, b: readonly unknown[]) =>
    a !== undefined && a.length === b.length && a.every((x, i) => x === b[i])
 
-// Settings › Reading's Relevance threshold (D206): its choice
-// of value `v`, and the value checked.
-const tierPick = (v: number) => `dialog.srr-settings input[name="srr-set-tier"][value="${v}"]`
-const $tierChecked = (p: Page) =>
-   p.$eval('dialog.srr-settings input[name="srr-set-tier"]:checked', (e) => (e as HTMLInputElement).value)
-// Settings closed from a section: on a phone, Escape goes up to the section
-// list, and again closes the page.
-const closeSettings = async (p: Page) => {
-   await p.keyboard.press("Escape")
-   await p.waitForSelector("dialog.srr-settings .srr-settings-nav:not([hidden])")
-   await p.keyboard.press("Escape")
-   await p.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 20_000 })
-}
+// The threshold button's [hidden, aria-pressed, aria-label, filled dots].
+const $tierBtn = (p: Page) =>
+   p.$eval(".srr-picker-tier", (b) => [
+      (b as HTMLButtonElement).hidden,
+      b.getAttribute("aria-pressed"),
+      b.getAttribute("aria-label"),
+      b.querySelectorAll(".srr-tier > i.on").length,
+   ])
 
 // The list's titles are exactly `want`, in any order.
 const waitRows = (p: Page, want: readonly string[]) =>
@@ -224,24 +220,25 @@ describe("browser: the relevance threshold", () => {
       }
    })
 
-   it("picks the threshold in Settings › Reading, lists and counts only what it shows, marks only that, and keeps it", async () => {
+   it("steps the threshold in the lane sheet, lists and counts only what it shows, marks only that, and keeps it", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
          storage: { "srr-unread-only": "1" },
          wait: waitList,
       })
       try {
          await waitRows(p, TITLES)
-         await openSettings(p, "reading")
-         expect(await $tierChecked(p)).toBe("0")
-
-         // Read+ (worth reading and above): Settings stays open, and the lane
-         // beneath it is entered again with tier=2.
-         await p.click(tierPick(2))
-         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "2", { timeout: 20_000 })
-         expect(await $tierChecked(p)).toBe("2")
-         await waitRows(p, MUST)
-         await closeSettings(p)
          await openLaneSheet(p)
+         expect(await $tierBtn(p)).toEqual([false, "false", "Relevance: all articles", 0])
+
+         // All → Must read → Worth reading: the sheet stays open, and the lane
+         // beneath it is entered again with tier=2.
+         await p.click(".srr-picker-tier")
+         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "3", { timeout: 20_000 })
+         await p.click(".srr-picker-tier")
+         await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "2", { timeout: 20_000 })
+         expect(await $tierBtn(p)).toEqual([false, "true", "Relevance: Worth reading and above", 2])
+         expect(await p.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
+         await waitRows(p, MUST)
          expect(await p.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×2")
 
          await p.keyboard.press("Escape")
@@ -279,11 +276,8 @@ describe("browser: the relevance threshold", () => {
          expect(await p.evaluate(() => localStorage.getItem("drr-min-tier"))).toBe("2")
          expect(await p.$eval(".srr-lane-track > .srr-tier", (e) => e.querySelectorAll("i.on").length)).toBe(2)
          await openLaneSheet(p)
+         expect(await $tierBtn(p)).toEqual([false, "true", "Relevance: Worth reading and above", 2])
          expect(await p.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("")
-         await p.keyboard.press("Escape")
-         await waitSheetClosed(p)
-         await openSettings(p, "reading")
-         expect(await $tierChecked(p)).toBe("2")
       } finally {
          await close()
       }
@@ -338,6 +332,51 @@ describe("browser: the relevance threshold", () => {
          expect(TITLES.map((t) => flags.get(idOf(t)))).toEqual([true, false, false, true, true])
       } finally {
          await close()
+      }
+   })
+
+   // D207: the three list filters are back beside All and ★, so a
+   // phone's strip carries five controls. With a profile (the threshold), a
+   // tree (the switch) and a saved article (★), all five show on the strip's
+   // first row, at the coarse pointer's 44px, and nothing runs past the
+   // screen's edge.
+   it("on a phone the sheet's strip holds All, Show read, the threshold, ★ and the switch on one row, with no overflow", async () => {
+      const id = await api(d).idOf("Mars landing")
+      await api(d).save(id, true)
+      const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
+         viewport: { width: 390, height: 844, hasTouch: true },
+         wait: waitList,
+      })
+      try {
+         expect(await p.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true)
+         await openLaneSheet(p)
+         const strip = await p.evaluate(() => {
+            const sels = [
+               ".srr-picker-all",
+               ".srr-picker-showread",
+               ".srr-picker-tier",
+               ".srr-picker-saved",
+               ".srr-picker-mode",
+            ]
+            const boxes = sels.map((s) => document.querySelector<HTMLElement>(s)!.getBoundingClientRect())
+            return {
+               shown: boxes.map((b) => b.width > 0 && b.height > 0),
+               leftToRight: boxes.every((b, i) => i === 0 || b.left >= boxes[i - 1].right),
+               oneRow: Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom)),
+               inside: boxes.every((b) => b.left >= 0 && b.right <= innerWidth),
+               noOverflow: document.documentElement.scrollWidth <= innerWidth,
+            }
+         })
+         expect(strip).toEqual({
+            shown: [true, true, true, true, true],
+            leftToRight: true,
+            oneRow: true,
+            inside: true,
+            noOverflow: true,
+         })
+      } finally {
+         await close()
+         await api(d).save(id, false)
       }
    })
 })

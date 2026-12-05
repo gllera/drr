@@ -278,77 +278,6 @@ dialog.srr-mdlg.srr-settings {
       text-transform: uppercase;
       color: var(--muted);
    }
-   & .srr-set-row {
-      margin: 0 0 0.85rem;
-   }
-   & .srr-set-switch {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-      width: 100%;
-      min-height: 2.5rem;
-      padding: 0;
-      font: inherit;
-      font-size: var(--text-sm);
-      color: var(--fg);
-      background: none;
-      border: 0;
-      cursor: pointer;
-   }
-   & .srr-set-switch-knob {
-      position: relative;
-      flex: none;
-      width: 2.5rem;
-      height: 1.4rem;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      transition: background 0.15s;
-      &::after {
-         content: "";
-         position: absolute;
-         top: 2px;
-         left: 2px;
-         width: calc(1.4rem - 6px);
-         height: calc(1.4rem - 6px);
-         border-radius: 50%;
-         background: var(--fg-2);
-         transition: transform 0.15s;
-      }
-   }
-   & .srr-set-switch[aria-checked="true"] .srr-set-switch-knob {
-      background: color-mix(in srgb, var(--signal) 18%, transparent);
-      border-color: var(--signal);
-      &::after {
-         background: var(--signal);
-         transform: translateX(1.1rem);
-      }
-   }
-   & .srr-set-switch:focus-visible {
-      outline: 2px solid var(--signal);
-      outline-offset: 2px;
-   }
-   & .srr-reading-opt:has(input:disabled) {
-      opacity: 0.45;
-      cursor: default;
-      & input {
-         cursor: default;
-      }
-   }
-   & .srr-set-hint {
-      margin: -0.35rem 0 0.85rem;
-      font-size: var(--text-sm);
-      color: var(--muted);
-   }
-   & .srr-set-link {
-      padding: 0;
-      font: inherit;
-      color: var(--signal);
-      background: none;
-      border: 0;
-      text-decoration: underline;
-      cursor: pointer;
-   }
    & .srr-set-imgproxy {
       margin: 0 0 0.85rem;
    }
@@ -400,11 +329,7 @@ dialog.srr-mdlg.srr-settings .srr-set-reading {
       min-width: 3.25rem;
       padding: 0;
    }
-   /* The switch is the label's: on a wide page it sits beside its words, not
-      at the far edge; a field takes a URL's width, not the column's. */
-   & .srr-set-switch {
-      max-width: 26rem;
-   }
+   /* A field takes a URL's width, not the column's. */
    & .srr-set-imgproxy input {
       max-width: 36em;
    }

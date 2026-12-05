@@ -18,19 +18,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { $rowTitles, $rowTop, launchBrowser, waitList, waitReader, waitTitle, withPage } from "./helpers"
-import {
-   $controlsTop,
-   api,
-   drain,
-   fetchInTurn,
-   mark,
-   openLaneSheet,
-   openPage,
-   openSettings,
-   since,
-   sleep,
-   waitFlag,
-} from "./kit"
+import { $controlsTop, api, drain, fetchInTurn, mark, openLaneSheet, openPage, since, sleep, waitFlag } from "./kit"
 
 // Tagged 6-article store. Feeds seeded in turn (fetchInTurn, D75) → ids: news0,news1 (0,1)
 // · tech0,tech1 (2,3) · sport0,sport1 (4,5). Latest = sport1.
@@ -749,10 +737,10 @@ describe("browser: the reader over the read API", () => {
 
    // srr's flip of unread-only from the filter picker paged the whole archive
    // through a runaway pump; the drr list paints from the window 30 at a time,
-   // and the flip, from Settings › Reading's Show read (D206), must
+   // and the flip, from the lane sheet's Show read (D207), must
    // still rebuild a window near that batch, never 100 rows.
    // It adds a 100-article feed (ids 6-105, feed 3) to the shared dir and removes it after.
-   it("keeps the rerender window bounded when unread-only is toggled from Settings › Reading", async () => {
+   it("keeps the rerender window bounded when unread-only is toggled from the filter picker", async () => {
       feeds.set("/bulk.xml", rssFeed("Bulk", nItems(100, "bulk", 100)))
       await d.drr("feed", "add", "-t", "Bulk", "-u", `${feeds.url}/bulk.xml`)
       await d.drr("fetch")
@@ -763,11 +751,11 @@ describe("browser: the reader over the read API", () => {
             await waitList(page)
             // The Bulk lane opens at its first unread: its oldest article.
             await waitCurrent(page, "bulk title 0")
-            await openSettings(page, "reading")
-            await page.waitForSelector("dialog.srr-settings .srr-set-showread", { visible: true })
+            await openLaneSheet(page)
+            await page.waitForSelector(".srr-picker-showread", { visible: true })
             expect(await page.$eval(".srr-list", (e) => (e as HTMLElement).hidden)).toBe(false)
             // Flip "Show read" — the surface beneath rerenders in place.
-            await page.click("dialog.srr-settings .srr-set-showread")
+            await page.click(".srr-picker-showread")
             // Give a runaway pump ample time to page the whole lane if it regressed.
             await sleep(1500)
             const rows = await page.$$eval(".srr-list a.srr-row", (els) => els.length)

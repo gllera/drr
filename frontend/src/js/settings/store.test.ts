@@ -57,7 +57,6 @@ function stubFetch(status = 200, body: unknown = {}) {
 let view: SectionView | null = null
 const open = vi.fn()
 const ctx = {
-   hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
    go: vi.fn(),
    open,
    closer: () => () => {},

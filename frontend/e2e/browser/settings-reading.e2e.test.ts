@@ -1,9 +1,10 @@
 // Settings › Reading (D206) in a real browser, over a real
-// `drr serve`: the controls apply at once, and what they store survives a
-// reload — Show read through the list, the text size through an article's
-// computed font-size, the image proxy and the player speed through the
-// section drawn again. A move started inside the section (the profile hint's
-// Categories link) leaves the focus on the page's heading, and Save keeps it.
+// `drr serve`: it holds Article text and Media alone (Show read, the relevance
+// threshold and the list switch are the lane sheet's, D207); the
+// controls apply at once, and what they store survives a reload — the text
+// size through an article's computed font-size, the image proxy and the
+// player speed through the section drawn again. The image proxy's Save keeps
+// the focus.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -45,22 +46,19 @@ describe("browser: Settings › Reading", () => {
       await feeds?.close()
    })
 
-   it("Show read off hides a read row once Settings closes", async () => {
-      await api(d).reset()
-      await api(d).read([0], true)
-      const [p, close] = await desktop({ "srr-unread-only": "0" })
+   // D207: the list filters live on the lane sheet alone, so
+   // Reading is the device's text and media and nothing else.
+   it("holds Article text and Media alone: no list filter is drawn there", async () => {
+      const [p, close] = await desktop()
       try {
-         expect(await $rowTitles(p)).toHaveLength(3) // show read: the read row is listed
          await openSettings(p, "reading")
-         const sw = `${PAGE} .srr-set-showread`
-         expect(await p.$eval(sw, (e) => e.getAttribute("aria-checked"))).toBe("true")
-         await p.click(sw)
-         expect(await p.$eval(sw, (e) => e.getAttribute("aria-checked"))).toBe("false")
-         await closeSettings(p)
-         await p.waitForFunction(() => document.querySelectorAll(".srr-list a.srr-row").length === 2, {
-            timeout: 20_000,
-         })
-         expect(await p.evaluate(() => localStorage.getItem("srr-unread-only"))).toBe("1")
+         const host = `${PAGE} .srr-settings-section[data-section="reading"]`
+         await p.waitForSelector(`${host} .srr-set-group`)
+         expect(
+            await p.$$eval(`${host} .srr-set-group > .srr-set-caption`, (es) => es.map((e) => e.textContent)),
+         ).toEqual(["Article text", "Media"])
+         for (const sel of [".srr-set-showread", 'input[name="srr-set-tier"]', 'input[name="srr-set-lanes"]'])
+            expect(await p.$(`${host} ${sel}`), sel).toBeNull()
       } finally {
          await close()
       }
@@ -116,25 +114,6 @@ describe("browser: Settings › Reading", () => {
          expect(await p.$eval(`${PAGE} .srr-imgproxy-input`, (e) => (e as HTMLInputElement).value)).toBe(
             "https://proxy.example/?url=",
          )
-      } finally {
-         await close()
-      }
-   })
-
-   // D206: the link goes with the section it leaves, so on a
-   // desktop too the page's heading takes the focus, never <body>.
-   it("the profile hint's Categories link opens Categories with the focus on the page's heading", async () => {
-      const [p, close] = await desktop()
-      try {
-         await openSettings(p, "reading")
-         await p.click(`${PAGE} .srr-set-hint button`)
-         await waitSettingsAt(p, "categories")
-         expect(
-            await p.evaluate(() => {
-               const a = document.activeElement
-               return { heading: a?.classList.contains("srr-settings-heading"), text: a?.textContent }
-            }),
-         ).toEqual({ heading: true, text: "Categories" })
       } finally {
          await close()
       }

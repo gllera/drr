@@ -21,7 +21,18 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitReader, waitTitle } from "./helpers"
-import { $pill, api, fetchInTurn, mark, openLaneSheet, openPage, openSettings, settled, since, waitPill } from "./kit"
+import {
+   $pill,
+   api,
+   fetchInTurn,
+   mark,
+   openLaneSheet,
+   openPage,
+   settled,
+   since,
+   waitPill,
+   waitSheetClosed,
+} from "./kit"
 
 // Feeds seeded in turn (fetchInTurn, D75) → ids 0,1 = news (feed 0) · 2,3 = sport (feed 1, newest).
 const news = nItems(2, "news", 0)
@@ -149,23 +160,12 @@ describe("browser: reader edge states", () => {
             { timeout: 20_000 },
             want,
          )
-      // Settings › Reading's Show read (D206). A phone's reader
-      // floats no ···, so Settings opens from the keyboard's ? (at Shortcuts),
-      // and Escape goes up to the section list, for Reading. Then Settings
-      // closed: Escape up to the section list again, and again closes the page.
-      const toSections = async () => {
-         await page.keyboard.press("Escape")
-         await page.waitForSelector("dialog.srr-settings .srr-settings-nav:not([hidden])")
-      }
+      // The lane sheet's Show read (D207), then the sheet closed.
       const flipShowRead = async () => {
-         await page.keyboard.press("?")
-         await page.waitForSelector('dialog.srr-settings[open] .srr-settings-section[data-section="shortcuts"]')
-         await toSections()
-         await openSettings(page, "reading")
-         await page.click("dialog.srr-settings .srr-set-showread")
-         await toSections()
+         await openLaneSheet(page)
+         await page.click(".srr-picker-showread")
          await page.keyboard.press("Escape")
-         await page.waitForFunction(() => !document.querySelector("dialog.srr-settings"), { timeout: 20_000 })
+         await waitSheetClosed(page)
       }
       try {
          // news title 1, shown and so read. The unread view lists 2 and 3 and

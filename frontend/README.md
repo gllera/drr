@@ -73,15 +73,16 @@ The reader resolves everything against its own origin, so the built bundle needs
 - **Lanes**: all, a feed, a tag, a watch rule, ★ Saved, and title search (a word of 3+ letters,
   newest first). The lane sheet lists them, and a sideways drag of the lane's capsule steps to the
   next one.
-- **Categories**: with category mode on (Settings › Reading, "List lanes by", per device), the sheet lists
+- **Categories**: with category mode on (the lane sheet's tags|tree switch, per device), the sheet lists
   the topic tree instead of tags and feeds, plus "No category".
-- **Relevance threshold**: once a relevance profile is set, a per-device threshold (Settings › Reading,
-  "Relevance threshold", or `t`) keeps the lanes, their counts and mark all read to the articles scored
+- **Relevance threshold**: once a relevance profile is set, a per-device threshold (the lane sheet's
+  threshold button, or `t`) keeps the lanes, their counts and mark all read to the articles scored
   at or above `maybe`, `read` or `must`. ★ Saved ignores it.
 - **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle on
   the kicker line (or `r`) shows the full text. A digest edition's stories open in place, and one
   action marks the articles it covered read.
-- **Settings**: one full-page view (the `···` menu's Settings…) holding every setting: Reading
+- **Settings**: one full-page view (the `···` menu's Settings…) holding every setting but the lane
+  sheet's list filters (Show read, the relevance threshold, the tags|tree switch): Reading
   and Shortcuts for this device, then Feeds (the feed editor, with a preview and the feed's
   health), Categories, Recipes, Store & data and Configuration for the server. Each place has an
   address (`#settings/<section>`), so Back, a bookmark and a reload work. There is no separate

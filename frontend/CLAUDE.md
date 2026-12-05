@@ -2,7 +2,7 @@
 
 ## Project
 
-**drr frontend** — the reader and its Settings page (every setting in one full-page view: Reading, Shortcuts, Feeds,
+**drr frontend** — the reader and its Settings page (every setting but the lane sheet's three list filters in one full-page view: Reading, Shortcuts, Feeds,
 Categories, Recipes, Store & data, Configuration); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
 Parcel build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
 The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
@@ -62,7 +62,7 @@ it.
 | `saved.ts` | ★ Saved: the server's set plus the outbox's queued saves (D84) |
 | `data.ts` | The facade every surface imports: projections of the resident state |
 | `nav.ts`, `nav/` | Lanes and landings: `nav/window.ts` the lane window, `lane.ts` and `make-lane.ts` hash tokens to a lane, `lane-search.ts` the search lane, `lane-saved.ts` ★ Saved's ghost; `nav.minTier`, `setMinTier` and `cycleMinTier` hold the per-device relevance threshold (`drr-min-tier`, D189) |
-| `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `tierDots` (the card's and the kicker's dots) |
+| `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `thresholdLabel`, `tierDots` (the card's, the kicker's and the lane sheet's threshold button's dots) |
 | `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`, and the reserved `#settings[/<section>[/<sub>]]` addresses, `settingsOf` / `settingsHash`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
@@ -77,7 +77,8 @@ its summary pane, `summarizedContent`; the kicker's Summary toggle and `r` flip 
 its member: its done state and Undo, over the outbox's id-set op, D167),
 `menus.ts` and `dropdown.ts` (the settings and mark menus, whose Settings… item opens the Settings page; dropdown.ts also
 builds Settings › Reading's `segmented` choices, its text fieldsets and image proxy editor, and the Shortcuts listing), `dialog.ts` (the
-one modal mechanism, D127), `picker.ts` (the lane sheet: All, ★, search and the lane rows, D82–D84, D97; no setting lives on it)
+one modal mechanism, D127), `picker.ts` (the lane sheet: All, the three list filters — the Show read eye, the relevance
+threshold and the tags|tree list switch, D207 — ★, search and the lane rows, D82–D84, D97, D152, D189)
 with `row-parts.ts` (the row parts it shares with Settings › Feeds' list: `link`, `rowTitle`, `stampMatch` /
 `rowMatches`, `srcChip`, `markGrade` and `staleNote`),
 `lane-swipe.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts` (★ Saved articles' assets
@@ -85,7 +86,7 @@ kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `lay
 `split.ts`, `scroller.ts`, `gestures.ts`, and `frame.ts` (the framing refusal, first thing in
 `init()`).
 
-The Settings page is `settings/` (D206; the one door to every setting): `types.ts` (the contract
+The Settings page is `settings/` (D206; the one door to every setting but the lane sheet's list filters): `types.ts` (the contract
 between the page and its sections: the host, `SectionCtx`'s `go` / `open` / `closer` / `settle`, `SectionView`'s
 `show` / `dispose` / `leaveCheck`), `sections.ts` (the section list, in display order), `page.ts` (the full-page
 `dialog.srr-mdlg.srr-settings` on `dialog.ts`: the header, the section list, the moves and the leave check, the
@@ -116,15 +117,15 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   expired session keeps them and asks for a reload (RDR-11). Which failures keep an entry is
   `api.ts`'s `keepsQueued`.
 - **Category mode** (D136) is a per-device setting (`drr-category-mode`, written only by
-  `nav.ts`; set in Settings › Reading, "List lanes by"): the lane sheet and the lane rotation list the tree instead of tags and feeds, plus a "No
+  `nav.ts`; set by the lane sheet's tags|tree list switch, D152): the lane sheet and the lane rotation list the tree instead of tags and feeds, plus a "No
   category" row (`c:none`); a category lane is `c:<id>`. `cgen` is the state's
   membership generation: a poll that sees it move reopens an open category lane, anchored where
   the user is looking. Counts come from the state's `categories` and `uncategorized`, and a mark
   response's `cat` moves them.
 - **Relevance threshold** (D189) is a per-device setting (`drr-min-tier`, `MIN_TIER_KEY`,
-  written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. Settings › Reading's
-  "Relevance threshold" sets it, and so does the `t` key (listed in Settings › Shortcuts); both are inert
-  while `rprof` is false. It adds `tier=` to the lane's list requests,
+  written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. The lane sheet's `.srr-picker-tier`
+  button right of the Show read eye steps it, and so does the `t` key (listed in Settings › Shortcuts);
+  the button is hidden and the key inert while `rprof` is false. It adds `tier=` to the lane's list requests,
   counts come from the `ut` buckets at or above it (± the queued marks at or above it: each outbox
   read entry keeps its card's tier), mark lane read sends it as `tier` so only the shown
   articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores
@@ -151,10 +152,13 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   `refresh.requestRefresh()`, then a re-read of the snapshot.
 - **Every dialog opens through `dialog.ts`** (D127): a native `<dialog>` shown modal, so the
   last one opened is on top and its keys never reach the picker or `app.ts`'s keymap. The Settings
-  page is one (full-page, `srr-settings`); nothing under `settings/` writes a `model.*` atom either:
-  the reader settings go through the hooks `app.ts` hands the page.
-- **Settings is the only door to a setting** (D206): the `···` menu's Settings… opens it, `?`
-  opens it at Shortcuts, and no setting lives on the lane sheet, the player or a card. A section never
+  page is one (full-page, `srr-settings`); nothing under `settings/` writes a `model.*` atom either,
+  so it takes no reader hooks from `app.ts`.
+- **The three list filters live on the lane sheet; every other setting in Settings** (D206,
+  D207): Show read, the relevance threshold and the tags|tree list switch act on the list
+  being read, so they are the lane sheet's strip's alone (picker.ts, reconciled by `app.ts`'s
+  `keepingSheet`), and Settings never draws them. Every other setting is Settings': the `···` menu's
+  Settings… opens it, `?` opens it at Shortcuts, and none lives on the player or a card. A section never
   moves itself but through its `ctx`; an editor drawn in place leaves through `ctx.closer()`; an action
   address calls `ctx.settle()` once it has acted. The page keeps the reader's `srr-hash` out of its
   addresses.

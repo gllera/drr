@@ -10,16 +10,15 @@
 // THE SHEET. The section (root) is the scrim, and a tap on it closes the sheet
 // (hooks.onClose, as ⌄ and Escape do). .srr-picker-sheet is the panel, at one
 // of two detents (data-detent on the root): "half", where every open starts,
-// and "full". The grip row
-// on its top edge drags it between them (up to full, down to half, down from
-// half closes), and nothing else does: a finger on the list scrolls the list,
-// and the controls strip on the sheet's bottom edge (the title, Show read,
-// the threshold, ★ and the list switch, the search), under the thumb, stays put. The sheet opens scrolled so the
-// current lane's row sits just above that strip. On
-// open a fine pointer lands in the search (type to filter at once), a coarse
-// one on the list's scroller (a keyboard would cover the list). It is a modal
-// dialog: Tab cycles inside the sheet, and no wheel or scrolling key reaches
-// the page underneath.
+// and "full". The grip row on its top edge drags it between them (up to full,
+// down to half, down from half closes), and nothing else does: a finger on
+// the list scrolls the list, and the controls strip on the sheet's bottom edge
+// (the title, Show read, the threshold, ★ and the list switch, the search),
+// under the thumb, stays put. The sheet opens scrolled so the current lane's
+// row sits just above that strip. On open a fine pointer lands in the search
+// (type to filter at once), a coarse one on the list's scroller (a keyboard
+// would cover the list). It is a modal dialog: Tab cycles inside the sheet,
+// and no wheel or scrolling key reaches the page underneath.
 //
 // The FILTER face is what a tap on the lane capsule (.srr-lane-name)
 // opens: the strip's title (All, with the store-wide unread, D83), its ★ (the
@@ -46,9 +45,9 @@
 // title counts the saved total and stands for the plain queue, the rows are
 // only the feeds with a saved article (and the tags that keep one), badged
 // with saved counts, every group open, no WATCH, "Show read" and the
-// threshold hidden; the active tint is on the row the saved set is scoped to (the title when it is
-// not). A row tap picks that row's saved set (app.ts composes `~saved` + the
-// token) and ★ stays pressed.
+// threshold hidden; the active tint is on the row the saved set is scoped to
+// (the title when it is not). A row tap picks that row's saved set (app.ts
+// composes `~saved` + the token) and ★ stays pressed.
 //
 // RDR9 ("picker ergonomics at scale") adds a type-to-filter row search in the
 // strip, local to this module.

@@ -1,8 +1,10 @@
 // Settings › Store & data (D206) in a real browser over a real
 // `drr serve`: Fetch all from the section logs each feed; `#settings/store/fetch`
 // starts one run and is rewritten to `#settings/store`, so a reload starts
-// none; and the Duplicate window is set, noticed (over the page's foot, which
-// does not move) and still there after a reload, which reopens the section.
+// none; the Duplicate window is set, noticed (over the page's foot, which
+// does not move) and still there after a reload, which reopens the section;
+// and Feeds' "Fetch all…", a move started inside a section, leaves the focus
+// on the page's heading.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -127,6 +129,36 @@ describe("browser: Settings › Store & data", () => {
          await sleep(500) // a run would have logged by now
          expect(await logOf(page)).toBe("")
          expect(await page.evaluate(() => location.hash)).toBe("#settings/store")
+      } finally {
+         await close()
+      }
+   })
+
+   // D206: a control inside a section that opens another goes with the view
+   // it leaves, so on a desktop too the page's heading takes the focus, never
+   // <body>. Feeds' "Fetch all…" is that control since Reading's profile hint
+   // went with its list filters (D207).
+   it("Feeds' Fetch all… opens Store & data with the focus on the page's heading", async () => {
+      const [page, close] = await openPage(browser, d.baseUrl, {
+         viewport: { width: 1280, height: 800 },
+         wait: waitList,
+      })
+      try {
+         await openSettings(page, "feeds")
+         await page.click("dialog.srr-settings .srr-feeds-fetchall")
+         await waitSettingsAt(page, "store")
+         expect(
+            await page.evaluate(() => {
+               const a = document.activeElement
+               return { heading: a?.classList.contains("srr-settings-heading"), text: a?.textContent }
+            }),
+         ).toEqual({ heading: true, text: "Store & data" })
+         // The run it started ends before the page goes.
+         await page.waitForFunction(
+            (s) => document.querySelector(`${s} pre.log`)?.textContent?.includes("done."),
+            { timeout: 30_000 },
+            SECTION,
+         )
       } finally {
          await close()
       }

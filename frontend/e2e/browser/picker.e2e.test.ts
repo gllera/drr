@@ -375,6 +375,7 @@ describe("browser: filter picker & mark menu", () => {
       const [page, close] = await open()
       try {
          await openLaneSheet(page)
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$(".srr-picker .srr-watch-group")).not.toBeNull()
          await page.click(".srr-picker .srr-picker-saved")
          await page.waitForFunction(
@@ -384,9 +385,10 @@ describe("browser: filter picker & mark menu", () => {
          expect(await page.evaluate(() => location.hash)).toBe("#!~saved")
          expect(await page.$eval(".srr-picker", (e) => (e as HTMLElement).hidden)).toBe(false)
          expect(await page.$eval(".srr-lane-label", (e) => e.textContent)).toBe("★ Saved")
-         // The header: the saved total on the title, tinted (no scope).
+         // The header: the saved total on the title, tinted (no scope), Show read gone.
          expect(await page.$eval(".srr-picker-all-count", (e) => e.textContent)).toBe("×3")
          expect(await page.$eval(".srr-picker-all", (e) => e.classList.contains("srr-active"))).toBe(true)
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
          // The rows: the world tag (News's) and both feeds, saved counts, no WATCH.
          expect(
             await page.$$eval(".srr-picker-filter [data-value]", (els) =>
@@ -415,6 +417,7 @@ describe("browser: filter picker & mark menu", () => {
                els.map((e) => (e as HTMLElement).dataset.value),
             ),
          ).toEqual(["1"])
+         expect(await page.$eval(".srr-picker-showread", (e) => (e as HTMLElement).hidden)).toBe(true)
 
          // The title tap: the plain queue again.
          await page.click(".srr-picker .srr-picker-all")

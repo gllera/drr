@@ -75,7 +75,6 @@ function start(sub: string | null = null): void {
    place = null
    visit = 0
    const ctx: SectionCtx = {
-      hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
       go: (sub) => {
          if (sub === place) return
          place = sub

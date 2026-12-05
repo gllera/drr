@@ -44,7 +44,6 @@ import { collapseBrokenMedia, handleFragmentClick, handleRouteClick } from "./sa
 import { elementScroller, windowScroller } from "./scroller"
 import * as searchUI from "./search-ui"
 import * as settings from "./settings/page"
-import type { ReaderHooks } from "./settings/types"
 import { initSplit, isSplit, onSplitChange } from "./split"
 import { arrayEqual, effect, onChange } from "./signals"
 import { lsGet, lsSet } from "./storage"
@@ -828,12 +827,12 @@ function savedToggleTokens(): string[] {
    return [nav.SAVED_TOKEN]
 }
 
-// The unread (catch-up) toggle — the lane sheet's "Show read" button
-// (D207). The flip is a write (model.unreadOnly, nav's); the
-// list, the reader's chrome, the badge and the open picker follow it. A
-// reader PLACEHOLDER is the one thing an effect cannot re-derive — it takes a
-// lane switch, whose landing renders through showReader: made from the open
-// sheet, it keeps the sheet up, as ★ does (keepingSheet).
+// The unread (catch-up) toggle — the lane sheet's "Show read" button, the
+// mode's one door (D207). The flip is a write (model.unreadOnly,
+// nav's); the list, the reader's chrome, the badge and the open picker follow
+// it. A reader PLACEHOLDER is the one thing an effect cannot re-derive — it
+// takes a lane switch, whose landing renders through showReader: made from
+// the open sheet, it keeps the sheet up, as ★ does (keepingSheet).
 function toggleUnseenOnly() {
    nav.setUnreadOnly(!nav.isUnreadOnly())
    void keepingSheet(rerunPlaceholder)
@@ -846,22 +845,6 @@ function toggleUnseenOnly() {
 function cycleTier() {
    nav.cycleMinTier()
    void keepingSheet(rerunPlaceholder)
-}
-
-// The reader settings Settings › Reading sets (D206): nav's
-// writes (the list, the reader's chrome, the badge and the picker follow the
-// atoms), then the reconciliation Show read and the threshold need (a reader
-// placeholder re-derived). Category mode needs none: the lane on screen stays.
-const settingsHooks: ReaderHooks = {
-   setShowRead: (on) => {
-      nav.setUnreadOnly(!on)
-      void rerunPlaceholder()
-   },
-   setMinTier: (t) => {
-      nav.setMinTier(t)
-      void rerunPlaceholder()
-   },
-   setCategoryMode: (on) => nav.setCategoryMode(on),
 }
 
 // A modal over the reader (the picker, the image lightbox, the player view, any
@@ -1158,10 +1141,10 @@ async function init() {
       showSnackbar,
       hideSnackbar,
    })
-   // The full-page Settings view (D206): the reader settings'
-   // hooks, and its header's readout, the menu footer's (picker.renderStatus).
+   // The full-page Settings view (D206): its header's readout, the menu
+   // footer's (picker.renderStatus). It holds no reader setting the reader
+   // must reconcile: the list filters are the lane sheet's (D207).
    settings.setup({
-      hooks: settingsHooks,
       status: () => {
          const box = document.createElement("div")
          picker.renderStatus(box)

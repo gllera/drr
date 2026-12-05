@@ -82,7 +82,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
 ## The system in one page
 
 - **One process.** `drr serve` (default `127.0.0.1:8089`) is the whole runtime: the reader at `/`
-  (feed management and every setting are the full-page Settings view; there is no admin page), the read and admin APIs under
+  (feed management and every setting but the lane sheet's three list filters are the full-page Settings view; there is no admin page), the read and admin APIs under
   `/api/`, the media under `/assets/`, and with `--interval` the fetch loop. The CLI and `drr mcp` (stdio) open the same data dir;
   SQLite's write lock is the only writer exclusion. With `--mcp-token-file`, `serve` also answers the MCP
   tools at `/mcp`, behind a bearer token drr checks itself (D91).
@@ -105,8 +105,8 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   `drr_set_relevance_profile` or Settings › Categories); an unscored article has a NULL tier, which
   is not a tier. A branch may carry a fixed tier (`--tier`, inherited down the tree) that replaces the
   model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
-  7 days. The reader's per-device threshold (`drr-min-tier`, set in Settings › Reading and by the `t` key,
-  hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
+  7 days. The reader's per-device threshold (`drr-min-tier`, the lane sheet's threshold button and the
+  `t` key, hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
   articles at or above it, and hides the unscored; the saved lane ignores it, and a lane under it
   reads its index's tiered twin, which holds the scored members alone (D203; schema 15:
   each hit mirrors its article's tier). The state's `tgen`

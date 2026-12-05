@@ -7,7 +7,6 @@ import { mount } from "./shortcuts"
 import type { SectionCtx } from "./types"
 
 const ctx: SectionCtx = {
-   hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
    go: vi.fn(),
    open: vi.fn(),
 }

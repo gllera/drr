@@ -183,10 +183,7 @@ const waitList = () => vi.waitFor(() => expect(host()!.querySelector(".srr-feeds
 
 beforeAll(() => {
    shimDialog()
-   setup({
-      hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
-      status: () => document.createElement("div"),
-   })
+   setup({ status: () => document.createElement("div") })
 })
 
 beforeEach(() => {

@@ -177,10 +177,7 @@ beforeEach(() => {
    invalidate()
    gone.length = 0
    setNotice(() => {})
-   setup({
-      hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
-      status: () => document.createElement("div"),
-   })
+   setup({ status: () => document.createElement("div") })
 })
 
 afterEach(async () => {

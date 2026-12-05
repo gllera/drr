@@ -290,14 +290,14 @@ const READING_CHOICES: ReadonlyArray<Choice<keyof ReadingPrefs>> = [
 // visually-folded radio and its text), `current` checked. A pick calls
 // onPick. `decorate` dresses an option (the text size's sample glyphs). The
 // one builder of Settings › Reading's choices: the article text's below and
-// the list's and the player's (settings/reading.ts).
+// the player's (settings/reading.ts).
 export function segmented<T extends string | number>(
    legend: string,
    name: string,
    options: ReadonlyArray<readonly [T, string]>,
    current: T,
    onPick: (v: T) => void,
-   o: { disabled?: boolean; decorate?: (input: HTMLInputElement, text: HTMLSpanElement, label: string) => void } = {},
+   o: { decorate?: (input: HTMLInputElement, text: HTMLSpanElement, label: string) => void } = {},
 ): HTMLFieldSetElement {
    const fs = el("fieldset", "srr-reading-group")
    const lg = document.createElement("legend")
@@ -310,7 +310,6 @@ export function segmented<T extends string | number>(
       input.name = name
       input.value = String(value)
       input.checked = value === current
-      input.disabled = o.disabled ?? false
       input.addEventListener("change", () => {
          if (input.checked) onPick(value)
       })

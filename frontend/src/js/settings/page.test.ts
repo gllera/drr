@@ -101,7 +101,6 @@ import {
    showAddress,
 } from "./page"
 
-const hooks = { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() }
 let statusN = 0
 const status = vi.fn(() => {
    const box = document.createElement("div")
@@ -164,7 +163,7 @@ beforeEach(() => {
    split.on = true
    statusN = 0
    vi.clearAllMocks()
-   setup({ hooks, status })
+   setup({ status })
    // The reader's entry, beneath whatever Settings pushes.
    history.replaceState(null, "", "#12")
 })
@@ -216,7 +215,6 @@ describe("the page", () => {
       expect(host()!.dataset.section).toBe("feeds")
       expect(host()!.getAttribute("aria-labelledby")).toBe(heading.id)
       expect(mounted()).toMatchObject({ id: "feeds", host: host(), shown: [null] })
-      expect(mounted().ctx.hooks).toBe(hooks)
       expect(where()).toBe("feeds:top")
    })
 
@@ -451,7 +449,7 @@ describe("around the page", () => {
          b.focus()
          return b
       }
-      // Reading's "Categories" link, Feeds' "Fetch all…": another section.
+      // Feeds' "Fetch all…": another section.
       inside(() => mounted().ctx.open("feeds")).click()
       expect(where()).toBe("feeds:top")
       expect(document.activeElement).toBe(heading)

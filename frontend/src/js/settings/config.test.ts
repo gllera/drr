@@ -117,7 +117,6 @@ const visible = (el: Element): boolean => el.closest("[hidden]") === null
 const now = async <T>(p: Promise<T>): Promise<T | "pending"> => Promise.race([p, tick().then(() => "pending" as const)])
 
 const ctx: SectionCtx = {
-   hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
    go: vi.fn(),
    open: vi.fn(),
    closer: vi.fn(() => () => {}),
@@ -352,7 +351,7 @@ describe("the Configuration section in the Settings page", () => {
 
    it("asks before another section and before closing: Keep editing and Escape stay, Discard goes", async () => {
       stubFetch({ "GET /api/config": [json(200, { yaml: OPENED })] })
-      setup({ hooks: ctx.hooks, status: () => document.createElement("div") })
+      setup({ status: () => document.createElement("div") })
       openSettings("config")
       await settle()
       host = section()!

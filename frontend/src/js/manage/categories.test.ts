@@ -229,10 +229,7 @@ beforeEach(() => {
    shown = []
    setNotice((t) => shown.push(t))
    vi.mocked(refresh.requestRefresh).mockClear()
-   setup({
-      hooks: { setShowRead: vi.fn(), setCategoryMode: vi.fn(), setMinTier: vi.fn() },
-      status: () => document.createElement("div"),
-   })
+   setup({ status: () => document.createElement("div") })
 })
 
 afterEach(async () => {
