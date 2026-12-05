@@ -11,7 +11,8 @@ export const PACK_BASE = new URL("/", window.location.href)
 
 // The build's version label (the settings-menu status footer + anything else that wants to
 // name the running build): transformer-define.js inlines DRR_VERSION from the
-// $VERSION env — the tag in release.yml's build jobs — else "dev". Exported
+// $VERSION env — `make build-fe`'s git describe, the tag in release.yml's build
+// jobs — else "dev". Exported
 // from base.ts because this is the one module the define transformer already
 // covers (.parcelrc lists transformers per file).
 export const VERSION = DRR_VERSION

@@ -146,8 +146,11 @@ dev-fe: frontend/node_modules/.package-lock.json
 # dist/drrf, NEVER dist/ — dist/ also holds the linked dist/drr and the
 # cross-compiled dist/drr-* binaries) and runs once before the one Parcel
 # build (the reader; its management dialogs are part of the same bundle).
+# VERSION reaches Parcel as the reader's version label (transformer-define.js),
+# so the reader names the same build as the binary it is embedded in; a build
+# without it says "dev".
 build-fe: frontend/node_modules/.package-lock.json
-	cd frontend && npm run build
+	cd frontend && VERSION='$(VERSION)' npm run build
 
 # The embedded reader (spec §2.2): mirror dist/drrf, minus source maps, into the
 # git-ignored backend/webui/dist that `-tags webui` builds compile in. Untagged

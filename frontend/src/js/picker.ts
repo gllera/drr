@@ -806,7 +806,8 @@ export function renderStatus(box: HTMLElement): void {
    if (refreshErr) box.append(statusFlag(`Refresh failed — ${refreshErr}`))
    // The build's version label, always last and always present (even on an
    // empty store — it's exactly what a bug report needs). VERSION is base.ts's
-   // build-time define: the release tag in CI builds, "dev" locally.
+   // build-time define: the binary's version in a make build (the release tag
+   // in CI), "dev" from a bare npm build.
    const ver = el("div", "srr-status-version")
    ver.textContent = `drr ${VERSION}`
    box.append(ver)

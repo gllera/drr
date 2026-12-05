@@ -3,8 +3,10 @@ const { Transformer } = require("@parcel/plugin")
 // Build-time defines for the app's own source. Parcel 2.16.4 reliably does
 // NEITHER of these here, so we substitute literals ourselves:
 //
-//  - DRR_VERSION → the build's version label. CI sets VERSION to the release
-//    tag (release.yml, both build jobs); elsewhere "dev".
+//  - DRR_VERSION → the build's version label: VERSION from the environment,
+//    which `make build-fe` sets to the Makefile's VERSION (git describe, the
+//    label the binary carries) and CI to the release tag (release.yml, both
+//    build jobs); a bare `npm run build` says "dev".
 //
 //  - process.env.NODE_ENV → the build's NODE_ENV ("production" under
 //    `parcel build`, "development" under `parcel serve`). Parcel leaves this
