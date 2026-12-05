@@ -45,7 +45,12 @@
 //
 // The dialog fills the page (srr-mdlg-full, D205): its title row
 // on top, the active pane taking the rest with its buttons at the bottom, and
-// each error's `line N` a link that selects that line in the active view.
+// each error's `line N` a link to that line in the active view. N is counted
+// in the text the Review posted, so in the outline the link holds on to the
+// entry it fell in (the view's anchor) and a line typed in another entry does
+// not move it; and once the active view's text differs from the posted one
+// the link puts the caret at the line's start instead of selecting it, so
+// typing a fix never replaces a line the edits moved there.
 //
 // The text has two views (D205). The outline, the default, is
 // the document as collapsible sections and entries, each entry its own box
@@ -58,7 +63,9 @@
 // and what the close guard compares with GET's; a replaced text (GET's, a
 // merged one) goes into both views. While a Review or an Apply is in flight
 // the switch and the expand buttons are disabled, and during a Review every
-// box is read-only too.
+// box is read-only too. Back to editing after a conflict opens every outline
+// block holding one of the merged text's conflict notes (the header's
+// included), so no note waits in a closed block.
 
 import { ApiError } from "../api"
 import * as dialog from "../dialog"
@@ -79,6 +86,10 @@ import type {
 } from "./types"
 
 const MOVED = "The configuration changed while you were editing. Review the changes again."
+// A conflict note in a merged text: the comment line the backend writes above
+// what conflicts, or in the header (config_plan.go conflictNote), indented as
+// the line under it.
+const CONFLICT_NOTE = /^ *# conflict: /m
 
 // showConfigDialog reads the document, then opens the dialog on it. A failed
 // read (the session, the lock) is noticed and nothing opens: the card's
@@ -118,6 +129,8 @@ function openConfigDialog(opened: string): void {
       autocomplete: "off",
       "aria-label": "Configuration document (YAML)",
    })
+   // No input hook: the close guard and beforeunload read current() when they
+   // ask (edited()), and nothing else follows the typing.
    const outline = outlineView(() => {})
    outline.el.addEventListener("focusin", (e) => {
       if (e.target instanceof HTMLTextAreaElement && e.target.classList.contains("srr-config-box")) lastBox = e.target
@@ -296,12 +309,15 @@ function openConfigDialog(opened: string): void {
       closeDialog(dlg)
    }
 
-   // goToLine selects line n, without its newline, and scrolls it into view:
-   // in the outline, opening the section and the entry that hold it; in the
-   // whole text, focusing it.
-   function goToLine(n: number): void {
+   // goToLine selects line n, without its newline, or with select false puts
+   // the caret at its start, and scrolls it into view: in the outline,
+   // opening the section and the entry that hold it (go, the line's anchor
+   // when the outline was on show with the errors, else line n of its text
+   // now); in the whole text, focusing it.
+   function goToLine(n: number, go: ((select: boolean) => void) | null, select: boolean): void {
       if (outlineShown) {
-         outline.reveal(n)
+         if (go !== null) go(select)
+         else outline.reveal(n, select)
          return
       }
       const rows = text.value.split("\n")
@@ -309,18 +325,21 @@ function openConfigDialog(opened: string): void {
       let start = 0
       for (let i = 0; i < n - 1; i++) start += rows[i].length + 1
       text.focus()
-      text.setSelectionRange(start, start + rows[n - 1].length)
+      text.setSelectionRange(start, select ? start + rows[n - 1].length : start)
       const lh = parseFloat(getComputedStyle(text).lineHeight)
       const px = Number.isFinite(lh) ? lh : 16
       text.scrollTop = Math.max(0, (n - 1) * px - text.clientHeight / 2)
    }
 
-   function showErrors(lines: ErrLine[]): void {
+   // showErrors lists the errors of posted, the text a Review or an Apply
+   // sent, which is the active view's text as they arrive.
+   function showErrors(lines: ErrLine[], posted = ""): void {
       errList.replaceChildren(
          ...lines.map((l) => {
             if (l.line <= 0) return h("li", {}, l.message)
             const link = h("button", { class: "srr-config-line", type: "button" }, `line ${l.line}`)
-            link.addEventListener("click", () => goToLine(l.line))
+            const go = outlineShown ? outline.anchor(l.line) : null
+            link.addEventListener("click", () => goToLine(l.line, go, current() === posted))
             return h("li", {}, link, `: ${l.message}`)
          }),
       )
@@ -352,7 +371,7 @@ function openConfigDialog(opened: string): void {
          reviewed = req
          showList(p, false)
       } catch (e) {
-         showErrors(errorLines(e))
+         showErrors(errorLines(e), req.yaml)
       } finally {
          reviewBtn.disabled = false
          text.readOnly = false
@@ -385,6 +404,7 @@ function openConfigDialog(opened: string): void {
          if (conflicts.length > 0 && p.merged !== undefined) {
             replaceText(p.merged)
             base = p.base
+            outline.openWhere((t) => CONFLICT_NOTE.test(t))
          }
          editing()
       })
@@ -466,7 +486,7 @@ function openConfigDialog(opened: string): void {
       }
       if (status === 409 && isPlanView(body)) showList(body, true)
       else if (status === 400 && isErrorsView(body)) {
-         showErrors(errorLines(e))
+         showErrors(errorLines(e), reviewed.yaml)
          editing()
       } else err.textContent = errText(e)
    }

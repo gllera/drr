@@ -206,6 +206,86 @@ describe("outline view", () => {
       expect(v.el.scrollTop).toBe(725)
    })
 
+   it("an emptied box reads (empty) and leaves its section's count at once", () => {
+      const { v } = mount()
+      const e = entry(v, "feeds/id:12")
+      open(e)
+      type(e.querySelector("textarea")!, "  \n")
+      expect(e.querySelector("summary > span.label")!.textContent).toBe("(empty)")
+      expect(e.querySelector("summary > span.detail")!.textContent).toBe("")
+      expect(sumText(sec(v, "feeds"))).toBe("feeds (2)")
+   })
+
+   it("each box is named by its section and its summary, and the name follows an edit", () => {
+      const { v } = mount()
+      const e = entry(v, "feeds/id:0")
+      open(e)
+      const box = e.querySelector("textarea")!
+      expect(box.getAttribute("aria-label")).toBe("feeds: 0 Alpha")
+      type(box, box.value.replace("Alpha", "Alpha2"))
+      expect(box.getAttribute("aria-label")).toBe("feeds: 0 Alpha2")
+      open(sec(v, "version"))
+      const ver = sec(v, "version").querySelector("textarea")!
+      expect(ver.getAttribute("aria-label")).toBe("version: 1")
+      type(ver, "version: 2\n")
+      expect(ver.getAttribute("aria-label")).toBe("version: 2")
+      open(sec(v, "#about"))
+      expect(sec(v, "#about").querySelector("textarea")!.getAttribute("aria-label")).toBe("About this document")
+   })
+
+   it("an anchor stays on its entry's line after an edit elsewhere; after a re-split it takes the document's line", () => {
+      const { v } = mount()
+      const rows = DOC.split("\n")
+      const n = rows.indexOf('    title: "Beta \\"B\\""') + 1
+      const go = v.anchor(n)!
+      expect(go).not.toBeNull()
+      expect(v.anchor(0)).toBeNull()
+      expect(v.anchor(100000)).toBeNull()
+      const a = entry(v, "feeds/id:0")
+      open(sec(v, "feeds"))
+      open(a)
+      const ab = a.querySelector("textarea")!
+      type(ab, ab.value.replace("    title: Alpha\n", "    title: Alpha\n    tags: [x]\n"))
+      go(true)
+      const b = entry(v, "feeds/id:12").querySelector("textarea")!
+      expect(document.activeElement).toBe(b)
+      expect(b.value.slice(b.selectionStart, b.selectionEnd)).toBe('    title: "Beta \\"B\\""')
+      go(false)
+      expect(b.selectionStart).toBe(b.value.indexOf("    title"))
+      expect(b.selectionEnd).toBe(b.selectionStart)
+      // A re-split drops the anchored entry: the anchor goes to line n of the text now, as reveal does.
+      v.load(v.text())
+      go(true)
+      const b2 = entry(v, "feeds/id:12").querySelector("textarea")!
+      expect(b2.value.slice(b2.selectionStart, b2.selectionEnd)).toBe("  - id: 12")
+   })
+
+   it("reveal with select false puts a collapsed caret at the line's start", () => {
+      const { v } = mount()
+      const line = DOC.split("\n").indexOf("    title: Alpha") + 1
+      expect(v.reveal(line, false)).toBe(true)
+      const box = entry(v, "feeds/id:0").querySelector("textarea")!
+      expect(box.selectionStart).toBe(box.value.indexOf("    title: Alpha"))
+      expect(box.selectionEnd).toBe(box.selectionStart)
+   })
+
+   it("openWhere opens each block whose text matches, with its section, and leaves the others", () => {
+      const { v } = mount()
+      open(sec(v, "recipes"))
+      v.openWhere((t) => t.includes("Beta") || t.includes("edited with") || t.startsWith("category_sources:"))
+      expect(sec(v, "feeds").open).toBe(true)
+      expect(entry(v, "feeds/id:12").open).toBe(true)
+      expect(entry(v, "feeds/id:12").querySelector("textarea")).not.toBeNull()
+      expect(entry(v, "feeds/id:0").open).toBe(false)
+      expect(sec(v, "#about").open).toBe(true)
+      expect(sec(v, "category_sources").open).toBe(true) // its head matched
+      expect(entry(v, "category_sources/tags").open).toBe(false)
+      expect(sec(v, "recipes").open).toBe(true)
+      expect(sec(v, "transforms").open).toBe(false)
+      v.load(v.text())
+      expect(entry(v, "feeds/id:12").open).toBe(true) // kept by key, as a click keeps it
+   })
+
    it("setReadOnly applies to boxes that exist and boxes created later", () => {
       const { v } = mount()
       open(entry(v, "feeds/id:0"))

@@ -6,10 +6,21 @@
 //
 // A box (a textarea) is created lazily, when its block first opens; text()
 // reads the model, so an entry never opened needs none. Typing updates the
-// model's text for that entry, the box's rows and the summaries, then calls
-// onInput: it never re-splits the document and never replaces a node, so a
-// large document stays as responsive as a small one. Only load() re-splits,
-// and it restores the open blocks by key ("<section>" / "<section>/<entry>").
+// model's text for that entry, the box's rows, the summaries and the box's
+// name (aria-label: "<section>: <entry summary>", or a section box's summary),
+// then calls onInput: it never re-splits the document and never replaces a
+// node, so a large document stays as responsive as a small one. Only load()
+// re-splits, and it restores the open blocks by key ("<section>" /
+// "<section>/<entry>").
+//
+// reveal(line) goes to a line of the text as it is now. anchor(line) resolves
+// a line now to its entry and the line in it, and goes there later however
+// the other entries grew meanwhile (an error's line, counted in the text a
+// Review posted); once a re-split has dropped that entry it goes to the
+// document's line, as reveal does. Either selects the line, or with select
+// false puts the caret at its start, so typing replaces nothing. openWhere
+// opens every block whose text a test matches (a merged text's conflict
+// notes), its section too.
 import { entrySummary, joinDoc, locateLine, sectionSummary, splitDoc } from "./config-outline"
 import type { Outline, OutlineEntry, OutlineSection } from "./config-outline"
 import { h } from "./kit"
@@ -21,7 +32,9 @@ export interface OutlineView {
    setReadOnly(ro: boolean): void
    expandAll(): void
    collapseAll(): void
-   reveal(line: number): boolean
+   reveal(line: number, select?: boolean): boolean
+   anchor(line: number): ((select: boolean) => void) | null
+   openWhere(match: (text: string) => boolean): void
    focus(): void
 }
 
@@ -74,8 +87,9 @@ export function outlineView(onInput: () => void): OutlineView {
       return b
    }
 
-   // The box of one entry, created once; its input handler is the whole edit path.
-   function makeBox(e: OutlineEntry, b: Block, refresh: () => void): void {
+   // The box of one entry, created once; its input handler is the whole edit path. refresh repaints the
+   // summaries the entry's text shows in and returns the box's name.
+   function makeBox(e: OutlineEntry, b: Block, refresh: () => string): void {
       if (b.box) return
       const box = h("textarea", {
          class: "srr-config-box",
@@ -86,10 +100,11 @@ export function outlineView(onInput: () => void): OutlineView {
       })
       box.value = e.text
       box.readOnly = readOnly
+      box.setAttribute("aria-label", refresh())
       box.addEventListener("input", () => {
          e.text = box.value
          box.rows = visualRows(e.text)
-         refresh()
+         box.setAttribute("aria-label", refresh())
          onInput()
       })
       b.box = box
@@ -102,9 +117,11 @@ export function outlineView(onInput: () => void): OutlineView {
       entBlocks = []
       const kids: Node[] = []
       model.sections.forEach((s: OutlineSection) => {
-         const sumEl = h("summary", null, sectionSummary(s))
-         const refreshSec = () => {
-            sumEl.textContent = sectionSummary(s)
+         const sumEl = h("summary")
+         const refreshSec = (): string => {
+            const t = sectionSummary(s)
+            sumEl.textContent = t
+            return t
          }
          const sb = makeBlock(s.key, sumEl, "srr-config-sec", (b) => {
             if (s.kind !== "collection") makeBox(s.entries[0], b, refreshSec)
@@ -117,20 +134,25 @@ export function outlineView(onInput: () => void): OutlineView {
             for (const e of s.entries) {
                const label = h("span", { class: "label" })
                const detail = h("span", { class: "detail" })
-               const refresh = () => {
+               const paint = (): string => {
                   const sm = entrySummary(s, e)
                   label.textContent = sm.label
                   detail.textContent = sm.detail
-                  refreshSec()
+                  return `${s.key}: ${sm.label}`
                }
-               refresh()
+               paint()
                const b = makeBlock(`${s.key}/${e.key}`, h("summary", null, label, detail), "srr-config-entry", (bb) =>
-                  makeBox(e, bb, refresh),
+                  makeBox(e, bb, () => {
+                     refreshSec()
+                     return paint()
+                  }),
                )
                eb.push(b)
                sb.el.append(b.el)
             }
          }
+         // Once per section, after its entries: its count reads every entry.
+         refreshSec()
          kids.push(sb.el)
       })
       el.replaceChildren(...kids)
@@ -152,25 +174,48 @@ export function outlineView(onInput: () => void): OutlineView {
       }
    }
 
-   function reveal(line: number): boolean {
+   function reveal(line: number, select = true): boolean {
       const at = locateLine(model, line)
       if (!at) return false
+      show(at.section, at.entry, at.line, select)
+      return true
+   }
+
+   function anchor(line: number): ((select: boolean) => void) | null {
+      const at = locateLine(model, line)
+      if (!at) return null
       const s = model.sections[at.section]
-      const b = open(at.section, at.entry < 0 && s.kind !== "collection" ? 0 : at.entry)
-      if (at.entry < 0 && s.kind === "collection") {
+      const e = at.entry < 0 ? null : s.entries[at.entry]
+      return (select) => {
+         const si = model.sections.indexOf(s)
+         const ei = e === null ? -1 : s.entries.indexOf(e)
+         if (si < 0 || (e !== null && ei < 0)) reveal(line, select)
+         else show(si, ei, at.line, select)
+      }
+   }
+
+   // show opens the blocks holding line n of section si's entry ei (-1: its head) and goes to that line.
+   function show(si: number, ei: number, n: number, select: boolean): void {
+      const s = model.sections[si]
+      const b = open(si, ei < 0 && s.kind !== "collection" ? 0 : ei)
+      if (ei < 0 && s.kind === "collection") {
          b.el.querySelector<HTMLElement>(":scope > pre.srr-config-head")?.scrollIntoView?.({ block: "nearest" })
-         return true
+         return
       }
       const box = b.box
-      if (!box) return true
+      if (!box) return
       const text = box.value
       let start = 0
-      for (let n = at.line - 1; n > 0; n--) start = text.indexOf("\n", start) + 1
+      for (let k = n - 1; k > 0 && start >= 0; k--) {
+         const nl = text.indexOf("\n", start)
+         start = nl < 0 ? -1 : nl + 1
+      }
+      if (start < 0) start = text.length // the box has fewer lines now: its end
       let end = text.indexOf("\n", start)
       if (end < 0) end = text.length
       if (end > start && text[end - 1] === "\r") end--
       box.focus({ preventScroll: true })
-      box.setSelectionRange(start, end)
+      box.setSelectionRange(start, select ? end : start)
       // The outline is the scroll container: put the line's top in the middle of it.
       const pad = parseFloat(getComputedStyle(box).paddingTop) || 0
       const top =
@@ -178,9 +223,21 @@ export function outlineView(onInput: () => void): OutlineView {
          el.getBoundingClientRect().top +
          el.scrollTop +
          pad +
-         (at.line - 1) * lineHeightOf(box)
+         (n - 1) * lineHeightOf(box)
       el.scrollTop = Math.max(0, top - el.clientHeight / 2)
-      return true
+   }
+
+   function openWhere(match: (text: string) => boolean): void {
+      model.sections.forEach((s, si) => {
+         if (s.kind !== "collection") {
+            if (match(s.entries[0].text)) openBlock(secBlocks[si])
+            return
+         }
+         if (match(s.head)) openBlock(secBlocks[si])
+         s.entries.forEach((e, ei) => {
+            if (match(e.text)) open(si, ei)
+         })
+      })
    }
 
    return {
@@ -197,6 +254,8 @@ export function outlineView(onInput: () => void): OutlineView {
       expandAll: () => setAll(true),
       collapseAll: () => setAll(false),
       reveal,
+      anchor,
+      openWhere,
       focus() {
          const shown = [...el.querySelectorAll<HTMLTextAreaElement>("textarea")].find((t) => {
             for (let p = t.parentElement; p && p !== el; p = p.parentElement) {

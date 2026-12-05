@@ -218,6 +218,22 @@ describe("opening", () => {
       expect(t.value.slice(t.selectionStart, t.selectionEnd)).toBe(rows[2])
    })
 
+   it("after an edit, an error's line link puts the caret at that line's start, selecting nothing (D205)", async () => {
+      await review(json(400, { error: "x", errors: [{ line: 3, message: "m" }] }))
+      const link = dialog()!.querySelector<HTMLButtonElement>("button.srr-config-line")!
+      edit("# a line on top\n" + text().value)
+      link.click()
+      const t = text()
+      const rows = t.value.split("\n")
+      const start = rows[0].length + 1 + rows[1].length + 1
+      expect(document.activeElement).toBe(t)
+      expect(t.selectionStart).toBe(start)
+      expect(t.selectionEnd).toBe(start)
+      edit(EDITED) // the text as posted again: the link selects the line
+      link.click()
+      expect(t.value.slice(t.selectionStart, t.selectionEnd)).toBe(EDITED.split("\n")[2])
+   })
+
    it("a failed read opens nothing and notices the error", async () => {
       stubFetch({ "GET /api/config": [json(500, { error: "store down" })] })
       await showConfigDialog()
@@ -1099,7 +1115,6 @@ describe("outline (D205)", () => {
    it("Keep editing and Back to editing return to the box the operator was in, among several open", async () => {
       await open({ "POST /api/config/plan": [json(200, { ...PLAN, base: DOC })] })
       button("Expand all").click()
-      const first = box(entry("feeds", "id:0"))
       const second = box(entry("feeds", "id:12"))
       second.focus()
       type(
@@ -1127,7 +1142,6 @@ describe("outline (D205)", () => {
       button("Keep editing").click()
       expect(document.activeElement).not.toBe(second)
       expect(document.activeElement).toBe(box(outline().querySelector<HTMLDetailsElement>("details[open]")!))
-      expect(first).not.toBe(second)
    })
 
    // Review Focus 3: the joined text is what is posted, and the partition
@@ -1242,6 +1256,100 @@ describe("outline (D205)", () => {
       expect(document.activeElement).toBe(text())
       expect(text().selectionStart).toBe(DOC.indexOf(url12))
       expect(selected(text())).toBe(url12)
+   })
+
+   // A box that lost its final newline (a paste without one) never takes
+   // the next block's first line: Review posts that block on its own line.
+   it("a middle box set to text without a final newline posts the next entry on its own line", async () => {
+      const calls = await open({ "POST /api/config/plan": [json(200, NO_CHANGES)] })
+      type(feedBox("id:0"), "  - id: 0\n    title: Alpha from the clipboard")
+      toggle(section("transforms"))
+      toggle(entry("transforms", "deals"))
+      type(box(entry("transforms", "deals")), "  deals: |\n    New prompt from clipboard")
+      button("Review changes").click()
+      await settle()
+      expect(posted(calls)).toEqual([
+         DOC.replace(
+            "    title: Alpha\n    url: https://a.example.com/feed\n",
+            "    title: Alpha from the clipboard\n",
+         ).replace(
+            "  deals: |\n    # Output\n    - one\n    key: value\n",
+            "  deals: |\n    New prompt from clipboard\n",
+         ),
+      ])
+      expect(posted(calls)[0]).toContain("    title: Alpha from the clipboard\n  # was: Beta old\n  - id: 12\n")
+      expect(posted(calls)[0]).toContain("    New prompt from clipboard\ncategories:\n")
+   })
+
+   // An error's link holds on to the entry it named: a line added in another
+   // entry does not move it; and once the text differs from what Review
+   // posted, it puts the caret at the line's start, so typing replaces nothing.
+   it("after an edit in another entry, an error's link lands on its line in its entry, the caret collapsed", async () => {
+      const url12 = "    url: https://b.example.com/feed"
+      const n = DOC.split("\n").indexOf(url12) + 1
+      await open({
+         "POST /api/config/plan": [
+            json(400, { error: "x", errors: [{ line: n, message: "feed 12: url: not a URL" }] }),
+         ],
+      })
+      button("Review changes").click()
+      await settle()
+      const link = dialog()!.querySelector<HTMLButtonElement>("button.srr-config-line")!
+      const a = feedBox("id:0")
+      type(a, a.value.replace("    title: Alpha\n", "    title: Alpha\n    tags: [x]\n"))
+      link.click()
+      expect(entry("feeds", "id:12").open).toBe(true)
+      const b = box(entry("feeds", "id:12"))
+      expect(document.activeElement).toBe(b)
+      expect(b.selectionStart).toBe(b.value.indexOf(url12))
+      expect(b.selectionEnd).toBe(b.selectionStart)
+      // The text as posted again: the link selects the line.
+      type(a, a.value.replace("    tags: [x]\n", ""))
+      link.click()
+      expect(selected(b)).toBe(url12)
+   })
+
+   // A conflict note can sit in any block, the header's included: Back to
+   // editing opens each block holding one, so none waits in a closed block.
+   it("Back to editing after a conflict opens every block holding a conflict note, and leaves the others", async () => {
+      const url12 = "    url: https://b.example.com/feed\n"
+      const MERGED = DOC.replace(
+         url12,
+         '    # conflict: the store now has "https://c.example.com/feed"\n    url: https://d.example.com/feed\n',
+      ).replace("\nversion: 1\n", '\n# conflict: transform old: the store now has "x"\nversion: 1\n')
+      const conflicted: ConfigPlanView = {
+         changes: [],
+         conflicts: [
+            {
+               kind: "feed",
+               key: "12",
+               label: 'Beta "B"',
+               field: "url",
+               mine: '"https://d.example.com/feed"',
+               store: '"https://c.example.com/feed"',
+            },
+            { kind: "transform", key: "old", label: "", field: "", mine: "", store: '"x"' },
+         ],
+         merged: MERGED,
+         base: DOC,
+         plan: "fp-c",
+      }
+      await open({ "POST /api/config/plan": [json(200, conflicted)] })
+      const b = feedBox("id:12")
+      type(b, b.value.replace(url12, "    url: https://d.example.com/feed\n"))
+      button("Collapse all").click()
+      toggle(section("recipes"))
+      button("Review changes").click()
+      await settle()
+      button("Back to editing").click()
+      expect(box(entry("feeds", "id:12")).value).toContain("# conflict: ")
+      const open_ = [...outline().querySelectorAll<HTMLDetailsElement>("details[open]")].map(
+         (d) =>
+            (d.closest(".srr-config-sec") as HTMLElement).dataset.key +
+            (d.matches(".srr-config-entry") ? "/" + d.dataset.key : ""),
+      )
+      expect(open_.sort()).toEqual(["#about", "feeds", "feeds/id:12", "recipes"])
+      expect(box(section("#about")).value).toContain('# conflict: transform old: the store now has "x"\n')
    })
 
    it("the merged text after a conflict loads into the outline, open entries kept open", async () => {
