@@ -280,6 +280,116 @@ describe("editing through folds", () => {
       })
    }
 
+   // Final review I1 (D209): an input from a collapsed caret never removes a hidden run,
+   // whatever its inputType. Nothing is applied or recorded: the box is rendered back from the model,
+   // the caret stays, and the crossed fold opens. typedBefore leaves one step in the history, so a
+   // single undo after the refused input proves it recorded nothing.
+   const typedBefore = (): string => {
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      clock += 5000
+      return ed.text()
+   }
+   for (const cancelable of [true, false]) {
+      it(`a transpose beside a fold never takes its folded lines (cancelable ${cancelable})`, () => {
+         // At the start of the line after feed 0's fold: macOS's Ctrl+T swaps the folded line's line
+         // break with the next character.
+         const x = typedBefore()
+         const c = rowStart(17)
+         caret(c)
+         expect(input(ed.box, c - 1, c + 1, " \n", "insertTranspose", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(x)
+         expect(ed.folded()).not.toContain(31)
+         expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35, x))
+         inv()
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+         inv()
+         // At the end of the folded line: its last character and its line break, whose box range ends
+         // at the run position.
+         ed.load(DOC)
+         const e = rowEnd(16)
+         caret(e)
+         expect(input(ed.box, e - 1, e + 1, "\n0", "insertTranspose", { cancelable })).toBe(true)
+         expect(ed.text()).toBe(DOC)
+         expect(ed.folded()).not.toContain(31)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(31) - 1)
+         inv()
+         expect(ctrl("z")).toBe(false)
+         expect(ed.text()).toBe(DOC)
+      })
+   }
+
+   it("a replacement from a collapsed caret never takes folded lines; one on a line is an edit", () => {
+      // A correction whose range runs from feed 0's folded line over its line break into the next
+      // line, while the caret stayed collapsed inside the line's "0".
+      const x = typedBefore()
+      const c = rowEnd(16) - 1
+      caret(c)
+      expect(input(ed.box, c, rowStart(17) + 2, "1", "insertReplacementText")).toBe(true)
+      expect(ed.text()).toBe(x)
+      expect(ed.folded()).not.toContain(31)
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(30, x) + "  - id: ".length)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+      // The same correction inside one line is applied.
+      ed.load(DOC)
+      const t = rowStart(17) + 4
+      caret(t)
+      expect(input(ed.box, t, t + "conflict".length, "Conflict", "insertReplacementText")).toBe(true)
+      expect(ed.text()).toBe(DOC.replace("# conflict", "# Conflict"))
+      expect(ed.folded()).toContain(31)
+      inv()
+   })
+
+   // An IME composition from a collapsed caret whose text replaces box [from, to): an IME's own
+   // Backspace can take the line break before the caret.
+   function composeOver(from: number, to: number, s: string): void {
+      const init = { inputType: "insertCompositionText", data: s, bubbles: true }
+      ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))
+      ed.box.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: false }))
+      ed.box.setRangeText(s, from, to, "end")
+      ed.box.dispatchEvent(new InputEvent("input", { ...init, isComposing: true }))
+      ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: s }))
+   }
+
+   it("a composition that takes the line break at a run position keeps the folded lines", () => {
+      const x = typedBefore()
+      const c = rowStart(17)
+      caret(c)
+      composeOver(c - 1, c, "한")
+      // Only the folded line's line break went, as an uncancellable Backspace takes it; the composed
+      // text survives in its place and the fold opens.
+      const nl = lineStart(31, x) - 1
+      expect(ed.text()).toBe(x.slice(0, nl) + "한" + x.slice(nl + 1))
+      expect(ed.text()).toContain("    title: Alpha\n")
+      expect(ed.folded()).not.toContain(31)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(x)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+   })
+
+   it("a composition across a run is not applied, and the fold opens", () => {
+      const x = typedBefore()
+      const c = rowStart(17) + 2
+      caret(c)
+      composeOver(rowEnd(16) - 1, c, "한")
+      expect(ed.text()).toBe(x)
+      expect(ed.folded()).not.toContain(31)
+      expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35, x) + 2)
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
    it("typing over a selection that holds a folded entry replaces the block", () => {
       ed.box.setSelectionRange(rowStart(16), rowStart(17))
       expect(typeText(ed.box, "x")).toBe(true)

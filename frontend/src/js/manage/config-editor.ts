@@ -38,15 +38,21 @@
 //     delete… removed just the line break beside a fold; else "after". It is applied and pushed to
 //     the history ("type", "delBack", "delFwd" or "other"), and the box re-rendered when the
 //     projection moved (a fold opened).
-//   - Rule added by the controller (D209, extending spec §4's anti-goal): a deletion
-//     from a collapsed caret (a word or line deletion) never crosses a fold. When its box removal
-//     holds a run position inside, or at its end for a forward deletion (the next visible line
-//     starts at column 0; the safe Delete at a folded line's end maps "before" instead), nothing
-//     is applied or recorded: the box is rendered back from the unchanged model, with the caret
-//     where it was, and every fold so crossed opens.
-//     A textarea's getTargetRanges() is empty, so beforeinput cannot see that range coming.
+//   - Rule added by the controller (D209, extending spec §4's anti-goal): an input from
+//     a collapsed caret never removes a hidden run, whatever its inputType (a word or line
+//     deletion, a transpose, a replacement from a stale caret); a browser history step is the
+//     exception, an ordinary edit diffed unbounded. When its box removal holds a run position
+//     inside, or at its end (which the end bias "after" would take; the safe deletion at a folded
+//     line's end maps "before" instead and removes only the line break), nothing is applied or
+//     recorded: the box is rendered back from the unchanged model, with the caret where it was,
+//     and every fold so crossed opens. A textarea's getTargetRanges() is empty, so beforeinput
+//     cannot see that range coming.
 //   - compositionstart records the selection; compositionend applies the composed change as one
-//     "other" step.
+//     "other" step. From a collapsed selection (or none known: a load() during the composition
+//     dropped it) the same rule holds, kinder to the composed text: a removal ending at a run
+//     position (an IME's Backspace taking the line break before the caret) maps its end "before",
+//     so only that line break goes and the fold opens; a removal with a run inside is not applied,
+//     its composed text lost, the box rendered back and the fold opened.
 //   - keydown: Ctrl/Cmd+Z undo, with Shift redo, Ctrl+Y redo (nothing while read-only);
 //     BracketLeft with Ctrl+Shift or Cmd+Alt folds the innermost open region at the caret's line,
 //     BracketRight unfolds the fold on it. Tab is left alone: it moves the focus.
@@ -320,6 +326,15 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       return out
    }
 
+   // refuse leaves an input that would remove a hidden run unapplied and unrecorded: the box is
+   // rendered back from the model, with the caret at caret (a box offset of prev), and the folds
+   // crossed open.
+   function refuse(crossed: number[], caret: number): void {
+      const at = model.boxToDoc(caret)
+      for (const f of crossed) model.unfold(f)
+      render({ start: at, end: at }, scroll())
+   }
+
    box.addEventListener("beforeinput", (e) => {
       if (box.readOnly || composing) return
       const t = e.inputType
@@ -355,16 +370,12 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const bound = t === "insertFromDrop" || t.startsWith("history") ? undefined : p?.sel
       const d = diffText(prev, box.value, bound, t.endsWith("Backward"))
       if (d.from === d.to && d.text === "") return
-      if (p !== null && collapsed(p.sel) && p.inputType.startsWith("delete")) {
-         // A forward deletion ending at a run position crosses its fold too (D209), but
-         // the safe one, from the folded line's end, maps its end before the run instead.
-         const crossed = runsInside(d.from, d.to, p.inputType.endsWith("Forward") && !p.safe)
-         if (crossed.length > 0) {
-            const at = model.boxToDoc(p.sel.start)
-            for (const f of crossed) model.unfold(f)
-            render({ start: at, end: at }, scroll())
-            return
-         }
+      if (p !== null && collapsed(p.sel) && !t.startsWith("history")) {
+         // An input from a collapsed caret never removes a hidden run (D209): not a run
+         // inside its removal, nor one at its end, which the end bias "after" would take; the safe
+         // deletion, from the folded line's end, maps its end before the run instead.
+         const crossed = runsInside(d.from, d.to, !p.safe)
+         if (crossed.length > 0) return refuse(crossed, p.sel.start)
       }
       let bias: Bias = "after"
       if (p?.safe) bias = "before"
@@ -404,7 +415,16 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       pending = null
       const d = diffText(prev, box.value, sel ?? undefined)
       if (d.from === d.to && d.text === "") return
-      const c = model.boxChange(d.from, d.to, d.text)
+      let bias: Bias = "after"
+      if (sel === null || collapsed(sel)) {
+         // From a collapsed caret (or an unknown one, after a load) a composition removes no hidden
+         // run either (D209): one inside its removal leaves it unapplied, its text lost;
+         // one at its end stays, the removal's end mapped before it, as an uncancellable Backspace's.
+         const crossed = runsInside(d.from, d.to, false)
+         if (crossed.length > 0) return refuse(crossed, sel === null ? d.from : sel.start)
+         if (d.to > d.from && model.runBefore(d.to) >= 0) bias = "before"
+      }
+      const c = model.boxChange(d.from, d.to, d.text, bias)
       commit(c, "other", sel === null ? { start: c.from, end: c.to } : toDoc(sel))
    })
 
