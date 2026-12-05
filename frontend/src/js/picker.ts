@@ -50,11 +50,12 @@ import { VERSION } from "./base"
 import * as data from "./data"
 import { bindBackdropDismiss } from "./dialog"
 import { wrapTabFocus } from "./dropdown"
-import { countBadge, el, isStale, stampSrc, timeAgoProse } from "./fmt"
+import { countBadge, el, isStale, timeAgoProse } from "./fmt"
 import { feedGrade, type Grade } from "./manage/feed-health"
 import { mediaMatches } from "./motion"
 import * as nav from "./nav"
 import * as refresh from "./refresh"
+import { link, markGrade, rowMatches, rowTitle, srcChip, stampMatch } from "./row-parts"
 // The row search folds through search.ts's `fold` — the SAME normalizer the
 // article index uses (NFD, marks stripped, per-rune lowercase, non-alphanumerics
 // as separators, mirrored byte-for-byte with the Go writer). Typing "ambito"
@@ -380,16 +381,8 @@ export function render(): void {
 
 // ── Type-to-filter (RDR9) ────────────────────────────────────────────────────
 
-// The haystack a row is matched against, folded ONCE at build time and parked on
-// the node. Not the row's textContent: that carries an "×12" unread badge,
-// which would make a numeric query match arbitrary rows.
-function stampMatch(el: HTMLElement, ...parts: string[]): void {
-   el.dataset.match = fold(parts.join(" "))
-}
-
-function rowMatches(el: HTMLElement, q: string): boolean {
-   return (el.dataset.match ?? "").includes(q)
-}
+// A row's haystack is folded once at build time (row-parts.ts's stampMatch);
+// rowMatches reads it.
 
 // Set the live query and re-run the visibility pass. Called from the input, the
 // ✕ clear, Escape, and every open (which always resets it).
@@ -462,58 +455,8 @@ function applyQuery(): void {
 
 // ── Filter list ──────────────────────────────────────────────────────────────
 
-// The row's label. It rides in its own span so a flex row (feed / tag header /
-// watch rule — every row is one) ellipsizes it while chips and counts keep
-// their size.
-function rowTitle(text: string): HTMLSpanElement {
-   const title = el("span", "srr-row-title")
-   title.textContent = text
-   return title
-}
-
-// `match` is the type-to-filter haystack, defaulting to the visible text. A feed
-// passes its tag as a second term, and it has to arrive HERE rather than be
-// stamped over afterwards: a second stampMatch call re-folds the row (NFD + a
-// per-rune walk) for every feed on every render, and silently made this one dead.
-function link(value: string, text: string, className: string, ...match: string[]): HTMLAnchorElement {
-   const a = document.createElement("a")
-   a.href = "#"
-   a.dataset.value = value
-   stampMatch(a, ...(match.length ? match : [text]))
-   a.appendChild(rowTitle(text))
-   a.className = className
-   return a
-}
-
-// The stale-by-age sentence for a feed graded without a ferr (feedGrade is
-// manage/feed-health.ts's, shared with the feed card's Status chip): a
-// non-color text cue, so the health state reaches screen-reader / hover users.
-function staleNote(grade: Grade): string {
-   return grade === "crit" ? "feed may be unavailable" : "feed may be stale"
-}
-
-function srcChip(feedId: number): HTMLSpanElement {
-   const s = el("span", "srr-src-chip")
-   stampSrc(s, feedId)
-   s.setAttribute("aria-hidden", "true")
-   return s
-}
-
-// A graded feed row's health: a label tint (data-grade → CSS
-// colors the title; no leading dot, so the label's left edge is unchanged),
-// and the fetch error, else the stale-by-age sentence, on the tooltip and the
-// accessible name — the non-color cue, so the state reaches screen-reader and
-// hover users, not just sighted ones. Never a line of its own (the feed card
-// has the full Health section).
-function markGrade(a: HTMLElement, ch: Feed): void {
-   const grade = feedGrade(ch)
-   if (grade === "") return
-   const ferr = ch.ferr ?? ""
-   const note = ferr || staleNote(grade)
-   a.title = note
-   a.setAttribute("aria-label", `${ch.title} — ${ferr ? `feed error: ${ferr}` : note}`)
-   a.dataset.grade = grade
-}
+// The row parts (link, rowTitle, stampMatch, srcChip, markGrade) are
+// row-parts.ts's, shared with Settings › Feeds' list.
 
 function feedLink(ch: Feed, className: string): HTMLAnchorElement {
    // A feed is findable by its tag as well as its name: typing a desk shows the

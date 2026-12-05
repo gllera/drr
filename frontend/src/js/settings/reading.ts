@@ -19,7 +19,7 @@
 // show() redraws from what is stored, so a visit never shows stale state.
 
 import * as data from "../data"
-import { IMG_PROXY_DESC, btn, imgProxyBody, readingFieldsets } from "../dropdown"
+import { IMG_PROXY_DESC, btn, imgProxyBody, readingFieldsets, segmented } from "../dropdown"
 import { el } from "../fmt"
 import * as model from "../model"
 import * as nav from "../nav"
@@ -36,40 +36,6 @@ function group(caption: string, ...rows: Node[]): HTMLElement {
    h.textContent = caption
    g.append(h, ...rows)
    return g
-}
-
-// A segmented radio group in the Reading card's look: a fieldset named by its
-// legend, one option per entry, the current one checked. A pick calls onPick.
-function segmented<T extends string | number>(
-   legend: string,
-   name: string,
-   options: ReadonlyArray<[T, string]>,
-   current: T,
-   onPick: (v: T) => void,
-   disabled = false,
-): HTMLFieldSetElement {
-   const fs = el("fieldset", "srr-reading-group")
-   const lg = document.createElement("legend")
-   lg.textContent = legend
-   const seg = el("div", "srr-reading-seg")
-   for (const [value, label] of options) {
-      const lab = el("label", "srr-reading-opt")
-      const input = document.createElement("input")
-      input.type = "radio"
-      input.name = name
-      input.value = String(value)
-      input.checked = value === current
-      input.disabled = disabled
-      input.addEventListener("change", () => {
-         if (input.checked) onPick(value)
-      })
-      const span = document.createElement("span")
-      span.textContent = label
-      lab.append(input, span)
-      seg.append(lab)
-   }
-   fs.append(lg, seg)
-   return fs
 }
 
 const LANE_MODES: ReadonlyArray<["tags" | "tree", string]> = [
@@ -119,14 +85,9 @@ function listGroup(ctx: SectionCtx): HTMLElement {
    }
    const profile = data.db.rprof
    rows.push(
-      segmented(
-         "Relevance threshold",
-         "srr-set-tier",
-         THRESHOLDS,
-         nav.minTier(),
-         (v) => ctx.hooks.setMinTier(v),
-         !profile,
-      ),
+      segmented("Relevance threshold", "srr-set-tier", THRESHOLDS, nav.minTier(), (v) => ctx.hooks.setMinTier(v), {
+         disabled: !profile,
+      }),
    )
    if (!profile) {
       const hint = el("p", "srr-set-hint")
@@ -175,8 +136,7 @@ const listKey = (): string => `${data.db.rprof}|${data.categories().length > 0}`
 // replaces: the same radio, the switch, the hint's link; a link gone with its
 // hint (a profile set) hands over to the threshold it was about.
 function sameControl(next: HTMLElement, old: HTMLElement): HTMLElement | null {
-   if (old instanceof HTMLInputElement)
-      return next.querySelector(`input[name="${old.name}"][value="${old.value}"]`)
+   if (old instanceof HTMLInputElement) return next.querySelector(`input[name="${old.name}"][value="${old.value}"]`)
    if (old.classList.contains("srr-set-showread")) return next.querySelector(".srr-set-showread")
    return next.querySelector(".srr-set-hint button") ?? next.querySelector('input[name="srr-set-tier"]:checked')
 }

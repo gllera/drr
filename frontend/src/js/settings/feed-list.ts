@@ -1,11 +1,11 @@
 // settings/feed-list.ts — the Feeds section's list (D206): the
 // lane sheet's Manage face rows, moved here (picker.ts's renderManageList,
-// manageRow, manageCaption, hostOf and the Manage half of applyQuery, with the
-// row helpers they share: link, rowTitle, stampMatch, markGrade, staleNote,
-// srcChip). Every feed exactly once under plain tag captions, the untagged ones
-// last under an inert "Untagged" caption (only when there is a tag to tell
-// them from), every feed whatever "Show read" says: the never-fetched and the
-// fully-read feeds are exactly the ones one comes here to look at. A row is
+// manageRow, manageCaption, hostOf and the Manage half of applyQuery), built
+// from the row parts the lane sheet's rows share (row-parts.ts). Every feed
+// exactly once under plain tag captions, the untagged ones last under an
+// inert "Untagged" caption (only when there is a tag to tell them from),
+// every feed whatever "Show read" says: the never-fetched and the fully-read
+// feeds are exactly the ones one comes here to look at. A row is
 // the source chip, the title and the URL's host; an unhealthy feed's title
 // wears its grade tint, and its sentence rides the tooltip and the accessible
 // name. No counts, no scope chips, no WATCH.
@@ -19,66 +19,11 @@
 // Manage face read it.
 
 import * as data from "../data"
-import { el, stampSrc } from "../fmt"
-import { feedGrade, type Grade } from "../manage/feed-health"
+import { el } from "../fmt"
+import { link, markGrade, rowMatches, rowTitle, srcChip, stampMatch } from "../row-parts"
 import { fold } from "../search"
 
 type Feed = data.Feed
-
-// The haystack a row is matched against, folded once at build time and parked
-// on the node (search.ts's fold, the article index's own normalizer).
-function stampMatch(e: HTMLElement, ...parts: string[]): void {
-   e.dataset.match = fold(parts.join(" "))
-}
-
-function rowMatches(e: HTMLElement, q: string): boolean {
-   return (e.dataset.match ?? "").includes(q)
-}
-
-// The row's label, in its own span so the flex row ellipsizes it while the
-// chip and the host keep their size.
-function rowTitle(text: string): HTMLSpanElement {
-   const title = el("span", "srr-row-title")
-   title.textContent = text
-   return title
-}
-
-// `match` is the find box's haystack, defaulting to the visible text.
-function link(value: string, text: string, className: string, ...match: string[]): HTMLAnchorElement {
-   const a = document.createElement("a")
-   a.href = "#"
-   a.dataset.value = value
-   stampMatch(a, ...(match.length ? match : [text]))
-   a.appendChild(rowTitle(text))
-   a.className = className
-   return a
-}
-
-// The stale-by-age sentence for a feed graded without a ferr: the non-color
-// cue, on the tooltip and the accessible name.
-function staleNote(grade: Grade): string {
-   return grade === "crit" ? "feed may be unavailable" : "feed may be stale"
-}
-
-function srcChip(feedId: number): HTMLSpanElement {
-   const s = el("span", "srr-src-chip")
-   stampSrc(s, feedId)
-   s.setAttribute("aria-hidden", "true")
-   return s
-}
-
-// A graded row's health: data-grade tints the title (CSS), and the fetch
-// error, else the stale-by-age sentence, rides the tooltip and the accessible
-// name. Never a line of its own: the feed's editor has the Health section.
-function markGrade(a: HTMLElement, ch: Feed): void {
-   const grade = feedGrade(ch)
-   if (grade === "") return
-   const ferr = ch.ferr ?? ""
-   const note = ferr || staleNote(grade)
-   a.title = note
-   a.setAttribute("aria-label", `${ch.title} — ${ferr ? `feed error: ${ferr}` : note}`)
-   a.dataset.grade = grade
-}
 
 // The URL's host — what tells two feeds with the same title apart; the raw
 // URL when it does not parse (or names no host at all).

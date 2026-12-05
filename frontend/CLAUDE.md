@@ -75,8 +75,11 @@ projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `art
 its summary pane, `summarizedContent`; the kicker's Summary toggle and `r` flip it, D156),
 `digest-read.ts` (a digest edition's "Mark the N articles of this digest read" after its body, `dw` in
 its member: its done state and Undo, over the outbox's id-set op, D167),
-`menus.ts` and `dropdown.ts` (the settings and mark menus, whose Settings… item opens the Settings page; the reader's cards), `dialog.ts` (the
-one modal mechanism, D127), `picker.ts` (the lane sheet: All, ★, search and the lane rows, D82–D84, D97; no setting lives on it),
+`menus.ts` and `dropdown.ts` (the settings and mark menus, whose Settings… item opens the Settings page; dropdown.ts also
+builds Settings › Reading's `segmented` choices, its text fieldsets and image proxy editor, and the Shortcuts listing), `dialog.ts` (the
+one modal mechanism, D127), `picker.ts` (the lane sheet: All, ★, search and the lane rows, D82–D84, D97; no setting lives on it)
+with `row-parts.ts` (the row parts it shares with Settings › Feeds' list: `link`, `rowTitle`, `stampMatch` /
+`rowMatches`, `srcChip`, `markGrade` and `staleNote`),
 `lane-swipe.ts`, `search-ui.ts`, `pager.ts`, `pin-ui.ts` and `pin.ts` (★ Saved articles' assets
 kept offline), `player.ts` and `player/`, `lightbox.ts`, the layout modules `layout.ts`, `pane.ts`,
 `split.ts`, `scroller.ts`, `gestures.ts`, and `frame.ts` (the framing refusal, first thing in
@@ -87,7 +90,7 @@ between the page and its sections: the host, `SectionCtx`'s `go` / `open` / `clo
 `show` / `dispose` / `leaveCheck`), `sections.ts` (the section list, in display order), `page.ts` (the full-page
 `dialog.srr-mdlg.srr-settings` on `dialog.ts`: the header, the section list, the moves and the leave check, the
 address and history handling), one module per section (`reading.ts`, `shortcuts.ts`, `feeds.ts`, `categories.ts`,
-`recipes.ts`, `store.ts`, `config.ts`), and `feed-list.ts` (the Feeds list's rows). A section's address is
+`recipes.ts`, `store.ts`, `config.ts`), and `feed-list.ts` (the Feeds list's rows, over `row-parts.ts`). A section's address is
 `#settings/<section>[/<sub>]` (`route.ts`). Its CSS is `src/settings.css`. The sections mount the content builders of
 `manage/`.
 

@@ -285,6 +285,53 @@ const READING_CHOICES: ReadonlyArray<Choice<keyof ReadingPrefs>> = [
    },
 ] as ReadonlyArray<Choice<keyof ReadingPrefs>>
 
+// A segmented radio group in the Reading look (D206): a fieldset
+// named by its legend, one option per entry (a label wrapping a
+// visually-folded radio and its text), `current` checked. A pick calls
+// onPick. `decorate` dresses an option (the text size's sample glyphs). The
+// one builder of Settings › Reading's choices: the article text's below and
+// the list's and the player's (settings/reading.ts).
+export function segmented<T extends string | number>(
+   legend: string,
+   name: string,
+   options: ReadonlyArray<readonly [T, string]>,
+   current: T,
+   onPick: (v: T) => void,
+   o: { disabled?: boolean; decorate?: (input: HTMLInputElement, text: HTMLSpanElement, label: string) => void } = {},
+): HTMLFieldSetElement {
+   const fs = el("fieldset", "srr-reading-group")
+   const lg = document.createElement("legend")
+   lg.textContent = legend
+   const seg = el("div", "srr-reading-seg")
+   for (const [value, label] of options) {
+      const lab = el("label", "srr-reading-opt")
+      const input = document.createElement("input")
+      input.type = "radio"
+      input.name = name
+      input.value = String(value)
+      input.checked = value === current
+      input.disabled = o.disabled ?? false
+      input.addEventListener("change", () => {
+         if (input.checked) onPick(value)
+      })
+      const span = document.createElement("span")
+      span.textContent = label
+      o.decorate?.(input, span, label)
+      lab.append(input, span)
+      seg.append(lab)
+   }
+   fs.append(lg, seg)
+   return fs
+}
+
+// The size options are sample glyphs at their own size, so the scale is
+// legible without reading numbers; the number stays as its name.
+function sizeGlyph(input: HTMLInputElement, text: HTMLSpanElement, label: string): void {
+   text.textContent = "A"
+   text.style.fontSize = `${SIZES[Number(input.value)]}rem`
+   input.setAttribute("aria-label", `Size ${label} of ${SIZES.length}`)
+}
+
 // The preview paragraph and one fieldset per preference, each re-seeded from
 // storage by `sync` (the Reset button's half), for Settings › Reading.
 export function readingFieldsets(): { frag: DocumentFragment; sync: () => void } {
@@ -296,38 +343,19 @@ export function readingFieldsets(): { frag: DocumentFragment; sync: () => void }
 
    const groups: Array<() => void> = [] // each re-syncs its radios from storage
    for (const choice of READING_CHOICES) {
-      const fs = el("fieldset", "srr-reading-group")
-      const legend = document.createElement("legend")
-      legend.textContent = choice.legend
-      const seg = el("div", "srr-reading-seg")
-      const inputs: HTMLInputElement[] = []
-      for (const [value, label] of choice.options) {
-         const lab = el("label", "srr-reading-opt")
-         const input = document.createElement("input")
-         input.type = "radio"
-         input.name = `srr-reading-${choice.key}`
-         input.value = String(value)
-         input.addEventListener("change", () => {
-            if (input.checked) setPrefs({ ...readPrefs(), [choice.key]: value })
-         })
-         const span = document.createElement("span")
-         span.textContent = label
-         // The size options are sample glyphs at their own size, so the scale
-         // is legible without reading numbers; the number stays as its name.
-         if (choice.key === "size") {
-            span.textContent = "A"
-            span.style.fontSize = `${SIZES[value as number]}rem`
-            input.setAttribute("aria-label", `Size ${label} of ${SIZES.length}`)
-         }
-         inputs.push(input)
-         lab.append(input, span)
-         seg.appendChild(lab)
-      }
+      const fs = segmented(
+         choice.legend,
+         `srr-reading-${choice.key}`,
+         choice.options,
+         readPrefs()[choice.key],
+         (value) => setPrefs({ ...readPrefs(), [choice.key]: value }),
+         { decorate: choice.key === "size" ? sizeGlyph : undefined },
+      )
+      const inputs = [...fs.querySelectorAll("input")]
       groups.push(() => {
          const cur = String(readPrefs()[choice.key])
          for (const i of inputs) i.checked = i.value === cur
       })
-      fs.append(legend, seg)
       frag.appendChild(fs)
    }
    const sync = () => groups.forEach((g) => g())

@@ -77,7 +77,7 @@ export function buildGroupInfo(feeds: Feed[], storeWide: boolean, unread: number
 // read when the rollup is drawn. The rollup itself paints from the resident
 // state, so the row joins once the overview is in hand (at once when it
 // already is); a failed read leaves the rollup without the row.
-export async function addSortingRow(dl: HTMLDListElement): Promise<void> {
+async function addSortingRow(dl: HTMLDListElement): Promise<void> {
    const snap = overview() ?? (await loadOverview().catch(() => null))
    if (snap?.sorting) addRow(dl, "Sorting", sortingSummary(snap.sorting, noSourcesAnywhere(snap)))
 }
