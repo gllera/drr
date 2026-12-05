@@ -30,10 +30,12 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
    host.classList.add("maintenance")
    let disposed = false
 
-   // The store's rollup (group-card.ts); Fetch all is the panel below it.
+   // The store's rollup (group-card.ts), boxed like the panels below it (its
+   // groups spaced by .srr-info-body, as the tag's rollup in Feeds); Fetch all
+   // is the first panel under it.
    const rollup = h(
       "div",
-      { class: "srr-store-rollup" },
+      { class: "panel srr-store-rollup srr-info-body" },
       buildGroupInfo(Object.values(data.db.feeds), true, nav.allUnread()),
    )
 

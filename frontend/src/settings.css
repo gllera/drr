@@ -157,8 +157,19 @@ dialog.srr-mdlg.srr-settings {
          background: var(--hover);
       }
       &[aria-current="page"] {
-         background: color-mix(in srgb, var(--accent) 12%, transparent);
+         background: color-mix(in srgb, var(--signal) 12%, transparent);
          font-weight: 600;
+      }
+   }
+   /* One focus ring for the page's own controls: the management amber the
+      kit's buttons and fields wear (manage.css), never the reader's rose,
+      which the reader keeps for the save gesture. */
+   & .srr-settings-back,
+   & .srr-settings-done,
+   & .srr-settings-row {
+      &:focus-visible {
+         outline: 2px solid var(--signal);
+         outline-offset: 2px;
       }
    }
    & .srr-settings-label {
@@ -199,6 +210,11 @@ dialog.srr-mdlg.srr-settings {
       & .srr-settings-head {
          padding-left: 1rem;
          padding-right: 1rem;
+      }
+      /* The header keeps one line: the readout's freshness, not the build's
+         name, which Store & data's About panel shows in full. */
+      & .srr-settings-status .srr-status-version {
+         display: none;
       }
       & .srr-settings-body {
          display: block;
@@ -301,15 +317,15 @@ dialog.srr-mdlg.srr-settings {
       }
    }
    & .srr-set-switch[aria-checked="true"] .srr-set-switch-knob {
-      background: color-mix(in srgb, var(--accent) 18%, transparent);
-      border-color: var(--accent);
+      background: color-mix(in srgb, var(--signal) 18%, transparent);
+      border-color: var(--signal);
       &::after {
-         background: var(--accent);
+         background: var(--signal);
          transform: translateX(1.1rem);
       }
    }
    & .srr-set-switch:focus-visible {
-      outline: 2px solid var(--accent);
+      outline: 2px solid var(--signal);
       outline-offset: 2px;
    }
    & .srr-reading-opt:has(input:disabled) {
@@ -327,7 +343,7 @@ dialog.srr-mdlg.srr-settings {
    & .srr-set-link {
       padding: 0;
       font: inherit;
-      color: var(--accent);
+      color: var(--signal);
       background: none;
       border: 0;
       text-decoration: underline;
@@ -339,14 +355,107 @@ dialog.srr-mdlg.srr-settings {
    & .srr-imgproxy-error {
       margin: 0;
       font-size: var(--text-sm);
-      color: var(--accent);
+      color: var(--signal);
    }
    & .srr-imgproxy-error[hidden] {
       display: none;
    }
 }
 
+/* The Reading controls are the reader's own (styles.css's .srr-reading-* and
+   .srr-dialog-btn), drawn inside this page's dialog.srr-mdlg, whose `label`
+   and `input` rules (manage.css: block, mono, upper case, a field's box)
+   outrank their bare classes. These put them back: the segmented choices as
+   one row of centred options, as wide as their words on a desktop and the
+   column's width on a phone, sentence case; the checked one and every ring in
+   the page's management amber, as the kit's buttons wear it. */
+dialog.srr-mdlg.srr-settings .srr-set-reading {
+   & .srr-reading-seg {
+      display: inline-flex;
+      max-width: 100%;
+      vertical-align: top;
+      background: var(--surface-raised);
+   }
+   & label.srr-reading-opt {
+      display: flex;
+      flex: 0 0 auto;
+      min-width: 5.5rem;
+      margin: 0;
+      padding: 0 1rem;
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      letter-spacing: normal;
+      text-transform: none;
+      color: var(--fg-2);
+      &:has(input:checked) {
+         background: color-mix(in srgb, var(--signal) 14%, transparent);
+         color: var(--signal);
+      }
+      &:has(input:focus-visible) {
+         outline-color: var(--signal);
+      }
+   }
+   /* The text sizes are one glyph each: square-ish cells, not word-wide. */
+   & label.srr-reading-opt:has(input[name="srr-reading-size"]) {
+      min-width: 3.25rem;
+      padding: 0;
+   }
+   /* The switch is the label's: on a wide page it sits beside its words, not
+      at the far edge; a field takes a URL's width, not the column's. */
+   & .srr-set-switch {
+      max-width: 26rem;
+   }
+   & .srr-set-imgproxy input {
+      max-width: 36em;
+   }
+   & .srr-dialog-primary {
+      border-color: var(--signal);
+      color: var(--signal);
+      &:hover {
+         background: color-mix(in srgb, var(--signal) 12%, transparent);
+      }
+   }
+   & .srr-dialog-btn {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      letter-spacing: 0.04em;
+      padding: 0.45em 0.8em;
+      background: var(--surface-raised);
+      border-color: var(--border);
+      &:focus-visible {
+         outline: 2px solid var(--signal);
+         outline-offset: 2px;
+      }
+   }
+   @media (max-width: 999px) {
+      & .srr-reading-seg {
+         display: flex;
+      }
+      & label.srr-reading-opt {
+         flex: 1 1 0;
+         min-width: 0;
+         padding: 0 0.4rem;
+      }
+   }
+}
+
 /* ── shortcuts ── */
+/* One key column for every group of keys, so the descriptions line up down
+   the page instead of shifting with each group's widest chord; the touch
+   group names phrases, not keys, and keeps a column of its own width. */
+dialog.srr-mdlg.srr-settings .srr-settings-section[data-section="shortcuts"] {
+   & .srr-keys-rows {
+      grid-template-columns: 12.5rem 1fr;
+   }
+   @media (max-width: 999px) {
+      & .srr-keys-rows:not(:has(.srr-keys-gesture)) {
+         grid-template-columns: 6.5rem 1fr;
+      }
+      & .srr-keys-rows:has(.srr-keys-gesture) {
+         grid-template-columns: auto 1fr;
+      }
+   }
+}
 
 /* ── feeds ── */
 /* Settings › Feeds (settings/feeds.ts): the head (the count, Fetch all…, Add
@@ -410,10 +519,10 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
          white-space: nowrap;
       }
       & a[data-grade="warn"] .srr-row-title {
-         color: #c98000;
+         color: var(--warn);
       }
       & a[data-grade="crit"] .srr-row-title {
-         color: var(--accent);
+         color: var(--err);
       }
       & .srr-row-host {
          flex: 0 1 auto;
@@ -448,10 +557,19 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
       font-size: var(--text-sm);
       text-align: center;
    }
-   /* The tag's rollup: its title and the way back on one row, then the grids. */
+   /* The tag's rollup: its title and the way back on one row, then the grids.
+      The title is the tag's name, so it reads as one (capitalized by CSS,
+      D155), not in the kit's upper-case label voice. */
    & .srr-feeds-tag .card-head {
       align-items: center;
       margin-bottom: 1rem;
+      & h3 {
+         font-family: var(--font-sans);
+         font-size: var(--text-lg);
+         font-weight: 600;
+         letter-spacing: normal;
+         text-transform: capitalize;
+      }
    }
    /* The editor's five footer buttons fit a phone's width on one line with a
       little less air each; the row's wrap stays as the fallback. */
@@ -481,6 +599,11 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
 dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources) {
    max-width: 36em;
 }
+/* The relevance profile is up to 2,000 characters of prose: the page has the
+   room the dialog lacked, so its box shows a paragraph, not three lines. */
+dialog.srr-mdlg.srr-settings .categories #c_profile {
+   min-height: 9.5em;
+}
 
 /* ── recipes ── */
 
@@ -489,14 +612,26 @@ dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources
 .srr-settings-section[data-section="recipes"] {
    max-width: none;
 }
+dialog.srr-mdlg.srr-settings .srr-settings-section[data-section="recipes"] {
+   /* A chip is one word of the wire voice: it never breaks inside its pill. */
+   & .chip {
+      white-space: nowrap;
+   }
+   /* Under the split breakpoint the table is wider than the column: it
+      scrolls sideways in place, so the Secrets column and the Edit buttons
+      stay reachable without the page scrolling sideways. */
+   @media (max-width: 999px) {
+      & table {
+         display: block;
+         overflow-x: auto;
+      }
+   }
+}
 
 /* ── store ── */
 
-/* The rollup (manage/group-card.ts's buildGroupInfo) heads the section; the
-   panels below it are manage/maintenance.ts's. */
-.srr-settings-section[data-section="store"] .srr-store-rollup {
-   margin-bottom: 1.1em;
-}
+/* The rollup (manage/group-card.ts's buildGroupInfo) heads the section, a
+   panel like manage/maintenance.ts's below it (settings/store.ts). */
 
 /* ── config ── */
 /* The Configuration section (settings/config.ts over manage/config.ts's

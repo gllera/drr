@@ -157,7 +157,9 @@ describe("the Store & data section", () => {
       expect(f.mock.calls.map((c) => c[0])).toEqual(["/api/overview"])
       expect(dialog().classList.contains("maintenance")).toBe(true)
       const kids = [...dialog().children]
-      expect(kids[0].className).toBe("srr-store-rollup")
+      expect(kids[0].classList.contains("srr-store-rollup")).toBe(true)
+      expect(kids[0].classList.contains("panel")).toBe(true)
+      expect(kids[0].classList.contains("srr-info-body")).toBe(true)
       // The card's own actions row is not drawn: Fetch all is the panel below.
       expect(dialog().querySelector(".srr-info-actions")).toBeNull()
       expect(panels().map((p) => p.querySelector("h3")?.textContent)).toEqual([

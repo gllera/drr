@@ -163,7 +163,7 @@ dialog.srr-mdlg {
       min-width: 14em;
    }
    & .toolbar .preview-url {
-      min-width: 24em;
+      min-width: min(24em, 100%);
    }
    & p.hint {
       margin: 0.3em 0 0;
