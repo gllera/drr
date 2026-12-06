@@ -34,20 +34,24 @@
 // Nothing leaves edited text without asking (ruling R26). The editor's leave
 // check is asked before its host goes (D206: the Settings page
 // asks it before every move, and shows the page again and asks when the
-// browser closes it on its own). While the text differs from what GET
+// browser closes it on its own). It writes an open value back first, so the
+// question sees it (a value that cannot be written stays open, and the check
+// asks). While the text differs from what GET
 // loaded it asks "Discard your changes?" in the host (Discard / Keep editing,
 // never a native confirm) and answers with the operator: Keep editing keeps
-// the text and the place, and so does Escape on the question, a Review's list
-// arriving and an Apply. While an Apply is in flight it answers no at once
+// the text and the place (an open value the check wrote back is closed by
+// then: the place is the one it was opened from; one it could not write
+// stays open), and so does Escape on the question, a Review's list arriving
+// and an Apply. While an Apply is in flight it answers no at once
 // (Apply reads "Applying…"), and an outcome that finds the host gone (the page
 // tore it down) goes through the notice, deletions named. While a Review is in
 // flight the text is read-only, so the list shown is the text's.
 //
 // The editor fills its host (the section's height, settings.css; the full-page
-// layout is D205's): its title row on top (Expand all and Collapse all, hidden
-// while the list shows, their titles naming the fold keys), the edit pane
-// taking the rest with its buttons at the bottom, and each error's `line N` a
-// link to that line.
+// layout is D205's): its title row on top (the navigation's path, then Expand
+// all and Collapse all, their titles naming the fold keys; all three hidden
+// while the list shows), the edit pane taking the rest with its buttons at the
+// bottom, and each error's `line N` a link to that line.
 //
 // The text is one folding editor (config-editor.ts, D209): a
 // textarea showing the document minus its folded lines, with line numbers,
@@ -63,10 +67,17 @@
 // (or Ctrl+Space) offers the keys, values and steps the place takes in a
 // popup at the caret (config-suggest-view.ts). A field's or a step's card
 // says what it does, on hover, on Ctrl+Shift+Space and beside the popup's
-// highlighted offer (config-docs-view.ts). A text value opens raw in a box
-// (F2, or the ✎ at the end of the caret's line; config-value-box.ts), which
-// writes it back as one undoable edit. The box's description names those
-// keys (F2, Ctrl+Space, Ctrl+Shift+Space) after the fold keys. While it is edited the text is checked
+// highlighted offer (config-docs-view.ts). The document is moved through like
+// a directory (config-nav.ts, D215): a click on a field's name, or
+// on a list entry's dash, shows that section alone or opens that value raw in
+// the box's place (a transform's spec in a nested folding editor), its path in
+// the title row; F2 opens what is at the cursor and Escape climbs. Expand all
+// and Collapse all act on the editor on show (the document's, or an opened
+// spec's), and are disabled while a raw value shows. An opened value is
+// written back as one undoable edit when it is left; Review writes it first
+// and posts nothing when it cannot be written, and an error's link closes it
+// before it moves. The box's description names the doors and the keys (F2,
+// Escape, Ctrl+Space, Ctrl+Shift+Space) after the fold keys. While it is edited the text is checked
 // too (config-check.ts): 800 ms after a change it is posted to the review
 // route as Review posts it, the errors' lines are marked, and a status line
 // left of Review says what the server found; the check is held while a Review
@@ -88,9 +99,9 @@ import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
 import { liveCheck } from "./config-check"
 import { docsView } from "./config-docs-view"
 import { foldEditor } from "./config-editor"
+import { navigate } from "./config-nav"
 import { paintLayer } from "./config-paint"
 import { suggestView } from "./config-suggest-view"
-import { valueBox } from "./config-value-box"
 import { h, notice, settle } from "./kit"
 import { mutated } from "./overview"
 import type {
@@ -103,11 +114,13 @@ import type {
 } from "./types"
 
 const MOVED = "The configuration changed while you were editing. Review the changes again."
-// The assists' keys, after the folding's in the box's description (D214): the ✎ and
-// the cards are aria-hidden, and the popup opens on typing, so a keyboard learns them here.
+// The doors and the assists' keys, after the folding's in the box's description (D214, D215):
+// a door is a click on the text, the cards are aria-hidden, and the popup opens on typing, so a
+// keyboard learns them here.
 const ASSIST_KEYS =
-   "F2 edits the value at the cursor in a box; Ctrl+Space suggests what goes there; " +
-   "Ctrl+Shift+Space says what the field at the cursor does."
+   "Click a field's name, or the dash of a list entry, to open it: a section shows alone, a value opens as " +
+   "plain text. Alt+click places the cursor instead. F2 opens what is at the cursor, and Escape goes back " +
+   "up a level; Ctrl+Space suggests what goes there; Ctrl+Shift+Space says what the field at the cursor does."
 // A conflict note in a merged text: the comment line the backend writes above
 // what conflicts, or in the header (config_plan.go conflictNote), indented as
 // the line under it.
@@ -115,11 +128,13 @@ const CONFLICT_NOTE = /^ *# conflict: /m
 
 // The editor drawn into a host, as its owner sees it.
 export interface ConfigEditor {
-   // Asked before the host goes (R26): true at once while nothing would be
-   // lost; while the text is edited, the question "Discard your changes?" in
-   // the host, answered by the operator (Keep editing: false, the text and the
-   // place kept; Discard: true); false at once while an Apply is in flight.
-   // Asked again while its question is up, it is the same answer.
+   // Asked before the host goes (R26): false at once while an Apply is in
+   // flight; else, an open value written back first, true at once while
+   // nothing would be lost, and while the text is edited the question "Discard
+   // your changes?" in the host, answered by the operator (Keep editing:
+   // false, the text and the place kept, the place being the one a written
+   // value was opened from; Discard: true). Asked again while its question is
+   // up, it is the same answer.
    leaveCheck(): Promise<boolean>
    // The focus to the editor.
    focus(): void
@@ -151,6 +166,8 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    let disposed = false
    // An Apply in flight: the leave check answers no until it answers.
    let applying = false
+   // A Review or an Apply in flight: Expand all and Collapse all are disabled.
+   let locked = false
    // The leave check's question, while it is up.
    let asked: { answer: Promise<boolean>; resolve: (ok: boolean) => void } | null = null
 
@@ -168,9 +185,10 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    // the highlighted suggestion (D214).
    const docs = docsView(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
    suggestions.onHighlight(docs.show)
-   // A text value edited raw in a box, F2 or the ✎ (D214).
-   const valueBoxes = valueBox(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
-   // Their keys, which nothing on screen names, in the box's description.
+   // The navigation: a section shown alone, a value opened in the box's place, the path
+   // (D215).
+   const nav = navigate(ed, paint, { schema: CONFIG_SCHEMA, steps: CONFIG_STEPS, root: "Configuration" })
+   // The doors and the keys, which nothing on screen names, in the box's description.
    ed.describe(ASSIST_KEYS)
    // The text checked while it is edited, its status line left of Review (D214).
    const check = liveCheck({
@@ -183,7 +201,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    })
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
    const editRow = h("div", { class: "row" }, check.el, reviewBtn)
-   const editPane = h("div", { class: "srr-config-edit" }, errList, ed.el, editRow)
+   const editPane = h("div", { class: "srr-config-edit" }, errList, nav.field, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
    // until the next review or apply.
@@ -197,8 +215,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       h("p", { role: "alert" }, "Discard your changes?"),
       h("div", { class: "row" }, keepBtn, discardBtn),
    )
-   // The title row: Expand all and Collapse all, while the editor is on show.
-   // Their titles name the fold keys, which nothing else on screen shows.
+   // The title row: the path, then Expand all and Collapse all, while the editor
+   // is on show. Their titles name the fold keys, which nothing else on screen
+   // shows.
    const expandBtn = h(
       "button",
       { class: "btn", title: "Unfold every block. Ctrl+Shift+] (Cmd+Alt+] on a Mac) unfolds the block at the cursor." },
@@ -210,7 +229,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       "Collapse all",
    )
    const fold = h("div", { class: "srr-config-fold" }, expandBtn, collapseBtn)
-   const top = h("div", { class: "srr-config-top" }, fold)
+   const top = h("div", { class: "srr-config-top" }, nav.el, fold)
    showView()
    host.replaceChildren(top, discardBar, deletedLine, editPane, reviewPane)
    // Escape on the question is Keep editing, and goes no further: the page
@@ -232,8 +251,10 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    keepBtn.addEventListener("click", keepEditing)
    discardBtn.addEventListener("click", () => answer(true))
    reviewBtn.addEventListener("click", () => void review())
-   expandBtn.addEventListener("click", () => ed.expandAll())
-   collapseBtn.addEventListener("click", () => ed.collapseAll())
+   // They fold the editor on show: the document's, or an opened spec's.
+   expandBtn.addEventListener("click", () => nav.editor()?.expandAll())
+   collapseBtn.addEventListener("click", () => nav.editor()?.collapseAll())
+   nav.onMove(foldButtons)
 
    return {
       leaveCheck,
@@ -243,7 +264,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          keys.abort()
          suggestions.dispose()
          docs.dispose()
-         valueBoxes.dispose()
+         nav.dispose()
          check.dispose()
          paint.dispose()
          ed.dispose()
@@ -262,20 +283,29 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       ed.load(t)
    }
 
-   // showView hides Expand all and Collapse all while the list shows.
+   // showView hides the path, Expand all and Collapse all while the list shows.
    function showView(): void {
-      fold.hidden = editPane.hidden
+      nav.el.hidden = fold.hidden = editPane.hidden
    }
 
    // While a Review or an Apply is in flight the buttons stay as they are.
    function lockView(on: boolean): void {
-      expandBtn.disabled = collapseBtn.disabled = on
+      locked = on
+      foldButtons()
+   }
+
+   // Expand all and Collapse all: disabled while locked, and while a raw value
+   // shows, which has nothing to fold.
+   function foldButtons(): void {
+      expandBtn.disabled = collapseBtn.disabled = locked || nav.editor() === null
    }
 
    // focusText gives the focus back to the editor (Keep editing, Back to
-   // editing, the owner's focus()), its selection as it was.
+   // editing, the owner's focus()), its selection as it was: the editor on
+   // show, or the raw value open in its place (one the leave check could not
+   // write back stays open).
    function focusText(): void {
-      ed.focus()
+      nav.focus()
    }
 
    // Whether going now would lose text: the document differs from what the
@@ -285,8 +315,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       return current() !== loaded
    }
 
+   // An open value that differs from what it opened with is text too.
    function holds(): boolean {
-      return !released && (applying || edited())
+      return !released && (applying || edited() || nav.pending())
    }
 
    // gone: the host left the page (disposed, or torn down with it), so an
@@ -298,7 +329,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    function leaveCheck(): Promise<boolean> {
       if (released) return Promise.resolve(true)
       if (applying) return Promise.resolve(false)
-      if (!edited()) return Promise.resolve(true)
+      // An open value is written back first, so the question sees it; one that
+      // cannot be written stays open, and the question is asked.
+      if (nav.closeValues() && !edited()) return Promise.resolve(true)
       if (asked === null) {
          let resolve!: (ok: boolean) => void
          const q = new Promise<boolean>((r) => (resolve = r))
@@ -355,7 +388,10 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
             if (l.line <= 0) return h("li", {}, l.message)
             const link = h("button", { class: "srr-config-line", type: "button" }, `line ${l.line}`)
             const go = ed.anchor(l.line)
-            link.addEventListener("click", () => go(ed.text() === posted))
+            // An open value is left first (written back, or kept with its message).
+            link.addEventListener("click", () => {
+               if (nav.closeValues()) go(ed.text() === posted)
+            })
             return h("li", {}, link, `: ${l.message}`)
          }),
       )
@@ -375,6 +411,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    }
 
    async function review(): Promise<void> {
+      // An open value is written back first; one that cannot be stays open with
+      // its message, and nothing is posted.
+      if (!nav.closeValues()) return
       const req = { base, yaml: current() }
       reviewBtn.disabled = true
       ed.setReadOnly(true) // the list shown is this text's

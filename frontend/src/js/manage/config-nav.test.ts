@@ -20,7 +20,7 @@ import { suggestView } from "./config-suggest-view"
 import { SCHEMA, STEPS } from "../testkit/config-schema"
 import { del, key, selectAll, typeText } from "../testkit/textarea"
 
-// config-value-box.test.ts's document, with a key holding an empty flow list (`tags: []`).
+// D214's value box tests' document, with a key holding an empty flow list (`tags: []`).
 const TEXT = [
    "version: 1", // 0
    "transforms:", // 1
@@ -788,6 +788,27 @@ describe("the API", () => {
       click(at(19, "title"))
       expect(area()).not.toBeNull()
       expect(moves).toHaveLength(n)
+   })
+
+   it("focus gives the focus to the box on show: the editor's, an open value's, a spec's nested editor (D215)", () => {
+      const outside = document.body.appendChild(document.createElement("button"))
+      outside.focus()
+      nav.focus()
+      expect(document.activeElement).toBe(ed.box)
+
+      click(at(19, "title"))
+      outside.focus()
+      nav.focus()
+      expect(document.activeElement).toBe(area())
+      expect(esc(area()!)).toBe(false)
+
+      click(at(2, "deals", 1))
+      const spec = nav.editor()!
+      expect(spec).not.toBe(ed)
+      outside.focus()
+      nav.focus()
+      expect(document.activeElement).toBe(spec.box)
+      expect(ed.text()).toBe(TEXT)
    })
 
    it("closeValues with the focus outside the value leaves the focus there (D215)", () => {

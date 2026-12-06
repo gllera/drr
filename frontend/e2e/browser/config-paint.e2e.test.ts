@@ -1,6 +1,6 @@
 // The configuration editor's colors (D214), driven through the real Settings ›
 // Configuration, where config.ts mounts the paint layer under its folding editor's box: the painted
-// glyphs sit on the box's own to half a pixel (a click half a pixel either side of a painted
+// glyphs sit on the box's own to half a pixel (an Alt+click half a pixel either side of a painted
 // glyph's middle puts the caret before it and after it; wide glyphs, emoji, italics, a tab and a long
 // line included, with the box scrolled both ways and to the long line's end); a composition shows the
 // box's own text and hides the paint until it commits; the self-check turns colors off when the
@@ -245,12 +245,18 @@ describe("browser: the configuration editor's colors (D214)", () => {
             expect(Math.abs(c.left - c.at), what).toBeLessThanOrEqual(0.5)
             // The box's own layout agrees to half a pixel: a click half a pixel left of the painted
             // glyph's middle puts the caret before it, half a pixel right of it after it, so the box's
-            // glyph is within half a pixel of the painted one.
+            // glyph is within half a pixel of the painted one. With Alt held: a plain click on a field's
+            // name opens it (config-nav.ts, D215), and Alt+click places the caret there.
             const mid = c.left + c.w / 2
-            await page.mouse.click(mid - 0.5, c.y)
-            expect((await caret()) - lineStart(lines, l), `${what}, left of its middle`).toBe(c.o)
-            await page.mouse.click(mid + 0.5, c.y)
-            expect((await caret()) - lineStart(lines, l), `${what}, right of its middle`).toBe(c.o + c.len)
+            await page.keyboard.down("Alt")
+            try {
+               await page.mouse.click(mid - 0.5, c.y)
+               expect((await caret()) - lineStart(lines, l), `${what}, left of its middle`).toBe(c.o)
+               await page.mouse.click(mid + 0.5, c.y)
+               expect((await caret()) - lineStart(lines, l), `${what}, right of its middle`).toBe(c.o + c.len)
+            } finally {
+               await page.keyboard.up("Alt")
+            }
             clicked.add(ch)
          }
          return shown

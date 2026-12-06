@@ -514,11 +514,17 @@ a field's choices, the recipes, transforms, tags and feeds the document holds, t
 entry, **Escape** closes it. Where a new name is as right as an existing one (a feed's `tag`), the
 list typing opens highlights nothing until ↑ or ↓ picks an entry, so Enter still ends the line with
 the name you typed. Resting the pointer on a key or a step, or **Ctrl+Shift+Space** with the
-cursor on it, shows a card saying what it does; Escape hides the card. **F2**, or the ✎ at the end
-of the cursor's line, opens the text value on that line in a box as plain text, with no quotes or
-escapes; **Done** (**Ctrl+Enter**, **Cmd+Enter** on a Mac) writes it back quoted as it needs, as one
-undo step, and Cancel or Escape changes nothing. A transform's spec opens in a second editor of its
-own, with its colors and cards, where F2 opens a box for its prompt or template.
+cursor on it, shows a card saying what it does; Escape hides the card.
+Click a field's name to open it, the way a file manager opens a folder: a section (`feeds`, one feed's
+`pipe`) then shows alone, with its path above the text (`Configuration › feeds › 12 Hacker News`), and
+a text value opens in the box's place as plain text, with no quotes or escapes. For a list entry, click
+its `-`. A number, a yes/no or a fixed choice is selected instead, so typing replaces it. **Alt+click**
+(**Option+click** on a Mac) places the cursor on a name to rename it, and a drag still selects. **F2**
+opens what is on the cursor's line, **Escape** goes back up a level, and a step of the path goes back
+there. An opened value is written back when you leave it, quoted as it needs, as one undo step: **Ctrl+Z**
+afterwards takes it back. A value that cannot be written where it stands as typed stays open and says
+so. A transform's spec opens as YAML with its colors and cards, and its own fields open the same way.
+Review changes writes an open value first.
 
 Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has

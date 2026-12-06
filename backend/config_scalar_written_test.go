@@ -9,8 +9,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The configuration editor's written scalars (D214): the value box writes a value back as
-// YAML with the frontend's writer (frontend/src/js/manage/config-scalar.ts, writeScalar), whose contract
+// The configuration editor's written scalars (D214): an opened value (`config-value-view.ts`) is
+// written back as YAML with the frontend's writer (frontend/src/js/manage/config-scalar.ts, writeScalar), whose contract
 // is that yaml.v3 reads its text back as exactly the value. config-scalar.test.ts writes each value of
 // testdata/config-scalar-vectors.json at the block indents 2 and 4, prose on and off, into
 // testdata/config-scalar-written.json, each in a document that holds it as the value of `k`, followed by

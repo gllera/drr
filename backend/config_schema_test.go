@@ -1,8 +1,8 @@
 package main
 
 // D214: the configuration document's schema, which drr gen-ts writes into
-// frontend/src/js/config-schema.gen.ts for the editor's assists (colors, the value box, the
-// suggestions, the documentation cards). Its members come from the Go types by reflection and
+// frontend/src/js/config-schema.gen.ts for the editor's assists (colors, an opened value
+// (`config-value-view.ts`), the suggestions, the documentation cards). Its members come from the Go types by reflection and
 // their docs and hints from fieldDocs, so a member added to the document without a doc fails here,
 // naming its path, and once documented `make generate` alone brings it to the editor.
 

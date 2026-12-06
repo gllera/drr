@@ -13,8 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The configuration editor's scalar vectors (D214): the ground truth of the frontend's
-// value box, which reads one YAML scalar out of the editor's text, in any of the five styles, and
+// The configuration editor's scalar vectors (D214): the ground truth of an opened value
+// (`config-value-view.ts`), which reads one YAML scalar out of the editor's text, in any of the five styles, and
 // writes a value back. Each corpus value is encoded by the real library (yaml.v3) in every style, at
 // depth 0 (`k: v`), at depth 1 (`a:\n  b: v`) and as a list item (`p:\n  - v`), and docToYAML's own
 // form of it is added. A form is kept only when yaml.v3 itself reads it back as exactly the value, in
@@ -134,8 +134,8 @@ func scalarMap(k string, v *yaml.Node) *yaml.Node {
 	return &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{scalarStr(k, 0), v}}
 }
 
-// scalarCorpus is the values: the codec tests' tricky strings, emoji included, and the shapes the
-// value box meets.
+// scalarCorpus is the values: the codec tests' tricky strings, emoji included, and the shapes an
+// opened value (`config-value-view.ts`) meets.
 func scalarCorpus() []string {
 	words := strings.Fields(yamlProse(400))
 	vals := append([]string(nil), yamlTrickyStrings...)
@@ -244,6 +244,6 @@ func TestConfigScalarVectors(t *testing.T) {
 	}
 	if !bytes.Equal(disk, b) {
 		t.Fatalf("%s is stale against yaml.v3: run `go test -run TestConfigScalarVectors -update-scalar-vectors`, "+
-			"then make the frontend's value box read the new vectors", scalarVectorsFile)
+			"then make the frontend's scalar codec (config-scalar.ts) read the new vectors", scalarVectorsFile)
 	}
 }

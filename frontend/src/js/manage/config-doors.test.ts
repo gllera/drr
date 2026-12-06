@@ -1,5 +1,5 @@
 // manage/config-doors.test.ts — what a click on the configuration text opens (D215): one case per
-// row of the doors table (config-doors.ts's header), over the document of config-value-box.test.ts with
+// row of the doors table (config-doors.ts's header), over the document of D214's value box tests with
 // a comment line, a `tags: []` key, a tag item and a bool and a fixed choice added.
 import { describe, expect, it } from "vitest"
 

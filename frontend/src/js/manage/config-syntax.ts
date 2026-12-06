@@ -1,7 +1,7 @@
 // manage/config-syntax.ts — the configuration editor's line reader (D214): a tolerant,
 // DOM-free reading of the YAML document that gives every line its tokens and its path. It is not a
 // parser and judges nothing: the server reads the document (Review, Apply, the live check), and this
-// only says what each character is, for the colors, the value box, the suggestions and the cards.
+// only says what each character is, for the colors, the navigation, the suggestions and the cards.
 //
 // scan(text, schema) reads the whole text in one pass, line by line (a line ends at "\n"; a "\r" before
 // it is a blank). Each line gets its tokens {from, to, kind} in document offsets, in order and never

@@ -1,6 +1,6 @@
-// manage/config-scalar.ts — the value box's YAML scalar codec (D214): it reads the text value
-// on a line of the configuration document, in any of YAML's five styles, and writes a value back as YAML
-// that reads as exactly that value. DOM-free, and naming no member of the document.
+// manage/config-scalar.ts — the YAML scalar codec of an opened value (config-value-view.ts; D214): it
+// reads the text value on a line of the configuration document, in any of YAML's five styles, and writes a
+// value back as YAML that reads as exactly that value. DOM-free, and naming no member of the document.
 //
 // readScalar(text, pos) is the value scalar on pos's line: a mapping value (`key: v`, after any `- `) or
 // a list item (`- v`), wherever on the line pos is, key and indentation included. It reads plain, single-
@@ -50,7 +50,7 @@
 // deeper, a blank line under keep chomping, a line whose leading whitespace holds a tab: takesIn), the
 // value on one line, double-quoted when it has line breaks. No byte outside the scalar's span and that
 // comment changes. Null when the value is sc's. The edit may still not read back as the value (a quoted
-// value before a line whose leading whitespace holds a tab breaks the document): the value box reads it
+// value before a line whose leading whitespace holds a tab breaks the document): an opened value reads it
 // back before writing it, and declines what does not.
 //
 // The backend pins the codec both ways: backend/testdata/config-scalar-vectors.json (yaml.v3's forms of
@@ -610,7 +610,7 @@ const isBlockText = (s: string): boolean => s.charCodeAt(0) === PIPE || s.charCo
 // leading whitespace holds a tab (valid after a plain value only) counts too: past the block's column a
 // block takes it in as text, before it the document breaks. Written on one line instead, the value is
 // plain, which takes the line in as blanks as the value before did, or quoted, which breaks the document
-// there; the reader then refuses it (tabLeads), so the value box declines the write.
+// there; the reader then refuses it (tabLeads), so an opened value declines the write.
 function takesIn(t: string, end: number, indent: number, keep: boolean): boolean {
    for (let ls = end + 1; ls < t.length; ls = lineEnd(t, ls) + 1) {
       const le = lineEnd(t, ls)

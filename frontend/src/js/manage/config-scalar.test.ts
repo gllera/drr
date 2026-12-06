@@ -1,5 +1,5 @@
 // @vitest-environment node
-// manage/config-scalar.test.ts — the value box's scalar codec (D214), pinned to yaml.v3 both
+// manage/config-scalar.test.ts — an opened value's scalar codec (D214), pinned to yaml.v3 both
 // ways. readScalar reads every form backend/testdata/config-scalar-vectors.json holds (yaml.v3's own
 // writing of a corpus of values, in each style it keeps, and docToYAML's), at the form's line and column
 // and anywhere on the scalar's lines. writeScalar's text, at indents 2 and 4, prose on and off, reads back

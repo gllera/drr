@@ -1,8 +1,9 @@
 package main
 
 // The configuration document's schema (D214): the tree the configuration editor's
-// assists (colors, the value box, suggestions, documentation cards) read to know what each member
-// of the document is, written into frontend/src/js/config-schema.gen.ts by drr gen-ts.
+// assists (colors, an opened value (`config-value-view.ts`), suggestions, documentation cards) read to
+// know what each member of the document is, written into frontend/src/js/config-schema.gen.ts by drr
+// gen-ts.
 //
 // The members and their kinds come from the Go types of the document by reflection: configDoc and
 // every type it holds, by their JSON names, in document order, an embedded struct's members inlined

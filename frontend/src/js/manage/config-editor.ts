@@ -100,9 +100,9 @@
 // scroll a box it focuses to the selection's end). An undo or redo opens the folds hiding its
 // selection's ends and scrolls the caret's row into view.
 //
-// The hooks (D214): the assists (colors, live errors, the value box, suggestions and
-// the documentation cards) are views over the editor, built on these alone. Lines are 0-based and
-// offsets the document's (text()), never the box's.
+// The hooks (D214): the assists (colors, live errors, suggestions and the documentation cards) and the
+// navigation (config-nav.ts, D215) are views over the editor, built on these alone. Lines are
+// 0-based and offsets the document's (text()), never the box's.
 //   - The elements: main (a layer under the box goes in it, before the box), the overlay (over the
 //     box's client area, clipped to it: what goes in it takes the pointer only where it says so) and
 //     the margin. geometry() is the measure of the last draw (the line height, the padding, the
@@ -130,9 +130,10 @@
 //     caretPositionFromPoint (or caretRangeFromPoint), and the character before or after that
 //     caret whose box holds the point is the one, wide glyphs and emoji included. With no layout
 //     (jsdom) both fall back to code points × the character width.
-//   - replace(from, to, text) is the operator's explicit replacement (the value box's Done, a
-//     suggestion taken): the one input that may replace a span holding hidden lines (D209's rule
-//     binds what the box sends, not this). Its line breaks are written "\n", as a load writes them.
+//   - replace(from, to, text) is the operator's explicit replacement (an opened value written back,
+//     config-value-view.ts; a suggestion taken): the one input that may replace a span holding hidden
+//     lines (D209's rule binds what the box sends, not this). Its line breaks are written "\n", as a load
+//     writes them.
 //     It goes through the model (a fold it touches opens, as an edit through a fold), as one
 //     "other" step whose undo also closes again the folds it opened (and a redo's, those the redo
 //     opened), leaving every other fold as it is then; the caret goes after the text, its fold
@@ -1068,8 +1069,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          const col = colAt(model.lineText(line), row, x + box.scrollLeft - padLeft, clientX, clientY)
          return col === null ? null : model.lineStart(line) + col
       },
-      // The operator's explicit replacement (the value box's Done, a suggestion taken): [from, to)
-      // of the document becomes text, its line breaks "\n", whatever folds it crosses, as one
+      // The operator's explicit replacement (an opened value written back, a suggestion taken): [from,
+      // to) of the document becomes text, its line breaks "\n", whatever folds it crosses, as one
       // "other" step whose undo closes again the folds it opened; the caret after the text, shown.
       // Nothing while read-only or during a composition, and nothing for the text already there; a
       // span outside the text throws.

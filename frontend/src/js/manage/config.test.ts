@@ -15,7 +15,10 @@
 // The text is the folding editor (config-editor.ts, D209): the box
 // shows the document minus its folded lines, so a test reads the whole
 // document through doc() (select all, copy) and replaces it by a select-all
-// paste. The last describe is the folding's own.
+// paste. The folding, the navigation (config-nav.ts, D215: the path
+// in the title row, a value opened in the box's place and written back before
+// Review posts and before the leave check compares) and the live check have a
+// describe each, last.
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { shimDialog } from "../testkit/dialog"
@@ -251,7 +254,7 @@ describe("drawing", () => {
       expect(errors()).toEqual([])
    })
 
-   it("the box's description names the assists' keys after the folding's (D214)", () => {
+   it("the box's description names the doors and the assists' keys after the folding's (D214, D215)", () => {
       stubFetch({})
       draw()
       const desc = document.getElementById(text().getAttribute("aria-describedby")!.split(" ")[0])!
@@ -259,8 +262,10 @@ describe("drawing", () => {
       expect(desc.textContent).toBe(
          "List entries are folded. Expand all shows every line. " +
             "Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it. " +
-            "F2 edits the value at the cursor in a box; Ctrl+Space suggests what goes there; " +
-            "Ctrl+Shift+Space says what the field at the cursor does.",
+            "Click a field's name, or the dash of a list entry, to open it: a section shows alone, a value opens " +
+            "as plain text. Alt+click places the cursor instead. F2 opens what is at the cursor, and Escape goes " +
+            "back up a level; Ctrl+Space suggests what goes there; Ctrl+Shift+Space says what the field at the " +
+            "cursor does.",
       )
    })
 
@@ -1237,6 +1242,165 @@ describe("folding (D209)", () => {
       button("Back to editing").click()
       expect(document.activeElement).toBe(t)
       expect(selected(t)).toBe("Foo")
+   })
+})
+
+// The navigation (config-nav.ts, D215), as the editor mounts it in place of D214's value box:
+// the path in the title row, a value opened in the box's place, written back before Review posts and
+// before the leave check compares, and closed before an error's link moves. F2 opens a value here: jsdom
+// lays nothing out for a click (config-nav.test.ts gives the box a geometry; the real mouse is the browser
+// suite's).
+describe("navigation (D215)", () => {
+   // A feed whose title cannot be written back as two lines: the line under it is indented with a tab
+   // where the written block's lines would be (config-scalar.ts's tabLeads).
+   const TABBED = [
+      "feeds:",
+      "  - id: 12",
+      "    title: Foo",
+      "      \t# a note",
+      "    url: https://example.com/foo.xml",
+      "",
+   ].join("\n")
+   const DECLINED = "This value cannot be written here as typed. Edit it in the text instead."
+   // The caret in the box's first `find`, then F2: what is on its line opens.
+   const f2At = (find: string): void => {
+      const t = text()
+      const i = t.value.indexOf(find)
+      if (i < 0) throw new Error(`the box has no "${find}"`)
+      t.focus()
+      t.setSelectionRange(i, i)
+      key(t, { key: "F2", code: "F2" })
+   }
+   const field = (): HTMLTextAreaElement | null => root().querySelector("textarea.srr-config-value-text")
+   const setField = (v: string): void => {
+      const ta = field()!
+      ta.value = v
+      ta.dispatchEvent(new Event("input", { bubbles: true }))
+   }
+   const path = (): HTMLElement => root().querySelector<HTMLElement>("nav.srr-config-path")!
+
+   it("the path sits in the title row before the fold buttons, and hides with them while the list shows (D215)", async () => {
+      stubFetch({ "POST /api/config/plan": [json(200, PLAN)] })
+      draw()
+      const top = root().querySelector<HTMLElement>(".srr-config-top")!
+      expect([...top.children].map((c) => c.className)).toEqual(["srr-config-path", "srr-config-fold"])
+      expect(path().getAttribute("aria-label")).toBe("Configuration path")
+      expect(path().textContent).toBe("Configuration")
+      // The edit pane holds the navigation's field, the editor in it.
+      expect(text().closest(".srr-config-field")!.parentElement!.className).toBe("srr-config-edit")
+      edit(EDITED)
+      button("Review changes").click()
+      await settle()
+      expect(visible(path())).toBe(false)
+      button("Back to editing").click()
+      expect(visible(path())).toBe(true)
+   })
+
+   it("Review writes an edited open value back, then posts the text it wrote (D215)", async () => {
+      const calls = stubFetch({ "POST /api/config/plan": [json(200, PLAN)] })
+      draw()
+      button("Expand all").click()
+      f2At("Foo")
+      expect(field()!.value).toBe("Foo")
+      expect(path().textContent).toBe("Configuration›feeds›12 Foo›title")
+      // A raw value has nothing to fold.
+      expect(button("Expand all").disabled).toBe(true)
+      expect(button("Collapse all").disabled).toBe(true)
+      setField("Foo 🔥")
+      button("Review changes").click()
+      await settle()
+      expect(field()).toBeNull()
+      expect(writes(calls)).toEqual([
+         {
+            method: "POST",
+            path: "/api/config/plan",
+            body: { base: OPENED, yaml: OPENED.replace("title: Foo", "title: Foo 🔥") },
+         },
+      ])
+      expect(lines()).toHaveLength(2)
+   })
+
+   it("Review with an open value that cannot be written back posts nothing, the value kept with its message (D215)", async () => {
+      const calls = stubFetch({})
+      draw(TABBED)
+      button("Expand all").click()
+      f2At("Foo")
+      setField("a\nb")
+      button("Review changes").click()
+      await settle()
+      expect(writes(calls)).toEqual([])
+      expect(field()!.value).toBe("a\nb")
+      expect(root().querySelector(".srr-config-value-err")!.textContent).toBe(DECLINED)
+      expect(button("Review changes").disabled).toBe(false)
+      expect(text().readOnly).toBe(false)
+      // The leave check cannot write it either: it asks, and Keep editing goes back to the value.
+      const asked = ed.leaveCheck()
+      expect(await now(asked)).toBe("pending")
+      button("Keep editing").click()
+      expect(await asked).toBe(false)
+      expect(document.activeElement).toBe(field())
+      expect(doc()).toBe(TABBED)
+   })
+
+   it("the leave check writes an open value back first: unchanged, it answers yes at once; edited, it asks (D215)", async () => {
+      stubFetch({})
+      draw()
+      button("Expand all").click()
+      f2At("Foo")
+      expect(await now(ed.leaveCheck())).toBe(true)
+      expect(field()).toBeNull()
+      expect(doc()).toBe(OPENED)
+      expect(button("Expand all").disabled).toBe(false)
+      expect(button("Collapse all").disabled).toBe(false)
+
+      f2At("Foo")
+      setField("Food")
+      expect(await now(ed.leaveCheck())).toBe("pending")
+      expect(field()).toBeNull()
+      expect(doc()).toBe(OPENED.replace("title: Foo", "title: Food"))
+   })
+
+   it("an error's link closes an open value, then selects its line (D215)", async () => {
+      await review(json(400, { error: "x", errors: [{ line: 5, message: "m" }] }))
+      f2At("Foo")
+      expect(field()).not.toBeNull()
+      root().querySelector<HTMLButtonElement>("button.srr-config-line")!.click()
+      expect(field()).toBeNull()
+      expect(document.activeElement).toBe(text())
+      expect(selected(text())).toBe("    url: https://example.com/foo.xml")
+   })
+
+   it("leaving the page asks while an open value is edited, over a document that is not (D215)", () => {
+      stubFetch({})
+      draw()
+      button("Expand all").click()
+      // beforeunload as the browser fires it: asked when cancelled with a returnValue.
+      const asks = (): boolean => {
+         const e = new Event("beforeunload", { cancelable: true })
+         Object.defineProperty(e, "returnValue", { value: "", writable: true })
+         window.dispatchEvent(e)
+         return e.defaultPrevented && Boolean((e as BeforeUnloadEvent).returnValue)
+      }
+      f2At("Foo")
+      expect(asks()).toBe(false)
+      setField("Food")
+      expect(text().value).toBe(OPENED) // nothing written: the value is still open
+      expect(asks()).toBe(true)
+      setField("Foo")
+      expect(asks()).toBe(false)
+   })
+
+   it("dispose closes an open value unwritten (D215)", () => {
+      stubFetch({})
+      draw()
+      button("Expand all").click()
+      f2At("Foo")
+      setField("Food")
+      ed.dispose()
+      expect(field()).toBeNull()
+      expect(text().closest("[hidden]")).toBeNull()
+      // Nothing written: the box shows the document as it opened, every line open.
+      expect(text().value).toBe(OPENED)
    })
 })
 

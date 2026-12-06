@@ -1179,8 +1179,8 @@ describe("layout", () => {
    })
 })
 
-// D214: the hooks the editor's assists (colors, live errors, the value box,
-// suggestions, the documentation cards) are views over, so none of them edits the editor itself.
+// D214: the hooks the editor's assists (colors, live errors, suggestions, the documentation cards)
+// and its navigation (D215) are views over, so none of them edits the editor itself.
 // D209's invariants hold through them: only replace, the operator's explicit action, replaces a span
 // holding hidden lines, as one undo step.
 describe("the hooks (D214)", () => {

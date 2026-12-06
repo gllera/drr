@@ -84,10 +84,11 @@
 //
 // The API: editor() is the editor on show (null for a raw value); pending() whether an open value differs
 // from what it opened with; closeValues() leaves every open value, innermost first, and is false (that
-// value staying open) at a refusal; onMove(fn) runs fn synchronously after every move (a section entered
-// or left, a value opened or closed), once per action however many levels it crossed; dispose() disposes
-// every value level unwritten, shows the whole document again (leave) with its box's own name, and stops
-// listening.
+// value staying open) at a refusal; focus() focuses the box of the level on show: an open value's field
+// (a spec's nested editor) or the editor's; onMove(fn) runs fn synchronously after every move (a section
+// entered or left, a value opened or closed), once per action however many levels it crossed; dispose()
+// disposes every value level unwritten, shows the whole document again (leave) with its box's own name,
+// and stops listening.
 //
 // No member of the document is named here: what a place is comes from the schema passed in.
 
@@ -105,6 +106,7 @@ export interface Nav {
    editor(): FoldEditor | null // the editor on show (the document's, or an opened spec's); null for a raw value
    pending(): boolean // an open value differs from what it opened with
    closeValues(): boolean // commit and close every open value, innermost first; false, and stays, at a refusal
+   focus(): void // the focus to the box on show: an open value's field, or the editor's
    onMove(fn: () => void): () => void // after every move: a section entered or left, a value opened or closed
    dispose(): void
 }
@@ -549,6 +551,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
             while (levels.length > 1) if (!leaveTop()) return false
             return true
          }),
+      focus: focusTop,
       onMove(fn: () => void): () => void {
          moves.add(fn)
          return () => void moves.delete(fn)

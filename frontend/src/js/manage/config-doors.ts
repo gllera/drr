@@ -5,7 +5,7 @@
 // doorAt(syn, schema, pos, regionEnd) is the door at a document position, or null. regionEnd(line) is the
 // fold model's (config-fold.ts): >= 0 for a line that opens a foldable region (a section), -1 for none. A
 // Door says what opens: a `section` (the part of the document a key or a list item heads), a `value` (a
-// text the value box edits raw) or a `select` (a number, a yes/no or a fixed choice, edited in a small
+// text opened raw in the box's place) or a `select` (a number, a yes/no or a fixed choice, edited in a small
 // popup). Its [from, to) is the door itself, for the hover underline: the key token, or for a dash door
 // [line start, dash + 1); a value or select door reached through a key has the key's span, through a dash
 // the dash area's. `line` is the 0-based line of pos. The rules, for pos on line L:
@@ -33,7 +33,7 @@
 // on its name.
 //
 // headOf(syn, path) is the first line whose path starts with `path` (the line that heads a section; -1
-// for [] or when no line does). isText, words, memberValue and samePath come from config-value-box.ts
+// for [] or when no line does). isText, words, memberValue and samePath come from D214's value box
 // unchanged: a path in words names a key as itself and a list item by the values of its node's `label`
 // members (`new` in place of the first when the item has none), else by its 1-based index.
 //
