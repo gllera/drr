@@ -224,3 +224,16 @@ func TestSanitizeGapWarnsForAI(t *testing.T) {
 		t.Fatalf("want one WARN naming #ai, got:\n%s", got)
 	}
 }
+
+// #ai fetches no page: its reason says what it writes is stored unsanitized,
+// while #readability's stays about the page it fetches (D218 B7).
+func TestSanitizeGapReasonByStep(t *testing.T) {
+	got := sanitizeGap([]string{"#sanitize", "#ai name=x"}, false)
+	if want := "#ai runs after #sanitize, so what it writes is stored unsanitized"; got != want {
+		t.Errorf("#ai: sanitizeGap = %q, want %q", got, want)
+	}
+	got = sanitizeGap([]string{"#sanitize", "#readability"}, false)
+	if want := "#readability runs after #sanitize, so the page it fetches is stored unsanitized"; got != want {
+		t.Errorf("#readability: sanitizeGap = %q, want %q", got, want)
+	}
+}

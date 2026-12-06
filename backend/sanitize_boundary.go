@@ -58,12 +58,16 @@ func sanitizeGap(steps []string, isDefault bool) string {
 	if last < 0 {
 		return "no #sanitize step: the feed's markup is stored as fetched"
 	}
+	after := mod.StepName(steps[last])
 	for _, s := range steps[last+1:] {
 		switch name := mod.StepName(s); {
 		case !strings.HasPrefix(name, "#"):
-			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, mod.StepName(steps[last]))
+			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, after)
+		case name == "#ai":
+			// D218 B7: #ai fetches no page; what it writes is the card.
+			return fmt.Sprintf("%s runs after %s, so what it writes is stored unsanitized", name, after)
 		case mod.RemoteMarkup(name):
-			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, mod.StepName(steps[last]))
+			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, after)
 		}
 	}
 	return ""
