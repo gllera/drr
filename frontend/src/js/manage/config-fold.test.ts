@@ -524,3 +524,303 @@ describe("edits through folds", () => {
       expect(edits, `100 edits: ${edits} ms`).toBeLessThan(5000)
    }, 60_000)
 })
+
+// D215: the scope, one section of the document shown alone.
+describe("the scope", () => {
+   const SCOPED = [
+      "version: 1", // 0
+      "feeds:", // 1
+      "  - id: 1", // 2: the item scoped below
+      "    title: One",
+      "    url: https://one.example.com/rss", // 4
+      "  - id: 2", // 5
+      "    title: Two",
+      "    url: https://two.example.com/rss", // 7
+      "categories:", // 8
+      "  - id: 3", // 9
+      "    path: AI",
+      "", // 11
+   ].join("\n")
+   const lines = SCOPED.split("\n")
+   const ITEM = 2
+
+   it("a scope shows its head line and its region alone", () => {
+      const x = m(SCOPED)
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      expect(x.folded(ITEM)).toBe(false)
+      expect(x.projection()).toBe(lines.slice(2, 5).join("\n"))
+      expect(x.rows()).toEqual([2, 3, 4])
+      expect(x.rows()).not.toContain(-1)
+      const s = x.scope()!
+      expect(s).toEqual({ from: x.lineStart(2), to: x.lineStart(4) + lines[4].length })
+      expect(x.boxToDoc(0)).toBe(s.from)
+      expect(x.boxToDoc(x.projection().length)).toBe(s.to)
+      expect(x.rowAt(x.projection().length)).toBe(2)
+      // A section: its head line and every line of its region.
+      x.setScope(1)
+      expect(x.projection()).toBe(lines.slice(1, 8).join("\n"))
+      // A line with no region is a section of one line.
+      x.setScope(3)
+      expect(x.projection()).toBe(lines[3])
+      // A line out of range changes nothing.
+      x.setScope(99)
+      x.setScope(-1)
+      expect(x.scope()).toEqual({ from: x.lineStart(3), to: x.lineStart(3) + lines[3].length })
+   })
+
+   it("a scope's regions end at its last line", () => {
+      const x = m(SCOPED)
+      x.fold(9)
+      x.setScope(ITEM)
+      const { to } = x.scope()!
+      x.apply({ from: to, to, text: "\nfoo:" })
+      expect(x.projection()).toBe(lines.slice(2, 5).join("\n") + "\nfoo:")
+      const s = x.scope()!
+      const [a, b] = [x.lineOf(s.from), x.lineOf(s.to)]
+      expect([a, b]).toEqual([2, 5])
+      for (let l = a; l <= b; l++) expect(x.regionEnd(l)).toBeLessThanOrEqual(b)
+      // Clipped, foo: holds no line after it; the head ends where foo: closes it.
+      expect(x.regionEnd(5)).toBe(-1)
+      expect(x.regionEnd(2)).toBe(4)
+      // The lines outside keep their regions: feeds: ends where foo: closes it, the item after it its own.
+      expect(x.regionEnd(1)).toBe(4)
+      expect(x.regionEnd(6)).toBe(8)
+      x.foldAll()
+      expect(x.folded(ITEM)).toBe(false)
+      expect(x.foldedLines()).toEqual([10])
+      x.unfoldAll()
+      expect(x.foldedLines()).toEqual([10])
+      x.clearScope()
+      expect(x.scope()).toBeNull()
+      expect(x.foldedLines()).toEqual([10])
+      // Unclipped again, foo: holds the second item.
+      expect(x.regionEnd(5)).toBe(8)
+   })
+
+   it("Collapse all folds the span's regions but the head's; Expand all opens the span's alone", () => {
+      const x = m(SCOPED)
+      x.fold(9)
+      x.setScope(1)
+      x.foldAll()
+      expect(x.foldedLines()).toEqual([2, 5, 9])
+      expect(x.projection()).toBe(["feeds:", "  - id: 1", "  - id: 2", ""].join("\n"))
+      x.unfoldAll()
+      expect(x.foldedLines()).toEqual([9])
+      expect(x.projection()).toBe(lines.slice(1, 8).join("\n"))
+   })
+
+   it("edits inside the span move its ends", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      const item = lines.slice(2, 5).join("\n")
+      let s = x.scope()!
+      x.apply({ from: s.to, to: s.to, text: "\n  - x" })
+      expect(x.projection()).toBe(item + "\n  - x")
+      expect(x.scope()).toEqual({ from: s.from, to: s.to + 6 })
+      s = x.scope()!
+      x.apply({ from: s.from, to: s.from, text: "# c\n" })
+      expect(x.scope()).toEqual({ from: s.from, to: s.to + 4 })
+      expect(x.projection()).toBe("# c\n" + item + "\n  - x")
+      s = x.scope()!
+      const before = x.text
+      const inv = x.apply({ from: s.from, to: s.to, text: "" })
+      expect(x.scope()).toEqual({ from: s.from, to: s.from })
+      expect(x.projection()).toBe("")
+      expect(x.rows()).toEqual([2])
+      expect(x.boxToDoc(0)).toBe(s.from)
+      expect(x.text).toBe(before.slice(0, s.from) + before.slice(s.to))
+      // An insertion into the empty span lands inside it: the inverse gives the span back.
+      x.apply(inv)
+      expect(x.text).toBe(before)
+      expect(x.scope()).toEqual(s)
+   })
+
+   it("a change outside the span drops the scope", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      x.apply({ from: 0, to: 0, text: "x" })
+      expect(x.scope()).toBeNull()
+      expect(x.projection()).toBe(x.text)
+      // One that crosses an end drops it too.
+      x.setScope(ITEM)
+      const { to } = x.scope()!
+      x.apply({ from: to, to: to + 1, text: "" })
+      expect(x.scope()).toBeNull()
+   })
+
+   it("load drops the scope", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      x.load(SCOPED)
+      expect(x.scope()).toBeNull()
+      expect(x.projection()).toBe(SCOPED)
+   })
+
+   it("docToBox clamps an offset outside the span", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      const len = x.projection().length
+      expect(x.docToBox(0)).toBe(0)
+      expect(x.docToBox(x.lineStart(ITEM) - 1)).toBe(0)
+      expect(x.docToBox(x.lineStart(6))).toBe(len)
+      expect(x.docToBox(x.text.length)).toBe(len)
+      expect(x.docToBox(x.lineStart(3) + 4)).toBe(lines[2].length + 1 + 4)
+   })
+
+   // The box ends where the span does: a span whose last line a fold hides ends with an end row, as a
+   // document whose last line is hidden does, mapped to the span's end.
+   it("a fold hiding the span's last line leaves an end row that maps to the span's end", () => {
+      const x = m(SCOPED)
+      x.setScope(1)
+      x.fold(5)
+      const s = x.scope()!
+      expect(x.projection()).toBe(lines.slice(1, 6).join("\n") + "\n")
+      expect(x.rows()).toEqual([1, 2, 3, 4, 5, -1])
+      const end = x.projection().length
+      expect(x.boxToDoc(end)).toBe(s.to)
+      expect(x.boxToDoc(end, "before")).toBe(x.lineStart(6))
+      expect(x.runBefore(end)).toBe(5)
+      // Typed on the end row, text goes on a new line after the hidden one, inside the span.
+      const c = x.boxChange(end, end, "x")
+      expect(c).toEqual({ from: s.to, to: s.to, text: "\nx" })
+      x.apply(c)
+      expect(x.folded(5)).toBe(true)
+      expect(x.projection()).toBe(lines.slice(1, 6).join("\n") + "\nx")
+      expect(x.scope()).toEqual({ from: s.from, to: s.to + 2 })
+      // A selection of the whole box takes the whole span.
+      const all = x.projection().length
+      const before = x.text
+      const span = x.scope()!
+      x.apply(x.boxChange(0, all, ""))
+      expect(x.text).toBe(before.slice(0, span.from) + before.slice(span.to))
+   })
+
+   it("a fold whose region changes when the scope goes opens", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      // The head dedented: clipped, its region still ends at the span's last line.
+      x.apply({ from: x.lineStart(ITEM), to: x.lineStart(ITEM) + 2, text: "" })
+      expect(x.regionEnd(ITEM)).toBe(4)
+      expect(x.fold(ITEM)).toBe(true)
+      x.fold(9)
+      x.clearScope()
+      expect(x.regionEnd(ITEM)).toBe(7)
+      expect(x.folded(ITEM)).toBe(false)
+      expect(x.folded(9)).toBe(true)
+   })
+
+   // A change outside the span drops the scope first: the folds meet it as with no scope (D209's
+   // touched rule, the run's end E past its closing line break).
+   it("a change that drops the scope meets the folds as with no scope", () => {
+      const text = "a:\n  b:\n    c: 1\nfoo: x\n"
+      const folds = (scoped: boolean): number[] => {
+         const x = m(text)
+         if (scoped) x.setScope(0)
+         x.fold(1)
+         // An undo of "\nfoo: x" typed at the root after the span's last line: a removal from its end.
+         const to = x.lineStart(2) + "    c: 1".length
+         x.apply({ from: to, to: to + "\nfoo: x".length, text: "" })
+         expect(x.scope()).toBeNull()
+         return x.foldedLines()
+      }
+      expect(folds(false)).toEqual([])
+      expect(folds(true)).toEqual([])
+   })
+
+   // D209's touched rule holds for an outside fold too: one that holds the span opens on an edit
+   // inside it, so the edited lines show once the scope goes; one that does not stays folded.
+   it("an edit inside the span opens an outside fold that holds it, and no other", () => {
+      const x = m(SCOPED)
+      x.fold(1)
+      x.fold(9)
+      x.setScope(ITEM)
+      expect(x.projection()).toBe(lines.slice(2, 5).join("\n"))
+      expect(x.foldedLines()).toEqual([1, 9])
+      const p = x.lineStart(3) + 4
+      x.apply({ from: p, to: p, text: "x" })
+      expect(x.scope()).not.toBeNull()
+      expect(x.foldedLines()).toEqual([9])
+      x.clearScope()
+      expect(x.projection()).toContain("    xtitle: One\n")
+   })
+
+   it("innermostUnfolded looks no higher than the span's head", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      expect(x.innermostUnfolded(3)).toBe(2)
+      x.fold(2)
+      expect(x.innermostUnfolded(2)).toBe(-1)
+   })
+
+   it("random edits and folds under a scope: the box is the span's projection, and maps inside it", () => {
+      const texts = ["", "x", "\n", "  ", "- id: 9\n", "    title: T\n", "k:"]
+      for (const seed of [11, 12, 13]) {
+         const rnd = mulberry32(seed)
+         const pick = (n: number) => Math.floor(rnd() * n)
+         for (const base of [DOC, DOC.slice(0, -1)]) {
+            const x = m(base)
+            x.foldEntries()
+            for (let step = 0; step < 1500; step++) {
+               const ctx = `seed ${seed}, step ${step}`
+               if (x.text.length < base.length / 3) {
+                  x.load(base)
+                  x.foldEntries()
+               }
+               if (x.scope() === null || rnd() < 0.03) x.setScope(pick(x.lineCount()))
+               const k = rnd()
+               if (k < 0.2) {
+                  const l = pick(x.lineCount())
+                  if (rnd() < 0.5) x.fold(l)
+                  else x.unfold(l)
+               } else if (k < 0.25) {
+                  if (rnd() < 0.5) x.foldAll()
+                  else x.unfoldAll()
+               } else if (k < 0.3) {
+                  // A document change anywhere, as an undo replays one: outside the span it drops the scope.
+                  const from = pick(x.text.length + 1)
+                  x.apply({ from, to: Math.min(x.text.length, from + pick(6)), text: texts[pick(texts.length)] })
+               } else {
+                  const before = x.projection()
+                  const from = rnd() < 0.1 ? before.length : pick(before.length + 1)
+                  const to = rnd() < 0.4 ? from : Math.min(before.length, from + pick(12))
+                  const text = texts[pick(texts.length)]
+                  const folds = x.foldedLines().length
+                  x.apply(x.boxChange(from, to, text, rnd() < 0.5 ? "after" : "before"))
+                  expect(x.scope(), ctx).not.toBeNull()
+                  if (x.foldedLines().length === folds)
+                     expect(x.projection(), ctx).toBe(before.slice(0, from) + text + before.slice(to))
+               }
+               const s = x.scope()
+               if (s === null) {
+                  expect(x.projection(), ctx).toBe(naiveProjection(x.text, x.foldedLines()))
+                  continue
+               }
+               const [a, b] = [x.lineOf(s.from), x.lineOf(s.to)]
+               expect(s.from, ctx).toBe(x.lineStart(a))
+               expect(s.to, ctx).toBe(x.lineStart(b) + x.lineText(b).length)
+               const span = x.text.slice(s.from, s.to)
+               const inSpan = x.foldedLines().filter((l) => a <= l && l <= b)
+               expect(x.projection(), ctx).toBe(
+                  naiveProjection(
+                     span,
+                     inSpan.map((l) => l - a),
+                  ),
+               )
+               const regions = new Map<number, number>()
+               for (let l = a; l <= b; l++) if (x.regionEnd(l) >= 0) regions.set(l - a, x.regionEnd(l) - a)
+               expect(regions, ctx).toEqual(naiveRegions(span))
+               for (const f of x.foldedLines()) expect(x.regionEnd(f), ctx).toBeGreaterThanOrEqual(0)
+               const p = x.projection()
+               const endRow = x.rows()[x.rows().length - 1] === -1
+               for (let q = 0; q <= p.length; q++) {
+                  const d = x.boxToDoc(q)
+                  if (d < s.from || d > s.to) expect.unreachable(`${ctx}: box ${q} maps to ${d}, outside the span`)
+                  if (endRow && q === p.length) continue
+                  if (x.docToBox(d) !== q) expect(x.docToBox(d), `${ctx}, box ${q}`).toBe(q)
+               }
+            }
+         }
+      }
+   }, 300_000)
+})

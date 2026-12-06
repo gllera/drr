@@ -1568,3 +1568,273 @@ describe("the hooks (D214)", () => {
       expect(log).toEqual([])
    })
 })
+
+// D215: the scope, one section of the document shown alone in the box.
+describe("the scope", () => {
+   // The box under a scope: the projection of the span read as a document, by the folds of its lines.
+   const sinv = (): void => {
+      const s = ed.scope()!
+      const last = s.line + ed.text().slice(s.from, s.to).split("\n").length - 1
+      const folds = ed
+         .folded()
+         .map((l) => l - 1)
+         .filter((l) => s.line <= l && l <= last)
+      expect(ed.box.value).toBe(
+         naiveProjection(
+            ed.text().slice(s.from, s.to),
+            folds.map((l) => l - s.line),
+         ),
+      )
+   }
+   // The feed with id 0, lines 30–34, as the box shows it entered: no line break after its last line.
+   const FEED0_BOX = lines.slice(30, 35).join("\n")
+   const FEED0_END = lineStart(34) + lines[34].length
+   // The folds outside the feeds: section (1-based), which no operation on it moves.
+   const OUTSIDE = ENTRY_FOLDS.filter((l) => l < 29).map((l) => l + 1)
+   const listen = (): string[] => {
+      const log: string[] = []
+      ed.onChange(() => log.push("change"))
+      ed.onScope(() => log.push("scope"))
+      ed.onCaret(() => log.push("caret"))
+      return log
+   }
+
+   it("enter shows one section and leave the whole document, the selection kept", () => {
+      const log = listen()
+      ed.box.scrollTop = 40
+      ed.box.scrollLeft = 7
+      ed.enter(30)
+      expect(ed.box.value).toBe(FEED0_BOX)
+      expect(nums()).toEqual(["31", "32", "33", "34", "35"])
+      expect(ed.scope()).toEqual({ from: lineStart(30), to: FEED0_END, line: 30 })
+      expect(ed.regionEnd(30)).toBe(34)
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([0, 0])
+      expect([ed.box.scrollTop, ed.box.scrollLeft]).toEqual([0, 0])
+      expect(log.splice(0)).toEqual(["scope", "caret"])
+      expect(ed.text()).toBe(DOC)
+      sinv()
+      const t = ed.box.value.indexOf("Alpha")
+      ed.box.setSelectionRange(t, t + 5)
+      const at = toDoc(t)
+      ed.leave()
+      expect(ed.scope()).toBeNull()
+      expect(log.splice(0)).toEqual(["scope", "caret"])
+      expect(selected()).toBe("Alpha")
+      expect(toDoc(ed.box.selectionStart)).toBe(at)
+      // The entered line stays unfolded; every other fold is as it was.
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.filter((l) => l !== 30).map((l) => l + 1))
+      inv()
+      // Nothing to leave, a line out of range: nothing happens.
+      ed.leave()
+      ed.enter(99)
+      expect(ed.scope()).toBeNull()
+      expect(log).toEqual([])
+   })
+
+   it("leave keeps the selection, collapsing an end a fold hides, and puts the head on top", () => {
+      sized(200)
+      ed.enter(36)
+      let t = ed.box.value.indexOf("b.example.com")
+      ed.box.setSelectionRange(t, t + 13)
+      ed.box.scrollLeft = 9
+      ed.leave()
+      inv()
+      expect(selected()).toBe("b.example.com")
+      // The head's row (18 with the entries folded) on top of the view; the sideways scroll kept.
+      expect(ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="37"]')!.dataset.row).toBe("18")
+      expect(ed.box.scrollTop).toBe(4 + 18 * 20)
+      expect(ed.box.scrollLeft).toBe(9)
+      // A fold outside the section that holds it (feeds:, folded with every region) hides the
+      // selection at the root: its ends collapse to the end of the fold's first line, whose row,
+      // now holding the head, goes on top.
+      ed.collapseAll()
+      ed.enter(36)
+      t = ed.box.value.indexOf("b.example.com")
+      ed.box.setSelectionRange(t, t + 13)
+      ed.leave()
+      inv()
+      expect(selected()).toBe("")
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(29) + "feeds:".length)
+      expect(ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!.dataset.row).toBe("9")
+      expect(ed.box.scrollTop).toBe(4 + 9 * 20)
+   })
+
+   it("Enter at a section's last line keeps the new line in view", () => {
+      ed.enter(30)
+      caret(ed.box.value.length)
+      typeText(ed.box, "\n")
+      typeText(ed.box, "x")
+      expect(ed.box.value.endsWith("\nx")).toBe(true)
+      expect(ed.box.value).toBe(FEED0_BOX + "\nx")
+      expect(ed.text()).toBe(DOC.slice(0, FEED0_END) + "\nx" + DOC.slice(FEED0_END))
+      expect(ed.scope()!.to).toBe(FEED0_END + 2)
+      sinv()
+   })
+
+   it("select all and Delete in a section removes the span alone", () => {
+      ed.enter(30)
+      const { from, to } = ed.scope()!
+      selectAll(ed.box)
+      expect(del(ed.box)).toBe(true)
+      expect(ed.text()).toBe(DOC.slice(0, from) + DOC.slice(to))
+      expect(ed.box.value).toBe("")
+      expect(ed.scope()).toEqual({ from, to: from, line: 30 })
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.box.value).toBe(FEED0_BOX)
+      sinv()
+      // A section whose last line a fold hides: the whole box is still the whole span.
+      ed.enter(29)
+      ed.collapseAll()
+      const s = ed.scope()!
+      selectAll(ed.box)
+      del(ed.box)
+      expect(ed.text()).toBe(DOC.slice(0, s.from) + DOC.slice(s.to))
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+   })
+
+   it("Backspace at a section's start and Delete at its end change nothing", () => {
+      ed.enter(30)
+      caret(0)
+      expect(backspace(ed.box)).toBe(false)
+      caret(ed.box.value.length)
+      expect(del(ed.box)).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.box.value).toBe(FEED0_BOX)
+      // A section whose last line a fold hides ends on an end row, as the document does: a
+      // Backspace there opens the fold and deletes nothing.
+      ed.enter(29)
+      ed.collapseAll()
+      caret(ed.box.value.length)
+      expect(backspace(ed.box)).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).not.toContain(40)
+      sinv()
+   })
+
+   it("an undo of a change outside the section leaves it", () => {
+      caret(rowEnd(3))
+      typeText(ed.box, "9")
+      ed.enter(30)
+      const log = listen()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.scope()).toBeNull()
+      expect(log).toEqual(["change", "scope", "caret"])
+      expect(ed.box.value).toContain("\nversion: 1\n")
+      inv()
+   })
+
+   it("an anchor outside the section leaves it first", () => {
+      const inside = ed.anchor(32)
+      const go = ed.anchor(39)
+      ed.enter(30)
+      const log = listen()
+      inside(true)
+      expect(ed.scope()).not.toBeNull()
+      expect(selected()).toBe("    title: Alpha")
+      expect(log.splice(0)).toEqual(["caret"])
+      go(true)
+      expect(ed.scope()).toBeNull()
+      expect(selected()).toBe("    url: https://b.example.com/rss")
+      expect(log).toEqual(["scope", "caret"])
+      inv()
+   })
+
+   it("Expand all and Collapse all act within the section", () => {
+      ed.enter(29)
+      expect(ed.folded()).toEqual([...OUTSIDE, 31, 37, 40])
+      ed.expandAll()
+      expect(ed.folded()).toEqual(OUTSIDE)
+      expect(ed.box.value).toBe(lines.slice(29, 41).join("\n"))
+      sinv()
+      ed.collapseAll()
+      // Every region but the head's.
+      expect(ed.folded()).toEqual([...OUTSIDE, 31, 37, 40])
+      expect(ed.box.value).toBe(["feeds:", "  - id: 0", lines[35], "  - id: 12", "  - title: Gamma", ""].join("\n"))
+      expect(nums()).toEqual(["30", "31", "36", "37", "40"])
+      sinv()
+      // A line the scope hides has no hint: no fold hides it.
+      expect(ed.hintOf(40)!.textContent).toBe("⋯")
+      expect(ed.hintOf(41)).toBeNull()
+      expect(ed.hintOf(0)).toBeNull()
+      ed.leave()
+      expect(ed.folded()).toEqual([...OUTSIDE, 31, 37, 40])
+      inv()
+   })
+
+   it("select(from, to) selects document offsets", () => {
+      const log = listen()
+      const alpha = DOC.indexOf("Alpha")
+      ed.select(alpha, alpha + 5)
+      expect(selected()).toBe(ed.text().slice(alpha, alpha + 5))
+      expect(ed.folded()).not.toContain(31)
+      expect(log.splice(0)).toEqual(["caret"])
+      inv()
+      // At a scope, a range inside stays in it; one with an end outside leaves first.
+      ed.enter(36)
+      log.length = 0
+      const b = DOC.indexOf("b.example.com")
+      ed.select(b, b + 13)
+      expect(ed.scope()).not.toBeNull()
+      expect(selected()).toBe("b.example.com")
+      expect(log.splice(0)).toEqual(["caret"])
+      ed.select(alpha, alpha + 5)
+      expect(ed.scope()).toBeNull()
+      expect(selected()).toBe("Alpha")
+      expect(log).toEqual(["scope", "caret"])
+      inv()
+   })
+
+   it("onScope order: after the change that drops the scope, before its onCaret", () => {
+      const log = listen()
+      caret(rowEnd(3))
+      typeText(ed.box, "9")
+      ed.enter(30)
+      expect(log.splice(0)).toEqual(["change", "caret", "scope", "caret"])
+      // An edit inside keeps it.
+      caret(2)
+      typeText(ed.box, "q")
+      expect(log.splice(0)).toEqual(["change", "caret"])
+      ctrl("z")
+      expect(ed.scope()).not.toBeNull()
+      expect(log.splice(0)).toEqual(["change", "caret"])
+      // An undo, a redo, a replace or a load that drops it.
+      ctrl("z")
+      expect(ed.scope()).toBeNull()
+      expect(log.splice(0)).toEqual(["change", "scope", "caret"])
+      ed.enter(30)
+      log.length = 0
+      ctrl("z", { shiftKey: true })
+      expect(ed.scope()).toBeNull()
+      expect(log.splice(0)).toEqual(["change", "scope", "caret"])
+      ed.enter(30)
+      log.length = 0
+      ed.replace(0, 1, "%")
+      expect(ed.scope()).toBeNull()
+      expect(log.splice(0)).toEqual(["change", "scope", "caret"])
+      ed.enter(30)
+      log.length = 0
+      ed.load(DOC)
+      expect(ed.scope()).toBeNull()
+      expect(log.splice(0)).toEqual(["change", "scope", "caret"])
+   })
+
+   it("enter, leave and select do nothing during a composition", () => {
+      const start = (): boolean => ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+      const end = (): boolean => ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+      start()
+      ed.enter(30)
+      expect(ed.scope()).toBeNull()
+      end()
+      ed.enter(30)
+      start()
+      ed.leave()
+      ed.select(0, 3)
+      expect(ed.scope()).not.toBeNull()
+      expect([ed.box.selectionStart, ed.box.selectionEnd]).toEqual([0, 0])
+      end()
+      expect(ed.box.value).toBe(FEED0_BOX)
+   })
+})

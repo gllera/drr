@@ -8,19 +8,36 @@
 // equals projection(), and the text changes only through load() and apply().
 //
 // Regions (what can fold) are by indentation, as VS Code folds YAML, in one
-// linear pass with a stack over the non-blank lines. A line of indent i closes
-// every stacked line of indent >= i; a closed line's region ends at the last
-// non-blank line before the closer (so trailing blank lines stay out). A comment
-// closes regions by its indent but never starts one. No YAML is parsed: the
-// server is the only parser. A fold stays folded while an outer fold hides it.
+// linear pass with a stack over the non-blank lines (and a second over a scope's
+// lines, below). A line of indent i closes every stacked line of indent >= i; a
+// closed line's region ends at the last non-blank line before the closer (so
+// trailing blank lines stay out). A comment closes regions by its indent but never
+// starts one. No YAML is parsed: the server is the only parser. A fold stays
+// folded while an outer fold hides it.
 //
-// Positions: a "box offset" is an offset into projection(), a "document offset"
-// one into the text. A folded run sits at one box position, the start of the
-// visible line after it. That position maps to the document offset after the
-// run, or with bias "before" to the run's start. A hidden document position maps
-// to the end of the text of the outermost fold's first line. When the document's
-// last line is hidden (no final newline) the box ends with an empty end row,
-// which rows() lists as -1 and which maps to the end of the text.
+// The scope (D215): the box may show one section alone, a span [from, to) of whole lines.
+// setScope(line) sets it from the line's start to the end of the text of its last line,
+// max(line, regionEnd(line)), that region read before any scope, and unfolds the line (the head);
+// clearScope() and load() drop it. Under a scope the model is, to the box, a document that is the
+// span: the projection is the span's text minus the lines that folds of the span's lines hide. The
+// regions of the span's lines are read as if the text ended at its last line, so none passes it and
+// a line whose clipped region would hold no line after it starts none. The lines outside keep their
+// regions, and their folds hide nothing while the scope lasts and stay folded for when it goes,
+// unless an edit touches their run: one that holds the span opens on an edit inside it (apply's
+// rule below), so the edited lines show once the scope goes. A fold whose region a scope's coming
+// or going moves opens, as apply opens one whose run moved.
+// foldAll() folds every region of the span's lines but the head's, unfoldAll() unfolds the span's
+// lines alone, and innermostUnfolded looks no higher than the head.
+//
+// Positions: a "box offset" is an offset into projection(), a "document offset" one into the text.
+// A folded run sits at one box position, the start of the visible line after it. That position
+// maps to the document offset after the run, or with bias "before" to the run's start. A hidden
+// document position maps to the end of the text of the outermost fold's first line. When the last
+// line shown (the document's, or the span's) is hidden, the box ends with an empty end row, which
+// rows() lists as -1 and which maps to the end of the text (the span's end under a scope). Under a
+// scope the box has no row outside the span: it ends with the span's last line, without the line
+// break after it (or with that end row), boxToDoc maps [0, projection.length] into [from, to], and
+// docToBox clamps an offset before the span to 0 and one after it to projection.length.
 //
 // Edits through folds (spec §4). diffText finds the box change an input made: the
 // common prefix and suffix of the old and new box values, bounded by the selection
@@ -32,6 +49,10 @@
 // could not cancel a lone Backspace or Delete beside a fold passes endBias
 // "before": only the line break goes, and the fold opens. Text typed on the end
 // row gets a leading line break, so it goes on a new line after the hidden one.
+// Under a scope rows(), rowAt, runBefore, lineEndFold, boxChange and hint read
+// the span as the document: a box change is a change inside the span, a
+// selection of the whole box takes the whole span, and the box's two ends
+// have nothing beyond them to take.
 //
 // apply(c) changes the text, returns the inverse change, and keeps the folds
 // that still hide the same lines. For a fold f, S1 is the offset of the line break
@@ -39,12 +60,20 @@
 // it removes text and from < E && to > S1, or inserts only with S1 < from < E; a
 // touched fold opens (so an undo or redo that changes folded lines shows them).
 // An untouched fold keeps S1 and the end of its run's last line (E less its line
-// break; the text's end when the run ends the document), both moved by the
-// change's delta when the change lies before S1 (to <= S1). It survives, named by
-// the line now holding S1, only when that line starts a region whose last line
-// ends where the run's did; any other fold opens (Enter at a folded line's end,
-// a next line indented into the region). Measuring the run's end before its line
-// break keeps a fold whose run gained one, as text typed on the end row does.
+// break; the text's end when the run ends the document, and the span's end, which
+// is E too, when it ends a scope's span), both moved by the change's delta when
+// the change lies before S1 (to <= S1). It survives, named by the line now holding
+// S1, only when that line starts a region whose last line ends where the run's
+// did; any other fold opens (Enter at a folded line's end, a next line indented
+// into the region). Measuring the run's end before its line break keeps a fold
+// whose run gained one, as text typed on the end row does.
+// Under a scope, a change inside the span (from <= c.from && c.to <= to) keeps
+// it: the start stays (an insertion at it lands inside) and the end moves by the
+// delta (an insertion at it lands inside too). The span may become empty (from
+// === to): it stays, a scope of one empty row. The span moves before the regions
+// are read again, so they are the new span's. Any other change drops the scope
+// first, as clearScope() does, and then meets the folds as with no scope: a run
+// that ends the span ends at the span's end only for a change inside it.
 // Each apply rebuilds the line starts and the regions in one linear pass each.
 //
 // Anchors are document offsets moved through every apply: one before the change
@@ -53,7 +82,8 @@
 // load() kills them all (live becomes false; a dead anchor never moves again).
 //
 // Lines are 0-based here. The caches (hidden lines, rows, row starts, the
-// projection) are rebuilt lazily after a fold, a load or an apply.
+// projection) are rebuilt lazily after a fold, a load, an apply or a scope set or
+// cleared.
 
 import type { Change } from "./config-history"
 
@@ -63,6 +93,12 @@ export type Bias = "after" | "before"
 export interface Anchor {
    pos: number
    live: boolean
+}
+
+// The scope's span of the text (D215): [from, to), whole lines.
+export interface Span {
+   from: number
+   to: number
 }
 
 const MAX_HINT = 80
@@ -112,6 +148,7 @@ export class FoldModel {
    #folded = new Set<number>()
    #view: View | null = null
    #anchors: Anchor[] = []
+   #scope: Span | null = null
 
    constructor(text = "") {
       this.load(text)
@@ -125,6 +162,7 @@ export class FoldModel {
       this.#folded = new Set()
       for (const a of this.#anchors) a.live = false
       this.#anchors = []
+      this.#scope = null
       this.#setText(text)
    }
 
@@ -137,17 +175,28 @@ export class FoldModel {
       this.#computeRegions()
    }
 
+   // The regions of every line, then, under a scope, those of the span's lines again, as if the
+   // text ended at the span's last line.
    #computeRegions(): void {
       const n = this.#starts.length
-      const end = new Int32Array(n).fill(-1)
-      const indent: number[] = new Array<number>(n)
+      this.#end = new Int32Array(n).fill(-1)
+      this.#indent = new Array<number>(n)
+      this.#regions(0, n - 1)
+      if (this.#scope !== null) this.#regions(...this.#lines())
+   }
+
+   // The regions of lines [a, b] as if they were the whole text, and their indents.
+   #regions(a: number, b: number): void {
+      const end = this.#end
+      const indent = this.#indent
       const stack: number[] = []
       let prev = -1 // the previous non-blank line
       const close = (): void => {
          const s = stack.pop() as number
          if (!isComment(this.lineText(s)) && prev > s) end[s] = prev
       }
-      for (let l = 0; l < n; l++) {
+      for (let l = a; l <= b; l++) {
+         end[l] = -1
          const t = this.lineText(l)
          indent[l] = indentOf(t)
          if (isBlank(t)) continue
@@ -156,8 +205,45 @@ export class FoldModel {
          prev = l
       }
       while (stack.length) close()
-      this.#end = end
-      this.#indent = indent
+   }
+
+   // The lines the box shows from, first and last: the span's under a scope, else the text's.
+   #lines(): [number, number] {
+      const s = this.#scope
+      return s === null ? [0, this.#starts.length - 1] : [this.lineOf(s.from), this.lineOf(s.to)]
+   }
+
+   // Where the box's text ends in the document: the span's end under a scope, else the text's.
+   #viewEnd(): number {
+      return this.#scope === null ? this.#text.length : this.#scope.to
+   }
+
+   // The box shows span alone (null: the whole text). A fold whose region this moves opens.
+   #rescope(span: Span | null): void {
+      const was = this.#end
+      this.#scope = span
+      this.#computeRegions()
+      for (const f of [...this.#folded]) if (this.#end[f] !== was[f]) this.#folded.delete(f)
+      this.#view = null
+   }
+
+   // The box shows line and its region alone: the span from the line's start to the end of the text
+   // of the region's last line, the region read over the whole text. The line unfolds. A line out
+   // of range changes nothing.
+   setScope(line: number): void {
+      if (!(Number.isInteger(line) && line >= 0 && line < this.lineCount())) return
+      if (this.#scope !== null) this.#rescope(null)
+      const last = Math.max(line, this.#end[line])
+      this.#rescope({ from: this.#starts[line], to: this.#starts[last] + this.lineText(last).length })
+      this.unfold(line)
+   }
+
+   clearScope(): void {
+      if (this.#scope !== null) this.#rescope(null)
+   }
+
+   scope(): Span | null {
+      return this.#scope === null ? null : { ...this.#scope }
    }
 
    lineCount(): number {
@@ -215,14 +301,21 @@ export class FoldModel {
       if (this.#folded.delete(line)) this.#view = null
    }
 
+   // Every region of the lines shown folds; under a scope, all but the head line's.
    foldAll(): void {
-      const all: number[] = []
-      for (let l = 0; l < this.#end.length; l++) if (this.#end[l] >= 0) all.push(l)
-      this.#set(all)
+      const [a, b] = this.#lines()
+      const out = this.#foldsOutside(a, b)
+      for (let l = this.#scope === null ? a : a + 1; l <= b; l++) if (this.#end[l] >= 0) out.push(l)
+      this.#set(out)
    }
 
    unfoldAll(): void {
-      this.#set([])
+      this.#set(this.#foldsOutside(...this.#lines()))
+   }
+
+   // The folds of the lines outside [a, b], which stay folded for when the scope goes.
+   #foldsOutside(a: number, b: number): number[] {
+      return [...this.#folded].filter((l) => l < a || l > b)
    }
 
    // The open state (spec §3 "On open"): every region starting at the first
@@ -263,8 +356,10 @@ export class FoldModel {
       }
    }
 
+   // The innermost unfolded region holding a line, starting no higher than the scope's head.
    innermostUnfolded(line: number): number {
-      for (let s = Math.min(line, this.#end.length - 1); s >= 0; s--) {
+      const [a] = this.#lines()
+      for (let s = Math.min(line, this.#end.length - 1); s >= a; s--) {
          if (this.#end[s] >= line && !this.#folded.has(s)) return s
       }
       return -1
@@ -273,10 +368,12 @@ export class FoldModel {
    #build(): View {
       if (this.#view) return this.#view
       const n = this.#starts.length
+      const [a, b] = this.#lines()
       const hidden = new Uint8Array(n)
       const hiddenBy = new Int32Array(n).fill(-1)
       let covered = -1
       for (const f of this.foldedLines()) {
+         if (f < a || f > b) continue
          for (let l = Math.max(f + 1, covered + 1); l <= this.#end[f]; l++) {
             hidden[l] = 1
             hiddenBy[l] = f
@@ -288,16 +385,16 @@ export class FoldModel {
       const rowOfLine = new Int32Array(n).fill(-1)
       const parts: string[] = []
       let off = 0
-      for (let l = 0; l < n; l++) {
+      for (let l = a; l <= b; l++) {
          if (hidden[l]) continue
          rowOfLine[l] = rows.length
          rows.push(l)
          rowStarts.push(off)
-         const e = l + 1 < n ? this.#starts[l + 1] : this.#text.length
+         const e = l < b ? this.#starts[l + 1] : this.#viewEnd()
          parts.push(this.#text.slice(this.#starts[l], e))
          off += e - this.#starts[l]
       }
-      if (hidden[n - 1]) {
+      if (hidden[b]) {
          rows.push(-1)
          rowStarts.push(off)
       }
@@ -340,11 +437,13 @@ export class FoldModel {
          const after = v.rows[r - 1] + 1
          if (line < 0 ? after < this.lineCount() : after < line) return this.#starts[after]
       }
-      return line < 0 ? this.#text.length : this.#starts[line] + (p - v.rowStarts[r])
+      return line < 0 ? this.#viewEnd() : this.#starts[line] + (p - v.rowStarts[r])
    }
 
    docToBox(pos: number): number {
       const v = this.#build()
+      const s = this.#scope
+      if (s !== null && (pos < s.from || pos > s.to)) return pos < s.from ? 0 : v.projection.length
       pos = Math.max(0, Math.min(pos, this.#text.length))
       const line = this.lineOf(pos)
       if (!v.hidden[line]) return v.rowStarts[v.rowOfLine[line]] + (pos - this.#starts[line])
@@ -411,16 +510,19 @@ export class FoldModel {
       const docTo = to === from ? docFrom : this.boxToDoc(to, endBias)
       const last = v.rows.length - 1
       const atEndRow = v.rows[last] === -1 && Math.min(from, v.projection.length) === v.rowStarts[last]
-      if (atEndRow && text !== "" && !this.#text.endsWith("\n")) text = "\n" + text
+      if (atEndRow && text !== "" && this.#text.charCodeAt(this.#viewEnd() - 1) !== 10) text = "\n" + text
       return { from: docFrom, to: docTo, text }
    }
 
    // Where fold f's hidden run ends: the offset after it (E), or with closed false the end of its
-   // last line's text (E less the line break that closes the run; the text's end when none does).
+   // last line's text (E less the line break that closes the run; the text's end when none does,
+   // and the span's end when the run ends a scope's span).
    #runEnd(f: number, closed = true): number {
-      const after = this.#end[f] + 1
-      if (after >= this.#starts.length) return this.#text.length
-      return this.#starts[after] - (closed ? 0 : 1)
+      const [a, b] = this.#lines()
+      const last = this.#end[f]
+      if (last === b && a <= f) return this.#viewEnd()
+      if (last + 1 >= this.#starts.length) return this.#text.length
+      return this.#starts[last + 1] - (closed ? 0 : 1)
    }
 
    apply(c: Change): Change {
@@ -429,6 +531,11 @@ export class FoldModel {
       if (!(Number.isInteger(from) && Number.isInteger(to) && 0 <= from && from <= to && to <= old.length))
          throw new RangeError(`change [${from}, ${to}) outside the text [0, ${old.length}]`)
       const delta = text.length - (to - from)
+      // A change outside the span drops the scope first, as clearScope() does, so the folds meet it
+      // as with no scope: a run's end is read over the whole text, never at the span's end.
+      const s = this.#scope
+      const inside = s !== null && s.from <= from && to <= s.to
+      if (s !== null && !inside) this.#rescope(null)
       const kept: [number, number][] = []
       for (const f of this.#folded) {
          const s1 = this.#starts[f + 1] - 1
@@ -438,6 +545,9 @@ export class FoldModel {
          const shift = to <= s1 ? delta : 0
          kept.push([s1 + shift, this.#runEnd(f, false) + shift])
       }
+      // The span keeps a change inside it (its start stays, its end moves by the delta), before the
+      // regions are read again.
+      if (s !== null && inside) this.#scope = { from: s.from, to: s.to + delta }
       this.#setText(old.slice(0, from) + text + old.slice(to))
       const folded = new Set<number>()
       for (const [s1, e] of kept) {

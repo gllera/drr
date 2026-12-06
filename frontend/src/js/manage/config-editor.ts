@@ -18,15 +18,16 @@
 //       screen reader reads says otherwise (the margin and the overlay are aria-hidden), then the
 //       owner's sentence (describe)
 // data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
-// under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight, and
-// a hint's line at padLeft: there the layout ends the hidden copy of the text where the box ends
-// the line, whatever its glyphs' widths (a code-point count overlapped a wide CJK glyph or an emoji),
-// and the hint starts one ch after it. The line height and the character width (the caret's column
-// when a fold scrolls it into view) are measured on a hidden 64-character span in the box's font:
-// the line height as the layout snaps it (Chrome: 1.45 × the font size to 1/64 px), since the
-// computed line-height would put the rows 7 px off the box's lines by its 1,000th (the computed
-// value is the fallback, as in jsdom). The span's box is read in viewport pixels, so the measure
-// assumes no ancestor transform (a scale would scale every row).
+// under a hidden last line: the document's, or under a scope the span's) has no number, arrow or
+// hint. Rows sit at padTop + row × lineHeight, and a hint's line at padLeft: there the layout ends
+// the hidden copy of the text where the box ends the line, whatever its glyphs' widths (a
+// code-point count overlapped a wide CJK glyph or an emoji), and the hint starts one ch after it.
+// The line height and the character width (the caret's column when a fold scrolls it into view) are
+// measured on a hidden 64-character span in the box's font: the line height as the layout snaps it
+// (Chrome: 1.45 × the font size to 1/64 px), since the computed line-height would put the rows 7 px
+// off the box's lines by its 1,000th (the computed value is the fallback, as in jsdom). The span's
+// box is read in viewport pixels, so the measure assumes no ancestor transform (a scale would scale
+// every row).
 // Only the rows in view and 50 around them are drawn. A box with no height draws none under a
 // ResizeObserver (the edit pane hidden during a Review), which redraws it when it gets its size
 // back; with no ResizeObserver (jsdom) it draws every row. The overlay covers the box's client area
@@ -113,11 +114,11 @@
 //     (the box's scroll; every draw places), so a layer follows the scroll as the margin does.
 //     onChange after each document change (an edit, an undo, a redo, a replace, a load), never for
 //     a refused input or a fold; onCaret after the selection may have moved (those, a fold, an
-//     error anchor, a select, a keyup, a pointerup); onComposition(true) at compositionstart and
-//     (false) once compositionend is handled. Each comes once the box is the model's projection
-//     again. The orders: within a draw, onPlace comes before onDraw; after an edit, onDraw (inside
-//     its render) comes before onChange, then onCaret, so a view that reads the text redraws on
-//     onChange too.
+//     error anchor, a select, a keyup, a pointerup, a scope set or cleared); onScope after a scope
+//     is set or cleared (below); onComposition(true) at compositionstart and (false) once
+//     compositionend is handled. Each comes once the box is the model's projection again. The
+//     orders: within a draw, onPlace comes before onDraw; after an edit, onDraw (inside its render)
+//     comes before onChange, then onCaret, so a view that reads the text redraws on onChange too.
 //   - caret() is the selection's end, in the document; caretBox() its row's top, its x where the
 //     layout puts it (the ruler: the row's text laid out as a hint's line, a collapsed range's box
 //     read at the caret), and the line height, in .srr-config-main's pixels as on screen (the
@@ -147,6 +148,22 @@
 //   - describe(extra) puts its owner's sentence after the box's description (the keys of the
 //     assists it mounted, which this module does not name), in place of the one put there before;
 //     "" leaves the folding's alone.
+//   - The scope (D215; the model's rules are config-fold.ts's): the box shows one section
+//     alone, the span of a head line and its region. enter(line) scopes the model (a line out of
+//     range: nothing), puts the caret at the span's start with the box scrolled to the top and the
+//     left, and emits onScope, then onCaret, never onChange: no text changed. leave() shows the
+//     whole document again: the selection kept (an end a fold hides collapsed, as folding does),
+//     the head line on top of the view (the row now holding it, when a fold hides it), the sideways
+//     scroll kept; onScope, then onCaret. A change the model drops the scope for (an undo, a redo
+//     or a replace whose change is not inside the span, and every load) emits onScope after its
+//     onChange and before its onCaret. An edit through the box never drops it: the box holds the
+//     span alone, so Backspace at its start and Delete at its end have nothing to remove. An error
+//     anchor's go on a line outside the span leaves first, then does what it does at the root.
+//     scope() is the span and its head line, lineOf(from); regionEnd(line) the model's (a span
+//     line's ends within the span). select(from, to) selects document offsets: it leaves first when
+//     an end lies outside the span, opens the folds hiding either end, scrolls the selection's end
+//     into view and emits onCaret. enter, leave and select do nothing during a composition. The
+//     margin's numbers stay the document's, and hintOf(line) is null for a line outside the span.
 
 import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
@@ -184,6 +201,13 @@ export interface FoldEditor {
    track(line: number): () => number // the line now; -1 once deleted
    hintOf(line: number): HTMLElement | null // the drawn ⋯ hint of the fold hiding a line
    describe(extra: string): void // the owner's sentence after the description's, in place of the last
+   // The scope (D215): the box shows one section alone.
+   enter(line: number): void // show line and its region alone
+   leave(): void // show the whole document again
+   scope(): { from: number; to: number; line: number } | null // the span shown, and its head line
+   onScope(fn: () => void): () => void // after the scope is set, cleared or dropped
+   regionEnd(line: number): number // the last line of the region a line starts; -1 for none
+   select(from: number, to: number): void // select document offsets, shown
 }
 
 const AROUND = 50
@@ -296,6 +320,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       change: new Listeners<[]>(),
       caret: new Listeners<[]>(),
       composition: new Listeners<[boolean]>(),
+      scope: new Listeners<[]>(),
    }
    const tracked = new Set<WeakRef<Tracked>>()
    // Every track() reads -1 from now on.
@@ -307,8 +332,15 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       tracked.clear()
    }
    const replaced = new WeakMap<Change, number[]>()
+   // Whether a scope was last reported (onScope): a change that drops it reports it after its
+   // onChange.
+   let scoped = false
    const edited = (): void => {
       hooks.change.emit()
+      if (scoped && model.scope() === null) {
+         scoped = false
+         hooks.scope.emit()
+      }
       hooks.caret.emit()
    }
 
@@ -318,6 +350,18 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    // A document position no row shows: mapped to the box and back, it lands elsewhere.
    const hidden = (pos: number): boolean => model.boxToDoc(model.docToBox(pos)) !== pos
    const scroll = (): Scroll => ({ top: box.scrollTop, left: box.scrollLeft })
+   // A document position outside the scope's span (never, with no scope).
+   const outside = (pos: number): boolean => {
+      const s = model.scope()
+      return s !== null && (pos < s.from || pos > s.to)
+   }
+   // sel, or, when a fold hides an end of it, the caret at the end of that fold's first line.
+   const shown = (sel: Sel): Sel => {
+      const lost = hidden(sel.start) ? sel.start : hidden(sel.end) ? sel.end : -1
+      if (lost < 0) return sel
+      const c = model.boxToDoc(model.docToBox(lost))
+      return { start: c, end: c }
+   }
 
    // The row showing a document position (a hidden one: its fold's first line).
    function rowOfDoc(pos: number): number {
@@ -477,7 +521,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    function refold(op: () => void): void {
       if (composing) return
       const dir = box.selectionDirection
-      let sel = toDoc(boxSel())
+      const sel = toDoc(boxSel())
       const left = box.scrollLeft
       let top = box.scrollTop
       const rows = model.rows()
@@ -488,17 +532,30 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const caretRow = rowOfDoc(dir === "backward" ? sel.start : sel.end)
       const seen = a <= caretRow && caretRow <= b
       op()
-      const lost = hidden(sel.start) ? sel.start : hidden(sel.end) ? sel.end : -1
-      if (lost >= 0) {
-         const c = model.boxToDoc(model.docToBox(lost))
-         sel = { start: c, end: c }
-      }
+      const kept = shown(sel)
       if (topLine >= 0) {
          const s = model.lineStart(topLine)
          top = padTop + rowOfDoc(s) * lh + (hidden(s) ? 0 : within)
       }
-      render(sel, { top, left }, dir, lost >= 0 && seen)
+      render(kept, { top, left }, dir, kept !== sel && seen)
       hooks.caret.emit()
+   }
+
+   // unscope shows the whole document again, if a scope is set: the selection kept (an end a fold
+   // hides collapsed, as folding does), the head line's row on top of the view, the sideways scroll
+   // kept; onScope then, and the caller's onCaret.
+   function unscope(): void {
+      const span = model.scope()
+      if (span === null) return
+      const dir = box.selectionDirection
+      const sel = toDoc(boxSel())
+      model.clearScope()
+      pending = null
+      // The head line starts the span; with no text changed, it starts there still.
+      const top = padTop + rowOfDoc(span.from) * lh
+      render(shown(sel), { top, left: box.scrollLeft }, dir)
+      scoped = false
+      hooks.scope.emit()
    }
 
    // apply applies a document change to the model and moves the lines tracked through it. A line is
@@ -950,6 +1007,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          return (select) => {
             if (composing) return
             const line = a.live ? model.lineOf(a.pos) : lineIn(n)
+            if (outside(model.lineStart(line))) unscope()
             model.unfoldHiding(line)
             const s = model.lineStart(line)
             render({ start: s, end: select ? s + model.lineText(line).length : s }, { top: box.scrollTop, left: 0 })
@@ -1038,11 +1096,41 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       hintOf(line: number): HTMLElement | null {
          if (!(line >= 0 && line < model.lineCount())) return null
          const s = model.lineStart(line)
-         if (!hidden(s)) return null
+         if (!hidden(s) || outside(s)) return null
          return hintsEl.querySelector<HTMLElement>(`.srr-config-fold-hint[data-row="${rowOfDoc(s)}"]`)
       },
       describe(extra: string): void {
          desc.textContent = extra === "" ? DESCRIPTION : `${DESCRIPTION} ${extra}`
+      },
+
+      enter(line: number): void {
+         if (composing || !(Number.isInteger(line) && line >= 0 && line < model.lineCount())) return
+         model.setScope(line)
+         pending = null
+         const at = model.lineStart(line)
+         render({ start: at, end: at }, { top: 0, left: 0 })
+         scoped = true
+         hooks.scope.emit()
+         hooks.caret.emit()
+      },
+      leave(): void {
+         if (composing || model.scope() === null) return
+         unscope()
+         hooks.caret.emit()
+      },
+      scope(): { from: number; to: number; line: number } | null {
+         const s = model.scope()
+         return s === null ? null : { from: s.from, to: s.to, line: model.lineOf(s.from) }
+      },
+      onScope: (fn) => hooks.scope.add(fn),
+      regionEnd: (line) => model.regionEnd(line),
+      select(from: number, to: number): void {
+         if (composing) return
+         const clamp = (p: number): number => Math.max(0, Math.min(p, model.text.length))
+         const sel = { start: clamp(Math.min(from, to)), end: clamp(Math.max(from, to)) }
+         if (outside(sel.start) || outside(sel.end)) unscope()
+         travel(sel)
+         hooks.caret.emit()
       },
    }
 }
