@@ -9,17 +9,21 @@
 //     div.srr-config-main
 //       textarea.srr-config-text[wrap=off][aria-describedby=srr-config-desc-<n>]
 //       div.srr-config-overlay[aria-hidden] > div.srr-config-hints (translated by both scrolls)
-//         span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
+//         span.srr-config-fold-line: span.srr-config-fold-text (the folded line's text, hidden),
+//           span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
 //     p.srr-config-desc#srr-config-desc-<n>: the box's description, visually hidden (n counts the
 //       editors): that list entries are folded, Expand all, and the fold keys, which nothing a
 //       screen reader reads says otherwise (the margin and the overlay are aria-hidden)
 // data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
-// under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight; a
-// hint after its line's text, at padLeft + (columns + 1) × charWidth. Both are measured on a hidden
-// 64-character span in the box's font: the line height as the layout snaps it (Chrome: 1.45 × the
-// font size to 1/64 px), since the computed line-height would put the rows 7 px off the box's lines
-// by its 1,000th (the computed value is the fallback, as in jsdom). The span's box is read in
-// viewport pixels, so the measure assumes no ancestor transform (a scale would scale every row).
+// under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight, and
+// a hint's line at padLeft: there the layout ends the hidden copy of the text where the box ends
+// the line, whatever its glyphs' widths (a code-point count overlapped a wide CJK glyph or an emoji),
+// and the hint starts one ch after it. The line height and the character width (the caret's column
+// when a fold scrolls it into view) are measured on a hidden 64-character span in the box's font:
+// the line height as the layout snaps it (Chrome: 1.45 × the font size to 1/64 px), since the
+// computed line-height would put the rows 7 px off the box's lines by its 1,000th (the computed
+// value is the fallback, as in jsdom). The span's box is read in viewport pixels, so the measure
+// assumes no ancestor transform (a scale would scale every row).
 // Only the rows in view and 50 around them are drawn. A box with no height draws none under a
 // ResizeObserver (the edit pane hidden during a Review), which redraws it when it gets its size
 // back; with no ResizeObserver (jsdom) it draws every row. The overlay covers the box's client area
@@ -256,9 +260,17 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
             name === "" ? "⋯" : "⋯ ",
             name === "" ? "" : h("span", { class: "srr-config-fold-name" }, name),
          )
-         hint.style.top = top
-         hint.style.left = `${padLeft + (columns(model.lineText(line)) + 1) * cw}px`
-         hintFrag.append(hint)
+         // After a hidden copy of the line's text, the layout starts the hint where the box's line
+         // ends, whatever its glyphs' widths (a wide CJK glyph, an emoji from a fallback font).
+         const at = h(
+            "span",
+            { class: "srr-config-fold-line" },
+            h("span", { class: "srr-config-fold-text" }, model.lineText(line)),
+            hint,
+         )
+         at.style.top = top
+         at.style.left = `${padLeft}px`
+         hintFrag.append(at)
       }
       rowsEl.replaceChildren(rowFrag)
       hintsEl.replaceChildren(hintFrag)

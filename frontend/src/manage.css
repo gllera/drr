@@ -1072,11 +1072,24 @@ dialog.srr-mdlg {
       pointer-events: none;
       overflow: clip;
    }
-   & .srr-config-fold-hint {
+   /* A hint's line: a hidden copy of the folded line's text, laid out as the
+      box lays the line (white-space and tab-size as the box's), then the hint
+      one character after it, the only part that takes the pointer. The hint
+      is bidi-isolated: in the copy's paragraph, a line ending in RTL text
+      would otherwise take the hint into its run and draw it over the line. */
+   & .srr-config-fold-line {
       position: absolute;
+      white-space: pre;
+      tab-size: 2;
+   }
+   & .srr-config-fold-text {
+      visibility: hidden;
+   }
+   & .srr-config-fold-hint {
+      margin-left: 1ch;
+      unicode-bidi: isolate;
       pointer-events: auto;
       cursor: pointer;
-      white-space: pre;
       color: var(--signal);
    }
    & .srr-config-fold-name {

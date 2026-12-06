@@ -836,9 +836,14 @@ describe("layout", () => {
       const row = ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!
       expect(row.dataset.row).toBe("9")
       expect(row.style.top).toBe(`${4 + 9 * 20}px`)
-      const hint30 = hint(30)!
-      expect(hint30.style.top).toBe(`${4 + 9 * 20}px`)
-      expect(hint30.style.left).toBe(`${6 + "feeds:".length * 8 + 8}px`)
+      // The hint's line starts at the box's left padding with a hidden copy of the line's text, so the
+      // layout puts the hint after the line's real end (jsdom has none: the browser case measures it).
+      const line30 = hint(30)!.parentElement!
+      expect(line30.matches(".srr-config-hints > span.srr-config-fold-line")).toBe(true)
+      expect(line30.style.top).toBe(`${4 + 9 * 20}px`)
+      expect(line30.style.left).toBe("6px")
+      expect([...line30.children].map((c) => c.className)).toEqual(["srr-config-fold-text", "srr-config-fold-hint"])
+      expect(line30.firstElementChild!.textContent).toBe("feeds:")
       const overlay = ed.el.querySelector<HTMLElement>(".srr-config-overlay")!
       expect(overlay.style.height).toBe("200px")
       expect(overlay.style.width).toBe("300px")
@@ -859,7 +864,7 @@ describe("layout", () => {
       const row = ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!
       expect(row.dataset.row).toBe("9")
       expect(row.style.top).toBe(`${4 + 9 * 20.125}px`)
-      expect(hint(30)!.style.top).toBe(`${4 + 9 * 20.125}px`)
+      expect(hint(30)!.parentElement!.style.top).toBe(`${4 + 9 * 20.125}px`)
    })
 
    it("draws only the rows in view and 50 around them", () => {

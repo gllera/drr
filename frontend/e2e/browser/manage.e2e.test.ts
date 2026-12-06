@@ -795,6 +795,84 @@ describe("browser: the management dialogs", () => {
       }
    })
 
+   // D209: a fold's hint starts one character after its folded line's real
+   // end, wherever the line's glyphs put that end. It follows a hidden copy of
+   // the line's text in the box's font; a count of code points times the
+   // character width put it over a line of wide glyphs. Each line's width is
+   // measured apart, in the box's font, so the check holds whatever the fonts.
+   //   - CJK (a CJK fallback font is on the test box; an emoji needs an emoji
+   //     font, which a box may lack): the code-point placement falls short.
+   //   - A line ending in RTL text, with a count in its hint: the hint is
+   //     bidi-isolated, so the RTL run cannot draw it back over the line.
+   it("folding: a hint starts after its line's real end, wide glyphs and RTL text included", async () => {
+      const [page, close] = await open()
+      const names = ["漢字かな交じり:", "rtl: # הזנות"]
+      // The box's text start, the hint's left edge on row `r`, the width of
+      // `n` laid out apart in the box's font, and one character's.
+      const measure = (r: number, n: string) =>
+         page.evaluate(
+            (s, r, n) => {
+               const box = document.querySelector<HTMLTextAreaElement>(`${s} textarea.srr-config-text`)!
+               const cs = getComputedStyle(box)
+               const probe = document.createElement("span")
+               probe.style.fontFamily = cs.fontFamily
+               probe.style.fontSize = cs.fontSize
+               probe.style.fontWeight = cs.fontWeight
+               probe.style.fontStyle = cs.fontStyle
+               probe.style.letterSpacing = cs.letterSpacing
+               probe.style.whiteSpace = "pre"
+               probe.style.position = "absolute"
+               document.body.append(probe)
+               probe.textContent = n
+               const width = probe.getBoundingClientRect().width
+               probe.textContent = "0"
+               const ch = probe.getBoundingClientRect().width
+               probe.remove()
+               const b = box.getBoundingClientRect()
+               const hint = document.querySelector(`${s} .srr-config-fold-hint[data-row="${r}"]`)!
+               return {
+                  start: b.left + box.clientLeft + parseFloat(cs.paddingLeft) - box.scrollLeft,
+                  hint: hint.getBoundingClientRect().left,
+                  width,
+                  ch,
+                  points: [...n].length,
+               }
+            },
+            CONFIG,
+            r,
+            n,
+         )
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await marginDrawn(page)
+         // The sections at the document's end, in view; each folded by its arrow.
+         await page.$eval(
+            BOX,
+            (e, ns) => {
+               const t = e as HTMLTextAreaElement
+               t.value += ns.map((n) => `${n}\n  a: 1\n  b: 2\n`).join("")
+               t.dispatchEvent(new Event("input", { bubbles: true }))
+               t.scrollTop = t.scrollHeight
+            },
+            names,
+         )
+         for (const name of names) {
+            const row = await rowOf(page, name)
+            expect(row).toBeGreaterThan(0)
+            await clickArrow(page, row)
+            expect(await hintAt(page, row)).toBe("⋯ (2)")
+            const m = await measure(row, name)
+            expect(m.ch).toBeGreaterThan(0)
+            expect(Math.abs(m.hint - (m.start + m.width + m.ch)), name).toBeLessThanOrEqual(1)
+            // With wide glyphs the code-point placement falls short of the line's end.
+            if (m.width > m.points * m.ch + 1) expect(m.hint).toBeGreaterThan(m.start + (m.points + 1) * m.ch + 1)
+         }
+      } finally {
+         await close()
+      }
+   })
+
    // D206: the editor's discard guard is the section's leave
    // check. On a desktop, with the section list beside the editor: a row for
    // another section, and Escape (which closes Settings there), ask "Discard
