@@ -233,8 +233,8 @@ describe("browser: a11y (axe-core)", () => {
 
    // The keyboard's way through the Settings page (D206), the
    // Manage face's Tab-order pin moved here: on a desktop, from the header's
-   // "Back to reading" through the section list, top to bottom, into the open
-   // section (Feeds: its head, the find box, then the list's captions and
+   // "Back to reading" through the section list, top to bottom (the server's
+   // group first, D211), into the open section (Feeds: its head, the find box, then the list's captions and
    // rows in order). The page's heading takes the focus only by script
    // (tabindex -1), and the inert "Untagged" caption is no tab stop. Shift+Tab
    // walks the same way back.
@@ -254,13 +254,13 @@ describe("browser: a11y (axe-core)", () => {
          await page.focus("dialog.srr-settings .srr-settings-done")
          expect(await active()).toBe("srr-settings-done|Back to reading")
          const forward = [
-            "srr-settings-row|reading",
-            "srr-settings-row|shortcuts",
             "srr-settings-row|feeds",
             "srr-settings-row|categories",
             "srr-settings-row|recipes",
             "srr-settings-row|store",
             "srr-settings-row|config",
+            "srr-settings-row|reading",
+            "srr-settings-row|shortcuts",
             "btn srr-feeds-fetchall|Fetch all…",
             "btn primary srr-feeds-add|Add feed…",
             "srr-feeds-find|",
@@ -278,7 +278,7 @@ describe("browser: a11y (axe-core)", () => {
             "srr-feeds-find|",
             "btn primary srr-feeds-add|Add feed…",
             "btn srr-feeds-fetchall|Fetch all…",
-            "srr-settings-row|config",
+            "srr-settings-row|shortcuts",
          ]
          await page.keyboard.down("Shift")
          for (const want of backward) {

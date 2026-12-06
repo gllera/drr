@@ -17,11 +17,11 @@
 // closes; on a phone an arrow, which goes up a level), the title, and the
 // status readout the ··· menu's footer shows (app.ts's `status`, refilled by
 // the same effect through refreshStatus). Below it the section list, two
-// captioned groups (This device, Server, all devices), beside the open
-// section under the page's heading (its host: types.ts). Phone or desktop is
-// split.ts's breakpoint, followed while the page is open: a desktop always
-// has a section open (Reading when none was asked for); a phone shows the
-// section list alone, or one section full screen.
+// captioned groups (All devices, then This device: D211),
+// beside the open section under the page's heading (its host: types.ts).
+// Phone or desktop is split.ts's breakpoint, followed while the page is
+// open: a desktop always has a section open (Reading when none was asked
+// for); a phone shows the section list alone, or one section full screen.
 //
 // Moves. Every move goes through move(next, how): Settings opening, another
 // section, a sub-view, up a level, closing. It asks the open view's leave
@@ -142,8 +142,8 @@ const STATE = "srrSettings"
 // (a step that went nowhere fires no popstate).
 const LAND_MS = 1000
 const GROUPS: ReadonlyArray<[SectionDef["group"], string]> = [
+   ["server", "All devices"],
    ["device", "This device"],
-   ["server", "Server, all devices"],
 ]
 
 let deps: { status: () => HTMLElement } | null = null

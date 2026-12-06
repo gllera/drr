@@ -2,8 +2,8 @@
 
 ## Project
 
-**drr frontend** — the reader and its Settings page (every setting but the lane sheet's three list filters in one full-page view: Reading, Shortcuts, Feeds,
-Categories, Recipes, Store & data, Configuration); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
+**drr frontend** — the reader and its Settings page (every setting but the lane sheet's three list filters in one full-page view: Feeds, Categories,
+Recipes, Store & data, Configuration, Reading, Shortcuts); there is no admin page (D81). Zero runtime dependencies: TypeScript, Parcel, plain CSS. One
 Parcel build into `dist/drrf/`, embedded in the `drr` binary, which serves it with the API from one origin.
 The reader talks only to drr's read API (spec §4, §5 of [`docs/DRR-DESIGN.md`](../docs/DRR-DESIGN.md))
 and, from its dialogs, the admin API; there is no static store to read.

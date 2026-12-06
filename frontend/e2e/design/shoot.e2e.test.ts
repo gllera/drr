@@ -230,7 +230,7 @@ describe("design-state screenshots", () => {
 
                // The Settings page (D206), opened the way a user does:
                // ··· → Settings…. On the phone it opens on its section list (the
-               // two groups, This device and Server); on desktop the list and the
+               // two groups, All devices then This device); on desktop the list and the
                // section stand side by side. Reading is this device's settings;
                // Feeds is the lane sheet's old Manage face (the head, plain tag
                // captions, one row per feed with its host and health note).
