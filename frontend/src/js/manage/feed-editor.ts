@@ -199,17 +199,24 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
    })
    // Recipes are a closed set, so the picker is chips alone — one chip per
    // recipe, `default` first, exactly one always active. Picking one re-probes.
+   // The `default` chip is "", but the backend reads "" and "default" as the
+   // same recipe, so a feed that stores "default" opens with that chip lit and,
+   // until a chip is picked, saves the stored spelling back unchanged.
    const recipeChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Recipe" })
-   const recipeVal = choiceChips(
+   const storedDefault = v.recipe === "default"
+   let recipePicked = false
+   const chosenRecipe = choiceChips(
       recipeChips,
       "recipe choice",
-      v.recipe || "",
+      storedDefault ? "" : v.recipe || "",
       () => ["", ...recipeList],
       (n) => n || "default",
       () => {
+         recipePicked = true
          if (url.value.trim()) void checkURL(true)
       },
    )
+   const recipeVal = (): string => (storedDefault && !recipePicked ? "default" : chosenRecipe())
    // "Check at most every" (D135): 0 = drr decides, plus the presets. A
    // stored value that is no preset shows as one extra active chip until
    // another is picked, so an untouched save keeps it.

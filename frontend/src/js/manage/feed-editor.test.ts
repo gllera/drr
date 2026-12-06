@@ -249,6 +249,54 @@ describe("save", () => {
       expect(s.body).toMatchObject({ title: "Telegram wire", url: FEED.url, recipe: "tg", secrets: ["tg", "alerts"] })
    })
 
+   it('a feed storing recipe "default" lights the default chip and saves it back unchanged', async () => {
+      const stored = { ...FEED, recipe: "default" }
+      const f = stubFetch(snapshot([stored]), { "/api/feeds/7": () => json(200, { ok: true }) })
+      await loadOverview()
+      mountEditor(stored)
+      const chips = () => [
+         ...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Recipe] .chip.recipe"),
+      ]
+      expect(chips().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"])
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(2))
+      expect(sent(f, 1).body).toMatchObject({ recipe: "default" })
+   })
+
+   it('a feed storing recipe "default" sends the picked chip', async () => {
+      const stored = { ...FEED, recipe: "default" }
+      const f = stubFetch(snapshot([stored]), { "/api/feeds/7": () => json(200, { ok: true }) })
+      await loadOverview()
+      mountEditor(stored)
+      const chip = (t: string) =>
+         [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Recipe] .chip.recipe")].find(
+            (b) => b.textContent === t,
+         )!
+      // Picking a chip re-probes, so the saves are told apart by method.
+      const puts = () => f.mock.calls.flatMap(([, init], i) => (init?.method === "PUT" ? [sent(f, i).body] : []))
+      chip("tg").click()
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(puts()).toHaveLength(1))
+      expect(puts()[0]).toMatchObject({ recipe: "tg" })
+   })
+
+   it("picking default after another chip sends an empty recipe", async () => {
+      const stored = { ...FEED, recipe: "default" }
+      const f = stubFetch(snapshot([stored]), { "/api/feeds/7": () => json(200, { ok: true }) })
+      await loadOverview()
+      mountEditor(stored)
+      const chip = (t: string) =>
+         [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Recipe] .chip.recipe")].find(
+            (b) => b.textContent === t,
+         )!
+      chip("tg").click()
+      chip("default").click()
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(f.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true))
+      const i = f.mock.calls.findIndex(([, init]) => init?.method === "PUT")
+      expect(sent(f, i).body).toMatchObject({ recipe: "" })
+   })
+
    it("a saved edit PUTs, hears its id, leaves once, asks for a refresh and notices", async () => {
       const shown: string[] = []
       setNotice((t) => shown.push(t))
