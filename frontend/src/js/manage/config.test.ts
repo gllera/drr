@@ -115,6 +115,7 @@ function stubFetch(answers: Record<string, Answer[]>): Call[] {
 let host: HTMLElement
 let ed: ConfigEditor
 const applied = vi.fn()
+const reload = vi.fn()
 const root = (): HTMLElement => host
 const text = (): HTMLTextAreaElement => root().querySelector<HTMLTextAreaElement>("textarea.srr-config-text")!
 const visible = (el: Element): boolean => el.closest("[hidden]") === null
@@ -165,12 +166,19 @@ function pending(): { answer: Promise<Response>; settle: (r: Response) => void }
    return { answer, settle }
 }
 
+// netFailure is a fetch that rejects: no HTTP answer at all.
+function netFailure(): Promise<Response> {
+   const p = Promise.reject(new TypeError("Failed to fetch"))
+   p.catch(() => {}) // handled: the stub awaits it later
+   return p
+}
+
 // draw puts the editor on `yaml` into a fresh host on the page.
 function draw(yaml = OPENED): ConfigEditor {
    host = document.createElement("section")
    host.className = "config"
    document.body.append(host)
-   ed = drawConfig(host, yaml, { applied })
+   ed = drawConfig(host, yaml, { applied, reload })
    return ed
 }
 
@@ -200,6 +208,7 @@ beforeEach(() => {
    setNotice((t) => shown.push(t))
    vi.mocked(refresh.requestRefresh).mockClear()
    applied.mockClear()
+   reload.mockClear()
 })
 
 afterEach(() => {
@@ -513,6 +522,34 @@ describe("requests in flight", () => {
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
    })
 
+   // No answer of drr's: the server runs the apply on to its end without its
+   // client, so "not applied" would be a guess.
+   it("a network failure after the host left says the outcome is unknown and refreshes the reader", async () => {
+      await review(json(200, PLAN), { "POST /api/config/apply": [netFailure()] })
+      root().remove() // the page tore it down before the failure landed
+      button("Apply").click()
+      await settle()
+      expect(shown).toHaveLength(1)
+      expect(shown[0]).toContain("No answer from the server: the apply may still be running, may have finished")
+      expect(shown[0]).toContain("Reopen Configuration")
+      expect(shown[0]).not.toContain("was not applied")
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   it("a proxy's non-JSON 504 after the host left is the same unknown outcome", async () => {
+      await review(json(200, PLAN), {
+         "POST /api/config/apply": [
+            new Response("<html>504</html>", { status: 504, headers: { "Content-Type": "text/html" } }),
+         ],
+      })
+      root().remove()
+      button("Apply").click()
+      await settle()
+      expect(shown[0]).toContain("No answer from the server")
+      expect(shown[0]).not.toContain("was not applied")
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
    it("a moved list or errors landing after the host went say so through the notice", async () => {
       const moved = pending()
       await review(json(200, PLAN), { "POST /api/config/apply": [moved.answer] })
@@ -792,6 +829,41 @@ describe("Apply", () => {
       )
       expect(root().querySelector(".srr-config-moved")).not.toBeNull()
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+   })
+
+   // The list on show may already be written (or be written by the apply that
+   // still runs): no Apply may resubmit it. Reload reads the store again.
+   it.each([
+      ["a network failure", () => netFailure()],
+      [
+         "a proxy's non-JSON 502",
+         () => new Response("bad gateway", { status: 502, headers: { "Content-Type": "text/plain" } }),
+      ],
+      [
+         "a 200 whose body cannot be read",
+         () => new Response("{not json", { status: 200, headers: { "Content-Type": "application/json" } }),
+      ],
+   ])("%s in place offers Reload, not Apply, and refreshes the reader", async (_n, answer) => {
+      const calls = await review(json(200, PLAN), { "POST /api/config/apply": [answer()] })
+      button("Apply").click()
+      await settle()
+      const msg = root().querySelector(".srr-config-review .formerr")!.textContent!
+      expect(msg).toContain("No answer from the server: the apply may still be running, may have finished")
+      expect(msg).toContain("may have stopped part way")
+      expect(msg).toContain("Reload the configuration")
+      expect(msg).not.toContain("was not applied")
+      expect([...root().querySelectorAll("button")].some((b) => b.textContent === "Apply")).toBe(false)
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(button("Reload configuration"))
+      // Reload takes the text's fate from the leave question, then rereads.
+      button("Reload configuration").click()
+      await settle()
+      expect(reload).not.toHaveBeenCalled()
+      expect(visible(discard())).toBe(true)
+      discard().querySelector<HTMLElement>(".danger")!.click()
+      await settle()
+      expect(reload).toHaveBeenCalledTimes(1)
+      expect(calls.filter((c) => c.path === "/api/config/apply")).toHaveLength(1)
    })
 
    it("another failure stays in the list with its message, Apply usable again", async () => {

@@ -107,6 +107,10 @@ export interface ConfigEditorOpts {
    // An Apply landed: the guard is off already, and the notice and mutated()
    // follow. The section shows the applied document.
    applied: () => void
+   // Open the document again from the server, as opening Configuration does
+   // (the section reads GET /api/config and redraws). Offered in place of Apply
+   // once an apply's outcome is unknown.
+   reload: () => void
 }
 
 // drawConfig draws the editor on `opened` (GET /api/config's document) into
@@ -405,7 +409,22 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          applyBtn.textContent = "Apply"
          applyBtn.disabled = back.disabled = false
          lockView(false)
-         refused(e, err)
+         if (refused(e, err) && !gone()) {
+            // The outcome is unknown: the list on show may already be written,
+            // or be written by the apply still running, so no Apply is offered
+            // on it. Reload shows what the store holds (the text, if edited,
+            // is asked about first, as leaving always is).
+            const reload = h("button", { class: "btn primary" }, "Reload configuration")
+            reload.addEventListener("click", () => {
+               void leaveCheck().then((ok) => {
+                  if (!ok) return
+                  release()
+                  o.reload()
+               })
+            })
+            applyBtn.replaceWith(reload)
+            reload.focus() // the pressed Apply left the page
+         }
          return
       }
       applying = false
@@ -414,13 +433,23 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       await settle(`Applied ${counted(r.deleted + r.applied, "change", "changes")}`)
    }
 
-   // refused shows why an apply wrote nothing more: the new list (a 409 with
+   // refused shows why an apply stopped: the new list (a 409 with
    // changes: the store moved), the errors at their lines in the text (400),
    // or the failure's sentence with the list kept, to retry (a busy store's
    // 409, which has no changes, a 500, any other). Whatever stopped it, the
    // deletions that ran before stand: named, and the reader refreshed (a
-   // failed re-read leaves the line saying what happened).
-   function refused(e: unknown, err: HTMLElement): void {
+   // failed re-read leaves the line saying what happened). It answers whether
+   // the outcome is unknown: no answer of drr's own (a network failure,
+   // LONG_TIMEOUT_MS, a proxy's non-JSON 5xx, a 2xx that could not be read).
+   // The server runs the apply on to its end without its client
+   // (postConfigApply), so then it may still be running, have finished or have
+   // stopped part way, and nothing here knows which. The reader and overview
+   // are refreshed in case it landed, and the caller offers a reload in place
+   // of Apply: pressing Apply again would plan the old list against a store
+   // that may already hold it (an empty list, or errors blaming a feed the
+   // apply itself added), and while the first apply runs it could run the old
+   // list a second time beside it.
+   function refused(e: unknown, err: HTMLElement): boolean {
       const body = errorBody(e)
       const deleted = isRecord(body) && Array.isArray(body.deleted) ? body.deleted.map(String) : []
       if (deleted.length > 0) {
@@ -428,6 +457,13 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          mutated().catch(() => {})
       }
       const status = e instanceof ApiError ? e.status : 0
+      if (outcomeUnknown(e)) {
+         mutated().catch(() => {})
+         const why = errText(e)
+         if (gone()) notice.show(`${NO_ANSWER} Reopen Configuration to see what the store holds. (${why})`)
+         else err.textContent = `${NO_ANSWER} Reload the configuration to see what the store holds. (${why})`
+         return true
+      }
       if (gone()) {
          // Nowhere to show it: the page tore the host down meanwhile.
          const why =
@@ -441,14 +477,31 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
                ? `Deleted before the apply stopped: ${deletedText(deleted)}. The other changes were not applied: ${why}`
                : `The configuration was not applied: ${why}`,
          )
-         return
+         return false
       }
       if (status === 409 && isPlanView(body)) showList(body, true)
       else if (status === 400 && isErrorsView(body)) {
          showErrors(errorLines(e), reviewed.yaml)
          editing()
       } else err.textContent = errText(e)
+      return false
    }
+}
+
+// NO_ANSWER is what an apply with no answer of drr's own says: what is known.
+// The caller adds where to look.
+const NO_ANSWER =
+   "No answer from the server: the apply may still be running, may have finished, or may have stopped part way."
+
+// outcomeUnknown is whether e is no verdict of drr's on the apply: nothing
+// arrived (network, timeout), a 5xx whose body is not drr's JSON (a reverse
+// proxy's 502 or 504, whose timeout is shorter than a large deletion), or a
+// 2xx the client failed to read (the apply landed, its answer did not).
+function outcomeUnknown(e: unknown): boolean {
+   if (!(e instanceof ApiError) || e.kind === "session") return false
+   if (e.kind === "network" || e.kind === "timeout") return true
+   if (e.status >= 200 && e.status < 300) return true
+   return e.kind === "http" && e.status >= 500 && e.body === undefined
 }
 
 // ── The list, as the terminal writes it (backend config_plan.go) ─────────────

@@ -53,7 +53,7 @@ export function mount(host: HTMLElement): SectionView {
       }
       if (disposed || n !== reads) return
       const at = document.activeElement
-      editor = drawConfig(host, doc.yaml, { applied: () => void load(true) })
+      editor = drawConfig(host, doc.yaml, { applied: () => void load(true), reload: () => void load(false) })
       if (focus && (at === null || at === document.body || !at.isConnected || host.contains(at))) editor.focus()
    }
 

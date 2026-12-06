@@ -331,6 +331,27 @@ describe("the Configuration section", () => {
       expect(document.activeElement).toBe(text())
    })
 
+   it("after an apply with no answer, Reload configuration reads /api/config again and shows the store's document", async () => {
+      const failed = Promise.reject(new TypeError("Failed to fetch"))
+      failed.catch(() => {})
+      const calls = await open({
+         "GET /api/config": [json(200, { yaml: OPENED }), json(200, { yaml: APPLIED })],
+         "POST /api/config/plan": [json(200, PLAN)],
+         "POST /api/config/apply": [failed],
+      })
+      await reviewed()
+      button("Apply").click()
+      await settle()
+      expect(buttons()).not.toContain("Apply")
+      button("Reload configuration").click()
+      await settle()
+      q(".srr-config-discard .danger").click() // the edited text goes
+      await settle()
+      expect(calls.filter((c) => c.path === "/api/config").length).toBe(2)
+      expect(calls.filter((c) => c.path === "/api/config/apply")).toHaveLength(1)
+      expect(doc()).toBe(APPLIED)
+   })
+
    it("a failed read shows its error, and Try again reads again", async () => {
       await open({ "GET /api/config": [json(500, { error: "store down" }), json(200, { yaml: OPENED })] })
       expect(q(".formerr").textContent).toBe("store down")
