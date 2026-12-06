@@ -150,6 +150,9 @@ func removeWatchRule(ctx context.Context, db *DB, name string) error {
 	return nil
 }
 
+// watchNameMax is the longest watch rule name, in bytes.
+const watchNameMax = 64
+
 // validateWatchName bounds a rule name. It is reader-displayed (the lane
 // label) and operator-typed, so keep it legible and quoting-free. Spelled out
 // rather than as a character class because the error should say which rule was
@@ -158,8 +161,8 @@ func validateWatchName(name string) error {
 	switch {
 	case name == "":
 		return fmt.Errorf("watch rule name is required")
-	case len(name) > 64:
-		return fmt.Errorf("watch rule name %q is longer than 64 bytes", name)
+	case len(name) > watchNameMax:
+		return fmt.Errorf("watch rule name %q is longer than %d bytes", name, watchNameMax)
 	}
 	for _, r := range name {
 		if r <= ' ' || r == '"' || r == 0x7f {

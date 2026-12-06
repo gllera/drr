@@ -49,6 +49,12 @@ const LINES = [
 ]
 const DOC = LINES.join("\n")
 const feedDoc = (k: string) => nodeAt(CONFIG_SCHEMA, ["feeds", 0, k])?.doc
+const feedNode = (k: string) => nodeAt(CONFIG_SCHEMA, ["feeds", 0, k])!
+const stepDoc = (name: string) => CONFIG_STEPS.find((s) => s.name === name)!
+
+// A transform's spec, for the tall-card case: the caret ends on `f` on the last line, where Ctrl+Space
+// offers the spec's keys that start with it.
+const SPEC_LINES = ["version: 1", "transforms:", "  deals: |", "    use: rewrite", "    f", "feeds:", ""]
 
 // The section's document replaced by `text`: every fold opened, then the box's whole value set and
 // one input sent, as a browser's edit.
@@ -150,6 +156,9 @@ const look = (p: Page) =>
       BOX,
       CONFIG,
    )
+// A labelled line's text (null while the card has none of that class).
+const lineText = (p: Page, cls: string) =>
+   p.evaluate((c, k) => document.querySelector(`${c} .srr-config-card-${k}`)?.textContent ?? null, CARD, cls)
 const hidden = async (p: Page) => (await look(p)).card === null
 // a lies inside b, and a and b do not overlap vertically or horizontally (half a pixel of rounding).
 const within = (a: Box, b: Box) =>
@@ -202,6 +211,19 @@ describe("browser: the configuration editor's documentation card (D214)", () => 
          expect(g.kind).toBe("whole number")
          expect(g.doc).toBe(feedDoc("expire_days"))
          expect(g.doc).toMatch(/\S/)
+         // Its labelled lines (D218): the text from the generated schema, the label in the
+         // secondary ink and the value in the primary.
+         const expire = feedNode("expire_days")
+         expect(expire.default).toMatch(/\S/)
+         expect(expire.limits).toMatch(/\S/)
+         expect(await lineText(page, "default")).toBe(`Default: ${expire.default}`)
+         expect(await lineText(page, "limits")).toBe(`Limits: ${expire.limits}`)
+         const ink = await page.evaluate((c) => {
+            const line = document.querySelector(`${c} .srr-config-card-default`)!
+            const label = getComputedStyle(line.querySelector(".srr-config-card-label")!).color
+            return { label, line: getComputedStyle(line).color }
+         }, CARD)
+         expect(ink.label).not.toBe(ink.line)
          expect(within(g.card!, g.view), "inside the box").toBe(true)
          expect(apartV(g.card!, g.caret), "off the caret's line").toBe(true)
          expect(apartV(g.card!, word), "off its word").toBe(true)
@@ -341,6 +363,92 @@ describe("browser: the configuration editor's documentation card (D214)", () => 
          await page.keyboard.press("Escape")
          await page.waitForSelector(`${LIST}`, { hidden: true })
          expect(await hidden(page)).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
+   it("a step's card shows its parameters and its example in the monospace font", async () => {
+      const [page, close] = await openConfig()
+      try {
+         await caretIn(page, 4, "#strip", 3)
+         await chord(page, ["Control", "Shift"], "Space")
+         await page.waitForSelector(`${CARD}:not([hidden])`, { timeout: 3_000 })
+         const strip = stepDoc("#strip")
+         expect(strip.params).toMatch(/\S/)
+         expect(strip.example).toMatch(/\S/)
+         expect(await lineText(page, "params")).toBe(`Params: ${strip.params}`)
+         expect(await lineText(page, "example")).toBe(`Example: ${strip.example}`)
+         const fonts = await page.evaluate(
+            (c, b) => {
+               const code = document.querySelector(`${c} .srr-config-card-example code.srr-config-card-code`)!
+               const doc = document.querySelector(`${c} .srr-config-card-doc`)!
+               return {
+                  code: getComputedStyle(code).fontFamily,
+                  box: getComputedStyle(document.querySelector(b)!).fontFamily,
+                  codeSize: getComputedStyle(code).fontSize,
+                  docSize: getComputedStyle(doc).fontSize,
+                  params: document.querySelector(`${c} .srr-config-card-params code`) !== null,
+               }
+            },
+            CARD,
+            BOX,
+         )
+         expect(fonts.code).toBe(fonts.box)
+         // The params are prose, not code (only the example is monospace).
+         expect(fonts.params).toBe(false)
+         expect(parseFloat(fonts.codeSize)).toBeLessThanOrEqual(parseFloat(fonts.docSize))
+      } finally {
+         await close()
+      }
+   })
+
+   it("a tall card in a short editor keeps its head and doc, drops lines from the end", async () => {
+      const [page, close] = await openConfig(SPEC_LINES.join("\n"))
+      try {
+         const openSpec = async () => {
+            await page.$eval(BOX, (e) => {
+               const t = e as HTMLTextAreaElement
+               t.focus()
+               const at = t.value.indexOf("    f\n") + 5
+               t.setSelectionRange(at, at)
+            })
+            await chord(page, ["Control"], "Space")
+            await page.waitForSelector(`${LIST}:not([hidden])`)
+            await page.waitForSelector(`${CARD}:not([hidden])`, { timeout: 3_000 })
+         }
+         const classes = () =>
+            page.$$eval(`${CARD} > p`, (ps) => ps.map((q) => q.className.replace("srr-config-card-", "")))
+         const fields = nodeAt(CONFIG_SCHEMA, ["transforms", "x", "fields"])!
+         expect(fields.limits).toMatch(/\S/)
+         expect(fields.example).toMatch(/\S/)
+
+         // In the tall editor the whole card shows: its height is what the short one cannot give.
+         await openSpec()
+         const full = await look(page)
+         expect(await classes()).toEqual(["head", "doc", "limits", "example"])
+         const fullH = full.card!.bottom - full.card!.top
+         await page.keyboard.press("Escape")
+         await page.waitForSelector(LIST, { hidden: true })
+
+         // The box's height follows the page's (to about 8 rows, its least being a little over 10).
+         await page.setViewport({ width: 1280, height: 500 })
+         await frames(page)
+         await openSpec()
+         const g = await look(page)
+         const kept = await classes()
+         expect(g.name).toBe("fields")
+         expect(g.doc).toBe(fields.doc)
+         expect(kept.slice(0, 2)).toEqual(["head", "doc"])
+         expect(kept.at(-1), "the Example goes first").not.toBe("example")
+         // The room the box leaves above and under the caret's row is less than the whole card.
+         const room = Math.max(g.caret.top - g.view.top, g.view.bottom - g.caret.bottom)
+         expect(fullH, "the whole card does not fit").toBeGreaterThan(room)
+         const h = g.card!.bottom - g.card!.top
+         expect(h).toBeLessThanOrEqual(room + 0.5)
+         expect(within(g.card!, g.view), "inside the box").toBe(true)
+         expect(apartV(g.card!, g.caret), "off the caret's line").toBe(true)
+         expect(g.described).toContain(g.id)
       } finally {
          await close()
       }

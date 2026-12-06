@@ -119,6 +119,9 @@ func validateIngest(name string) (string, error) {
 	return name, nil
 }
 
+// maxCheckMinutes is the ceiling of a feed's check_minutes: one day (D135).
+const maxCheckMinutes = 1440
+
 // validateFeedFields runs the DB-independent field validations (expire, dedup and
 // check-minutes bounds, ingest/pipe tokens, tag) shared by normalizeFeed and saveFeedTwoPhase's
 // pre-flight, so bad input is rejected BEFORE the subscribe-time network probe
@@ -131,8 +134,8 @@ func validateFeedFields(expireDays, dedupDays, checkMinutes int, ingest string, 
 	}
 	// Sanity ceiling: keeps the cutoff arithmetic (now − days·86400) far from
 	// int64 overflow and rejects obviously-typo'd values.
-	if expireDays > 36500 {
-		return fmt.Errorf("expire days must be <= 36500 (100 years) (got %d)", expireDays)
+	if expireDays > maxExpireDays {
+		return fmt.Errorf("expire days must be <= %d (100 years) (got %d)", maxExpireDays, expireDays)
 	}
 	// dedup days: 0 inherits the store default, >0 sets the horizon, -1 disables
 	// the pool for this feed. -1 is the ONLY valid negative (the disable
@@ -140,15 +143,15 @@ func validateFeedFields(expireDays, dedupDays, checkMinutes int, ingest string, 
 	if dedupDays < dedupDisabled {
 		return fmt.Errorf("dedup days must be >= -1 (-1 disables the pool; got %d)", dedupDays)
 	}
-	if dedupDays > 36500 {
-		return fmt.Errorf("dedup days must be <= 36500 (got %d)", dedupDays)
+	if dedupDays > maxDedupDays {
+		return fmt.Errorf("dedup days must be <= %d (got %d)", maxDedupDays, dedupDays)
 	}
 	// check minutes (D135): 0 = drr decides; the ceiling is one day.
 	if checkMinutes < 0 {
 		return fmt.Errorf("check minutes must be >= 0 (got %d)", checkMinutes)
 	}
-	if checkMinutes > 1440 {
-		return fmt.Errorf("check minutes must be <= 1440 (24 h) (got %d)", checkMinutes)
+	if checkMinutes > maxCheckMinutes {
+		return fmt.Errorf("check minutes must be <= %d (24 h) (got %d)", maxCheckMinutes, checkMinutes)
 	}
 	if _, err := validateIngest(ingest); err != nil {
 		return err

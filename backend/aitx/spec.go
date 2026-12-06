@@ -17,15 +17,16 @@ import (
 )
 
 // The caps keep a transform small enough to read in one screen and to send on
-// every call (D140, spec §4.3).
+// every call (D140, spec §4.3). The byte caps are exported: the configuration cards
+// state them and a test holds each card to its constant (D218).
 const (
-	maxSpecBytes     = 64 << 10
-	maxPromptBytes   = 16 << 10
-	maxTemplateBytes = 16 << 10
+	MaxSpecBytes     = 64 << 10
+	MaxPromptBytes   = 16 << 10
+	MaxTemplateBytes = 16 << 10
 	maxFields        = 32
 	// The title template and its output (D151): a headline is one
 	// short line, so a longer render keeps the article's own title.
-	maxTitleTemplateBytes = 4 << 10
+	MaxTitleTemplateBytes = 4 << 10
 	maxTitleRunes         = 200
 )
 
@@ -188,8 +189,8 @@ func Parse(name string, spec []byte) (*Transform, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err
 	}
-	if len(spec) > maxSpecBytes {
-		return nil, fmt.Errorf("transform %q: spec is %d bytes, over the %d byte cap", name, len(spec), maxSpecBytes)
+	if len(spec) > MaxSpecBytes {
+		return nil, fmt.Errorf("transform %q: spec is %d bytes, over the %d byte cap", name, len(spec), MaxSpecBytes)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(spec, &doc); err != nil {
@@ -214,19 +215,19 @@ func Parse(name string, spec []byte) (*Transform, error) {
 		}
 		switch k {
 		case "prompt":
-			s, err := textValue(k, v, maxPromptBytes)
+			s, err := textValue(k, v, MaxPromptBytes)
 			if err != nil {
 				return nil, fmt.Errorf("transform %q: %w", name, err)
 			}
 			t.Prompt = s
 		case "template":
-			s, err := textValue(k, v, maxTemplateBytes)
+			s, err := textValue(k, v, MaxTemplateBytes)
 			if err != nil {
 				return nil, fmt.Errorf("transform %q: %w", name, err)
 			}
 			t.template = s
 		case "title":
-			s, err := textValue(k, v, maxTitleTemplateBytes)
+			s, err := textValue(k, v, MaxTitleTemplateBytes)
 			if err != nil {
 				return nil, fmt.Errorf("transform %q: %w", name, err)
 			}

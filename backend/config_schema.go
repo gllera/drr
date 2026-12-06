@@ -138,76 +138,171 @@ type fieldDoc struct {
 // what the member does, then its trap; a unit, default or range goes on its labelled line. The
 // rules are on fieldDoc.
 var fieldDocs = map[string]fieldDoc{
-	"version":    {Doc: "The document's format version; leave it at 1."},
-	"dedup_days": {Doc: "Days a seen article is remembered so a repost is not stored again, for every feed without its own; 0 means 30."},
-	"recipes": {Source: "recipe", Doc: "Named sets of ingest, pipe and secrets that feeds share. " +
-		"A feed without a recipe uses default, and what a recipe leaves empty comes from default."},
-	"recipes.*.ingest": {Step: true, Doc: "How the recipe's feeds are fetched: #feed, #digest or a shell command; empty uses default's."},
-	"recipes.*.pipe": {Doc: "The steps each new article goes through, in order: built-in steps or shell commands. " +
-		"Empty uses default's; in any other recipe, #default stands for default's steps."},
-	"recipes.*.pipe.*":  {Step: true},
-	"recipes.*.secrets": {Doc: "The secret scopes of drr.yaml whose values the recipe's commands may read; empty uses default's."},
-	"watch": {Doc: "Keyword watch rules, each a lane in the reader: a name, then the conditions an article must all meet " +
-		"(title=/re/, content=/re/, any=/re/, lang=en,es, min_words=N)."},
-	"transforms": {Source: "transform", Doc: "AI transforms: a name, then its spec in YAML. " +
-		"#ai name=<name> rewrites articles with one, the one named summary (use: summary) writes the feeds' summaries, " +
-		"and digests use theirs."},
-	"transforms.*.use": {Kind: kindText, Values: []string{string(aitx.UseRewrite), string(aitx.UseSummary), string(aitx.UseDigest)},
-		Doc: "What the transform is for: rewrite (the #ai step, the default), summary or digest."},
-	"transforms.*.prompt": {Kind: kindText, Prose: true, Required: true, Doc: "The instructions the model follows, in plain words."},
-	"transforms.*.fields": {Kind: kindMap, Required: true, Doc: "The answer's fields: a name, then its type (text, verbatim, code, link, image, ref or bool, " +
-		"with ? when optional) or {list: {…}} of such fields."},
-	"transforms.*.template": {Kind: kindText, Required: true, Doc: "The HTML the answer is rendered into, with each field as {{.name}}."},
-	"transforms.*.title": {Kind: kindText, Doc: "Optional: a template for the article's new title, with each field as {{.name}}. " +
-		"A summary takes none."},
-	"transforms.*.dedup": {Kind: kindList, Doc: "Optional, rewrites only: the answer's fields that identify a deal, " +
-		"so a copy another feed stored in the last 7 days is stored read."},
-	"categories":        {Doc: "The category tree, each branch after its parent: the topics an AI model sorts articles into."},
-	"categories.*":      {Label: []string{"id", "path"}},
-	"categories.*.id":   {Doc: "The branch's id, which keeps a renamed branch the same branch. A new branch has none."},
-	"categories.*.path": {Required: true, Doc: "The branch's place in the tree: its parents' names and its own, joined by /."},
-	"categories.*.description": {Prose: true, Doc: "What belongs in the branch, in plain words: the instructions the sorting model follows, " +
-		"at most 600 characters."},
-	"categories.*.tags":    {Doc: "Tags whose feeds' articles are sorted only within this branch and its sub-branches."},
-	"categories.*.tags.*":  {Ref: "tag"},
-	"categories.*.feeds":   {Doc: "Feeds, by URL, whose articles are sorted only within this branch and its sub-branches."},
+	"version": {Doc: "The document's format version; leave it at 1.",
+		Limits: "a higher number is refused",
+	},
+	"dedup_days": {Doc: "Days drr remembers an article after its feed last listed it, so a repost is not stored again; feeds with their own dedup_days ignore it.",
+		Default: "30 (written as 0 or left out)",
+		Limits:  "0–36500 days",
+	},
+	"recipes": {Source: "recipe",
+		Doc: "Named sets of ingest, pipe and secrets that feeds share: a feed without a recipe uses the default recipe, and what a recipe leaves empty comes from the default recipe. The recipe named default always exists, and a recipe a feed names cannot be removed.",
+	},
+	"recipes.*.ingest": {Step: true,
+		Doc:     "How the recipe's feeds are fetched: #feed, #digest (for digest: urls) or a shell command that prints the articles as JSON.",
+		Default: "the default recipe's ingest; for the default recipe, #feed",
+		Limits:  "in the reader, only a shell command the store already holds",
+	},
+	"recipes.*.pipe": {Doc: "The steps each new article goes through, in order, built-in steps or shell commands; stored articles are never processed again. In another recipe #default stands for the default recipe's steps, and the default recipe's own pipe should keep #sanitize.",
+		Default: "the default recipe's pipe; for the default recipe, no steps at all",
+		Limits:  "one #strip in the expanded pipe; in the reader, only shell commands the store already holds",
+		Example: "['#readability', '#default']",
+	},
+	"recipes.*.pipe.*": {Step: true},
+	"recipes.*.secrets": {Doc: "The secret scopes of drr.yaml whose values reach the recipe's shell commands as environment variables; a list replaces the default recipe's instead of adding to it.",
+		Default: "the default recipe's scopes; for the default recipe, none",
+		Limits:  "a scope name has no dot; in the reader, only grants the store already holds",
+		Example: "[telegram]",
+	},
+	"watch": {Doc: "Keyword watch rules, each a lane in the reader: a name, then the conditions an article must all meet: title=, content= or any=/regex/ (/regex/i ignores case, \\s matches a space), lang=en,es and min_words=N. A rule matches only articles fetched after it is set or changed.",
+		Limits:  "name 1–64 bytes, no spaces or quotes",
+		Example: "cve: title=/CVE-\\d{4}/i lang=en",
+	},
+	"transforms": {Source: "transform",
+		Doc:    "AI transforms: a name, then its spec in YAML. An #ai name= step runs a rewrite transform, the one named summary writes the summaries of feeds with summarize on, and a #digest feed runs the one its url names.",
+		Limits: "name 1–64 characters of a–z, 0–9, _ and -, not starting with _ or -; spec at most 64 KiB",
+	},
+	"transforms.*.use": {Kind: kindText,
+		Values:  []string{string(aitx.UseRewrite), string(aitx.UseSummary), string(aitx.UseDigest)},
+		Doc:     "What the transform is for: rewrite (run by an #ai name= step), summary (run only under the name summary) or digest (run by a #digest feed). A transform that an #ai step or a digest url names cannot change its use.",
+		Default: "rewrite",
+	},
+	"transforms.*.prompt": {Kind: kindText,
+		Prose:    true,
+		Required: true,
+		Doc:      "The instructions the model follows, in plain words, after a fixed preamble drr adds for the use. The model sees only each field's name and type, so say what each holds and, outside a digest, when to answer keep.",
+		Limits:   "at most 16 KiB, not blank",
+	},
+	"transforms.*.fields": {Kind: kindMap,
+		Required: true,
+		Doc:      "The answer's fields: a name, then text, verbatim (copied from the article), link or image (one of the article's), bool, code (summaries only) or ref (digests only), with ? when it may be empty, or {list: {…}} of such fields. A digest takes no verbatim, code, link or image.",
+		Limits:   "32 fields per level; names start with a–z, then a–z, 0–9 or _, up to 32 characters; lists only at the top level, never with ?; keep is reserved, and date and count in a digest",
+		Example:  "offers: {list: {product: text, price: verbatim, link: link?}}",
+	},
+	"transforms.*.template": {Kind: kindText,
+		Required: true,
+		Doc:      "A Go html/template the answer renders into: each field is {{.name}}, a list is walked with {{range .name}}…{{end}}, a link or image gives its URL, a ref gives .title, .feed, .link and .href, and a digest also has .date and .count. Saving tries it on sample answers.",
+		Limits:   "at most 16 KiB",
+		Example:  "{{range .offers}}<p data-drr=product>{{.product}}</p>{{end}}",
+	},
+	"transforms.*.title": {Kind: kindText,
+		Doc:     "A Go text/template over the same data as the template, for the article's new title; an output that is empty or over 200 characters keeps the article's own. A summary takes none.",
+		Default: "the article's own title; a digest edition's is Digest — <date>",
+		Limits:  "at most 4 KiB",
+		Example: "{{(index .offers 0).product}}",
+	},
+	"transforms.*.dedup": {Kind: kindList,
+		Doc:     "Rewrites only: the answer's fields that identify a card, so a card another feed stored in the last 7 days is stored read, unless its own feed stored it too.",
+		Limits:  "each <field> or <list>.<field>, all through one list; matches only an answer whose list holds one item",
+		Example: "[offers.key, offers.price]",
+	},
+	"categories": {Doc: "The topic tree the sorting model files claimed articles into, each branch after its parent; nothing is sorted without categorize-key-file in drr.yaml. Adding, removing or changing a branch re-sorts the last 7 days of claimed articles (paid Claude API calls).",
+		Limits: "at most 200 branches",
+	},
+	"categories.*":    {Label: []string{"id", "path"}},
+	"categories.*.id": {Doc: "The branch's id, which keeps a renamed branch the same branch. A new branch has none; a stored branch whose id is removed is deleted and added again as new."},
+	"categories.*.path": {Required: true,
+		Doc:     "The branch's place in the tree: its parents' names, then its own, joined by /. A branch cannot move to another parent: only its own name can change.",
+		Limits:  "each name 1–64 bytes, without / or control characters or a space at either end, unique among its siblings ignoring case",
+		Example: "science/space",
+	},
+	"categories.*.description": {Prose: true,
+		Doc:    "What belongs in the branch, in plain words: the instructions the sorting model follows. Empty leaves the model only the branch's path to go by.",
+		Limits: "at most 600 characters, trimmed",
+	},
+	"categories.*.tags": {Doc: "Tags the branch claims: the articles of their feeds are filed only in this branch or its sub-branches, never in No category. A branch without sub-branches takes them with no call, so the model gives them no tier.",
+		Limits: "32 tags and feeds together; a tag has one holder, a branch or category_sources",
+	},
+	"categories.*.tags.*": {Ref: "tag"},
+	"categories.*.feeds": {Doc: "Feeds, by url, that the branch claims: their articles are filed only in this branch or its sub-branches, even when another holder claims their tag.",
+		Limits: "32 tags and feeds together; each url a feed of this document, with one holder",
+	},
 	"categories.*.feeds.*": {Ref: "feed"},
-	"categories.*.closed": {Doc: "When true, only the articles of the branch's own tags and feeds, " +
-		"and of its sub-branches', are filed in it."},
-	"categories.*.tier": {Values: tierValues(), Doc: "A fixed relevance tier for the branch's articles, in place of the model's score " +
-		"and inherited by its sub-branches; none clears it."},
-	"relevance_profile": {Prose: true, Doc: "What you want to read, in plain words: each sorted article is scored skip, maybe, read or must " +
-		"against it. At most 2,000 characters."},
-	"category_sources": {Doc: "The tags and feeds whose articles are sorted over the whole tree. " +
-		"Nothing is sorted until a tag or feed is claimed here or by a branch."},
-	"category_sources.tags":    {Doc: "Tags whose feeds' articles are sorted over the whole tree."},
-	"category_sources.tags.*":  {Ref: "tag"},
-	"category_sources.feeds":   {Doc: "Feeds, by URL, whose articles are sorted over the whole tree."},
+	"categories.*.closed": {Doc: "When true, the branch and its sub-branches take only the articles of their own tags and feeds; no other article is filed there.",
+		Default: "false",
+	},
+	"categories.*.tier": {Values: tierValues(),
+		Doc:     "A fixed relevance tier, in place of the model's, for the articles filed in this branch and in its sub-branches without their own; an article in several such branches takes the highest. The reader filters by tier only while relevance_profile is set.",
+		Default: "none, the model's tier",
+	},
+	"relevance_profile": {Prose: true,
+		Doc:     "What you want to read, in plain words: each article the sorting model files with a call is also scored skip, maybe, read or must against it, and one filed without a call stays unscored. Setting or changing it re-sorts the last 7 days (paid Claude API calls).",
+		Default: "none, no scoring; emptying it keeps the tiers already given",
+		Limits:  "at most 2000 characters, trimmed",
+	},
+	"category_sources": {Doc: "The tags and feeds whose articles are sorted over the whole tree, an article that fits no branch going to No category. Nothing is sorted until a tag or feed is claimed here or by a branch.",
+		Limits: "256 tags and feeds together; each has one holder, here or a branch",
+	},
+	"category_sources.tags":   {Doc: "Tags whose feeds' articles are sorted over the whole tree."},
+	"category_sources.tags.*": {Ref: "tag"},
+	"category_sources.feeds": {Doc: "Feeds, by url, whose articles are sorted over the whole tree, even when a branch claims their tag.",
+		Limits: "each url a feed of this document",
+	},
 	"category_sources.feeds.*": {Ref: "feed"},
-	"feeds":                    {Doc: "Every feed, each a source of articles with its own settings."},
+	"feeds":                    {Doc: "Every feed, each a source of articles with its own settings. Removing an entry deletes the feed with all its articles, saved ones too."},
 	"feeds.*":                  {Label: []string{"id", "title"}},
 	"feeds.*.id":               {Doc: "The feed's id, which keeps the feed the same when its URL changes. A new feed has none."},
 	"feeds.*.title":            {Required: true, Doc: "The feed's name in the reader."},
-	"feeds.*.url": {Source: "feed", Required: true, Doc: "The address the feed's ingest fetches; " +
-		"a #digest feed's is digest:<tags>?lang=<language>."},
-	"feeds.*.tag": {Source: "tag", Ref: "tag", Doc: "The tag the reader groups the feed under, which digests and category sources " +
-		"also name: lowercase letters, digits, _ and /."},
-	"feeds.*.recipe": {Ref: "recipe", Doc: "The recipe the feed uses; empty uses default."},
-	"feeds.*.ingest": {Step: true, Doc: "Overrides the recipe's ingest: #feed, #digest or a shell command; empty uses the recipe's."},
-	"feeds.*.pipe": {Doc: "Overrides the recipe's pipe with these steps, in order; " +
-		"#default stands for the recipe's steps, and empty uses them as they are."},
-	"feeds.*.pipe.*":  {Step: true},
-	"feeds.*.secrets": {Doc: "Secret scopes granted to the feed's commands in place of the recipe's; empty uses the recipe's."},
+	"feeds.*.url": {Source: "feed",
+		Required: true,
+		Doc:      "The address the feed's ingest fetches, unique among feeds. A #digest feed's is digest:<tags and feed ids, none for every feed>?lang=<the edition's language>, with &at=HH:MM in UTC (default 07:00) and &transform=<name> (default digest) optional.",
+		Limits:   "a digest url's lang 1–32 characters, at most 256 feed ids",
+		Example:  "digest:news,tech,12?lang=English&at=06:00",
+	},
+	"feeds.*.tag": {Source: "tag",
+		Ref:     "tag",
+		Doc:     "The tag the reader groups the feed under, which digests and category sources also name. A feed tagged digest is left out of every digest, even one that lists it by id.",
+		Limits:  "a–z, 0–9 and _, in parts joined by /; no part empty or all digits",
+		Example: "news/tech",
+	},
+	"feeds.*.recipe": {Ref: "recipe",
+		Doc:     "The recipe the feed uses.",
+		Default: "the default recipe",
+	},
+	"feeds.*.ingest": {Step: true,
+		Doc:     "Overrides the recipe's ingest: #feed, #digest (for a digest: url) or a shell command that prints the articles as JSON.",
+		Default: "the recipe's ingest",
+		Limits:  "in the reader, only a shell command the store already holds",
+	},
+	"feeds.*.pipe": {Doc: "Overrides the recipe's pipe with these steps, in order; #default stands for the recipe's steps, so a pipe without it drops the recipe's #sanitize. Stored articles are never processed again.",
+		Default: "the recipe's pipe",
+		Limits:  "one #strip in the expanded pipe; in the reader, only shell commands the store already holds",
+		Example: "['#readability', '#default']",
+	},
+	"feeds.*.pipe.*": {Step: true},
+	"feeds.*.secrets": {Doc: "Secret scopes whose values reach the feed's shell commands as environment variables, in place of the recipe's.",
+		Default: "the recipe's scopes",
+		Limits:  "a scope name has no dot; in the reader, only grants the store already holds",
+	},
 	"feeds.*.no_title": {Doc: "Hides the article's heading in the reader, for sources whose title repeats " +
 		"the text's first line."},
-	"feeds.*.expire_days": {Doc: "Days an article is kept after it is fetched; 0 keeps it forever, and a saved article is never expired."},
-	"feeds.*.dedup_days": {Doc: "Days a seen article is remembered so a repost is not stored again; " +
-		"0 uses the document's dedup_days, -1 turns it off."},
-	"feeds.*.dedup_title": {Doc: "Also counts an article as a repost when its title was seen before, " +
-		"for feeds that repost under a new id; no effect with no_title or with dedup_days -1."},
-	"feeds.*.check_minutes": {Doc: "The least gap between two checks of the feed, in minutes, at most 1440; 0 lets drr decide."},
-	"feeds.*.summarize": {Doc: "Writes an AI summary of each new article; it needs an AI key (ai-key-file) " +
-		"and a stored transform named summary (use: summary)."},
+	"feeds.*.expire_days": {Doc: "Days an article is kept after it was fetched, read or not; a saved article is never expired. Lowering it deletes the older articles at the next fetch, for good.",
+		Default: "0, kept forever",
+		Limits:  "0–36500 days",
+	},
+	"feeds.*.dedup_days": {Doc: "Days drr remembers an article after the feed last listed it, so a repost is not stored again.",
+		Default: "0, the top-level dedup_days",
+		Limits:  "-1 to 36500 days; -1 remembers only the feed's latest response",
+	},
+	"feeds.*.dedup_title": {Doc: "Also counts an article as a repost when the feed listed the same title within dedup_days (case and accents ignored), for feeds that repost under a new GUID; it does nothing with no_title or dedup_days -1. A new post with a recurring title, such as a weekly thread, is dropped too."},
+	"feeds.*.check_minutes": {Doc: "The least time between two scheduled checks of the feed; Fetch now and the other manual fetches ignore it.",
+		Default: "0, every fetch cycle, less often while the feed is quiet or failing",
+		Limits:  "0–1440 minutes",
+		Example: "360",
+	},
+	"feeds.*.summarize": {Doc: "Writes an AI summary of each new article, one paid Claude API call each, through the transform named summary and ai-key-file; without them the article is stored as it came. Stored articles are never summarized, and a #digest feed cannot use it.",
+		Limits: "articles under summary-min-chars (800 by default) are not summarized",
+	},
 }
 
 // tierValues are a branch's tier choices: the engine's tier names, then none, which clears it.
@@ -227,23 +322,38 @@ type stepText struct{ Doc, Params, Example string }
 // token that is not a module) and ingest.Builtins(). Its doc and lines follow the writing rules on
 // fieldDoc (D218).
 var stepDocs = map[string]stepText{
-	"#ai":          {Doc: "Rewrites the article with a stored AI transform: #ai name=<transform>."},
-	"#dedupmedia":  {Doc: "Removes repeated pictures, videos and audio from the article, keeping the best copy of each."},
-	"#embed":       {Doc: "Turns embedded players (YouTube, Vimeo and others) into links, which the sanitizer would remove."},
-	"#enclosure":   {Doc: "Adds the media a feed attaches to an item (enclosures, Media RSS, podcast images) at the top of the article."},
-	"#filter":      {Doc: "Drops articles by title, content or link pattern, word count or language: drop_title=/re/, keep_lang=en,es and others."},
-	"#minify":      {Doc: "Minifies the article's HTML."},
-	"#readability": {Doc: "Replaces a teaser with the whole article read from its web page; selector= picks the parts to keep."},
-	"#sanitize":    {Doc: "Cleans the article's HTML down to safe elements and attributes; a pipe without it is accepted with a warning."},
-	"#selfhost":    {Doc: "Downloads the article's pictures, videos and audio and serves them from drr; place it after #sanitize."},
-	"#strip": {Doc: "Removes boilerplate by selector (select=) or by a pattern a whole block matches (block=), " +
-		"and keeps the article whole when that would remove too much."},
-	"#unlazy":  {Doc: "Recovers lazy-loaded pictures and media by moving their real address into src."},
-	"#untrack": {Doc: "Removes tracking pixels, the tracking parameters of links and the WordPress footer saying where a post appeared first."},
-	"#feed":    {Doc: "Fetches the URL as an RSS, Atom or RDF feed, finding the feed of a web page; the default ingest."},
-	"#digest":  {Doc: "Writes one digest edition a day over the articles of the tags and feeds its digest: URL names."},
-	pipeDefault: {Doc: "Runs the recipe's steps in its place, so the feed's own steps go before or after them; " +
-		"in a recipe's pipe it stands for the default recipe's steps, and the default recipe cannot use it."},
+	"#ai": {Doc: "Rewrites each new article with a stored rewrite transform, one paid Claude API call each, keeping the article as fetched when a call fails. It needs ai-key-file, without which the feed is not fetched at all; place it before #sanitize.",
+		Params:  "name=<transform>, required",
+		Example: "'#ai name=deals'",
+	},
+	"#dedupmedia": {Doc: "Removes repeated copies of a picture, video or audio file, size variants and image proxies included, keeping the best one; emoji and small icons are left alone. Place it before #sanitize."},
+	"#embed":      {Doc: "Replaces the players of YouTube, Vimeo and other known services with a link, and a thumbnail where there is one, since #sanitize removes every embed. Place it before #sanitize."},
+	"#enclosure":  {Doc: "Adds at the top of the article the media a feed attaches to an item outside its text (enclosures, Media RSS, podcast images), skipping any it already shows; #feed items only. Place it before #dedupmedia and #sanitize."},
+	"#filter": {Doc: "Drops a new article for good when any of its conditions fires: a regex that matches (drop_) or fails to match (keep_) its title, content or link, fewer than min_words words, or a language outside keep_lang.",
+		Params:  "drop_title=, keep_title=, drop_content=, keep_content=, drop_link=, keep_link= (each /regex/ or /regex/i, \\s for a space), min_words=N, keep_lang=en,es",
+		Example: "'#filter drop_title=/sponsored/i keep_lang=en,es'",
+	},
+	"#minify": {Doc: "Minifies the article's HTML."},
+	"#readability": {Doc: "Replaces each new article's text with the article read from its web page, one page fetch each, keeping the feed's text when the read fails. Place it before #sanitize.",
+		Params:  "selector=<CSS selectors> (the parts to keep, instead of the heuristic), source=link (content reads the feed's own text as the page), timeout=20s, maxbody=8MiB, ua=<User-Agent>",
+		Example: "'#readability selector=div.entry-content'",
+	},
+	"#sanitize": {Doc: "Cleans the article's HTML down to safe elements and attributes. A pipe without it, or with a shell step, #readability or #ai after it, is saved with a warning in drr's log."},
+	"#selfhost": {Doc: "Downloads each new article's pictures, videos and audio into drr's data dir and serves them from there; a file that fails or is too large keeps its remote address. Place it after #sanitize.",
+		Params: "timeout=10m, maxbody=128MiB (capped by drr's max-asset-size)",
+	},
+	"#strip": {Doc: "Removes boilerplate: the elements a CSS selector matches (select=) or the blocks whose whole text a regex matches (block=), keeping the article whole when that would take too much. One per pipe; place it before #sanitize.",
+		Params:  "select=<CSS selectors>, block=/regex/ or /regex/i, max=25 (the percent of the words it may take, 1–100)",
+		Example: "'#strip block=/^the post .* first appeared on .*$/i'",
+	},
+	"#unlazy":  {Doc: "Recovers lazy-loaded pictures, videos and audio, taking their real address from data- attributes, srcset, source elements or noscript fallbacks. Place it before #sanitize, which removes those."},
+	"#untrack": {Doc: "Removes tracking pixels, tracking parameters such as utm_ from links and media, and the WordPress footer saying where a post appeared first. Place it after #unlazy and before #sanitize."},
+	"#feed":    {Doc: "Fetches the url as an RSS, Atom or RDF feed (not JSON Feed); given a web page, it finds the page's feed and stores that URL in the page's place. Used when no ingest is set."},
+	"#digest": {Doc: "Makes the feed a daily digest: at the url's at= time, drr serve sends the articles of the tags and feeds the url names to Claude as one paid batch and stores the answer as one edition. It needs ai-key-file and a use: digest transform.",
+		Params:  "in the url, digest:<tags and feed ids>?lang=<language>&at=07:00&transform=digest",
+		Example: "digest:news,tech,12?lang=English&at=06:00",
+	},
+	pipeDefault: {Doc: "Stands for the recipe's steps, so the feed's own steps run before or after them; in a recipe's pipe it stands for the default recipe's steps, which cannot use it. It takes no parameters."},
 }
 
 // stepArg is a built-in step's parameter that names an entry of the document: the parameter's
@@ -474,9 +584,7 @@ func (b *schemaBuild) apply(n *schemaNode, path string, member, tableKind bool) 
 	switch {
 	case member && d.Doc == "":
 		b.fail(path, "no doc: write its one-line doc in fieldDocs")
-	case !member && d.Doc != "":
-		b.fail(path, "a list's item or a map's entry takes no doc or lines")
-	case !member && (d.Default != "" || d.Limits != "" || d.Example != ""):
+	case !member && (d.Doc != "" || d.Default != "" || d.Limits != "" || d.Example != ""):
 		b.fail(path, "a list's item or a map's entry takes no doc or lines")
 	}
 	if d.Kind != "" && !tableKind {
@@ -529,6 +637,9 @@ func schemaAt(path []string) *schemaNode {
 // tsWidth is the line width prettier keeps the generated file within (frontend/.prettierrc).
 const tsWidth = 120
 
+// tsTab is the tab width of frontend/.prettierrc.
+const tsTab = 3
+
 // configSchemaTS is config-schema.gen.ts: the schema and the built-in steps as TypeScript literals
 // typed by manage/config-schema.ts's SchemaNode and StepDoc, members in document order, laid out as
 // prettier (format-check-fe) keeps them. A node with a doc, a yaml, an item, fields or a label is
@@ -559,10 +670,10 @@ import type { SchemaNode, StepDoc } from "./manage/config-schema"
 	for _, s := range configSteps() {
 		fmt.Fprintf(&w, "   {\n      name: %s,\n      doc: %s,\n", w.str(s.Name), w.str(s.Doc))
 		if s.Params != "" {
-			fmt.Fprintf(&w, "      params: %s,\n", w.str(s.Params))
+			w.WriteString("      " + w.member("      ", "params", s.Params) + ",\n")
 		}
 		if s.Example != "" {
-			fmt.Fprintf(&w, "      example: %s,\n", w.str(s.Example))
+			w.WriteString("      " + w.member("      ", "example", s.Example) + ",\n")
 		}
 		fmt.Fprintf(&w, "      ingest: %t,\n", s.Ingest)
 		if s.Arg != nil {
@@ -592,6 +703,18 @@ func (w *tsWriter) str(s string) string {
 	return string(q)
 }
 
+// member is the property key: "text" of an object literal written at indent ind, which prettier
+// breaks after the colon when the line, comma included, passes tsWidth. Only a key of at least
+// twice prettier's tab width (6 characters, as the repo's prettier does: limits, default, example)
+// breaks; a shorter one (doc, values, label) stays on its line, however long the string.
+func (w *tsWriter) member(ind, key, text string) string {
+	q := w.str(text)
+	if len(key) >= 2*tsTab && utf8.RuneCountInString(ind+key+": "+q+",") > tsWidth {
+		return key + ":\n" + ind + "   " + q
+	}
+	return key + ": " + q
+}
+
 // strs is ss as an array literal on one line.
 func (w *tsWriter) strs(ss []string) string {
 	q := make([]string, len(ss))
@@ -603,6 +726,7 @@ func (w *tsWriter) strs(ss []string) string {
 
 // node writes n as an object literal starting at column col of a line indented by ind.
 func (w *tsWriter) node(n *schemaNode, ind string, col int) {
+	in := ind + "   "
 	flat := []string{"kind: " + w.str(n.Kind)} // in SchemaNode's order
 	if n.Doc != "" {
 		flat = append(flat, "doc: "+w.str(n.Doc))
@@ -612,7 +736,7 @@ func (w *tsWriter) node(n *schemaNode, ind string, col int) {
 	}
 	for _, l := range [...]struct{ key, text string }{{"default", n.Default}, {"limits", n.Limits}, {"example", n.Example}} {
 		if l.text != "" {
-			flat = append(flat, l.key+": "+w.str(l.text))
+			flat = append(flat, w.member(in, l.key, l.text))
 		}
 	}
 	if n.Ref != "" {
@@ -636,7 +760,6 @@ func (w *tsWriter) node(n *schemaNode, ind string, col int) {
 			return
 		}
 	}
-	in := ind + "   "
 	w.WriteString("{\n")
 	for _, m := range flat {
 		w.WriteString(in + m + ",\n")

@@ -310,11 +310,12 @@ func checkDocVersion(v int) error {
 	return nil
 }
 
-// checkDedupDefault refuses a negative store-wide dedup default. Store import
-// and the config editor's end state share it (D204).
+// checkDedupDefault refuses a store-wide dedup default outside [0, maxDedupDays], the rule
+// validateStoreDedupDays holds for `drr store dedup` and PUT /api/dedup (D218, B3).
+// Store import and the config editor's end state share it (D204).
 func checkDedupDefault(days int) error {
-	if days < 0 {
-		return fmt.Errorf("dedup_days %d is invalid (a negative store default has no meaning; a per-feed -1 disables the pool)", days)
+	if days < 0 || days > maxDedupDays {
+		return fmt.Errorf("dedup_days %d is invalid (want 0 to %d; a per-feed -1 disables the pool, the store default cannot)", days, maxDedupDays)
 	}
 	return nil
 }

@@ -43,12 +43,19 @@ func effectiveStoreDedup(stored int) int {
 	return stored
 }
 
-// validateStoreDedupDays bounds the store-wide default to [0, 36500]. Unlike a
+// maxDedupDays is the ceiling of a dedup horizon in days: the store-wide default's, one
+// feed's and the configuration editor's alike (D218, B3).
+const maxDedupDays = 36500
+
+// maxExpireDays is the ceiling of a feed's retention in days, 100 years.
+const maxExpireDays = 36500
+
+// validateStoreDedupDays bounds the store-wide default to [0, maxDedupDays]. Unlike a
 // per-feed override there is no off switch — a per-feed -1 disables the pool,
 // the store default cannot. Shared by `drr store dedup --days` and PUT /api/dedup.
 func validateStoreDedupDays(d int) error {
-	if d < 0 || d > 36500 {
-		return fmt.Errorf("store default dedup days must be in [0, 36500] (got %d); a per-feed -1 disables the pool, the store default cannot", d)
+	if d < 0 || d > maxDedupDays {
+		return fmt.Errorf("store default dedup days must be in [0, %d] (got %d); a per-feed -1 disables the pool, the store default cannot", maxDedupDays, d)
 	}
 	return nil
 }

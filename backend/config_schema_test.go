@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -826,4 +828,95 @@ func textFrom(src, start, end string) string {
 		return ""
 	}
 	return src[i : i+j]
+}
+
+// TestConfigDocsLimitsFollowTheCode holds each Limits line that states a number to the constant
+// the validator uses, so a changed cap fails here instead of leaving a card that lies
+// (D218).
+func TestConfigDocsLimitsFollowTheCode(t *testing.T) {
+	minChars := 0
+	if f, ok := reflect.TypeFor[summaryFlags]().FieldByName("SummaryMinChars"); !ok {
+		t.Fatal("summaryFlags has no SummaryMinChars")
+	} else if v, err := strconv.Atoi(f.Tag.Get("default")); err != nil {
+		t.Fatalf("SummaryMinChars default tag %q: %v", f.Tag.Get("default"), err)
+	} else {
+		minChars = v
+	}
+	for _, c := range []struct {
+		path string
+		n    int
+		kib  bool
+	}{
+		{"dedup_days", maxDedupDays, false},
+		{"feeds.*.expire_days", maxExpireDays, false},
+		{"feeds.*.dedup_days", maxDedupDays, false},
+		{"feeds.*.check_minutes", maxCheckMinutes, false},
+		{"watch", watchNameMax, false},
+		{"categories", engine.MaxCategories, false},
+		{"categories.*.tags", engine.MaxCategorySources, false},
+		{"categories.*.feeds", engine.MaxCategorySources, false},
+		{"category_sources", engine.MaxTreeSources, false},
+		{"categories.*.path", categoryNameMax, false},
+		{"categories.*.description", categoryDescMax, false},
+		{"relevance_profile", profileMax, false},
+		{"feeds.*.url", digestMaxLang, false},
+		{"feeds.*.url", digestMaxFeeds, false},
+		{"transforms", aitx.MaxSpecBytes >> 10, true},
+		{"transforms.*.prompt", aitx.MaxPromptBytes >> 10, true},
+		{"transforms.*.template", aitx.MaxTemplateBytes >> 10, true},
+		{"transforms.*.title", aitx.MaxTitleTemplateBytes >> 10, true},
+		{"feeds.*.summarize", minChars, false},
+	} {
+		lim := fieldDocs[c.path].Limits
+		num := strconv.Itoa(c.n)
+		if c.kib {
+			num += " KiB"
+		}
+		// A whole token: "2000" must not pass a cap of 200, nor "1–64 characters" a 64 KiB one.
+		if !regexp.MustCompile(`(^|[^0-9])` + regexp.QuoteMeta(num) + `($|[^0-9])`).MatchString(lim) {
+			t.Errorf("%s: Limits %q does not state %s", c.path, lim, num)
+		}
+	}
+}
+
+// TestCheckDedupDefaultCeiling: the editor and `drr store import` hold the store-wide dedup
+// default to the same [0, maxDedupDays] as `drr store dedup` and PUT /api/dedup (B3).
+func TestCheckDedupDefaultCeiling(t *testing.T) {
+	if maxDedupDays != 36500 {
+		t.Errorf("maxDedupDays = %d, the cards say 36500", maxDedupDays)
+	}
+	for _, c := range []struct {
+		days int
+		ok   bool
+	}{{-1, false}, {0, true}, {maxDedupDays, true}, {maxDedupDays + 1, false}} {
+		if err := checkDedupDefault(c.days); (err == nil) != c.ok {
+			t.Errorf("checkDedupDefault(%d) = %v, ok want %v", c.days, err, c.ok)
+		}
+		if err := validateStoreDedupDays(c.days); (err == nil) != c.ok {
+			t.Errorf("validateStoreDedupDays(%d) = %v, ok want %v", c.days, err, c.ok)
+		}
+	}
+}
+
+// TestTSMemberBreaksLikePrettier: a long Default, Limits, Example or Params line goes under its
+// key, as prettier lays it out, while a key under twice the tab width (doc, values) never does.
+func TestTSMemberBreaksLikePrettier(t *testing.T) {
+	var w tsWriter
+	long := strings.Repeat("x", tsWidth)
+	if got := w.member("   ", "limits", long); got != "limits:\n      \""+long+"\"" {
+		t.Errorf("a long limits line: %q", got)
+	}
+	// prettier breaks from a 6-character key: abcde stays, abcdef goes under its key.
+	if got := w.member("   ", "abcde", long); got != "abcde: \""+long+"\"" {
+		t.Errorf("a long 5-character key: %q", got)
+	}
+	if got := w.member("   ", "abcdef", long); got != "abcdef:\n      \""+long+"\"" {
+		t.Errorf("a long 6-character key: %q", got)
+	}
+	if got := w.member("   ", "limits", "0–36500 days"); got != `limits: "0–36500 days"` {
+		t.Errorf("a short limits line: %q", got)
+	}
+	if got := w.member("   ", "doc", long); got != `doc: "`+long+`"` {
+		t.Errorf("a long doc: %q", got)
+	}
 }
