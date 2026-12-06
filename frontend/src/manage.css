@@ -1220,6 +1220,57 @@ dialog.srr-mdlg {
    & .srr-config-row:has(> .srr-config-mark) .srr-config-num {
       color: var(--err);
    }
+   /* The suggestions (manage/config-suggest-view.ts, D214): a
+      list on the overlay below the caret, above it near the bottom edge (the
+      script places it, CSSOM only), which takes the pointer as the hints do.
+      The overlay's font and line height; at most 8 rows show and the list
+      scrolls the rest. A row is the offer's name, then its detail (a field's
+      or a step's doc, a feed's id and title) in the secondary ink, cut short
+      with an ellipsis; the active row is tinted as the box's selection is,
+      its detail in the body ink (the secondary ink falls under 4.5:1 on the
+      tint in dark). */
+   & .srr-config-suggest {
+      position: absolute;
+      box-sizing: border-box;
+      min-width: 12rem;
+      max-width: min(36rem, 100%);
+      max-height: calc(8 * 1.45em + 0.5em + 2px);
+      margin: 0;
+      padding: 0.25em 0;
+      overflow: hidden auto;
+      list-style: none;
+      pointer-events: auto;
+      color: var(--fg);
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+   }
+   & .srr-config-suggest > li {
+      display: flex;
+      gap: 2ch;
+      padding: 0 0.6em;
+      white-space: pre;
+      cursor: pointer;
+   }
+   & .srr-config-suggest > li:hover {
+      background: var(--hover);
+   }
+   & .srr-config-suggest > li[aria-selected="true"] {
+      background: var(--syn-selection);
+   }
+   & .srr-config-suggest > li[aria-selected="true"] .srr-config-suggest-detail {
+      color: var(--fg);
+   }
+   & .srr-config-suggest-label {
+      flex: none;
+   }
+   & .srr-config-suggest-detail {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--fg-2);
+   }
    /* The box's description (aria-describedby): the folding and its keys, for
       a screen reader, which the aria-hidden margin and overlay tell nothing.
       Visually hidden, still in the accessibility tree. */
