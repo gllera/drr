@@ -180,6 +180,15 @@ const cardReadouts = (p: Page) =>
             e.matches(".srr-feed-status") ? "status" : e.matches(".srr-info-content") ? "content" : "notes",
          ),
    )
+// Until the Configuration editor's live check (D214) has answered on the text with
+// `status`: from then until the text changes, no check is in flight or due.
+const checkedAs = (p: Page, status: string) =>
+   p.waitForFunction(
+      (s, t) => document.querySelector(`${s} .srr-config-status`)?.textContent === t,
+      { timeout: 20_000 },
+      CONFIG,
+      status,
+   )
 
 // The height of the box's lines (its scrollHeight less its padding, measured
 // with the box shorter than its text: a box taller than its text has its own
@@ -558,6 +567,8 @@ describe("browser: the management dialogs", () => {
          expect(await $value(page, BOX)).toContain("    title: Alpha Configured\n")
          expect(await page.$(`${CONFIG} .srr-config-discard:not([hidden])`)).toBeNull()
 
+         // The live check (D214) has checked the text: Review's is the one plan after `at`.
+         await checkedAs(page, "No errors · 1 change")
          const at = mark(d)
          await clickConfigButton(page, "Review changes")
          await page.waitForSelector(`${CONFIG} .srr-config-review:not([hidden]) .srr-config-count`)
@@ -671,6 +682,7 @@ describe("browser: the management dialogs", () => {
          await page.keyboard.type("Folded")
          expect(await $value(page, BOX)).toContain("    title: Alpha Folded\n")
 
+         await checkedAs(page, "No errors · 1 change")
          const at = mark(d)
          await clickConfigButton(page, "Review changes")
          await page.waitForSelector(`${CONFIG} .srr-config-review:not([hidden]) .srr-config-count`)
@@ -969,7 +981,8 @@ describe("browser: the management dialogs", () => {
          await page.waitForSelector(`${CONFIG} .srr-config-editor`)
          await marginDrawn(page)
          expect(await hintAt(page, await rowOf(page, "  - id: 0"))).toBe("⋯ Alpha Folded")
-         expect(since(d, at, /^POST \/api\/config\//)).toHaveLength(0)
+         // Nothing applied (the live check's plans, D214, only read).
+         expect(since(d, at, /^POST \/api\/config\/apply$/)).toHaveLength(0)
       } finally {
          await close()
       }

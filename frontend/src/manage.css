@@ -1354,10 +1354,34 @@ dialog.srr-mdlg {
       box-sizing: border-box;
       height: min(44rem, 88vh);
    }
+   /* The live check's status line (manage/config-check.ts, D214):
+      the edit row's first item, pushed left of Review, in the secondary ink;
+      its errors a button in the error colour, underlined as a link, that lists
+      them above the text. */
+   & .srr-config-status {
+      align-self: center;
+      margin-right: auto;
+      min-width: 0;
+      color: var(--fg-2);
+      font-size: 0.85em;
+      overflow-wrap: anywhere;
+   }
+   & button.srr-config-status-errors {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--err);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+   }
    /* The box's description (aria-describedby): the folding and its keys, for
-      a screen reader, which the aria-hidden margin and overlay tell nothing.
-      Visually hidden, still in the accessibility tree. */
-   & .srr-config-desc {
+      a screen reader, which the aria-hidden margin and overlay tell nothing;
+      and the live check's error count (config-check.ts, D214),
+      the one live region of the editor. Visually hidden, still in the
+      accessibility tree. */
+   & .srr-config-desc,
+   & .srr-config-announce {
       position: absolute;
       width: 1px;
       height: 1px;

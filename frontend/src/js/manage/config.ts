@@ -65,7 +65,12 @@
 // says what it does, on hover, on Ctrl+Shift+Space and beside the popup's
 // highlighted offer (config-docs-view.ts). A text value opens raw in a box
 // (F2, or the ✎ at the end of the caret's line; config-value-box.ts), which
-// writes it back as one undoable edit.
+// writes it back as one undoable edit. While it is edited the text is checked
+// too (config-check.ts): 800 ms after a change it is posted to the review
+// route as Review posts it, the errors' lines are marked, and a status line
+// left of Review says what the server found; the check is held while a Review
+// or an Apply is in flight and while the list shows, and the "N errors"
+// button lists them above the text as Review's are.
 //
 // An error's `line N` is counted in the text the Review posted. Its link
 // unfolds down to that line and selects it (the editor's anchor(line), taken
@@ -79,6 +84,7 @@
 import { ApiError } from "../api"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
+import { liveCheck } from "./config-check"
 import { docsView } from "./config-docs-view"
 import { foldEditor } from "./config-editor"
 import { paintLayer } from "./config-paint"
@@ -155,10 +161,19 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    suggestions.onHighlight(docs.show)
    // A text value edited raw in a box, F2 or the ✎ (D214).
    const valueBoxes = valueBox(ed, paint, CONFIG_SCHEMA)
+   // The text checked while it is edited, its status line left of Review (D214).
+   const check = liveCheck({
+      ed,
+      paint,
+      base: () => base,
+      opened: () => loaded,
+      post: (req) => mapi<ConfigPlanView>("POST", "/api/config/plan", req),
+      listErrors: showErrors,
+   })
    // The editor's text after its first load: GET's, its line breaks normalized.
    const loaded = ed.text()
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
-   const editRow = h("div", { class: "row" }, reviewBtn)
+   const editRow = h("div", { class: "row" }, check.el, reviewBtn)
    const editPane = h("div", { class: "srr-config-edit" }, errList, ed.el, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
@@ -220,6 +235,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          suggestions.dispose()
          docs.dispose()
          valueBoxes.dispose()
+         check.dispose()
          paint.dispose()
          ed.dispose()
          if (asked !== null) answer(false)
@@ -345,6 +361,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       reviewPane.hidden = true
       editPane.hidden = false
       showView()
+      check.pause(false)
       focusText()
    }
 
@@ -352,6 +369,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       const req = { base, yaml: current() }
       reviewBtn.disabled = true
       ed.setReadOnly(true) // the list shown is this text's
+      check.pause(true) // until the list goes, or the errors come back to the text
       lockView(true)
       answer(false)
       showErrors([])
@@ -365,6 +383,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       } finally {
          reviewBtn.disabled = false
          ed.setReadOnly(false)
+         check.pause(!reviewPane.hidden)
          lockView(false)
       }
    }

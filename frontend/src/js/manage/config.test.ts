@@ -1213,3 +1213,51 @@ describe("folding (D209)", () => {
       expect(selected(t)).toBe("Foo")
    })
 })
+
+// The live check (config-check.ts, D214), as the editor mounts it: its status line
+// left of Review; the text posted 800 ms after an edit, as Review posts it; held while a Review is
+// in flight and while its list shows (no request then), and let go by Back to editing.
+describe("the live check (D214)", () => {
+   beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
+   afterEach(() => void vi.useRealTimers())
+
+   it("checks the text after a pause, left of Review, and holds while a Review runs and its list shows", async () => {
+      const held = pending()
+      const calls = stubFetch({ "POST /api/config/plan": [json(200, PLAN), held.answer, json(200, PLAN)] })
+      draw()
+      const status = root().querySelector<HTMLElement>(".srr-config-edit > .row > .srr-config-status")!
+      expect(status.nextElementSibling).toBe(button("Review changes"))
+      // The error count is announced by a visually hidden polite region, not by the status line.
+      expect(status.hasAttribute("aria-live")).toBe(false)
+      expect(root().querySelector(".srr-config-editor .srr-config-announce")?.getAttribute("aria-live")).toBe("polite")
+      expect(status.textContent).toBe("")
+
+      edit(EDITED)
+      await vi.advanceTimersByTimeAsync(799)
+      expect(writes(calls)).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(writes(calls)).toEqual([
+         { method: "POST", path: "/api/config/plan", body: { base: OPENED, yaml: EDITED } },
+      ])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(status.textContent).toBe("No errors · 2 changes")
+
+      // Edited again and reviewed before the pause ends: Review's request alone, none while it runs.
+      const more = EDITED + "# more\n"
+      edit(more)
+      await vi.advanceTimersByTimeAsync(400)
+      button("Review changes").click()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(writes(calls)).toHaveLength(2)
+      // The list shows: still held.
+      held.settle(json(200, PLAN))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(lines()).toHaveLength(2)
+      expect(writes(calls)).toHaveLength(2)
+      // Back to editing lets it go: the text Review listed is checked after the pause.
+      button("Back to editing").click()
+      await vi.advanceTimersByTimeAsync(800)
+      expect(writes(calls)).toHaveLength(3)
+      expect(writes(calls)[2].body).toEqual({ base: OPENED, yaml: more })
+   })
+})
