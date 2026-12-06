@@ -10,7 +10,9 @@
 // overview snapshot. fetchAllEnded() is the end of the cycle running now: a
 // Fetch panel drawn while one runs (the stream of a visit the operator left is
 // still read to its end) offers Fetch all again once it resolves. This module
-// writes no model atom.
+// writes no model atom. The stream's controller lives here too: fetchAllCancel()
+// stops watching the cycle running now from whichever panel is showing, the
+// one that started it or a later one (D104: the server's cycle runs on).
 
 import { apiStream } from "../api"
 import * as refresh from "../refresh"
@@ -27,11 +29,32 @@ export interface FetchAllResult {
    feeds: number // feeds the cycle reported
    failed: number // of them, those reporting an error
    fresh: number // new articles across the rest
+   queued: boolean // the stream ended with the request still possibly queued behind another cycle
    error: string // "" when clean, "cancelled" on abort, else the cycle-level error
 }
 
 // The cycle running now, resolved when its stream ends; null when none runs.
 let running: Promise<void> | null = null
+
+// The controller of the stream being read now; null when none is.
+let ctl: AbortController | null = null
+
+// fetchAllCancel stops reading the running stream (fetchAll resolves with
+// error "cancelled"). The server's cycle is not touched. No-op when none runs.
+export function fetchAllCancel(): void {
+   ctl?.abort()
+}
+
+// Whether the stream told us the request is queued behind another cycle (a
+// `waiting` frame) and nothing since says it started (no `feed` frame yet).
+// The server bounds that wait by the request, so a cancel then may drop the
+// requested cycle; the client cannot tell, once the other cycle ended, whether
+// this one has begun.
+let queued = false
+
+export function fetchAllQueued(): boolean {
+   return queued
+}
 
 export function fetchAllRunning(): boolean {
    return running !== null
@@ -47,15 +70,22 @@ export async function fetchAll(hd: FetchAllHandlers, signal?: AbortSignal): Prom
    if (running !== null) throw new Error("a fetch is already running")
    let ended!: () => void
    running = new Promise<void>((r) => (ended = r))
-   const r: FetchAllResult = { feeds: 0, failed: 0, fresh: 0, error: "" }
+   const mine = new AbortController()
+   ctl = mine
+   if (signal?.aborted) mine.abort()
+   else signal?.addEventListener("abort", () => mine.abort(), { once: true })
+   const r: FetchAllResult = { feeds: 0, failed: 0, fresh: 0, queued: false, error: "" }
    let opened = false
    try {
       // A pre-stream failure (an ApiError: the lock's 409, a session) rejects
       // as it is; the caller shows errText.
-      const body = await apiStream("/api/fetch", [], { signal })
+      const body = await apiStream("/api/fetch", [], { signal: mine.signal })
       opened = true
       await readSSE(body, (ev) => {
-         if (ev.event === "feed") {
+         if (ev.event === "waiting") {
+            queued = true
+         } else if (ev.event === "feed") {
+            queued = false
             const p = ev.data as FeedProgress | null
             if (p === null || typeof p !== "object") return
             r.feeds++
@@ -70,10 +100,13 @@ export async function fetchAll(hd: FetchAllHandlers, signal?: AbortSignal): Prom
       })
    } catch (e) {
       if (!opened) throw e
-      r.error = signal?.aborted ? "cancelled" : e instanceof Error ? e.message : String(e)
+      r.error = mine.signal.aborted ? "cancelled" : e instanceof Error ? e.message : String(e)
       hd.onError?.(r.error)
    } finally {
+      r.queued = queued
+      queued = false
       running = null
+      ctl = null
       ended()
       if (opened) {
          refresh.requestRefresh()

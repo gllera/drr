@@ -329,7 +329,9 @@ describe("Fetch all", () => {
       button("Cancel").click()
       await vi.waitFor(() => expect(button("Cancel").hidden).toBe(true))
       expect(s.aborted()).toBe(true)
-      expect(log.textContent).toBe("#0 Zero: 1 new\nstopped watching: the cycle runs on to its end on the server.\n")
+      expect(log.textContent).toBe(
+         "#0 Zero: 1 new\nstopped watching: a cycle that had started runs on to its end on the server.\n",
+      )
    })
 
    // A pre-stream failure (the server's lock, a cycle another client runs)
@@ -432,7 +434,10 @@ describe("sub fetch", () => {
       vi.mocked(ctx.settle).mockClear()
       view!.show("fetch")
       const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
-      expect(log.textContent).toBe("a fetch is already running\n")
+      // The panel's own cycle: nothing is written or erased, no stale line.
+      expect(log.textContent).toBe("")
+      expect(log.getAttribute("data-placeholder")).toContain("Idle")
+      expect(button("Cancel").hidden).toBe(false)
       expect(apiStream).toHaveBeenCalledTimes(1)
       // Refused is acted on too: the address is the section's top now.
       expect(ctx.settle).toHaveBeenCalledExactlyOnceWith(null)
@@ -477,12 +482,15 @@ describe("leaving", () => {
 
       await showMaintenanceDialog("fetch")
       const log = panel("Fetch").querySelector<HTMLPreElement>("pre.log")!
-      expect(log.textContent).toBe("a fetch is already running\n")
+      expect(log.textContent).toBe("")
+      expect(log.getAttribute("data-placeholder")).toContain("A fetch is running")
       expect(apiStream).toHaveBeenCalledTimes(1)
       expect(button("Fetch all").disabled).toBe(true)
-      // The cycle ends: this visit offers Fetch all again.
+      // The cycle ends: this visit offers Fetch all again, idle.
       s.end()
       await vi.waitFor(() => expect(button("Fetch all").disabled).toBe(false))
+      expect(log.getAttribute("data-placeholder")).toContain("Idle")
+      expect(log.textContent).toBe("")
       expect(apiStream).toHaveBeenCalledTimes(1)
    })
 

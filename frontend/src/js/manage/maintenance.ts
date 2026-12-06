@@ -11,9 +11,9 @@
 // mutated(), the fetch cycle's refresh is the runner's.
 
 import { VERSION } from "../base"
-import { apiRequest } from "../api"
+import { ApiError, apiRequest } from "../api"
 import { errText, mapi, LONG_TIMEOUT_MS } from "./api"
-import { fetchAll, fetchAllEnded, fetchAllRunning } from "./fetch"
+import { fetchAll, fetchAllCancel, fetchAllEnded, fetchAllQueued, fetchAllRunning } from "./fetch"
 import { appendRecipeOptions, dialogRow, h, notice, openDialog, saveDialog } from "./kit"
 import { loadOverview, overview } from "./overview"
 import type { ImportDryRun, ImportFeed, InspectResult, OverviewView } from "./types"
@@ -36,7 +36,9 @@ export function panel(title: string, ...kids: Node[]): HTMLElement {
 // but the stream is still read to its end, so "a cycle is running" holds for
 // as long as the server's does, and a visit back at Store & data's `fetch`
 // says so instead of queueing a second cycle behind it (D206). A
-// panel drawn while a cycle runs offers Fetch all once that cycle has ended.
+// panel drawn while a cycle runs says so (its log is the old panel's, not
+// shown), can Cancel it through the runner's own controller, and offers Fetch
+// all once that cycle has ended.
 export interface FetchPanel {
    el: HTMLElement
    log: HTMLElement
@@ -46,48 +48,95 @@ export interface FetchPanel {
    stop(): void
 }
 
+const IDLE_TEXT = "Idle — press Fetch all to stream the fetch log."
+const ELSEWHERE_TEXT = "A fetch is running (started earlier); its log is not shown here."
+// What a cancel left, as far as the client knows. Cancel only stops watching
+// (D104), and the server's cycle runs on; but a request still queued behind
+// another cycle is bounded by the request, so it may have been dropped.
+const stoppedText = (queued: boolean): string =>
+   queued
+      ? "stopped watching. The fetch was queued behind another cycle: that cycle runs on to its end, and this one only if it had already started."
+      : "stopped watching: a cycle that had started runs on to its end on the server."
+
 export function fetchPanel(): FetchPanel {
-   const log = h("pre", { class: "log", "data-placeholder": "Idle — press Fetch all to stream the fetch log." })
-   let aborter: AbortController | null = null
+   const log = h("pre", {
+      class: "log",
+      "data-placeholder": fetchAllRunning() ? ELSEWHERE_TEXT : IDLE_TEXT,
+   })
    let stopped = false
+   let watching = false
+   let ownRun = false
+   // Set by the one Cancel listener while watching: whether the request was
+   // still queued at the click (null: not cancelled).
+   let cancelledQueued: boolean | null = null
    const write = (line: string): void => {
       if (!stopped) log.textContent += line + "\n"
    }
-   const cancelBtn = h("button", { class: "btn", hidden: true, onclick: () => aborter?.abort() }, "Cancel")
-   const run = async (): Promise<void> => {
+   // Cancel works on the runner's stream, so it serves the panel that started
+   // it and one watching a cycle another panel started alike.
+   const cancelBtn = h(
+      "button",
+      {
+         class: "btn",
+         hidden: !fetchAllRunning(),
+         onclick: () => {
+            if (watching) cancelledQueued ??= fetchAllQueued()
+            fetchAllCancel()
+         },
+      },
+      "Cancel",
+   )
+   const fetchBtn = h("button", { class: "btn primary", disabled: fetchAllRunning(), onclick: run }, "Fetch all")
+
+   // watch is the state of a panel over a cycle it did not start (drawn while
+   // one runs, or asked to run while one does: Feeds' "Fetch all…"): the
+   // placeholder says so, Cancel is there, and the end brings it back to idle.
+   function watch(): void {
+      if (watching) return
+      watching = true
+      log.textContent = ""
+      log.setAttribute("data-placeholder", ELSEWHERE_TEXT)
+      fetchBtn.disabled = true
+      cancelBtn.hidden = false
+      cancelledQueued = null
+      void fetchAllEnded().then(() => {
+         watching = false
+         if (stopped || fetchAllRunning()) return
+         log.setAttribute("data-placeholder", IDLE_TEXT)
+         if (cancelledQueued !== null) write(stoppedText(cancelledQueued))
+         cancelBtn.hidden = true
+         fetchBtn.disabled = false
+      })
+   }
+
+   async function run(): Promise<void> {
+      // This panel's own cycle is in progress (a repeated link to Fetch): its
+      // live log stands.
+      if (ownRun) return
       if (fetchAllRunning()) {
-         write("a fetch is already running")
+         watch()
          return
       }
       log.textContent = ""
       fetchBtn.disabled = true
       cancelBtn.hidden = false
-      aborter = new AbortController()
+      ownRun = true
       try {
-         const r = await fetchAll(
-            { onFeed: (p) => write(`#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}`) },
-            aborter.signal,
-         )
-         write(
-            r.error === ""
-               ? "done."
-               : r.error === "cancelled"
-                 ? "stopped watching: the cycle runs on to its end on the server."
-                 : "stream error: " + r.error,
-         )
+         const r = await fetchAll({
+            onFeed: (p) => write(`#${p.id} ${p.title}: ${p.error ? "ERROR " + p.error : p.new + " new"}`),
+         })
+         write(r.error === "" ? "done." : r.error === "cancelled" ? stoppedText(r.queued) : "stream error: " + r.error)
       } catch (e) {
-         // A pre-stream failure: the lock's 409, an expired session.
-         write(errText(e))
+         // A pre-stream failure: the lock's 409, an expired session; a Cancel
+         // before the stream opened is an abort.
+         write(e instanceof ApiError && e.kind === "abort" ? stoppedText(false) : errText(e))
       } finally {
+         ownRun = false
          fetchBtn.disabled = false
          cancelBtn.hidden = true
       }
    }
-   const fetchBtn = h("button", { class: "btn primary", disabled: fetchAllRunning(), onclick: run }, "Fetch all")
-   if (fetchAllRunning())
-      void fetchAllEnded().then(() => {
-         if (!stopped && !fetchAllRunning()) fetchBtn.disabled = false
-      })
+   if (fetchAllRunning()) watch()
    return {
       el: panel("Fetch", h("div", { class: "toolbar" }, fetchBtn, cancelBtn), log),
       log,

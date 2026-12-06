@@ -17,7 +17,7 @@ vi.mock("../api", async (importOriginal) => ({
 import { apiStream, ApiError } from "../api"
 import * as refresh from "../refresh"
 import { invalidate } from "./overview"
-import { fetchAll, fetchAllEnded, fetchAllRunning } from "./fetch"
+import { fetchAll, fetchAllCancel, fetchAllEnded, fetchAllQueued, fetchAllRunning } from "./fetch"
 
 const enc = new TextEncoder()
 
@@ -35,7 +35,11 @@ function streamOf(text: string): ReadableStream<Uint8Array> {
 }
 
 // A stream the test ends by hand (close) or that errors when the signal aborts.
-function openStream(signal?: AbortSignal): { stream: ReadableStream<Uint8Array>; end: () => void } {
+function openStream(signal?: AbortSignal): {
+   stream: ReadableStream<Uint8Array>
+   end: () => void
+   push: (t: string) => void
+} {
    let ctl!: ReadableStreamDefaultController<Uint8Array>
    const stream = new ReadableStream<Uint8Array>({
       start(c) {
@@ -43,7 +47,7 @@ function openStream(signal?: AbortSignal): { stream: ReadableStream<Uint8Array>;
          signal?.addEventListener("abort", () => c.error(signal.reason ?? new DOMException("aborted", "AbortError")))
       },
    })
-   return { stream, end: () => ctl.close() }
+   return { stream, end: () => ctl.close(), push: (t) => ctl.enqueue(enc.encode(t)) }
 }
 
 const mockStream = vi.mocked(apiStream)
@@ -74,7 +78,7 @@ describe("fetchAll", () => {
       expect(mockStream).toHaveBeenCalledTimes(1)
       expect(mockStream.mock.calls[0][0]).toBe("/api/fetch")
       expect(seen.map((p) => p.id)).toEqual([0, 7, 9])
-      expect(r).toEqual({ feeds: 3, failed: 1, fresh: 5, error: "" })
+      expect(r).toEqual({ feeds: 3, failed: 1, fresh: 5, queued: false, error: "" })
       expect(onError).not.toHaveBeenCalled()
    })
 
@@ -93,7 +97,7 @@ describe("fetchAll", () => {
       await expect(fetchAll({})).rejects.toThrow("a fetch is already running")
       expect(mockStream).toHaveBeenCalledTimes(1)
       end()
-      await expect(first).resolves.toEqual({ feeds: 0, failed: 0, fresh: 0, error: "" })
+      await expect(first).resolves.toEqual({ feeds: 0, failed: 0, fresh: 0, queued: false, error: "" })
       expect(fetchAllRunning()).toBe(false)
       // The refusal asked for nothing: one refresh for the one cycle.
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
@@ -133,7 +137,7 @@ describe("fetchAll", () => {
       )
       const onError = vi.fn()
       const r = await fetchAll({ onError })
-      expect(r).toEqual({ feeds: 1, failed: 0, fresh: 1, error: "store locked" })
+      expect(r).toEqual({ feeds: 1, failed: 0, fresh: 1, queued: false, error: "store locked" })
       expect(onError).toHaveBeenCalledWith("store locked")
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
    })
@@ -150,5 +154,39 @@ describe("fetchAll", () => {
       expect(fetchAllRunning()).toBe(false)
       expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
       expect(invalidate).toHaveBeenCalledTimes(1)
+   })
+
+   it("fetchAllCancel stops the running stream with no signal from the caller, and is a no-op idle", async () => {
+      fetchAllCancel() // nothing runs
+      mockStream.mockImplementationOnce(async (_p, _q, o) => openStream(o?.signal).stream)
+      const p = fetchAll({})
+      await vi.waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1))
+      fetchAllCancel()
+      const r = await p
+      expect(r.error).toBe("cancelled")
+      expect(fetchAllRunning()).toBe(false)
+      expect(refresh.requestRefresh).toHaveBeenCalledTimes(1)
+      fetchAllCancel() // the controller is gone with the stream
+   })
+
+   it("a cancel after a waiting frame and before any feed ends queued; a feed clears it", async () => {
+      let first!: ReturnType<typeof openStream>
+      mockStream.mockImplementationOnce(async (_p, _q, o) => (first = openStream(o?.signal)).stream)
+      const p = fetchAll({})
+      await vi.waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1))
+      first.push(frame("waiting", { status: "waiting" }))
+      await vi.waitFor(() => expect(fetchAllQueued()).toBe(true))
+      fetchAllCancel()
+      expect((await p).queued).toBe(true)
+      expect(fetchAllQueued()).toBe(false)
+
+      let second!: ReturnType<typeof openStream>
+      mockStream.mockImplementationOnce(async (_p, _q, o) => (second = openStream(o?.signal)).stream)
+      const q = fetchAll({})
+      await vi.waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2))
+      second.push(frame("waiting", { status: "waiting" }) + frame("feed", { id: 0, title: "Zero", new: 1 }))
+      await vi.waitFor(() => expect(fetchAllQueued()).toBe(false))
+      fetchAllCancel()
+      expect((await q).queued).toBe(false)
    })
 })
