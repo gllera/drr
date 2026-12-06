@@ -407,7 +407,10 @@ func (t *Tx) UpdateFeed(ctx context.Context, id int, p FeedPatch) error {
 		// The feed may now be claimed nowhere: the next round releases its
 		// articles' hits (D138). It deletes only unclaimed articles'
 		// hits, so marking it when the feed is still claimed is safe; no ctv
-		// moves, so a tag change into a claim waits for the next tree edit.
+		// moves. An article with no category_sorts row under the current tree is a
+		// candidate at the next round, so a tag change into a claim sorts it there;
+		// only an article already sorted under the current tree waits for a tree
+		// edit or --again.
 		if err := t.markRelease(ctx); err != nil {
 			return err
 		}
