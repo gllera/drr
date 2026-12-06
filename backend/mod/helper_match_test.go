@@ -137,3 +137,16 @@ func TestMatchNilNeverClaims(t *testing.T) {
 		t.Fatal("a nil Match claimed an article")
 	}
 }
+
+// Each caller's error names its own parameter (D218 B4): a watch
+// rule's lang= used to say keep_lang=, which that spec does not contain.
+func TestLangErrorsNameTheirParameter(t *testing.T) {
+	_, err := ParseMatch("lang=xx")
+	if err == nil || !strings.Contains(err.Error(), "lang=") || strings.Contains(err.Error(), "keep_lang") {
+		t.Errorf("ParseMatch(lang=xx) = %v, want lang= and not keep_lang", err)
+	}
+	_, err = Compile([]string{"#filter keep_lang=xx"})
+	if err == nil || !strings.Contains(err.Error(), "keep_lang=") {
+		t.Errorf("#filter keep_lang=xx = %v, want keep_lang=", err)
+	}
+}

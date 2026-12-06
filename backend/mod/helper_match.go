@@ -93,7 +93,7 @@ func ParseMatch(spec string) (*Match, error) {
 		// Same parser #filter's keep_lang uses, so a macrolanguage code admits
 		// every variety detection can report under it and "EN"/"en-US"/"en" are
 		// one code on both sides of the comparison.
-		if m.langs, err = parseKeepLangs(v); err != nil {
+		if m.langs, err = parseKeepLangs("lang", v); err != nil {
 			return nil, err
 		}
 	}

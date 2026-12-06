@@ -86,7 +86,7 @@ func init() {
 		}
 		var langs map[string]bool
 		if v, ok := p["keep_lang"]; ok {
-			if langs, err = parseKeepLangs(v); err != nil {
+			if langs, err = parseKeepLangs("keep_lang", v); err != nil {
 				return nil, err
 			}
 		}
@@ -170,16 +170,17 @@ func hasMinWords(s string, n int) bool {
 // configuration errors, matching the malformed-regex contract. Each code is
 // folded through normalizeLang (so "EN", "en-US" and "en" are one entry) and
 // validated against iso6391Codes (helper_lang.go) — the codes detection can
-// produce.
-func parseKeepLangs(val string) (map[string]bool, error) {
+// produce. param is the parameter's name, so each caller's error names its own
+// (D218 B4): keep_lang for #filter, lang for a watch rule.
+func parseKeepLangs(param, val string) (map[string]bool, error) {
 	set := map[string]bool{}
 	for code := range strings.SplitSeq(val, ",") {
 		code = normalizeLang(code)
 		if code == "" {
-			return nil, fmt.Errorf("parameter keep_lang=%q: empty language code", val)
+			return nil, fmt.Errorf("parameter %s=%q: empty language code", param, val)
 		}
 		if !validLangCode(code) {
-			return nil, fmt.Errorf("parameter keep_lang=%q: unknown ISO 639-1 code %q", val, code)
+			return nil, fmt.Errorf("parameter %s=%q: unknown ISO 639-1 code %q", param, val, code)
 		}
 		// A macrolanguage admits every variety detection can report under it
 		// (see langMacro); anything else stands for itself.

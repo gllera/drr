@@ -94,7 +94,7 @@ func TestISO6391CodesAcceptsRealCodes(t *testing.T) {
 // (Nynorsk), never "no" — so folding "no" to a single variety made a Norwegian
 // feed configured the obvious way silently discard its Nynorsk half, forever.
 func TestKeepLangMacrolanguageAdmitsBothVarieties(t *testing.T) {
-	set, err := parseKeepLangs("no")
+	set, err := parseKeepLangs("keep_lang", "no")
 	if err != nil {
 		t.Fatalf("parseKeepLangs(\"no\"): %v", err)
 	}
@@ -107,7 +107,7 @@ func TestKeepLangMacrolanguageAdmitsBothVarieties(t *testing.T) {
 		t.Error("keep_lang=no admits an unrelated language")
 	}
 	// Naming a specific variety still means only that variety.
-	set, err = parseKeepLangs("nb")
+	set, err = parseKeepLangs("keep_lang", "nb")
 	if err != nil {
 		t.Fatalf("parseKeepLangs(\"nb\"): %v", err)
 	}

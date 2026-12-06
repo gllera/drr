@@ -282,7 +282,7 @@ func TestFilterCompileAcceptsKnownParams(t *testing.T) {
 // tolerant) and the hard config errors: empty value, empty element, unknown
 // code — the malformed-regex contract.
 func TestParseKeepLangs(t *testing.T) {
-	set, err := parseKeepLangs("EN, es")
+	set, err := parseKeepLangs("keep_lang", "EN, es")
 	if err != nil {
 		t.Fatalf("parseKeepLangs(\"EN, es\"): %v", err)
 	}
@@ -290,13 +290,13 @@ func TestParseKeepLangs(t *testing.T) {
 		t.Errorf("parseKeepLangs(\"EN, es\") = %v, want {en, es}", set)
 	}
 	for _, bad := range []string{"", "xx", "en,,es", "en,xx", "english"} {
-		if _, err := parseKeepLangs(bad); err == nil {
+		if _, err := parseKeepLangs("keep_lang", bad); err == nil {
 			t.Errorf("parseKeepLangs(%q): expected a hard error", bad)
 		}
 	}
 	// Region subtags fold to the bare 639-1 code, so a config copied from an
 	// RSS <language> ("en-US") means the same as "en".
-	set, err = parseKeepLangs("en-US,pt_BR")
+	set, err = parseKeepLangs("keep_lang", "en-US,pt_BR")
 	if err != nil {
 		t.Fatalf("parseKeepLangs(\"en-US,pt_BR\"): %v", err)
 	}
