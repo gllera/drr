@@ -1,0 +1,5812 @@
+[
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'yes'\nz: end\n"
+  },
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'yes'\nz: end\n"
+  },
+  {
+    "value": "yes",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'yes'\n  z: end\n"
+  },
+  {
+    "value": "yes",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'yes'\n  z: end\n"
+  },
+  {
+    "value": "no",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'no'\nz: end\n"
+  },
+  {
+    "value": "no",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'no'\nz: end\n"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'no'\n  z: end\n"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'no'\n  z: end\n"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'on'\nz: end\n"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'on'\nz: end\n"
+  },
+  {
+    "value": "on",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'on'\n  z: end\n"
+  },
+  {
+    "value": "on",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'on'\n  z: end\n"
+  },
+  {
+    "value": "off",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'off'\nz: end\n"
+  },
+  {
+    "value": "off",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'off'\nz: end\n"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'off'\n  z: end\n"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'off'\n  z: end\n"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'null'\nz: end\n"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'null'\nz: end\n"
+  },
+  {
+    "value": "null",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'null'\n  z: end\n"
+  },
+  {
+    "value": "null",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'null'\n  z: end\n"
+  },
+  {
+    "value": "~",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '~'\nz: end\n"
+  },
+  {
+    "value": "~",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '~'\nz: end\n"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '~'\n  z: end\n"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '~'\n  z: end\n"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'true'\nz: end\n"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'true'\nz: end\n"
+  },
+  {
+    "value": "true",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'true'\n  z: end\n"
+  },
+  {
+    "value": "true",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'true'\n  z: end\n"
+  },
+  {
+    "value": "1.0",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '1.0'\nz: end\n"
+  },
+  {
+    "value": "1.0",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '1.0'\nz: end\n"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1.0'\n  z: end\n"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1.0'\n  z: end\n"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '0x10'\nz: end\n"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '0x10'\nz: end\n"
+  },
+  {
+    "value": "0x10",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '0x10'\n  z: end\n"
+  },
+  {
+    "value": "0x10",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '0x10'\n  z: end\n"
+  },
+  {
+    "value": "1e3",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '1e3'\nz: end\n"
+  },
+  {
+    "value": "1e3",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '1e3'\nz: end\n"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1e3'\n  z: end\n"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1e3'\n  z: end\n"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '12'\nz: end\n"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '12'\nz: end\n"
+  },
+  {
+    "value": "12",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '12'\n  z: end\n"
+  },
+  {
+    "value": "12",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '12'\n  z: end\n"
+  },
+  {
+    "value": "-3",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '-3'\nz: end\n"
+  },
+  {
+    "value": "-3",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '-3'\nz: end\n"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '-3'\n  z: end\n"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '-3'\n  z: end\n"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '2001-01-01'\nz: end\n"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '2001-01-01'\nz: end\n"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '2001-01-01'\n  z: end\n"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '2001-01-01'\n  z: end\n"
+  },
+  {
+    "value": "#feed",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '#feed'\nz: end\n"
+  },
+  {
+    "value": "#feed",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#feed'\nz: end\n"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#feed'\n  z: end\n"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '#feed'\n  z: end\n"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '- x'\nz: end\n"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '- x'\nz: end\n"
+  },
+  {
+    "value": "- x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '- x'\n  z: end\n"
+  },
+  {
+    "value": "- x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '- x'\n  z: end\n"
+  },
+  {
+    "value": "key: value",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'key: value'\nz: end\n"
+  },
+  {
+    "value": "key: value",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'key: value'\nz: end\n"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'key: value'\n  z: end\n"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'key: value'\n  z: end\n"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  a: b\n  c: d\nz: end\n"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |-\n  a: b\n  c: d\nz: end\n"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    a: b\n    c: d\n  z: end\n"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    a: b\n    c: d\n  z: end\n"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''\nz: end\n"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ''\nz: end\n"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''\n  z: end\n"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ''\n  z: end\n"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  leading'\nz: end\n"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  leading'\nz: end\n"
+  },
+  {
+    "value": "  leading",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '  leading'\n  z: end\n"
+  },
+  {
+    "value": "  leading",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '  leading'\n  z: end\n"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'trailing  '\nz: end\n"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'trailing  '\nz: end\n"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'trailing  '\n  z: end\n"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'trailing  '\n  z: end\n"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\ttab\"\nz: end\n"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\ttab\"\nz: end\n"
+  },
+  {
+    "value": "\ttab",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\ttab\"\n  z: end\n"
+  },
+  {
+    "value": "\ttab",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\ttab\"\n  z: end\n"
+  },
+  {
+    "value": "a\tb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\tb\"\nz: end\n"
+  },
+  {
+    "value": "a\tb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\tb\"\nz: end\n"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\tb\"\n  z: end\n"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\tb\"\n  z: end\n"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"line\\r\\nbreak\"\nz: end\n"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"line\\r\\nbreak\"\nz: end\n"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"line\\r\\nbreak\"\n  z: end\n"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"line\\r\\nbreak\"\n  z: end\n"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  no final newline\n  last\nz: end\n"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |-\n  no final newline\n  last\nz: end\n"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    no final newline\n    last\n  z: end\n"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    no final newline\n    last\n  z: end\n"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  two\n  lines\nz: end\n"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  two\n  lines\nz: end\n"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    two\n    lines\n  z: end\n"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    two\n    lines\n  z: end\n"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  trailing space \n  line\nz: end\n"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |-\n  trailing space \n  line\nz: end\n"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    trailing space \n    line\n  z: end\n"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    trailing space \n    line\n  z: end\n"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |+\n\nz: end\n"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |+\n\nz: end\n"
+  },
+  {
+    "value": "\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |+\n\n  z: end\n"
+  },
+  {
+    "value": "\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |+\n\n  z: end\n"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |2-\n\n\n   x\nz: end\n"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |2-\n\n\n   x\nz: end\n"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |2-\n\n\n     x\n  z: end\n"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |2-\n\n\n     x\n  z: end\n"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |2\n    lead\n  second\nz: end\n"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |2\n    lead\n  second\nz: end\n"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |2\n      lead\n    second\n  z: end\n"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |2\n      lead\n    second\n  z: end\n"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本\nz: end\n"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ünïcödé ✓ 日本\nz: end\n"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n  z: end\n"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n  z: end\n"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '''quoted'''\nz: end\n"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '''quoted'''\nz: end\n"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '''quoted'''\n  z: end\n"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '''quoted'''\n  z: end\n"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\"dq\"'\nz: end\n"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"dq\"'\nz: end\n"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\"dq\"'\n  z: end\n"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"dq\"'\n  z: end\n"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '* star'\nz: end\n"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '* star'\nz: end\n"
+  },
+  {
+    "value": "* star",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '* star'\n  z: end\n"
+  },
+  {
+    "value": "* star",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '* star'\n  z: end\n"
+  },
+  {
+    "value": "& amp",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '& amp'\nz: end\n"
+  },
+  {
+    "value": "& amp",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '& amp'\nz: end\n"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '& amp'\n  z: end\n"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '& amp'\n  z: end\n"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '! bang'\nz: end\n"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '! bang'\nz: end\n"
+  },
+  {
+    "value": "! bang",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '! bang'\n  z: end\n"
+  },
+  {
+    "value": "! bang",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '! bang'\n  z: end\n"
+  },
+  {
+    "value": "@at",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '@at'\nz: end\n"
+  },
+  {
+    "value": "@at",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '@at'\nz: end\n"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '@at'\n  z: end\n"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '@at'\n  z: end\n"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '`tick'\nz: end\n"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '`tick'\nz: end\n"
+  },
+  {
+    "value": "`tick",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '`tick'\n  z: end\n"
+  },
+  {
+    "value": "`tick",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '`tick'\n  z: end\n"
+  },
+  {
+    "value": "a #b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'a #b'\nz: end\n"
+  },
+  {
+    "value": "a #b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'a #b'\nz: end\n"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a #b'\n  z: end\n"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a #b'\n  z: end\n"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ': x'\nz: end\n"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ': x'\nz: end\n"
+  },
+  {
+    "value": ": x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ': x'\n  z: end\n"
+  },
+  {
+    "value": ": x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ': x'\n  z: end\n"
+  },
+  {
+    "value": "?",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '?'\nz: end\n"
+  },
+  {
+    "value": "?",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '?'\nz: end\n"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '?'\n  z: end\n"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '?'\n  z: end\n"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '[a]'\nz: end\n"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '[a]'\nz: end\n"
+  },
+  {
+    "value": "[a]",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '[a]'\n  z: end\n"
+  },
+  {
+    "value": "[a]",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '[a]'\n  z: end\n"
+  },
+  {
+    "value": "{a}",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '{a}'\nz: end\n"
+  },
+  {
+    "value": "{a}",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '{a}'\nz: end\n"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '{a}'\n  z: end\n"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '{a}'\n  z: end\n"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '%x'\nz: end\n"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '%x'\nz: end\n"
+  },
+  {
+    "value": "%x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '%x'\n  z: end\n"
+  },
+  {
+    "value": "%x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '%x'\n  z: end\n"
+  },
+  {
+    "value": "|",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '|'\nz: end\n"
+  },
+  {
+    "value": "|",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '|'\nz: end\n"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '|'\n  z: end\n"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '|'\n  z: end\n"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '>'\nz: end\n"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '>'\nz: end\n"
+  },
+  {
+    "value": ">",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '>'\n  z: end\n"
+  },
+  {
+    "value": ">",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '>'\n  z: end\n"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  line\n    indented\nz: end\n"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  line\n    indented\nz: end\n"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    line\n      indented\n  z: end\n"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    line\n      indented\n  z: end\n"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: x y\nz: end\n"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y\nz: end\n"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: x y\n  z: end\n"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y\n  z: end\n"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0085\"\nz: end\n"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0085\"\nz: end\n"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0085\"\n  z: end\n"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0085\"\n  z: end\n"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001\"\nz: end\n"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0001\"\nz: end\n"
+  },
+  {
+    "value": "\u0001",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001\"\n  z: end\n"
+  },
+  {
+    "value": "\u0001",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0001\"\n  z: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥'\nz: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥'\nz: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥'\n  z: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥'\n  z: end\n"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🇪🇸 flag'\nz: end\n"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🇪🇸 flag'\nz: end\n"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🇪🇸 flag'\n  z: end\n"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🇪🇸 flag'\n  z: end\n"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  a 🔥\n  b\nz: end\n"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  a 🔥\n  b\nz: end\n"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    a 🔥\n    b\n  z: end\n"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a 🔥\n    b\n  z: end\n"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001🔥\"\nz: end\n"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0001🔥\"\nz: end\n"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001🔥\"\n  z: end\n"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0001🔥\"\n  z: end\n"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥: x'\nz: end\n"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥: x'\nz: end\n"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥: x'\n  z: end\n"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥: x'\n  z: end\n"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '#🔥'\nz: end\n"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#🔥'\nz: end\n"
+  },
+  {
+    "value": "#🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#🔥'\n  z: end\n"
+  },
+  {
+    "value": "#🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '#🔥'\n  z: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥'\nz: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥'\nz: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥'\n  z: end\n"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥'\n  z: end\n"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  🔥 lead'\nz: end\n"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  🔥 lead'\nz: end\n"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '  🔥 lead'\n  z: end\n"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '  🔥 lead'\n  z: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\nz: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: >-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a\n  profile written in plain language so that a lane shows what matters\nz: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n  z: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: >-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a\n    profile written in plain language so that a lane shows what matters\n  z: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\nz: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: >-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a\n  profile written in plai\nz: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n  z: end\n"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: >-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a\n    profile written in plai\n  z: end\n"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\r\\nb\"\nz: end\n"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\r\\nb\"\nz: end\n"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\nb\"\n  z: end\n"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\nb\"\n  z: end\n"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\r\\n\"\nz: end\n"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\r\\n\"\nz: end\n"
+  },
+  {
+    "value": "\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\r\\n\"\n  z: end\n"
+  },
+  {
+    "value": "\r\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\r\\n\"\n  z: end\n"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\r\\n\"\nz: end\n"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\r\\n\"\nz: end\n"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\n\"\n  z: end\n"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\n\"\n  z: end\n"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\uFEFFbom\"\nz: end\n"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\uFEFFbom\"\nz: end\n"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\uFEFFbom\"\n  z: end\n"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\uFEFFbom\"\n  z: end\n"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\uFEFFb\"\nz: end\n"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\uFEFFb\"\nz: end\n"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\uFEFFb\"\n  z: end\n"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\uFEFFb\"\n  z: end\n"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's\nz: end\n"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: it's\nz: end\n"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's\n  z: end\n"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: it's\n  z: end\n"
+  },
+  {
+    "value": "'",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''''\nz: end\n"
+  },
+  {
+    "value": "'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ''''\nz: end\n"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''''\n  z: end\n"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ''''\n  z: end\n"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: say \"hi\"\nz: end\n"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\"\nz: end\n"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: say \"hi\"\n  z: end\n"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\"\n  z: end\n"
+  },
+  {
+    "value": "\"",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\"'\nz: end\n"
+  },
+  {
+    "value": "\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"'\nz: end\n"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\"'\n  z: end\n"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"'\n  z: end\n"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b\nz: end\n"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: a\\b\nz: end\n"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b\n  z: end\n"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: a\\b\n  z: end\n"
+  },
+  {
+    "value": "\\",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\\'\nz: end\n"
+  },
+  {
+    "value": "\\",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\\'\nz: end\n"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\\'\n  z: end\n"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\\'\n  z: end\n"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: C:\\dir\\n\nz: end\n"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n\nz: end\n"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: C:\\dir\\n\n  z: end\n"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n\n  z: end\n"
+  },
+  {
+    "value": "a\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  a\nz: end\n"
+  },
+  {
+    "value": "a\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  a\nz: end\n"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    a\n  z: end\n"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a\n  z: end\n"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |+\n  a\n\nz: end\n"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |+\n  a\n\nz: end\n"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |+\n    a\n\n  z: end\n"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |+\n    a\n\n  z: end\n"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  a\n\n\n  b\nz: end\n"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |-\n  a\n\n\n  b\nz: end\n"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    a\n\n\n    b\n  z: end\n"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    a\n\n\n    b\n  z: end\n"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: plain words\nz: end\n"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words\nz: end\n"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: plain words\n  z: end\n"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words\n  z: end\n"
+  },
+  {
+    "value": "a: b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'a: b'\nz: end\n"
+  },
+  {
+    "value": "a: b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'a: b'\nz: end\n"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a: b'\n  z: end\n"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a: b'\n  z: end\n"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'x # y'\nz: end\n"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'x # y'\nz: end\n"
+  },
+  {
+    "value": "x # y",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'x # y'\n  z: end\n"
+  },
+  {
+    "value": "x # y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'x # y'\n  z: end\n"
+  },
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'yes'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'no'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'on'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'off'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'null'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '~'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'true'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1.0'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '0x10'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1e3'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '12'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '-3'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '2001-01-01'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#feed'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '- x'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'key: value'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a: b\\nc: d\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  leading'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'trailing  '\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\ttab\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\tb\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"line\\r\\nbreak\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"no final newline\\nlast\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"two\\nlines\\n\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"trailing space \\nline\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\n\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\n\\n x\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"  lead\\nsecond\\n\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '''quoted'''\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"dq\"'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '* star'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '& amp'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '! bang'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '@at'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '`tick'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a #b'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ': x'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '?'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '[a]'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '{a}'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '%x'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '|'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '>'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"line\\n  indented\\n\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0085\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🇪🇸 flag'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a 🔥\\nb\\n\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001🔥\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥: x'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#🔥'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  🔥 lead'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\nb\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\r\\n\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\n\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\uFEFFbom\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\uFEFFb\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''''\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\\'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\n\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\n\\n\"\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\n\\n\\nb\"\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a: b'\n    # note\n  z: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'x # y'\n  # note\nz: end\n",
+    "context": "deep-comment"
+  },
+  {
+    "value": "yes",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'yes'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "no",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'no'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "on",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'on'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "off",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'off'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "null",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'null'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "~",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '~'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "true",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'true'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "1.0",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '1.0'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "0x10",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '0x10'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "1e3",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '1e3'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "12",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '12'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "-3",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '-3'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '2001-01-01'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "#feed",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '#feed'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "- x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '- x'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "key: value",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'key: value'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a: b\\nc: d\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "  leading",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '  leading'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'trailing  '\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\ttab",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\ttab\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\tb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\tb\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"line\\r\\nbreak\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"no final newline\\nlast\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"two\\nlines\\n\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"trailing space \\nline\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\n\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\n\\n x\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"  lead\\nsecond\\n\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '''quoted'''\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"dq\"'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "* star",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '* star'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "& amp",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '& amp'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "! bang",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '! bang'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "@at",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '@at'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "`tick",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '`tick'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a #b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'a #b'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": ": x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ': x'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "?",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '?'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "[a]",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '[a]'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "{a}",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '{a}'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "%x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '%x'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "|",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '|'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": ">",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '>'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"line\\n  indented\\n\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0085\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\u0001",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🇪🇸 flag'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a 🔥\\nb\\n\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001🔥\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥: x'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "#🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '#🔥'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '  🔥 lead'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\r\\nb\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\r\\n\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\r\\n\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\uFEFFbom\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\uFEFFb\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "'",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''''\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "\\",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\\'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\n\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\n\\n\"\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\n\\n\\nb\"\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "a: b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'a: b'\n   \nz: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "x # y",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'x # y'\n     \n  z: end\n",
+    "context": "deep-blank"
+  },
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'yes'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'no'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'on'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'off'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'null'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '~'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'true'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1.0'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '0x10'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1e3'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '12'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '-3'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '2001-01-01'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#feed'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '- x'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'key: value'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  a: b\n  c: d\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  leading'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'trailing  '\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\ttab\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\tb\"\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"line\\r\\nbreak\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    no final newline\n    last\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  two\n  lines\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    trailing space \n    line\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\n\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |2-\n\n\n     x\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |2\n    lead\n  second\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '''quoted'''\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"dq\"'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '* star'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '& amp'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '! bang'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '@at'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '`tick'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a #b'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ': x'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '?'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '[a]'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '{a}'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '%x'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '|'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '>'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    line\n      indented\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0085\"\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🇪🇸 flag'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a 🔥\n    b\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001🔥\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥: x'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#🔥'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  🔥 lead'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: >-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a\n  profile written in plai\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\nb\"\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\r\\n\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\n\"\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\uFEFFbom\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\uFEFFb\"\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''''\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\\'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\n\\n\"\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    a\n\n\n    b\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a: b'\n    \n  z: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'x # y'\n  \nz: end\n",
+    "context": "indent-blank"
+  },
+  {
+    "value": "yes",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'yes'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "no",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'no'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "on",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'on'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "off",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'off'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "null",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'null'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "~",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '~'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "true",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'true'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "1.0",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '1.0'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "0x10",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '0x10'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "1e3",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '1e3'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "12",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '12'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "-3",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '-3'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '2001-01-01'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "#feed",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '#feed'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "- x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '- x'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "key: value",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'key: value'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    a: b\n    c: d\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "  leading",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '  leading'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'trailing  '\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\ttab",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\ttab\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\tb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\tb\"\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"line\\r\\nbreak\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |-\n  no final newline\n  last\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    two\n    lines\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  trailing space \n  line\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\n\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |2-\n\n\n   x\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |2\n      lead\n    second\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '''quoted'''\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"dq\"'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "* star",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '* star'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "& amp",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '& amp'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "! bang",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '! bang'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "@at",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '@at'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "`tick",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '`tick'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a #b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'a #b'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": ": x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ': x'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "?",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '?'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "[a]",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '[a]'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "{a}",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '{a}'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "%x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '%x'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "|",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '|'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": ">",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '>'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  line\n    indented\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0085\"\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\u0001",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🇪🇸 flag'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  a 🔥\n  b\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001🔥\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥: x'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "#🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '#🔥'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '  🔥 lead'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: >-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a\n    profile written in plai\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\r\\nb\"\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\r\\n\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\r\\n\"\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\uFEFFbom\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\uFEFFb\"\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "'",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ''''\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "\\",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\\'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |\n  a\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\n\\n\"\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  a\n\n\n  b\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "a: b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'a: b'\n\nz: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "x # y",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'x # y'\n\n  z: end\n",
+    "context": "blank-line"
+  },
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'yes'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'no'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'on'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'off'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'null'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '~'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'true'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1.0'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '0x10'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1e3'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '12'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '-3'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '2001-01-01'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#feed'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '- x'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'key: value'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |-\n  a: b\n  c: d\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  leading'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'trailing  '\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\ttab\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\tb\"\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"line\\r\\nbreak\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |-\n    no final newline\n    last\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |\n  two\n  lines\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    trailing space \n    line\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\n\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |2-\n\n\n     x\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |2\n    lead\n  second\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '''quoted'''\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"dq\"'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '* star'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '& amp'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '! bang'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '@at'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '`tick'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a #b'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ': x'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '?'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '[a]'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '{a}'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '%x'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '|'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '>'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |\n    line\n      indented\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0085\"\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🇪🇸 flag'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a 🔥\n    b\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001🔥\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥: x'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#🔥'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  🔥 lead'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: >-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a\n  profile written in plai\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\nb\"\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\r\\n\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\n\"\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\uFEFFbom\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\uFEFFb\"\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ''''\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\"\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\\'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |\n    a\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |+\n  a\n\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |-\n    a\n\n\n    b\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a: b'\n   # note\n  z: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'x # y'\n # note\nz: end\n",
+    "context": "shallow-comment"
+  },
+  {
+    "value": "yes",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'yes' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "no",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'no' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "on",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'on' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "off",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'off' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "null",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'null' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "~",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '~' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "true",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'true' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "1.0",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '1.0' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "0x10",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '0x10' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "1e3",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '1e3' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "12",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '12' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "-3",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '-3' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '2001-01-01' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "#feed",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '#feed' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "- x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '- x' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "key: value",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'key: value' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |- #c\n    a: b\n    c: d\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "  leading",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '  leading' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'trailing  ' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\ttab",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\ttab\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\tb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\tb\" #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"line\\r\\nbreak\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |- #c\n  no final newline\n  last\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: | #c\n    two\n    lines\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |- #c\n  trailing space \n  line\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |+ #c\n\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |2- #c\n\n\n   x\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |2 #c\n      lead\n    second\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本 #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '''quoted''' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"dq\"' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "* star",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '* star' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "& amp",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '& amp' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "! bang",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '! bang' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "@at",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '@at' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "`tick",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '`tick' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a #b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'a #b' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": ": x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: ': x' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "?",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '?' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "[a]",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '[a]' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "{a}",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '{a}' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "%x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '%x' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "|",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '|' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": ">",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '>' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: | #c\n  line\n    indented\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\u0085\" #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\u0001",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🇪🇸 flag' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: | #c\n  a 🔥\n  b\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\u0001🔥\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '🔥: x' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "#🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '#🔥' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🔥' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '  🔥 lead' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: >- #c\n    the reader sorts each new article into one branch of the operator's tree and scores it against a\n    profile written in plai\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\r\\nb\" #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"\\r\\n\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"a\\r\\n\" #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\uFEFFbom\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"a\\uFEFFb\" #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "'",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '''' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\" #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '\"' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "\\",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '\\' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: | #c\n  a\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |+ #c\n    a\n\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |- #c\n  a\n\n\n  b\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "a: b",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'a: b' #c\nz: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "x # y",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'x # y' #c\n  z: end\n",
+    "context": "glued-header"
+  },
+  {
+    "value": "yes",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'yes' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "no",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'no' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "on",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'on' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "off",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'off' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "null",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'null' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "~",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '~' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "true",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: 'true' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "1.0",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '1.0' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "0x10",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '0x10' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "1e3",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '1e3' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "12",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '12' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "-3",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '-3' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "2001-01-01",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '2001-01-01' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "#feed",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '#feed' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "- x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '- x' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "key: value",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'key: value' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a: b\nc: d",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |- # c\n  a: b\n  c: d\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "  leading",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '  leading' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "trailing  ",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'trailing  ' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\ttab",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\ttab\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\tb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\tb\" # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "line\r\nbreak",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"line\\r\\nbreak\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "no final newline\nlast",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |- # c\n    no final newline\n    last\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "two\nlines\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: | # c\n  two\n  lines\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "trailing space \nline",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |- # c\n    trailing space \n    line\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: |+ # c\n\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\n\n x",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: |2- # c\n\n\n     x\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |2 # c\n    lead\n  second\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本 # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "'quoted'",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '''quoted''' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\"dq\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"dq\"' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "* star",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '* star' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "& amp",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '& amp' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "! bang",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '! bang' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "@at",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '@at' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "`tick",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '`tick' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a #b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: 'a #b' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": ": x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: ': x' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "?",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '?' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "[a]",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '[a]' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "{a}",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '{a}' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "%x",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '%x' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "|",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '|' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": ">",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '>' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "line\n  indented\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: | # c\n    line\n      indented\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"\\u0085\" # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\u0001",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "🇪🇸 flag",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '🇪🇸 flag' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: | # c\n    a 🔥\n    b\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\u0001🔥",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\u0001🔥\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "🔥: x",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '🔥: x' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "#🔥",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: '#🔥' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "🔥",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '🔥' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "  🔥 lead",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: '  🔥 lead' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: >- # c\n  the reader sorts each new article into one branch of the operator's tree and scores it against a\n  profile written in plai\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\r\nb",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\r\\nb\" # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\r\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: \"\\r\\n\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\r\n",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: \"a\\r\\n\" # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "﻿bom",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: \"\\uFEFFbom\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a﻿b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: \"a\\uFEFFb\" # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "'",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '''' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\" # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: '\"' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "\\",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: '\\' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: | # c\n    a\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\n\n",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: |+ # c\n  a\n\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a\n\n\nb",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: |- # c\n    a\n\n\n    b\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "a: b",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: 'a: b' # c\n  z: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "x # y",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: 'x # y' # c\nz: end\n",
+    "context": "line-comment"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本\n  \t\nz: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n  \t\nz: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\"\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words\n    \t\n  z: end\n",
+    "context": "tab-blank"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: ünïcödé ✓ 日本\n    \t# c\n  z: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "x y",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: x y\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n    \t# c\n  z: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "it's",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: it's\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: say \"hi\"\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "a\\b",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: a\\b\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: C:\\dir\\n\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "plain words",
+    "indent": 2,
+    "prose": true,
+    "yaml": "k: plain words\n  \t# c\nz: end\n",
+    "context": "tab-comment"
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: ünïcödé ✓ 日本\n \t# c\nz: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "x y",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: x y\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "indent": 2,
+    "prose": false,
+    "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n \t# c\nz: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "it's",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: it's\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "say \"hi\"",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: say \"hi\"\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "a\\b",
+    "indent": 4,
+    "prose": false,
+    "yaml": "a:\n  k: a\\b\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "C:\\dir\\n",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: C:\\dir\\n\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  },
+  {
+    "value": "plain words",
+    "indent": 4,
+    "prose": true,
+    "yaml": "a:\n  k: plain words\n   \t# c\n  z: end\n",
+    "context": "tab-shallow"
+  }
+]

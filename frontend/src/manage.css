@@ -1309,6 +1309,51 @@ dialog.srr-mdlg {
    & .srr-config-card-values {
       color: var(--fg-2);
    }
+   /* The value box (manage/config-value-box.ts, D214). The ✎ at
+      the end of the caret's line is laid out as a fold hint is (the hidden
+      copy of the row's text, and of its ⋯ hint on a folded row, then the ✎ one
+      character after), the only part of its line that takes the pointer. The
+      dialog edits one text value raw: in the editor's monospace font and
+      unwrapped, but prose, which wraps in the dialog's own; a transform's spec
+      in a nested folding editor that takes the dialog's height. Its title is
+      a path of names, so it keeps their case. */
+   & .srr-config-pen,
+   & .srr-config-pen-skip:not(:empty) {
+      margin-left: 1ch;
+   }
+   & .srr-config-pen {
+      pointer-events: auto;
+      cursor: pointer;
+      color: var(--signal);
+   }
+   &.srr-config-box {
+      width: min(60rem, 92vw);
+   }
+   &.srr-config-box h3 {
+      text-transform: none;
+      letter-spacing: normal;
+      overflow-wrap: anywhere;
+   }
+   &.srr-config-box textarea.srr-config-box-text {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      white-space: pre;
+      overflow: auto;
+      tab-size: 2;
+      font-variant-ligatures: none;
+   }
+   &.srr-config-box textarea.srr-config-box-prose {
+      font-family: inherit;
+      font-size: inherit;
+      white-space: pre-wrap;
+   }
+   &.srr-config-box-yaml[open] {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      height: min(44rem, 88vh);
+   }
    /* The box's description (aria-describedby): the folding and its keys, for
       a screen reader, which the aria-hidden margin and overlay tell nothing.
       Visually hidden, still in the accessibility tree. */

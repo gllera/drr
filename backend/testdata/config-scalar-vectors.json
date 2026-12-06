@@ -1,0 +1,8499 @@
+[
+  {
+    "value": "yes",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: yes\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: yes\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - yes\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: yes\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: yes\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'yes'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'yes'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'yes'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'yes'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'yes'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"yes\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"yes\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"yes\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"yes\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"yes\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  yes\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    yes\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    yes\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  yes\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    yes\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  yes\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    yes\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    yes\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  yes\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    yes\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: yes\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "no",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: no\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: no\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - no\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: no\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: no\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'no'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'no'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'no'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'no'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'no'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"no\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"no\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"no\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"no\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"no\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  no\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    no\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    no\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  no\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    no\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  no\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    no\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    no\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  no\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    no\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: no\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "on",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: on\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: on\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - on\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: on\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: on\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'on'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'on'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'on'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'on'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'on'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"on\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"on\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"on\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"on\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"on\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  on\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    on\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    on\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  on\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    on\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  on\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    on\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    on\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  on\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    on\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: on\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "off",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: off\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: off\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - off\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: off\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: off\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'off'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'off'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'off'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'off'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'off'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"off\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"off\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"off\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"off\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"off\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  off\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    off\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    off\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  off\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    off\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  off\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    off\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    off\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  off\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    off\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: off\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "null",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'null'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'null'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'null'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'null'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'null'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"null\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"null\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"null\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"null\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"null\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  null\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    null\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    null\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  null\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    null\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  null\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    null\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    null\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  null\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    null\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"null\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "~",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '~'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '~'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '~'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '~'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '~'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"~\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"~\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"~\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"~\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"~\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  ~\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    ~\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    ~\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  ~\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    ~\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  ~\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    ~\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    ~\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  ~\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    ~\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"~\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "true",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'true'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'true'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'true'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'true'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'true'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"true\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"true\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"true\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"true\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"true\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  true\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    true\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    true\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  true\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    true\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  true\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    true\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    true\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  true\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    true\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"true\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "1.0",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '1.0'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '1.0'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '1.0'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '1.0'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '1.0'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"1.0\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"1.0\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"1.0\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"1.0\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"1.0\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  1.0\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    1.0\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    1.0\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  1.0\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    1.0\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  1.0\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    1.0\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    1.0\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  1.0\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    1.0\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"1.0\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "0x10",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '0x10'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '0x10'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '0x10'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '0x10'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '0x10'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"0x10\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"0x10\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"0x10\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"0x10\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"0x10\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  0x10\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    0x10\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    0x10\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  0x10\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    0x10\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  0x10\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    0x10\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    0x10\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  0x10\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    0x10\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"0x10\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "1e3",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '1e3'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '1e3'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '1e3'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '1e3'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '1e3'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"1e3\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"1e3\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"1e3\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"1e3\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"1e3\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  1e3\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    1e3\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    1e3\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  1e3\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    1e3\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  1e3\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    1e3\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    1e3\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  1e3\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    1e3\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"1e3\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "12",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '12'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '12'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '12'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '12'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '12'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"12\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"12\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"12\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"12\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"12\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  12\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    12\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    12\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  12\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    12\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  12\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    12\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    12\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  12\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    12\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"12\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "-3",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '-3'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '-3'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '-3'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '-3'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '-3'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"-3\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"-3\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"-3\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"-3\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"-3\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  -3\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    -3\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    -3\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  -3\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    -3\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  -3\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    -3\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    -3\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  -3\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    -3\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"-3\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "2001-01-01",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '2001-01-01'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '2001-01-01'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '2001-01-01'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '2001-01-01'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '2001-01-01'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"2001-01-01\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"2001-01-01\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"2001-01-01\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"2001-01-01\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"2001-01-01\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  2001-01-01\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    2001-01-01\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    2001-01-01\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  2001-01-01\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    2001-01-01\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  2001-01-01\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    2001-01-01\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    2001-01-01\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  2001-01-01\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    2001-01-01\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"2001-01-01\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "#feed",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '#feed'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '#feed'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '#feed'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '#feed'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '#feed'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"#feed\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"#feed\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"#feed\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"#feed\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"#feed\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  #feed\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    #feed\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    #feed\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  #feed\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    #feed\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  #feed\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    #feed\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    #feed\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  #feed\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    #feed\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '#feed'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "- x",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '- x'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '- x'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '- x'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '- x'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '- x'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"- x\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"- x\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"- x\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"- x\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"- x\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  - x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    - x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    - x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  - x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    - x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  - x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    - x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    - x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  - x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    - x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '- x'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "key: value",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'key: value'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'key: value'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'key: value'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'key: value'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'key: value'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"key: value\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"key: value\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"key: value\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"key: value\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"key: value\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  key: value\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    key: value\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    key: value\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  key: value\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    key: value\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  key: value\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    key: value\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    key: value\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  key: value\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    key: value\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: 'key: value'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a: b\nc: d",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a: b\n\n  c: d'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a: b\n\n    c: d'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a: b\n\n    c: d'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a: b\n\n  c: d'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a: b\n\n    c: d'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a: b\\nc: d\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a: b\\nc: d\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a: b\\nc: d\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a: b\\nc: d\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a: b\\nc: d\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a: b\n  c: d\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a: b\n    c: d\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a: b\n    c: d\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a: b\n  c: d\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a: b\n    c: d\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a: b\n\n  c: d\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a: b\n\n    c: d\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a: b\n\n    c: d\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a: b\n\n  c: d\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a: b\n\n    c: d\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |-\n      a: b\n      c: d\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: ''\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: ''\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - ''\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: ''\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: ''\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "  leading",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '  leading'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '  leading'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '  leading'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '  leading'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '  leading'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"  leading\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"  leading\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"  leading\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"  leading\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"  leading\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |2-\n    leading\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |2-\n      leading\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |2-\n      leading\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |2-\n    leading\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |2-\n      leading\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e2-\n    leading\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e2-\n      leading\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e2-\n      leading\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e2-\n    leading\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e2-\n      leading\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '  leading'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "trailing  ",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'trailing  '\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'trailing  '\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'trailing  '\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'trailing  '\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'trailing  '\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"trailing  \"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"trailing  \"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"trailing  \"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"trailing  \"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"trailing  \"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: 'trailing  '\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\ttab",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\ttab\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\ttab\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\ttab\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\ttab\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\ttab\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\ttab\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\tb",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"a\\tb\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\tb\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\tb\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\tb\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\tb\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a\tb\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a\tb\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a\tb\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a\tb\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a\tb\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a\tb\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a\tb\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a\tb\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a\tb\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a\tb\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"a\\tb\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "line\r\nbreak",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"line\\r\\nbreak\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"line\\r\\nbreak\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"line\\r\\nbreak\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"line\\r\\nbreak\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"line\\r\\nbreak\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"line\\r\\nbreak\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "no final newline\nlast",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'no final newline\n\n  last'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'no final newline\n\n    last'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'no final newline\n\n    last'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'no final newline\n\n  last'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'no final newline\n\n    last'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"no final newline\\nlast\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"no final newline\\nlast\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"no final newline\\nlast\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"no final newline\\nlast\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"no final newline\\nlast\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  no final newline\n  last\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    no final newline\n    last\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    no final newline\n    last\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  no final newline\n  last\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    no final newline\n    last\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  no final newline\n\n  last\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    no final newline\n\n    last\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    no final newline\n\n    last\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  no final newline\n\n  last\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    no final newline\n\n    last\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |-\n      no final newline\n      last\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "two\nlines\n",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'two\n\n  lines\n\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'two\n\n    lines\n\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'two\n\n    lines\n\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'two\n\n  lines\n\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'two\n\n    lines\n\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"two\\nlines\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"two\\nlines\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"two\\nlines\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"two\\nlines\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"two\\nlines\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |\n  two\n  lines\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |\n    two\n    lines\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |\n    two\n    lines\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |\n  two\n  lines\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |\n    two\n    lines\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e\n  two\n\n  lines\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e\n    two\n\n    lines\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e\n    two\n\n    lines\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e\n  two\n\n  lines\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e\n    two\n\n    lines\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |\n      two\n      lines\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "trailing space \nline",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"trailing space \\nline\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"trailing space \\nline\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"trailing space \\nline\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"trailing space \\nline\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"trailing space \\nline\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"trailing space \\nline\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\n",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '\n\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\n\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\n\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\n\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\n\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\n\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\n\n x",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\n\\n x\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\n\\n x\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\n\\n x\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\n\\n x\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\n\\n x\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\n\\n x\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "  lead\nsecond\n",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '  lead\n\n  second\n\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '  lead\n\n    second\n\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '  lead\n\n    second\n\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '  lead\n\n  second\n\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '  lead\n\n    second\n\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"  lead\\nsecond\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"  lead\\nsecond\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"  lead\\nsecond\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"  lead\\nsecond\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"  lead\\nsecond\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |2\n    lead\n  second\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |2\n      lead\n    second\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |2\n      lead\n    second\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |2\n    lead\n  second\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |2\n      lead\n    second\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e2\n    lead\n  second\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e2\n      lead\n    second\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e2\n      lead\n    second\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e2\n    lead\n  second\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e2\n      lead\n    second\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |2\n        lead\n      second\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "ünïcödé ✓ 日本",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'ünïcödé ✓ 日本'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'ünïcödé ✓ 日本'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'ünïcödé ✓ 日本'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'ünïcödé ✓ 日本'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'ünïcödé ✓ 日本'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"ünïcödé ✓ 日本\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"ünïcödé ✓ 日本\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"ünïcödé ✓ 日本\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"ünïcödé ✓ 日本\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"ünïcödé ✓ 日本\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  ünïcödé ✓ 日本\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    ünïcödé ✓ 日本\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: ünïcödé ✓ 日本\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "'quoted'",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '''quoted'''\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '''quoted'''\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '''quoted'''\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '''quoted'''\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '''quoted'''\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"'quoted'\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"'quoted'\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"'quoted'\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"'quoted'\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"'quoted'\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  'quoted'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    'quoted'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    'quoted'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  'quoted'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    'quoted'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  'quoted'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    'quoted'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    'quoted'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  'quoted'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    'quoted'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '''quoted'''\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\"dq\"",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '\"dq\"'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\"dq\"'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\"dq\"'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\"dq\"'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\"dq\"'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\\\"dq\\\"\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\\"dq\\\"\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\\"dq\\\"\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\\"dq\\\"\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\\"dq\\\"\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  \"dq\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    \"dq\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    \"dq\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  \"dq\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    \"dq\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  \"dq\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    \"dq\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    \"dq\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  \"dq\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    \"dq\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '\"dq\"'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "* star",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '* star'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '* star'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '* star'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '* star'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '* star'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"* star\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"* star\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"* star\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"* star\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"* star\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  * star\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    * star\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    * star\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  * star\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    * star\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  * star\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    * star\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    * star\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  * star\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    * star\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '* star'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\u0026 amp",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '\u0026 amp'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\u0026 amp'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\u0026 amp'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\u0026 amp'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\u0026 amp'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\u0026 amp\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\u0026 amp\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\u0026 amp\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\u0026 amp\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\u0026 amp\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  \u0026 amp\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  \u0026 amp\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  \u0026 amp\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  \u0026 amp\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    \u0026 amp\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '\u0026 amp'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "! bang",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '! bang'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '! bang'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '! bang'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '! bang'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '! bang'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"! bang\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"! bang\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"! bang\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"! bang\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"! bang\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  ! bang\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    ! bang\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    ! bang\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  ! bang\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    ! bang\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  ! bang\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    ! bang\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    ! bang\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  ! bang\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    ! bang\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '! bang'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "@at",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '@at'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '@at'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '@at'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '@at'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '@at'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"@at\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"@at\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"@at\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"@at\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"@at\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  @at\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    @at\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    @at\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  @at\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    @at\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  @at\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    @at\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    @at\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  @at\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    @at\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '@at'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "`tick",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '`tick'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '`tick'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '`tick'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '`tick'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '`tick'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"`tick\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"`tick\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"`tick\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"`tick\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"`tick\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  `tick\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    `tick\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    `tick\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  `tick\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    `tick\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  `tick\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    `tick\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    `tick\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  `tick\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    `tick\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '`tick'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a #b",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a #b'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a #b'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a #b'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a #b'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a #b'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a #b\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a #b\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a #b\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a #b\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a #b\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a #b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a #b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a #b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a #b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a #b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a #b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a #b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a #b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a #b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a #b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: 'a #b'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": ": x",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: ': x'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: ': x'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - ': x'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: ': x'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: ': x'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \": x\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \": x\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \": x\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \": x\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \": x\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  : x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    : x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    : x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  : x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    : x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  : x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    : x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    : x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  : x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    : x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: ': x'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "?",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '?'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '?'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '?'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '?'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '?'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"?\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"?\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"?\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"?\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"?\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  ?\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    ?\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    ?\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  ?\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    ?\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  ?\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    ?\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    ?\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  ?\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    ?\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '?'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "[a]",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '[a]'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '[a]'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '[a]'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '[a]'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '[a]'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"[a]\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"[a]\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"[a]\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"[a]\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"[a]\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  [a]\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    [a]\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    [a]\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  [a]\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    [a]\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  [a]\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    [a]\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    [a]\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  [a]\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    [a]\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '[a]'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "{a}",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '{a}'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '{a}'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '{a}'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '{a}'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '{a}'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"{a}\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"{a}\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"{a}\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"{a}\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"{a}\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  {a}\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    {a}\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    {a}\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  {a}\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    {a}\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  {a}\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    {a}\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    {a}\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  {a}\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    {a}\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '{a}'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "%x",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '%x'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '%x'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '%x'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '%x'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '%x'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"%x\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"%x\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"%x\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"%x\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"%x\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  %x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    %x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    %x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  %x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    %x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  %x\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    %x\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    %x\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  %x\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    %x\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '%x'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "|",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '|'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '|'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '|'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '|'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '|'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"|\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"|\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"|\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"|\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"|\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  |\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    |\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    |\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  |\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    |\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  |\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    |\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    |\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  |\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    |\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '|'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\u003e",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '\u003e'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\u003e'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\u003e'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\u003e'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\u003e'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\u003e\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\u003e\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\u003e\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\u003e\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\u003e\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  \u003e\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    \u003e\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    \u003e\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  \u003e\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    \u003e\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  \u003e\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    \u003e\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    \u003e\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  \u003e\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    \u003e\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '\u003e'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "line\n  indented\n",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"line\\n  indented\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"line\\n  indented\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"line\\n  indented\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"line\\n  indented\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"line\\n  indented\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |\n  line\n    indented\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |\n    line\n      indented\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |\n    line\n      indented\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |\n  line\n    indented\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |\n    line\n      indented\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |\n      line\n        indented\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "x y",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: x y\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: x y\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - x y\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: x y\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: x y\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'x y'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'x y'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'x y'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'x y'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'x y'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"x y\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"x y\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"x y\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"x y\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"x y\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  x y\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    x y\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    x y\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  x y\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    x y\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  x y\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    x y\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    x y\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  x y\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    x y\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: x y\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\N\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\N\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\N\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\N\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\N\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\N\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\u0001",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\x01\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\x01\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\x01\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\x01\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\x01\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\x01\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "🔥",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\U0001F525\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\U0001F525\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: 🔥\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "🇪🇸 flag",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\U0001F1EA\\U0001F1F8 flag\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\U0001F1EA\\U0001F1F8 flag\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\U0001F1EA\\U0001F1F8 flag\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\U0001F1EA\\U0001F1F8 flag\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\U0001F1EA\\U0001F1F8 flag\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: 🇪🇸 flag\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a 🔥\nb\n",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"a \\U0001F525\\nb\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a \\U0001F525\\nb\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a \\U0001F525\\nb\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a \\U0001F525\\nb\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a \\U0001F525\\nb\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |\n      a 🔥\n      b\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\u0001🔥",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\x01\\U0001F525\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\x01\\U0001F525\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\x01\\U0001F525\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\x01\\U0001F525\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\x01\\U0001F525\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\x01🔥\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "🔥: x",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\U0001F525: x\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\U0001F525: x\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\U0001F525: x\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\U0001F525: x\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\U0001F525: x\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '🔥: x'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "#🔥",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"#\\U0001F525\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"#\\U0001F525\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"#\\U0001F525\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"#\\U0001F525\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"#\\U0001F525\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '#🔥'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "🔥",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\U0001F525\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\U0001F525\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\U0001F525\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: 🔥\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "  🔥 lead",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"  \\U0001F525 lead\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"  \\U0001F525 lead\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"  \\U0001F525 lead\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"  \\U0001F525 lead\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"  \\U0001F525 lead\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '  🔥 lead'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plain language so that a lane shows what matters'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plain language so that a lane shows what matters'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plain language so that a lane shows what matters'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plain language so that a lane shows what matters'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plain language so that a lane shows what matters'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plain language so that a lane shows what matters\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "categories:\n  - path: p\n    description: \u003e-\n      the reader sorts each new article into one branch of the operator's tree and scores it against\n      a profile written in plain language so that a lane shows what matters\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plai'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plai'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plai'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plai'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'the reader sorts each new article into one branch of the operator''s tree and scores it against a profile written in plai'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    the reader sorts each new article into one branch of the operator's tree and scores it against a profile written in plai\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "categories:\n  - path: p\n    description: \u003e-\n      the reader sorts each new article into one branch of the operator's tree and scores it against\n      a profile written in plai\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\r\nb",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"a\\r\\nb\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\r\\nb\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\r\\nb\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\r\\nb\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\r\\nb\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"a\\r\\nb\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\r\n",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\r\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\r\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\r\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\r\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\r\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\r\\n\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\r\n",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"a\\r\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\r\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\r\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\r\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\r\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"a\\r\\n\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "﻿bom",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"\\uFEFF\\x62\\x6F\\x6D\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a﻿b",
+    "forms": [
+      {
+        "style": "double",
+        "yaml": "k: \"a\\uFEFFb\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\uFEFFb\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\uFEFFb\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\uFEFFb\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\uFEFFb\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "categories:\n  - path: p\n    description: \"a\\uFEFFb\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "it's",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: it's\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: it's\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - it's\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: it's\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: it's\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'it''s'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'it''s'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'it''s'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'it''s'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'it''s'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"it's\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"it's\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"it's\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"it's\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"it's\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  it's\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    it's\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    it's\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  it's\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    it's\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  it's\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    it's\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    it's\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  it's\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    it's\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: it's\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "'",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: ''''\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: ''''\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - ''''\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: ''''\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: ''''\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"'\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"'\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"'\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"'\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"'\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  '\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    '\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    '\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  '\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    '\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  '\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    '\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    '\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  '\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    '\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: ''''\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "say \"hi\"",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: say \"hi\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: say \"hi\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - say \"hi\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: say \"hi\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: say \"hi\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'say \"hi\"'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'say \"hi\"'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'say \"hi\"'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'say \"hi\"'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'say \"hi\"'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"say \\\"hi\\\"\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"say \\\"hi\\\"\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"say \\\"hi\\\"\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"say \\\"hi\\\"\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"say \\\"hi\\\"\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  say \"hi\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  say \"hi\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  say \"hi\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  say \"hi\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    say \"hi\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: say \"hi\"\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\"",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: '\"'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\"'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\"'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\"'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\"'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\\\"\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\\"\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\\"\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\\"\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\\"\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  \"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    \"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    \"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  \"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    \"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  \"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    \"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    \"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  \"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    \"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: '\"'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\\b",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: a\\b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: a\\b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - a\\b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: a\\b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: a\\b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'a\\b'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a\\b'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a\\b'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a\\b'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a\\b'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a\\\\b\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\\\b\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\\\b\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\\\b\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\\\b\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a\\b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a\\b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a\\b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a\\b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a\\b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a\\b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a\\b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a\\b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a\\b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a\\b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: a\\b\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "\\",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: \\\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: \\\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - \\\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: \\\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: \\\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: '\\'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: '\\'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - '\\'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: '\\'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: '\\'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"\\\\\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"\\\\\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"\\\\\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"\\\\\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"\\\\\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  \\\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    \\\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    \\\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  \\\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    \\\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  \\\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    \\\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    \\\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  \\\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    \\\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: \\\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "C:\\dir\\n",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: C:\\dir\\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: C:\\dir\\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - C:\\dir\\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: C:\\dir\\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: C:\\dir\\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'C:\\dir\\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'C:\\dir\\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'C:\\dir\\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'C:\\dir\\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'C:\\dir\\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"C:\\\\dir\\\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"C:\\\\dir\\\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"C:\\\\dir\\\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"C:\\\\dir\\\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"C:\\\\dir\\\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  C:\\dir\\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  C:\\dir\\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  C:\\dir\\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  C:\\dir\\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    C:\\dir\\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: C:\\dir\\n\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\n",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a\n\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a\n\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a\n\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a\n\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a\n\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |\n  a\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |\n    a\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |\n    a\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |\n  a\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |\n    a\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e\n  a\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e\n    a\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e\n    a\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e\n  a\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e\n    a\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |\n      a\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\n\n",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a\n\n\n'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a\n\n\n'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a\n\n\n'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a\n\n\n'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a\n\n\n'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a\\n\\n\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\n\\n\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\n\\n\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\n\\n\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\n\\n\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |+\n  a\n\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |+\n    a\n\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |+\n    a\n\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |+\n  a\n\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |+\n    a\n\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |+\n      a\n\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a\n\n\nb",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a\n\n\n\n  b'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a\n\n\n\n    b'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a\n\n\n\n    b'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a\n\n\n\n  b'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a\n\n\n\n    b'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a\\n\\n\\nb\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a\\n\\n\\nb\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a\\n\\n\\nb\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a\\n\\n\\nb\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a\\n\\n\\nb\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a\n\n\n  b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a\n\n\n    b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a\n\n\n    b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a\n\n\n  b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a\n\n\n    b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a\n\n\n\n  b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a\n\n\n\n    b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a\n\n\n\n    b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a\n\n\n\n  b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a\n\n\n\n    b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "categories:\n  - path: p\n    description: |-\n      a\n\n\n      b\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "plain words",
+    "forms": [
+      {
+        "style": "plain",
+        "yaml": "k: plain words\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  b: plain words\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "p:\n  - plain words\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "plain",
+        "yaml": "🔥 k: plain words\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "plain",
+        "yaml": "a:\n  🔥 b: plain words\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "k: 'plain words'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'plain words'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'plain words'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'plain words'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'plain words'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"plain words\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"plain words\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"plain words\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"plain words\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"plain words\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  plain words\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    plain words\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    plain words\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  plain words\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    plain words\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  plain words\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    plain words\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    plain words\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  plain words\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    plain words\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "plain",
+        "yaml": "categories:\n  - path: p\n    description: plain words\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "a: b",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'a: b'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'a: b'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'a: b'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'a: b'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'a: b'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"a: b\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"a: b\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"a: b\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"a: b\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"a: b\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  a: b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    a: b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    a: b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  a: b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    a: b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  a: b\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    a: b\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    a: b\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  a: b\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    a: b\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: 'a: b'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  },
+  {
+    "value": "x # y",
+    "forms": [
+      {
+        "style": "single",
+        "yaml": "k: 'x # y'\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  b: 'x # y'\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "p:\n  - 'x # y'\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "single",
+        "yaml": "🔥 k: 'x # y'\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "single",
+        "yaml": "a:\n  🔥 b: 'x # y'\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "double",
+        "yaml": "k: \"x # y\"\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  b: \"x # y\"\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "p:\n  - \"x # y\"\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "double",
+        "yaml": "🔥 k: \"x # y\"\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "double",
+        "yaml": "a:\n  🔥 b: \"x # y\"\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "literal",
+        "yaml": "k: |-\n  x # y\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  b: |-\n    x # y\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "p:\n  - |-\n    x # y\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "literal",
+        "yaml": "🔥 k: |-\n  x # y\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "literal",
+        "yaml": "a:\n  🔥 b: |-\n    x # y\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "folded",
+        "yaml": "k: \u003e-\n  x # y\n",
+        "line": 1,
+        "column": 3
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  b: \u003e-\n    x # y\n",
+        "line": 2,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "p:\n  - \u003e-\n    x # y\n",
+        "line": 2,
+        "column": 4
+      },
+      {
+        "style": "folded",
+        "yaml": "🔥 k: \u003e-\n  x # y\n",
+        "line": 1,
+        "column": 5
+      },
+      {
+        "style": "folded",
+        "yaml": "a:\n  🔥 b: \u003e-\n    x # y\n",
+        "line": 2,
+        "column": 7
+      },
+      {
+        "style": "single",
+        "yaml": "categories:\n  - path: p\n    description: 'x # y'\n",
+        "line": 3,
+        "column": 17
+      }
+    ]
+  }
+]
