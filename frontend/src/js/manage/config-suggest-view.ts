@@ -142,8 +142,8 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
                   ? ""
                   : h(
                        "span",
-                       { class: o.byDetail ? "srr-config-suggest-detail" : "srr-config-suggest-doc" },
-                       o.byDetail ? o.detail : firstSentence(o.detail),
+                       { class: o.kind === "value" ? "srr-config-suggest-detail" : "srr-config-suggest-doc" },
+                       o.kind === "value" ? o.detail : firstSentence(o.detail),
                     ),
             ),
          ),

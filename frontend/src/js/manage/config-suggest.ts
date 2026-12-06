@@ -52,13 +52,13 @@ import { nodeAt, type RefKind, type SchemaNode, type StepDoc } from "./config-sc
 import { isPunct, lineAt, pathAt, scan, type Kind, type Seg, type Syntax, type Tok } from "./config-syntax"
 
 export interface Offer {
+   kind: "key" | "value" | "step" // a record's member, a value of a node, a step
    label: string
    insert: string
    caret: number // the caret's offset in insert once accepted
-   detail: string
-   byDetail: boolean // typing finds it by its detail too: a value's, which names its item (never a doc)
+   detail: string // a key's or a step's doc; a value's names its item, and typing finds the value by it too
    node: SchemaNode | null // the member a key offer names, or the node a value offer fills
-   step: StepDoc | null
+   step: StepDoc | null // a step offer's step
 }
 
 export interface Ask {
@@ -118,11 +118,11 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
             .map(([k, node]) => {
                const insert = keyed ? k : `${k}: `
                return {
+                  kind: "key",
                   label: k,
                   insert,
                   caret: insert.length,
                   detail: node.doc ?? "",
-                  byDetail: false,
                   node,
                   step: null,
                }
@@ -156,7 +156,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
                insert = node.kind === "text" && !readsAsText(label, flow) ? single(label) : label
                if (colon && last!.to === from) insert = " " + insert
             }
-            return { label, insert, caret: insert.length, detail, byDetail: true, node, step: null }
+            return { kind: "value", label, insert, caret: insert.length, detail, node, step: null }
          }),
          free,
       )
@@ -194,7 +194,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
                insert = label + " " + q
                caret = label.length + 1
             }
-            offers.push({ label, insert, caret, detail: d.doc, byDetail: false, node: null, step: d })
+            offers.push({ kind: "step", label, insert, caret, detail: d.doc, node: null, step: d })
          }
       }
       return ask(offers)
@@ -236,7 +236,7 @@ export function filter(offers: Offer[], typed: string): Offer[] {
       const l = o.label.toLowerCase()
       if (l.startsWith(q)) head.push(o)
       else if (l.includes(q)) mid.push(o)
-      else if (o.byDetail && o.detail.toLowerCase().includes(q)) tail.push(o)
+      else if (o.kind === "value" && o.detail.toLowerCase().includes(q)) tail.push(o)
    }
    return [...head, ...mid, ...tail]
 }
@@ -258,7 +258,18 @@ interface Source {
    label: { depth: number; members: string[] } | null
 }
 
+// Each schema's sources by kind, walked once: a schema never changes.
+const SOURCES = new WeakMap<SchemaNode, Map<RefKind, Source[]>>()
+
 function sources(schema: SchemaNode, kind: RefKind): Source[] {
+   let byKind = SOURCES.get(schema)
+   if (byKind === undefined) SOURCES.set(schema, (byKind = new Map()))
+   let out = byKind.get(kind)
+   if (out === undefined) byKind.set(kind, (out = walkSources(schema, kind)))
+   return out
+}
+
+function walkSources(schema: SchemaNode, kind: RefKind): Source[] {
    const out: Source[] = []
    const walk = (n: SchemaNode, at: (Seg | null)[], label: Source["label"]): void => {
       // A source that is itself a reference of its kind holds a name its item shares, not the item's

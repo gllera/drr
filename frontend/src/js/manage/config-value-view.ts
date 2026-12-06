@@ -4,9 +4,9 @@
 // of its own and no way in or out. Opening it, leaving it, its keys and its path are the navigation's
 // (config-nav.ts); the view is the field and commit().
 //
-// The target (ValueTarget): the parent's text as it was when the value opened, the value's scalar in that
-// text (readScalar, config-scalar.ts) and its schema node (null for a member the schema does not know).
-// The parent is the FoldEditor the value was read from.
+// The target (ValueTarget): the value's scalar in the parent's text as it is when the view opens
+// (readScalar, config-scalar.ts) and its schema node (null for a member the schema does not know). The
+// parent is the FoldEditor the value was read from; the view keeps its text as it opened.
 //
 // The DOM: div.srr-config-value holding the field, then div.formerr.srr-config-value-err[role=alert],
 // empty while there is nothing to say. The field is a textarea.srr-config-value-text holding the raw
@@ -17,7 +17,8 @@
 // transform's spec) opens instead a nested folding editor (config-editor.ts) loaded with the value, its
 // box's aria-label the same, colored over that node's schema (config-paint.ts) with its documentation
 // cards (config-docs-view.ts, over the steps passed in). It has no suggestions, and no value view of its
-// own: the navigation mounts its doors, and the editing keys (config-keys.ts, D216).
+// own: the navigation mounts its doors, and the editing keys (config-keys.ts, D216). The view's `nested` is
+// that editor, its paint and its schema (the node's `yaml`), null for a raw value.
 //
 // commit() is the only write. The result is "unchanged", "written" or "refused":
 //   - A value holding a carriage return (a double-quoted "\r") opens read-only, the message already under
@@ -49,17 +50,21 @@ import { placeScalar, readScalar, type Scalar } from "./config-scalar"
 import type { SchemaNode, StepDoc } from "./config-schema"
 import { h } from "./kit"
 
-// The parent's text when the value opened, its scalar in it and its node.
+// The value's scalar in the parent's text, and its node.
 export interface ValueTarget {
-   text: string
    sc: Scalar
    node: SchemaNode | null
 }
 export type Commit = "unchanged" | "written" | "refused"
+// A value holding YAML's nested editor, its colors and the schema it is read with.
+export interface Nested {
+   editor: FoldEditor
+   paint: Paint
+   schema: SchemaNode
+}
 export interface ValueView {
    el: HTMLElement
-   editor: FoldEditor | null
-   paint: Paint | null
+   nested: Nested | null // null for a raw value
    focus(): void
    pending(): boolean
    commit(): Commit
@@ -75,6 +80,8 @@ const CR_DECLINED =
    "This value holds a carriage return, which the field would write as a line break. Edit it in the text instead."
 
 export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; steps: StepDoc[] }): ValueView {
+   // The parent's text as the value opened.
+   const opened = into.text()
    const prose = t.node?.prose === true
    const yaml = t.node?.yaml
    const cr = t.sc.value.includes("\r")
@@ -83,8 +90,7 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
    let shown: string
    let field: HTMLElement
    let focus: () => void
-   let editor: FoldEditor | null = null
-   let paint: Paint | null = null
+   let nested: Nested | null = null
    let docs: DocsView | null = null
    let off = (): void => {}
    if (yaml !== undefined) {
@@ -92,9 +98,9 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
       inner.load(t.sc.value)
       inner.box.setAttribute("aria-label", o.label)
       inner.setReadOnly(cr)
-      paint = paintLayer(inner, yaml)
+      const paint = paintLayer(inner, yaml)
       docs = docsView(inner, paint, yaml, o.steps)
-      editor = inner
+      nested = { editor: inner, paint, schema: yaml }
       read = () => inner.text()
       shown = inner.text()
       field = inner.el
@@ -127,8 +133,7 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
 
    return {
       el,
-      editor,
-      paint,
+      nested,
       focus,
       pending: () => read() !== shown,
       commit(): Commit {
@@ -137,19 +142,19 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
             return "refused"
          }
          const value = read()
-         if (spent || value === shown || into.text() !== t.text) return "unchanged"
-         const e = placeScalar(t.text, t.sc, value, prose)
+         if (spent || value === shown || into.text() !== opened) return "unchanged"
+         const e = placeScalar(opened, t.sc, value, prose)
          // Reached when the field differs from what it opened with but the scalar already reads the
          // same: nothing to write.
          if (e === null) return "unchanged"
-         const out = t.text.slice(0, e.from) + e.text + t.text.slice(e.to)
+         const out = opened.slice(0, e.from) + e.text + opened.slice(e.to)
          if (readScalar(out, t.sc.from)?.value !== value) {
             err.textContent = DECLINED
             return "refused"
          }
          into.replace(e.from, e.to, e.text)
          // replace writes nothing while the parent is read-only or composing: the value stays.
-         if (into.text() === t.text) {
+         if (into.text() === opened) {
             err.textContent = NOT_NOW
             return "refused"
          }
@@ -161,8 +166,8 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
          disposed = true
          off()
          docs?.dispose()
-         paint?.dispose()
-         editor?.dispose()
+         nested?.paint.dispose()
+         nested?.editor.dispose()
       },
    }
 }

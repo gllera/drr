@@ -414,19 +414,15 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    function open(lv: Level, e: Edit, d: ValueDoor): void {
       const own = words(e.paint.syntax(), e.schema, d.path)
       const full = [...lv.full, ...own]
-      const view = valueView(
-         e.ed,
-         { text: e.ed.text(), sc: d.sc, node: d.node },
-         { label: full.join(SEP), steps: o.steps },
-      )
+      const view = valueView(e.ed, { sc: d.sc, node: d.node }, { label: full.join(SEP), steps: o.steps })
       lv.scroll = { top: e.ed.box.scrollTop, left: e.ed.box.scrollLeft }
       unhover(e)
       lv.el.hidden = true
       field.append(view.el)
-      const yaml = d.node?.yaml
+      const n = view.nested
       let edit: Edit | null = null
-      if (view.editor !== null && view.paint !== null && yaml !== undefined) {
-         edit = { ed: view.editor, paint: view.paint, schema: yaml, composing: false, entered: false, hover: null }
+      if (n !== null) {
+         edit = { ed: n.editor, paint: n.paint, schema: n.schema, composing: false, entered: false, hover: null }
          edit.ed.describe(o.keys === undefined ? NESTED_KEYS : `${NESTED_KEYS} ${keysSentence()}`)
       }
       const scroll = { top: 0, left: 0 }
@@ -645,10 +641,13 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    function draw(): void {
       if (disposed) return
       const all: Step[] = [{ level: 0, prefix: [], text: o.root }]
+      // The top level's section path in words, for ＋'s name.
+      let topWords: string[] = []
       levels.forEach((lv, i) => {
          const e = lv.edit
          const above = levels[i + 1]
          const w = e === null ? [] : words(e.paint.syntax(), e.schema, lv.path)
+         if (above === undefined) topWords = w
          if (e !== null) {
             const name = nameOf(lv, i, w)
             if (e.ed.box.getAttribute("aria-label") !== name) e.ed.box.setAttribute("aria-label", name)
@@ -665,11 +664,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       const node = lv.edit === null || lv.path.length === 0 ? null : nodeAt(lv.edit.schema, lv.path)
       const listed = node !== null && (node.kind === "list" || node.kind === "map")
       add.disabled = addOff()
-      if (listed)
-         add.setAttribute(
-            "aria-label",
-            `New entry in ${[...lv.full, ...words(lv.edit!.paint.syntax(), lv.edit!.schema, lv.path)].join(SEP)}`,
-         )
+      if (listed) add.setAttribute("aria-label", `New entry in ${[...lv.full, ...topWords].join(SEP)}`)
       const key = JSON.stringify([all, listed])
       if (key === drawn) return
       drawn = key

@@ -79,7 +79,7 @@ const open = (l: number, col = 6): ValueView => {
    const sc = readScalar(text, lineStart(text, l) + col)!
    expect(sc).not.toBeNull()
    const node = nodeAt(SCHEMA, pathAt(scan(text, SCHEMA), sc.from))
-   view = valueView(ed, { text, sc, node }, { label: "path", steps: STEPS })
+   view = valueView(ed, { sc, node }, { label: "path", steps: STEPS })
    document.body.append(view.el)
    return view
 }
@@ -107,8 +107,7 @@ describe("the field", () => {
       expect(ta.getAttribute("autocapitalize")).toBe("off")
       expect(ta.getAttribute("autocomplete")).toBe("off")
       expect(ta.hasAttribute("rows")).toBe(false)
-      expect(v.editor).toBeNull()
-      expect(v.paint).toBeNull()
+      expect(v.nested).toBeNull()
       expect(v.el.matches("div.srr-config-value")).toBe(true)
       expect(msg(v).getAttribute("role")).toBe("alert")
       expect(msg(v).textContent).toBe("")
@@ -243,7 +242,7 @@ describe("a value holding a carriage return", () => {
       ed.load(doc)
       ed.expandAll()
       const v = open(1, 4)
-      expect(v.editor!.box.readOnly).toBe(true)
+      expect(v.nested!.editor.box.readOnly).toBe(true)
       expect(msg(v).textContent).toBe(CR)
       expect(v.commit()).toBe("refused")
       expect(ed.text()).toBe(doc)
@@ -254,11 +253,10 @@ describe("a value holding YAML", () => {
    it("opens a nested editor with colors and cards (D215)", () => {
       const v = open(2, 4)
       expect(area(v)).toBeNull()
-      expect(v.editor).not.toBeNull()
-      expect(v.paint).not.toBeNull()
+      expect(v.nested).not.toBeNull()
       expect(v.el.querySelector(".srr-config-paint")).not.toBeNull()
       expect(v.el.querySelector(".srr-config-card")).not.toBeNull()
-      const inner = v.editor!
+      const inner = v.nested!.editor
       expect(inner.box.getAttribute("aria-label")).toBe("path")
       expect(inner.text()).toBe(
          TEXT.split("\n")
@@ -280,8 +278,8 @@ describe("a value holding YAML", () => {
 
    it("disposing twice releases the editor, paint and cards once (D215)", () => {
       const v = open(2, 4)
-      const inner = vi.spyOn(v.editor!, "dispose")
-      const paint = vi.spyOn(v.paint!, "dispose")
+      const inner = vi.spyOn(v.nested!.editor, "dispose")
+      const paint = vi.spyOn(v.nested!.paint, "dispose")
       expect(v.el.querySelector(".srr-config-card")).not.toBeNull()
       v.dispose()
       expect(() => v.dispose()).not.toThrow()

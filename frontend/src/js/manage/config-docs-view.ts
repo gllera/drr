@@ -28,8 +28,8 @@
 //     popup's keys are; the card goes once the caret leaves that word.
 //   - show(o, at), the popup's onHighlight: the highlighted offer's card, beside the list, until the
 //     highlight moves or the popup closes (show(null, null)). A step offer's card is its step's; a key
-//     offer's its member's (an offer names a member when its node is a record's member of its label's
-//     name); a value offer has none, nor a list with no highlighted offer (show(null, the list's box)).
+//     offer's its member's (the offer's kind says which it is); a value offer has none, nor a list with no
+//     highlighted offer (show(null, the list's box)).
 //     While the popup shows, the pointer rests on nothing.
 // A plain Escape on a hover or keyboard card hides it and is claimed, as the popup claims it while it
 // shows: on its way to the page it would leave Settings or ask the leave question. With no such card
@@ -100,18 +100,6 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    const id = `srr-config-card-${++cards}`
    const card = h("div", { class: "srr-config-card", id, role: "tooltip", hidden: true })
    overlay.append(card)
-
-   // The names each member node has in the records holding it.
-   const members = new Map<SchemaNode, Set<string>>()
-   const walk = (n: SchemaNode): void => {
-      for (const [k, f] of Object.entries(n.fields ?? {})) {
-         members.set(f, (members.get(f) ?? new Set<string>()).add(k))
-         walk(f)
-      }
-      if (n.item) walk(n.item)
-      if (n.yaml) walk(n.yaml)
-   }
-   walk(schema)
 
    let mode: "hover" | "key" | "popup" | null = null // what shows the card; null while none shows
    let word: Word | null = null // a hover or keyboard card's word
@@ -326,7 +314,7 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
          return
       }
       cancel()
-      const c = o.step ? step(o.step) : o.node && members.get(o.node)?.has(o.label) ? member(o.label, o.node) : null
+      const c = o.kind === "step" ? step(o.step ?? undefined) : o.kind === "key" ? member(o.label, o.node) : null
       if (c === null) return hide()
       const r = overlay.getBoundingClientRect()
       const W = overlay.clientWidth

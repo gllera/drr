@@ -408,7 +408,7 @@ describe("filter", () => {
       insert: label,
       caret: label.length,
       detail: "",
-      byDetail: false,
+      kind: "key",
       node: null,
       step: null,
    })
@@ -422,8 +422,8 @@ describe("filter", () => {
    })
 
    it("then, last, the offers whose detail names their item and holds it; a doc detail never", () => {
-      const feed = (label: string, detail: string): Offer => ({ ...o(label), detail, byDetail: true })
-      const doc = (label: string, detail: string): Offer => ({ ...o(label), detail, byDetail: false })
+      const feed = (label: string, detail: string): Offer => ({ ...o(label), detail, kind: "value" })
+      const doc = (label: string, detail: string): Offer => ({ ...o(label), detail, kind: "key" })
       const got = filter(
          [
             feed("https://n.example.com/rss", "3 · Hacker News"),
