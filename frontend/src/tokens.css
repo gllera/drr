@@ -53,6 +53,22 @@
    --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
    --accent-shadow: 0 4px 16px rgba(179, 86, 80, 0.35);
    --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 28px rgba(0, 0, 0, 0.08);
+   /* The configuration editor's colors by token kind (manage/config-paint.ts,
+      D214): one OKLCH family (light ~0.43–0.53, chroma ≤0.14),
+      keys a blue and steps the signal's burnt orange the strongest, strings
+      the body ink's green-grey neighbour, numbers a teal, true/false/null a
+      plum, comments a warm grey (italic, manage.css), punctuation --muted.
+      Every kind but punct is >=4.5:1 on --bg and on --surface-raised in each
+      theme (config-paint.e2e.test.ts measures it); an error is the body ink.
+      The selection is see-through, so the colors show under it. */
+   --syn-key: #2759a2;
+   --syn-string: #335a41;
+   --syn-number: #00747a;
+   --syn-bool: #7d418a;
+   --syn-comment: #6f6b64;
+   --syn-punct: #8a8780;
+   --syn-step: #a14206;
+   --syn-selection: rgba(39, 110, 220, 0.22);
    /* modal backdrop — a FIXED dark veil, not --fg (which inverts to a pale fog in dark mode) */
    --scrim: rgba(0, 0, 0, 0.5);
 
@@ -144,6 +160,14 @@
       --faint: #999;
       --border: #777;
       --deal: #1b5e20;
+      --syn-key: #003c90;
+      --syn-string: #19482c;
+      --syn-number: #00585f;
+      --syn-bool: #692278;
+      --syn-comment: #4b4740;
+      --syn-punct: #555;
+      --syn-step: #8a2400;
+      --syn-selection: rgba(0, 80, 200, 0.28);
    }
 }
 @media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
@@ -179,6 +203,15 @@
       --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
       --accent-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
       --scrim: rgba(0, 0, 0, 0.6); /* heavier over the already-dark page so the dialog still reads as lifted */
+      /* The configuration editor's colors, the same hues lifted (~0.67–0.82). */
+      --syn-key: #8cbaf7;
+      --syn-string: #aeceb3;
+      --syn-number: #6ecdcc;
+      --syn-bool: #d49de0;
+      --syn-comment: #99958d;
+      --syn-punct: #6e6c66;
+      --syn-step: #f29d6c;
+      --syn-selection: rgba(90, 150, 240, 0.3);
    }
    /* Source ramp, dark — same hues, lifted in lightness to read on the dark bg. */
    [data-src="0"] {
@@ -217,6 +250,21 @@
    :root {
       --glass: var(--bg);
       --glass-border: var(--border);
+   }
+}
+/* The configuration editor's colors under high contrast in the dark theme
+   (D214): after the dark block, since a dark high-contrast block
+   before it loses to it in source order. */
+@media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
+   :root {
+      --syn-key: #a9d4ff;
+      --syn-string: #c4e5ca;
+      --syn-number: #90e2e1;
+      --syn-bool: #ebb9f7;
+      --syn-comment: #c1bdb5;
+      --syn-punct: #aaa;
+      --syn-step: #ffbb87;
+      --syn-selection: rgba(120, 175, 255, 0.36);
    }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

@@ -1007,6 +1007,7 @@ dialog.srr-mdlg {
       overflow: auto;
       resize: none;
       tab-size: 2;
+      font-variant-ligatures: none;
    }
    /* The folding editor (manage/config-editor.ts, D209): the box
       in .srr-config-main, the margin of line numbers and fold arrows left of
@@ -1028,6 +1029,7 @@ dialog.srr-mdlg {
       font-family: var(--font-mono);
       font-size: 0.82rem;
       line-height: 1.45;
+      font-variant-ligatures: none;
    }
    & .srr-config-margin {
       flex: none;
@@ -1099,6 +1101,124 @@ dialog.srr-mdlg {
       position: absolute;
       visibility: hidden;
       white-space: pre;
+   }
+   /* The colors (manage/config-paint.ts, D214): the paint layer
+      under the box draws the drawn rows' text, colored by token kind, in the
+      box's font, line height, tab size and padding (the script places the
+      rows as the margin's, CSSOM only), over the box's client area with the
+      box's background. The box, positioned so it paints over the layer, has
+      transparent text and background: its caret (--fg) and its see-through
+      selection show over the colors. Every text property the box's lines
+      depend on is the box's: those the box inherits (its weight and style,
+      font: inherit, from .srr-config-main, the layer's parent too) the layer
+      inherits as well, and those the UA sets on a form control (spacing,
+      transform, indent, alignment, rendering, shadow) it sets to the same
+      values. During a composition (srr-config-composing) and when the
+      self-check finds the layer off the text (srr-config-plain) the layer
+      hides and the box shows its own text again. Italic keeps a monospace
+      cell's advance, so a comment's glyphs stay on the box's. */
+   & .srr-config-paint {
+      position: absolute;
+      overflow: clip;
+      pointer-events: none;
+      background: var(--surface-raised);
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: inherit;
+      font-style: inherit;
+      line-height: 1.45;
+      letter-spacing: normal;
+      word-spacing: normal;
+      text-transform: none;
+      text-indent: 0;
+      text-align: start;
+      text-rendering: auto;
+      text-shadow: none;
+      font-variant-ligatures: none;
+   }
+   & .srr-config-paint-rows {
+      position: relative;
+   }
+   & .srr-config-paint-row {
+      position: absolute;
+      white-space: pre;
+      tab-size: 2;
+   }
+   & .srr-config-paint ~ .srr-config-text {
+      position: relative;
+   }
+   & .srr-config-editor:not(.srr-config-plain, .srr-config-composing) .srr-config-paint ~ .srr-config-text {
+      color: transparent;
+      background: transparent;
+      caret-color: var(--fg);
+   }
+   & .srr-config-editor:not(.srr-config-plain, .srr-config-composing) .srr-config-paint ~ .srr-config-text::selection {
+      color: transparent;
+      background: var(--syn-selection);
+   }
+   & .srr-config-editor:is(.srr-config-plain, .srr-config-composing) .srr-config-paint {
+      visibility: hidden;
+   }
+   /* Each kind's color, on its tokens' ranges (the highlights srr-syn-<kind>:
+      the row's text stays one node, the glyphs where the box's are); an
+      error is the body ink. A comment's span sets its italics. */
+   & .srr-config-paint-row::highlight(srr-syn-key) {
+      color: var(--syn-key);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-string) {
+      color: var(--syn-string);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-number) {
+      color: var(--syn-number);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-bool) {
+      color: var(--syn-bool);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-comment) {
+      color: var(--syn-comment);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-punct) {
+      color: var(--syn-punct);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-step) {
+      color: var(--syn-step);
+   }
+   & .srr-config-paint-row::highlight(srr-syn-error) {
+      color: var(--fg);
+   }
+   & .srr-syn-comment {
+      font-style: italic;
+   }
+   /* A mark (the live check's error on a line): a wavy underline under the
+      line's text from its first token, the indentation left out, through the
+      marks' highlight (srr-config-marked: the script's range on the row), above
+      the kinds' and with only the decoration. A highlight that sets a color
+      paints the decorations of the text in its ranges in that color, so an
+      underline of the row itself would take the token colors; and skip-ink
+      reaches a highlight's underline only from its own rule. The row keeps the
+      class srr-config-marked, a hook with no style. A bar left of the line
+      number, the number in the error colour, the marker's title the messages;
+      on the ⋯ hint of the fold that hides the line (the overlay's, outside the
+      highlights), the hint underlined. */
+   & .srr-config-paint-row::highlight(srr-config-marked) {
+      text-decoration: underline wavy var(--err);
+      text-decoration-skip-ink: none;
+   }
+   & .srr-config-fold-hint.srr-config-marked {
+      text-decoration: underline wavy var(--err);
+      text-decoration-skip-ink: none;
+   }
+   & .srr-config-mark {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -0.4em;
+      right: 1.4em;
+      border-left: 0.3em solid var(--err);
+   }
+   & .srr-config-row:has(> .srr-config-mark) .srr-config-num {
+      color: var(--err);
    }
    /* The box's description (aria-describedby): the folding and its keys, for
       a screen reader, which the aria-hidden margin and overlay tell nothing.

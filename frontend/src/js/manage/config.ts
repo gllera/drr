@@ -57,7 +57,9 @@
 // Review posts and what the leave check compares with what the editor held
 // after its first load (GET's text, its line breaks normalized). While a
 // Review or an Apply is in flight Expand all and Collapse all are disabled,
-// and during a Review the box is read-only too (it still folds).
+// and during a Review the box is read-only too (it still folds). Its text is
+// drawn in color by token kind (config-paint.ts, over the generated schema;
+// D214), a layer under the box that edits nothing.
 //
 // An error's `line N` is counted in the text the Review posted. Its link
 // unfolds down to that line and selects it (the editor's anchor(line), taken
@@ -70,7 +72,9 @@
 
 import { ApiError } from "../api"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
+import { CONFIG_SCHEMA } from "../config-schema.gen"
 import { foldEditor } from "./config-editor"
+import { paintLayer } from "./config-paint"
 import { h, notice, settle } from "./kit"
 import { mutated } from "./overview"
 import type {
@@ -132,6 +136,8 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    const errList = h("ul", { class: "formerr srr-config-errors", role: "alert" })
    const ed = foldEditor()
    ed.load(opened)
+   // Its text in color by token kind (D214).
+   const paint = paintLayer(ed, CONFIG_SCHEMA)
    // The editor's text after its first load: GET's, its line breaks normalized.
    const loaded = ed.text()
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
@@ -194,6 +200,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       dispose: () => {
          disposed = true
          keys.abort()
+         paint.dispose()
          ed.dispose()
          if (asked !== null) answer(false)
          release()

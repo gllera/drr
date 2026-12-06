@@ -7,6 +7,7 @@
 // config-editor.ts with its imports (vite, already the test runner's), the page evaluates it
 // (DevTools evaluation, which the page's CSP does not govern), and the editor, mounted where the
 // section's was, lays out under the page's own CSS. The case reaches it as window.configEditor.
+// loadModule() evaluates any other module of src/js the same way, as a global of its exports.
 import { fileURLToPath } from "node:url"
 import type { KeyInput, Page } from "puppeteer"
 import { build } from "vite"
@@ -86,29 +87,44 @@ export const chord = async (p: Page, mods: KeyInput[], key: KeyInput) => {
    for (const m of [...mods].reverse()) await p.keyboard.up(m)
 }
 
-// config-editor.ts and what it imports, as a script defining the global drrConfigEditor (the
-// module's exports), built once per file. Only what the editor uses is kept (kit.ts's h, not the
-// dialogs and the API behind kit's other exports).
-let bundled: Promise<string> | null = null
-const editorScript = (): Promise<string> =>
-   (bundled ??= build({
-      configFile: false,
-      logLevel: "silent",
-      build: {
-         write: false,
-         minify: false,
-         lib: {
-            entry: fileURLToPath(new URL("../../src/js/manage/config-editor.ts", import.meta.url)),
-            formats: ["iife"],
-            name: "drrConfigEditor",
+// A module of src/js (its path from there) and what it imports, as a script defining the global
+// `name` (the module's exports), built once per file and global name (the name is in the script).
+// Only what the module uses is kept (for the editor, kit.ts's h, not the dialogs and the API behind
+// kit's other exports).
+const bundled = new Map<string, Promise<string>>()
+const moduleScript = (path: string, name: string): Promise<string> => {
+   const key = JSON.stringify([path, name])
+   let code = bundled.get(key)
+   if (code === undefined) {
+      code = build({
+         configFile: false,
+         logLevel: "silent",
+         build: {
+            write: false,
+            minify: false,
+            lib: {
+               entry: fileURLToPath(new URL(`../../src/js/${path}`, import.meta.url)),
+               formats: ["iife"],
+               name,
+            },
+            rolldownOptions: { treeshake: { moduleSideEffects: false } },
          },
-         rolldownOptions: { treeshake: { moduleSideEffects: false } },
-      },
-   }).then((out) => {
-      const first = Array.isArray(out) ? out[0] : out
-      if (!("output" in first)) throw new Error("the editor's bundle came back as a watcher")
-      return first.output[0].code
-   }))
+      }).then((out) => {
+         const first = Array.isArray(out) ? out[0] : out
+         if (!("output" in first)) throw new Error(`the bundle of ${path} came back as a watcher`)
+         return first.output[0].code
+      })
+      bundled.set(key, code)
+   }
+   return code
+}
+const editorScript = () => moduleScript("manage/config-editor.ts", "drrConfigEditor")
+
+// The page's global `name` holding the exports of src/js/`path` (the line reader, the generated
+// schema: D214), for a case that runs a module the bundle does not expose.
+export async function loadModule(p: Page, path: string, name: string): Promise<void> {
+   await p.evaluate(await moduleScript(path, name))
+}
 
 // The page's editor for the hooks: window.configEditor.
 export type EditorWindow = Window & { configEditor: FoldEditor }
