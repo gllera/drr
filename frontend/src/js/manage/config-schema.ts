@@ -3,7 +3,7 @@
 // over it. No DOM.
 //
 // The tree is generated from the Go types of the document (config-schema.gen.ts, `make generate`), with
-// each member's one-line doc and its hints from one Go table, so everything field-specific comes from
+// each member's one-line doc, its Default, Limits and Example lines and its hints from one Go table, so everything field-specific comes from
 // here: no module of the editor names a member of the document. A node is a text, a whole number, a
 // yes/no, a list (its `item`), a map from names to its `item`, or a record (its `fields`, in document
 // order). The hints say what a member's values are: fixed choices (`values`), choices read from the open
@@ -11,7 +11,8 @@
 // values), prose the box wraps (`prose`), a pipe or ingest step (`step`), the members that name a list's
 // item (`label`, also a `source` value's detail), or a text that holds YAML of its own (`yaml`: a
 // transform's spec), whose members the walk goes on into, and which of a record's members are
-// `required` (the validator refuses them empty in a new entry).
+// `required` (the validator refuses them empty in a new entry). A member's `default`, `limits` and
+// `example`, and a step's `params` and `example`, are labelled lines the docs card shows.
 //
 // A new kind of hint or of ref is a new member of these unions, so the compiler points at every place
 // that must handle it; the generated data must satisfy these types (the typecheck holds it to them).
@@ -30,6 +31,9 @@ export interface SchemaNode {
    kind: NodeKind
    doc?: string // the member's one-line doc (absent on the root, a list's item, a map's entry)
    values?: string[] // fixed choices
+   default?: string // what an absent, empty or 0 value means (a labelled line of the card; no closing period)
+   limits?: string // ranges, lengths, counts, the characters a name takes (a labelled line)
+   example?: string // the value as the document holds it, in YAML (a labelled line)
    ref?: RefKind // choices from the open document: what the nodes marked source of that kind hold
    // supplies that kind's choices: a map's keys, or a text's values (each with its list item's `label`
    // values as detail)
@@ -50,6 +54,8 @@ export interface SchemaNode {
 export interface StepDoc {
    name: string
    doc: string
+   params?: string // each parameter as `name=default`, or `name=<what>` where there is none (a labelled line)
+   example?: string // the step as the document writes it (a labelled line)
    ingest: boolean
    arg?: { name: string; ref: RefKind }
 }

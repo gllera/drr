@@ -181,9 +181,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   test seams, as the stdlib has no pty). `config_schema.go` (D214) is the document's
   schema the editor's assists read, which `drr gen-ts` writes into
   `frontend/src/js/config-schema.gen.ts`: the members and their kinds by reflection over
-  `configDoc` (a transform's spec's keys from `aitx.SpecKeys`), each member's one-line doc and its
-  hints (`values`, `ref`/`source`, `prose`, `step`, `label`) from `fieldDocs`, one line per
-  built-in step from `stepDocs`, and `schemaAt`, through which `yamlProsePath` reads `prose`. Adding
+  `configDoc` (a transform's spec's keys from `aitx.SpecKeys`), each member's one-line doc, its Default, Limits and Example lines and its
+  hints (`values`, `ref`/`source`, `prose`, `step`, `label`) from `fieldDocs`, each built-in
+  step's doc, Params and Example from `stepDocs`, and `schemaAt`, through which `yamlProsePath` reads `prose`. Adding
   a member to the document: add the Go field; run the tests, which fail naming its path; write its
   doc (and any hint) in `fieldDocs`; run `make generate`. A member whose JSON its Go type does not
   show (a `time.Time`, a `[]byte`) fails until its entry gives its kind. A new built-in step

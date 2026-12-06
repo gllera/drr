@@ -8,16 +8,17 @@ package main
 // The members and their kinds come from the Go types of the document by reflection: configDoc and
 // every type it holds, by their JSON names, in document order, an embedded struct's members inlined
 // as the encoder writes them. A member's one-line doc and its hints come from fieldDocs, keyed by
-// dotted path with * for a list's item or a map's entry. configSchemaOf refuses a member with no doc,
-// an entry that names nothing and a hint its node cannot take, naming each path, so the tests catch
-// them. A transform's spec is one text that aitx.Parse reads in a switch, not a struct, so its
+// dotted path with * for a list's item or a map's entry, with its Default, Limits and Example lines
+// when it has them (D218). configSchemaOf refuses a member with no doc, a line or a doc on
+// an item or entry, an entry that names nothing and a hint its node cannot take, naming each path,
+// so the tests catch them. A transform's spec is one text that aitx.Parse reads in a switch, not a struct, so its
 // members are aitx.SpecKeys and their kinds come from the table as well. So does the kind of a
 // member whose JSON its Go type does not show (opaqueType): it fails, naming its path, until its
 // entry gives one, rather than get a wrong kind.
 //
 // Adding a member to the document: add the Go field, run the tests (they fail, naming its path),
-// write its doc in fieldDocs with any hint, run `make generate`. A new built-in step (mod's, the
-// ingest's or a pipe token) needs its line in stepDocs the same way, and an entry in stepArgs when a
+// write its doc in fieldDocs with any hint and lines, run `make generate`. A new built-in step (mod's, the
+// ingest's or a pipe token) needs its entry in stepDocs the same way (its doc, and its Params and Example lines), and an entry in stepArgs when a
 // parameter of it names an entry of the document (#ai's name=, a transform). Only a new kind of hint
 // or of ref needs frontend code: the unions of frontend/src/js/manage/config-schema.ts, which the
 // typecheck holds the generated file to.
@@ -62,11 +63,14 @@ var refKinds = []string{"recipe", "transform", "tag", "feed"}
 const specPath = "transforms.*"
 
 // schemaNode is one node of the schema, emitted as config-schema.ts's SchemaNode: its kind, its
-// doc (a member's only), its hints, and its yaml (a text holding YAML), item (a list's item or a
+// doc and its Default, Limits and Example lines (a member's only), its hints, and its yaml (a text holding YAML), item (a list's item or a
 // map's entry) or fields (a record's members, in document order).
 type schemaNode struct {
 	Kind, Doc   string
 	Values      []string
+	Default     string
+	Limits      string
+	Example     string
 	Ref, Source string
 	Prose, Step bool
 	Required    bool
@@ -92,7 +96,8 @@ func (n *schemaNode) field(name string) *schemaNode {
 }
 
 // fieldDoc is one entry of fieldDocs, copied onto its node: a member's one-line doc (required on
-// a member, refused on an item or entry) and its hints. Values are fixed choices; Ref takes its
+// a member, refused on an item or entry), its Default, Limits and Example lines (a member's only,
+// each optional) and its hints. Values are fixed choices; Ref takes its
 // choices from the nodes whose Source is of the same kind (a map's keys or a text's values); Prose
 // is wrapped by the box and folded by the server; Step is a pipe or ingest step; Required marks a
 // member the validator refuses empty in a new entry (D216: the editor's ＋ New entry
@@ -101,8 +106,26 @@ func (n *schemaNode) field(name string) *schemaNode {
 // where the Go type cannot tell it: a spec's keys, whose list or map holds text, and a member
 // whose JSON is not its Go type's shape (a time.Time, say: text, int or bool), which fails until
 // its entry gives one.
+//
+// Writing rules (D218), the mechanical ones held by checkDoc and checkLine in the tests:
+//   - Doc: one or two plain sentences, what the member does and then its trap (a deletion, a paid
+//     call, a silent no-op, an interaction); one line, ending with a period, with no double quote;
+//     its first sentence alone says what it does. "Optional:" is not written: the card says which
+//     members are required.
+//   - Default: what an absent, empty or 0 value means, only where that is not obvious; inheritance
+//     goes here ("the recipe's pipe"), not in the prose.
+//   - Limits: ranges with units, lengths, counts, the characters a name takes, and where the reader
+//     refuses what the CLI accepts.
+//   - Example: the value exactly as the document holds it, in YAML, with example.com for any host.
+//   - Each line is a fragment: one line, no closing period, no double quote, not blank when present.
+//   - Wording: "the default recipe" in prose, default only for the name itself; cost as "one paid
+//     Claude API call each"; placement as the closing sentence "Place it before #sanitize." or
+//     "Place it after #sanitize."; "each new article" wherever a step costs per article.
 type fieldDoc struct {
 	Kind, Doc   string
+	Default     string
+	Limits      string
+	Example     string
 	Values      []string
 	Ref, Source string
 	Prose, Step bool
@@ -110,9 +133,10 @@ type fieldDoc struct {
 	Label       []string
 }
 
-// fieldDocs is what the editor's cards say of each member, and its hints. A doc is one plain
-// sentence or two, for the person editing the document: what the member does, with its unit or
-// default when it matters.
+// fieldDocs is what the editor's cards say of each member: its doc, its Default, Limits and Example
+// lines, and its hints. A doc is one plain sentence or two, for the person editing the document:
+// what the member does, then its trap; a unit, default or range goes on its labelled line. The
+// rules are on fieldDoc.
 var fieldDocs = map[string]fieldDoc{
 	"version":    {Doc: "The document's format version; leave it at 1."},
 	"dedup_days": {Doc: "Days a seen article is remembered so a repost is not stored again, for every feed without its own; 0 means 30."},
@@ -195,26 +219,31 @@ func tierValues() []string {
 	return append(v, "none")
 }
 
-// stepDocs is one line for each built-in step: mod.Builtins(), #default (pipeDefault, the one pipe
-// token that is not a module) and ingest.Builtins().
-var stepDocs = map[string]string{
-	"#ai":          "Rewrites the article with a stored AI transform: #ai name=<transform>.",
-	"#dedupmedia":  "Removes repeated pictures, videos and audio from the article, keeping the best copy of each.",
-	"#embed":       "Turns embedded players (YouTube, Vimeo and others) into links, which the sanitizer would remove.",
-	"#enclosure":   "Adds the media a feed attaches to an item (enclosures, Media RSS, podcast images) at the top of the article.",
-	"#filter":      "Drops articles by title, content or link pattern, word count or language: drop_title=/re/, keep_lang=en,es and others.",
-	"#minify":      "Minifies the article's HTML.",
-	"#readability": "Replaces a teaser with the whole article read from its web page; selector= picks the parts to keep.",
-	"#sanitize":    "Cleans the article's HTML down to safe elements and attributes; a pipe without it is accepted with a warning.",
-	"#selfhost":    "Downloads the article's pictures, videos and audio and serves them from drr; place it after #sanitize.",
-	"#strip": "Removes boilerplate by selector (select=) or by a pattern a whole block matches (block=), " +
-		"and keeps the article whole when that would remove too much.",
-	"#unlazy":  "Recovers lazy-loaded pictures and media by moving their real address into src.",
-	"#untrack": "Removes tracking pixels, the tracking parameters of links and the WordPress footer saying where a post appeared first.",
-	"#feed":    "Fetches the URL as an RSS, Atom or RDF feed, finding the feed of a web page; the default ingest.",
-	"#digest":  "Writes one digest edition a day over the articles of the tags and feeds its digest: URL names.",
-	pipeDefault: "Runs the recipe's steps in its place, so the feed's own steps go before or after them; " +
-		"in a recipe's pipe it stands for the default recipe's steps, and the default recipe cannot use it.",
+// stepText is one entry of stepDocs: a step's doc and its Params and Example lines, written by
+// fieldDoc's rules (Params: each parameter as name=default, or name=<what> where there is none).
+type stepText struct{ Doc, Params, Example string }
+
+// stepDocs is the text of each built-in step: mod.Builtins(), #default (pipeDefault, the one pipe
+// token that is not a module) and ingest.Builtins(). Its doc and lines follow the writing rules on
+// fieldDoc (D218).
+var stepDocs = map[string]stepText{
+	"#ai":          {Doc: "Rewrites the article with a stored AI transform: #ai name=<transform>."},
+	"#dedupmedia":  {Doc: "Removes repeated pictures, videos and audio from the article, keeping the best copy of each."},
+	"#embed":       {Doc: "Turns embedded players (YouTube, Vimeo and others) into links, which the sanitizer would remove."},
+	"#enclosure":   {Doc: "Adds the media a feed attaches to an item (enclosures, Media RSS, podcast images) at the top of the article."},
+	"#filter":      {Doc: "Drops articles by title, content or link pattern, word count or language: drop_title=/re/, keep_lang=en,es and others."},
+	"#minify":      {Doc: "Minifies the article's HTML."},
+	"#readability": {Doc: "Replaces a teaser with the whole article read from its web page; selector= picks the parts to keep."},
+	"#sanitize":    {Doc: "Cleans the article's HTML down to safe elements and attributes; a pipe without it is accepted with a warning."},
+	"#selfhost":    {Doc: "Downloads the article's pictures, videos and audio and serves them from drr; place it after #sanitize."},
+	"#strip": {Doc: "Removes boilerplate by selector (select=) or by a pattern a whole block matches (block=), " +
+		"and keeps the article whole when that would remove too much."},
+	"#unlazy":  {Doc: "Recovers lazy-loaded pictures and media by moving their real address into src."},
+	"#untrack": {Doc: "Removes tracking pixels, the tracking parameters of links and the WordPress footer saying where a post appeared first."},
+	"#feed":    {Doc: "Fetches the URL as an RSS, Atom or RDF feed, finding the feed of a web page; the default ingest."},
+	"#digest":  {Doc: "Writes one digest edition a day over the articles of the tags and feeds its digest: URL names."},
+	pipeDefault: {Doc: "Runs the recipe's steps in its place, so the feed's own steps go before or after them; " +
+		"in a recipe's pipe it stands for the default recipe's steps, and the default recipe cannot use it."},
 }
 
 // stepArg is a built-in step's parameter that names an entry of the document: the parameter's
@@ -234,9 +263,9 @@ var stepArgs = map[string]stepArg{
 // stepDoc is one built-in step, emitted as config-schema.ts's StepDoc: Arg is its stepArgs entry,
 // nil without one.
 type stepDoc struct {
-	Name, Doc string
-	Ingest    bool
-	Arg       *stepArg
+	Name, Doc, Params, Example string
+	Ingest                     bool
+	Arg                        *stepArg
 }
 
 // configSteps are the built-in steps of stepDocs, sorted by name; an ingest names an Ingest one, a
@@ -246,7 +275,8 @@ func configSteps() []stepDoc {
 	ingests := ingest.Builtins()
 	var out []stepDoc
 	for _, name := range slices.Sorted(maps.Keys(stepDocs)) {
-		s := stepDoc{Name: name, Doc: stepDocs[name], Ingest: slices.Contains(ingests, name)}
+		t := stepDocs[name]
+		s := stepDoc{Name: name, Doc: t.Doc, Params: t.Params, Example: t.Example, Ingest: slices.Contains(ingests, name)}
 		if a, ok := stepArgs[name]; ok {
 			s.Arg = &a
 		}
@@ -445,12 +475,15 @@ func (b *schemaBuild) apply(n *schemaNode, path string, member, tableKind bool) 
 	case member && d.Doc == "":
 		b.fail(path, "no doc: write its one-line doc in fieldDocs")
 	case !member && d.Doc != "":
-		b.fail(path, "a list's item or a map's entry takes no doc")
+		b.fail(path, "a list's item or a map's entry takes no doc or lines")
+	case !member && (d.Default != "" || d.Limits != "" || d.Example != ""):
+		b.fail(path, "a list's item or a map's entry takes no doc or lines")
 	}
 	if d.Kind != "" && !tableKind {
 		b.fail(path, "the kind comes from the Go type")
 	}
 	n.Doc, n.Values, n.Ref, n.Source, n.Prose, n.Step, n.Label = d.Doc, d.Values, d.Ref, d.Source, d.Prose, d.Step, d.Label
+	n.Default, n.Limits, n.Example = d.Default, d.Limits, d.Example
 	n.Required = d.Required
 	if n.Required && !member {
 		b.fail(path, "only a member is required, not a list's item or a map's entry")
@@ -511,8 +544,9 @@ func configSchemaTS() ([]byte, error) {
 	w.WriteString(`// Code generated by drr gen-ts (backend/config_schema.go); DO NOT EDIT.
 //
 // The configuration document's schema, which the configuration editor's assists read: each
-// member's kind from the Go types of the document, its doc and hints from fieldDocs, and the
-// built-in steps' docs from stepDocs, with the parameter that names an entry from stepArgs.
+// member's kind from the Go types of the document, its doc, Default, Limits and Example lines and
+// hints from fieldDocs, and the built-in steps' docs, Params and Example lines from stepDocs, with
+// the parameter that names an entry from stepArgs.
 // Regenerate with ` + "`make generate`; `make verify`" + ` fails when this file is stale.
 
 import type { SchemaNode, StepDoc } from "./manage/config-schema"
@@ -523,7 +557,14 @@ import type { SchemaNode, StepDoc } from "./manage/config-schema"
 	w.node(root, "", len(head))
 	w.WriteString("\n\nexport const CONFIG_STEPS: StepDoc[] = [\n")
 	for _, s := range configSteps() {
-		fmt.Fprintf(&w, "   {\n      name: %s,\n      doc: %s,\n      ingest: %t,\n", w.str(s.Name), w.str(s.Doc), s.Ingest)
+		fmt.Fprintf(&w, "   {\n      name: %s,\n      doc: %s,\n", w.str(s.Name), w.str(s.Doc))
+		if s.Params != "" {
+			fmt.Fprintf(&w, "      params: %s,\n", w.str(s.Params))
+		}
+		if s.Example != "" {
+			fmt.Fprintf(&w, "      example: %s,\n", w.str(s.Example))
+		}
+		fmt.Fprintf(&w, "      ingest: %t,\n", s.Ingest)
 		if s.Arg != nil {
 			fmt.Fprintf(&w, "      arg: { name: %s, ref: %s },\n", w.str(s.Arg.Name), w.str(s.Arg.Ref))
 		}
@@ -568,6 +609,11 @@ func (w *tsWriter) node(n *schemaNode, ind string, col int) {
 	}
 	if len(n.Values) > 0 {
 		flat = append(flat, "values: "+w.strs(n.Values))
+	}
+	for _, l := range [...]struct{ key, text string }{{"default", n.Default}, {"limits", n.Limits}, {"example", n.Example}} {
+		if l.text != "" {
+			flat = append(flat, l.key+": "+w.str(l.text))
+		}
 	}
 	if n.Ref != "" {
 		flat = append(flat, "ref: "+w.str(n.Ref))

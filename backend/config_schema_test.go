@@ -158,6 +158,45 @@ func checkDoc(t *testing.T, what, doc string) {
 	}
 }
 
+// lineProblem is what is wrong with a labelled line (Default, Limits, Example, Params), "" when
+// nothing is: an empty line is absent, and a present one is one line, with no double quote, not
+// ending with a period and not blank (D218).
+func lineProblem(line string) string {
+	switch {
+	case line == "":
+		return ""
+	case strings.ContainsAny(line, "\n\""):
+		return "holds a newline or a double quote"
+	case strings.HasSuffix(line, "."):
+		return "ends with a period"
+	case strings.TrimSpace(line) == "":
+		return "is blank"
+	}
+	return ""
+}
+
+// checkLine reports lineProblem for the labelled line what.
+func checkLine(t *testing.T, what, line string) {
+	t.Helper()
+	if p := lineProblem(line); p != "" {
+		t.Errorf("%s: line %q %s", what, line, p)
+	}
+}
+
+func TestCheckLine(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		ok   bool
+	}{
+		{"", true}, {"0–36500 days", true},
+		{"ends.", false}, {"a\nb", false}, {"say \"x\"", false}, {"  ", false},
+	} {
+		if got := lineProblem(c.line) == ""; got != c.ok {
+			t.Errorf("lineProblem(%q) = %q, ok want %v", c.line, lineProblem(c.line), c.ok)
+		}
+	}
+}
+
 func TestConfigSchemaCoversEveryMember(t *testing.T) {
 	root, err := configSchemaOf(reflect.TypeFor[configDoc](), fieldDocs)
 	if err != nil {
@@ -178,6 +217,9 @@ func TestConfigSchemaCoversEveryMember(t *testing.T) {
 				t.Errorf("%s: doc %q, fieldDocs has %q", path, n.Doc, d.Doc)
 			}
 			checkDoc(t, path, n.Doc)
+			checkLine(t, path+" Default", n.Default)
+			checkLine(t, path+" Limits", n.Limits)
+			checkLine(t, path+" Example", n.Example)
 		}
 	})
 	want := docMemberPaths(t)
@@ -433,7 +475,9 @@ func TestConfigSchemaCoversEveryStep(t *testing.T) {
 	want = append(want, pipeDefault)
 	want = append(want, ingests...)
 	for _, name := range want {
-		checkDoc(t, name, stepDocs[name])
+		checkDoc(t, name, stepDocs[name].Doc)
+		checkLine(t, name+" Params", stepDocs[name].Params)
+		checkLine(t, name+" Example", stepDocs[name].Example)
 	}
 	for name := range stepDocs {
 		if !slices.Contains(want, name) {
@@ -445,7 +489,7 @@ func TestConfigSchemaCoversEveryStep(t *testing.T) {
 		t.Fatalf("configSteps is not every step sorted by name: %+v", steps)
 	}
 	for _, s := range steps {
-		if s.Doc != stepDocs[s.Name] || s.Ingest != slices.Contains(ingests, s.Name) {
+		if s.Doc != stepDocs[s.Name].Doc || s.Ingest != slices.Contains(ingests, s.Name) {
 			t.Errorf("step %+v: doc or ingest flag wrong", s)
 		}
 	}
@@ -719,4 +763,67 @@ func TestConfigSchemaEmitsRequired(t *testing.T) {
 	if strings.Contains(src, "required: false") {
 		t.Error("a false required is written")
 	}
+}
+
+// A labelled line belongs to a member: on a list's item or a map's entry the schema refuses it.
+func TestConfigSchemaLinesOnlyOnMembers(t *testing.T) {
+	docs := maps.Clone(fieldDocs)
+	d := docs["feeds.*"]
+	d.Default = "x"
+	docs["feeds.*"] = d
+	_, err := configSchemaOf(reflect.TypeFor[configDoc](), docs)
+	if err == nil || !strings.Contains(err.Error(), "feeds.*") {
+		t.Fatalf("a line on feeds.* gave %v, want an error naming feeds.*", err)
+	}
+}
+
+// The generated file writes a member's lines after its values and a step's after its doc, and
+// nothing for an entry without them (D218).
+func TestConfigSchemaEmitsLines(t *testing.T) {
+	oldField, oldStep := fieldDocs["version"], stepDocs["#minify"]
+	t.Cleanup(func() { fieldDocs["version"], stepDocs["#minify"] = oldField, oldStep })
+	f := oldField
+	f.Default, f.Limits, f.Example = "1", "at most 1", "1"
+	fieldDocs["version"] = f
+	stepDocs["#minify"] = stepText{Doc: oldStep.Doc, Params: "none=1", Example: "'#minify'"}
+	b, err := configSchemaTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, want := range []string{
+		"         doc: \"The document's format version; leave it at 1.\",\n         default: \"1\",\n         limits: \"at most 1\",\n         example: \"1\",\n",
+		"      doc: \"Minifies the article's HTML.\",\n      params: \"none=1\",\n      example: \"'#minify'\",\n      ingest: false,\n",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the generated file lacks\n%s", want)
+		}
+	}
+	// Entries that stay without lines write none: feeds.*.no_title, and the step #sanitize.
+	for what, blk := range map[string]string{
+		"no_title":  textFrom(src, "no_title: {", "\n"+strings.Repeat(" ", 15)+"},"),
+		"#sanitize": textFrom(src, "name: \"#sanitize\"", "\n   },"),
+	} {
+		if blk == "" {
+			t.Errorf("%s: no block in the generated file", what)
+		}
+		for _, k := range []string{"default:", "limits:", "example:", "params:"} {
+			if strings.Contains(blk, k) {
+				t.Errorf("%s holds %s", what, k)
+			}
+		}
+	}
+}
+
+// textFrom is src from the first start to the next end after it, "" when either is absent.
+func textFrom(src, start, end string) string {
+	i := strings.Index(src, start)
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(src[i:], end)
+	if j < 0 {
+		return ""
+	}
+	return src[i : i+j]
 }
