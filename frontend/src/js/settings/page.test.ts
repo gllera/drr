@@ -192,17 +192,16 @@ describe("the page", () => {
       expect(q(".srr-settings-done").textContent).toBe("Back to reading")
       expect(q(".srr-settings-back").hidden).toBe(true)
       expect(q(".srr-settings-status").textContent).toBe("status 1")
-      // The section list: two groups, each named by its caption, the server's
-      // first (D211).
+      // The section list: two groups, the server's first (D211), with no
+      // caption on screen: a line parts them (settings.css), and each keeps
+      // its name for assistive technology alone (D212).
       const groups = [...d.querySelectorAll<HTMLElement>(".srr-settings-group")]
-      expect(groups.map((g) => g.querySelector(".srr-settings-caption")!.textContent)).toEqual([
-         "All devices",
-         "This device",
+      expect(groups.map((g) => [g.getAttribute("role"), g.getAttribute("aria-label")])).toEqual([
+         ["group", "All devices"],
+         ["group", "This device"],
       ])
-      for (const g of groups) {
-         const caption = g.querySelector(".srr-settings-caption")!
-         expect(g.getAttribute("aria-labelledby")).toBe(caption.id)
-      }
+      expect(d.querySelector(".srr-settings-caption")).toBeNull()
+      expect(groups.map((g) => g.firstElementChild!.className)).toEqual(["srr-settings-row", "srr-settings-row"])
       expect(groups.map((g) => [...g.querySelectorAll(".srr-settings-label")].map((l) => l.textContent))).toEqual([
          ["Feeds", "Configuration"],
          ["Reading", "Shortcuts"],

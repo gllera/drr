@@ -17,8 +17,9 @@
 // closes; on a phone an arrow, which goes up a level), the title, and the
 // status readout the ··· menu's footer shows (app.ts's `status`, refilled by
 // the same effect through refreshStatus). Below it the section list, two
-// captioned groups (All devices, then This device: D211),
-// beside the open section under the page's heading (its host: types.ts).
+// groups (All devices, then This device: D211) parted by a line, their names
+// for assistive technology alone (D212), beside the open section
+// under the page's heading (its host: types.ts).
 // Phone or desktop is split.ts's breakpoint, followed while the page is
 // open: a desktop always has a section open (Reading when none was asked
 // for); a phone shows the section list alone, or one section full screen.
@@ -141,6 +142,7 @@ const STATE = "srrSettings"
 // How long a step back may take to land before the writes after it go anyway
 // (a step that went nowhere fires no popstate).
 const LAND_MS = 1000
+// The groups in order, each with its accessible name (no caption on screen).
 const GROUPS: ReadonlyArray<[SectionDef["group"], string]> = [
    ["server", "All devices"],
    ["device", "This device"],
@@ -588,14 +590,10 @@ function build(): Page {
    const nav = el("nav", "srr-settings-nav")
    nav.setAttribute("aria-label", "Settings sections")
    const rows = new Map<SectionId, HTMLButtonElement>()
-   for (const [group, caption] of GROUPS) {
+   for (const [group, name] of GROUPS) {
       const box = el("div", "srr-settings-group")
-      const cap = el("p", "srr-settings-caption")
-      cap.id = `srr-settings-group-${group}`
-      cap.textContent = caption
       box.setAttribute("role", "group")
-      box.setAttribute("aria-labelledby", cap.id)
-      box.append(cap)
+      box.setAttribute("aria-label", name)
       for (const s of SECTIONS) {
          if (s.group !== group) continue
          const row = button("srr-settings-row")
