@@ -1360,6 +1360,26 @@ describe("navigation (D215)", () => {
       expect(doc()).toBe(OPENED.replace("title: Foo", "title: Food"))
    })
 
+   it("the leave check with an open value that cannot be written asks, the value kept with its message (D215)", async () => {
+      const calls = stubFetch({})
+      draw(TABBED)
+      button("Expand all").click()
+      f2At("Foo")
+      setField("a\nb")
+      const asked = ed.leaveCheck()
+      expect(await now(asked)).toBe("pending")
+      expect(visible(button("Discard"))).toBe(true)
+      expect(field()!.value).toBe("a\nb")
+      expect(root().querySelector(".srr-config-value-err")!.textContent).toBe(DECLINED)
+      expect(doc()).toBe(TABBED)
+      expect(writes(calls)).toEqual([])
+      // Keep editing goes back to the value, still open; Discard would let it go unwritten.
+      button("Keep editing").click()
+      expect(await asked).toBe(false)
+      expect(document.activeElement).toBe(field())
+      expect(doc()).toBe(TABBED)
+   })
+
    it("an error's link closes an open value, then selects its line (D215)", async () => {
       await review(json(400, { error: "x", errors: [{ line: 5, message: "m" }] }))
       f2At("Foo")

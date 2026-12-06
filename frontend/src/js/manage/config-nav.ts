@@ -40,9 +40,13 @@
 //     its dash area, so F2 on a value's text opens its field); nothing, unclaimed, for none or while
 //     read-only. On a raw value level it leaves the value.
 //   - Escape: a raw value leaves. An editor level in a section climbs to the parent path, the section's
-//     path less its last segment: headOf's line for it entered, or for [] (or no line) the root (leave).
-//     A nested editor at its root leaves its value (the spec). Level 0 at its root does not claim it:
-//     the page's Escape.
+//     path less its last segment: the nearest place at or above it whose head line (headOf) heads a
+//     region is entered (placeAbove: a head with no region, a hand-written compact list's key, would show
+//     its line alone, so it is passed over), or for none the root (leave). The caret then goes back to
+//     the start of the section it left, the line the operator came from, scrolled into view (the editor's
+//     select, which keeps the scope and opens no fold over that line), when the place entered holds it. A
+//     nested editor at its root leaves its value (the spec). Level 0 at its root does not claim it: the
+//     page's Escape.
 //
 // Leaving a value (Escape, F2 in a raw value, a path step, closeValues) runs its commit() when it is
 // pending (an unchanged value has nothing to write, and one holding a carriage return opens read-only and
@@ -50,7 +54,10 @@
 // Otherwise the view is disposed and the level popped: the level below shows again, its box focused when
 // the focus was in the value, then its saved scroll put back (after the focus, which may scroll a box to
 // its selection), and the caret where the write left it (replace's: after the written value) or where it
-// was.
+// was. A write not inside the section's span drops the editor's scope (a kept block, `|+`, whose trailing
+// blank lines run past the region's last non-blank line): the section the value was opened from is then
+// entered again (placeAbove) before the scroll is put back, the caret where the write left it, or at the
+// section's nearest end when that lies outside it.
 //
 // The path. Its steps are o.root, then the words (config-doors.ts's words: a key as itself, a list item
 // by its label members, else its 1-based index) of level 0's shown path, then, for each value level, of
@@ -64,7 +71,11 @@
 // change. Clicking a step closes the value levels above its level, innermost first, stopping at a refusal
 // (the refused view keeps the focus); then, at its level, the place already on show (the one a value was
 // opened from) shows again as Escape leaves it, its box focused, then its saved scroll put back and its
-// caret where it was; any other is entered (headOf(prefix)), or left for [], and that box focused.
+// caret where it was; the parent of the section on show is climbed to as Escape climbs; any other is
+// entered (placeAbove(prefix)), or left for [] (or no place above), and that box focused. A step up more
+// than one level puts the caret on the head line of the entry on the way (the shortest place on the old
+// path below the one entered that heads a region, else the old section: where repeated Escapes would
+// leave it), scrolled into view, every entry left folded, as `cd ../..` marks the folder it came through.
 //
 // The hooks of each editor level. onChange: the hover clears; when the change is not a value's own write
 // (commit) and values are open over this level, the text under them moved (a load, a merged text, Apply's
@@ -331,13 +342,33 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       else open(lv, e, d)
    }
 
-   // Climbs a section to its parent path in the document: the parent's head line entered, or the root.
+   // The nearest place at or above path that heads a region, and its head line: path's own, else its
+   // parent's, and so on; [] and -1 for the root. A head with no region (a hand-written compact list's
+   // key, its items at its own indentation) would show its line alone, so it is passed over.
+   function placeAbove(e: Edit, path: Seg[]): { path: Seg[]; line: number } {
+      for (let p = path; p.length > 0; p = p.slice(0, -1)) {
+         const line = headOf(e.paint.syntax(), p)
+         if (line >= 0 && e.ed.regionEnd(line) >= 0) return { path: p, line }
+      }
+      return { path: [], line: -1 }
+   }
+
+   // Climbs a section to its parent path in the document: the nearest place above that heads a region
+   // entered (placeAbove), or the root. The caret goes back to where the section started, the line the
+   // operator came from, scrolled into view, when the place entered holds it (select keeps the scope
+   // and opens no fold over that line: the heads passed over have none).
    function climb(lv: Level, e: Edit): void {
+      const from = e.ed.scope()?.from ?? -1
+      const up = placeAbove(e, lv.path.slice(0, -1))
       // Held before entering, so a parent whose scope comes out empty climbs on from it.
-      lv.path = lv.path.slice(0, -1)
-      const line = lv.path.length === 0 ? -1 : headOf(e.paint.syntax(), lv.path)
-      if (line < 0) e.ed.leave()
-      else e.ed.enter(line)
+      lv.path = up.path
+      if (up.line < 0) {
+         e.ed.leave()
+         return
+      }
+      e.ed.enter(up.line)
+      const sc = e.ed.scope()
+      if (from >= 0 && sc !== null && sc.from <= from && from <= sc.to) e.ed.select(from, from)
    }
 
    // Opens the value a door names, over the level it is on.
@@ -372,6 +403,8 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
    function leaveTop(): boolean {
       const lv = top()
       if (lv.view === null) return true
+      // The section the value was opened from, read before the write may drop it.
+      const opened = levels[levels.length - 2].path
       let r: Commit = "unchanged"
       if (lv.view.pending()) {
          writing = true
@@ -386,9 +419,26 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       drop(lv)
       const below = top()
       below.el.hidden = false
+      if (r === "written" && below.edit !== null && opened.length > 0 && below.edit.ed.scope() === null)
+         reenter(below.edit, opened)
       reshow(below, focused)
       moved()
       return true
+   }
+
+   // A write not inside the section's span (a kept block's trailing blank lines run past the region's
+   // last non-blank line) drops the scope: the section the value was opened from is entered again
+   // (placeAbove), and the caret put back where the write left it, or at the nearest end of the
+   // section when the write left it outside.
+   function reenter(e: Edit, path: Seg[]): void {
+      const caret = e.ed.caret()
+      const { line } = placeAbove(e, path)
+      if (line < 0) return
+      e.ed.enter(line)
+      const sc = e.ed.scope()
+      if (sc === null) return
+      const at = Math.max(sc.from, Math.min(caret, sc.to))
+      e.ed.select(at, at)
    }
 
    // An editor level's box as a value found it: focused when asked, then its saved scroll put back (after
@@ -433,11 +483,37 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
             reshow(lv, true)
             return
          }
-         const line = s.prefix.length === 0 ? -1 : headOf(e.paint.syntax(), s.prefix)
-         if (line < 0) e.ed.leave()
-         else e.ed.enter(line)
+         if (lv.path.length > 0 && samePath(s.prefix, lv.path.slice(0, -1))) climb(lv, e)
+         else {
+            const was = lv.path
+            const up = placeAbove(e, s.prefix)
+            if (up.line < 0) e.ed.leave()
+            else {
+               e.ed.enter(up.line)
+               if (was.length > up.path.length && samePath(up.path, was.slice(0, up.path.length)))
+                  onWay(e, up.path, was)
+            }
+         }
          e.ed.focus()
       })
+   }
+
+   // After a step up more than one level, from the section at `was` to the place at `to`: the caret on
+   // the head line of the entry on the way, the shortest place on `was` below `to` that heads a region
+   // (else `was` itself), where repeated Escapes would leave it, scrolled into view. Every entry stays
+   // folded: select opens no fold over that line (`to`'s head is open, and the heads passed over have no
+   // region).
+   function onWay(e: Edit, to: Seg[], was: Seg[]): void {
+      const syn = e.paint.syntax()
+      let line = -1
+      for (let k = to.length + 1; k <= was.length && line < 0; k++) {
+         const l = headOf(syn, was.slice(0, k))
+         if (l >= 0 && (k === was.length || e.ed.regionEnd(l) >= 0)) line = l
+      }
+      const sc = e.ed.scope()
+      if (line < 0 || sc === null) return
+      const at = syn.lines[line].start
+      if (sc.from <= at && at <= sc.to) e.ed.select(at, at)
    }
 
    function changed(lv: Level, e: Edit): void {

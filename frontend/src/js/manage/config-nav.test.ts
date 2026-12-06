@@ -54,6 +54,32 @@ const TEXT = [
    "    url: https://g.example.com/rss # where",
    "",
 ].join("\n")
+// Three levels of sections: a feed's pipe is a list on the lines below its key.
+const DEEP = [
+   "feeds:", // 0
+   "  - id: 0", // 1
+   "    title: Alpha",
+   "    pipe:", // 3
+   "      - '#strip'",
+   "      - '#default'", // 5
+   "  - id: 1", // 6
+   "    title: Beta",
+   "    pipe:", // 8
+   "      - '#strip'",
+   "",
+].join("\n")
+// A hand-written compact list: `pipe:` with its items at its own indentation heads no region.
+const COMPACT = [
+   "feeds:", // 0
+   "  - id: 0", // 1
+   "    title: Alpha",
+   "    pipe:", // 3
+   "    - name: x", // 4
+   "      arg: y",
+   "    - '#b'",
+   "  - id: 1", // 7
+   "",
+].join("\n")
 // A value that cannot be written back as `a\nb`: a block before a line whose indentation holds a tab.
 const TABBED = "k: x\n  \t# note\nz: end\n"
 const DECLINED = "This value cannot be written here as typed. Edit it in the text instead."
@@ -341,9 +367,49 @@ describe("the path steps", () => {
       expect(ed.scope()?.line).toBe(17)
       expect(steps()).toEqual(["Configuration", "feeds"])
       expect(document.activeElement).toBe(ed.box)
+      // As Escape climbs: the caret on the entry it came from.
+      expect(ed.box.selectionStart).toBe(boxOf(ed, lineStart(18)))
+      expect(ed.box.selectionEnd).toBe(boxOf(ed, lineStart(18)))
       step("Configuration").click()
       atRoot()
       expect(ed.text()).toBe(TEXT)
+   })
+
+   // A step more than one level up: the caret on the head line of the entry on the way (the target's
+   // child that held the old place, where repeated Escapes would leave it), scrolled into view, every
+   // entry left folded, as `cd ../..` highlights the folder it came through.
+   it("clicking `feeds` from a feed's pipe puts the caret on that feed, still folded (D215)", () => {
+      ed.load(DEEP)
+      const root = ed.box.value
+      const folds = ed.folded()
+      click(at(0, "feeds", 1))
+      click(at(1, "-"))
+      click(at(3, "pipe", 1))
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha", "pipe"])
+      // A box one row high: in `feeds` the first feed's row, 1, at 4 + 1 × 20, is below the fold until
+      // the box scrolls to it.
+      Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => 30 })
+      step("feeds").click()
+      expect(ed.scope()?.line).toBe(0)
+      expect(steps()).toEqual(["Configuration", "feeds"])
+      expect(ed.caret()).toBe(lineStart(1))
+      expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+      expect(ed.box.value).toBe("feeds:\n  - id: 0\n  - id: 1\n")
+      expect(ed.folded()).toEqual(folds)
+      const y = 4 + 1 * 20
+      expect(ed.box.scrollTop).toBeGreaterThan(0)
+      expect(ed.box.scrollTop).toBeLessThanOrEqual(y)
+      expect(ed.box.scrollTop + 30).toBeGreaterThanOrEqual(y + 20)
+      expect(document.activeElement).toBe(ed.box)
+      // A step to the root shows the whole document as leave does: as it was.
+      Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => 800 })
+      click(at(1, "-"))
+      click(at(3, "pipe", 1))
+      step("Configuration").click()
+      atRoot()
+      expect(ed.box.value).toBe(root)
+      expect(ed.folded()).toEqual(folds)
+      expect(ed.text()).toBe(DEEP)
    })
 
    it("clicking the place a value was opened from goes back as Escape does (D215)", () => {
@@ -408,6 +474,56 @@ describe("Escape", () => {
       expect(steps()).toEqual(["Configuration", "feeds"])
       expect(esc(ed.box)).toBe(false)
       atRoot()
+   })
+
+   it("from an entry, the caret goes to the entry's line, scrolled into view (D215)", () => {
+      click(at(28, "-"))
+      expect(ed.scope()?.line).toBe(28)
+      // A short box: in `feeds` (lines 17–29) the third feed's row, 11, at 4 + 11 × 20, is below the
+      // fold until the box scrolls to it.
+      Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => 100 })
+      expect(esc(ed.box)).toBe(false)
+      expect(ed.scope()?.line).toBe(17)
+      expect(steps()).toEqual(["Configuration", "feeds"])
+      expect(ed.box.selectionStart).toBe(boxOf(ed, lineStart(28)))
+      expect(ed.box.selectionEnd).toBe(boxOf(ed, lineStart(28)))
+      const y = 4 + 11 * 20
+      expect(ed.box.scrollTop).toBeGreaterThan(0)
+      expect(ed.box.scrollTop).toBeLessThanOrEqual(y)
+      expect(ed.box.scrollTop + 100).toBeGreaterThanOrEqual(y + 20)
+      // With the entries folded, as the document opens: the entry left is folded again, the caret on it.
+      ed.load(TEXT)
+      ed.enter(28)
+      expect(esc(ed.box)).toBe(false)
+      expect(ed.scope()?.line).toBe(17)
+      expect(ed.caret()).toBe(lineStart(28))
+      expect(ed.folded()).toContain(29)
+      expect(ed.box.value).not.toContain("g.example.com")
+   })
+
+   it("climbing back from three levels down gives the root back as it was (D215)", () => {
+      ed.load(DEEP)
+      ed.collapseAll()
+      const root = ed.box.value
+      const folds = ed.folded()
+      click(at(0, "feeds", 1))
+      click(at(1, "-"))
+      click(at(3, "pipe", 1))
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha", "pipe"])
+      expect(esc(ed.box)).toBe(false)
+      expect(ed.scope()?.line).toBe(1)
+      expect(ed.caret()).toBe(lineStart(3))
+      expect(ed.folded()).toContain(4)
+      expect(esc(ed.box)).toBe(false)
+      expect(ed.scope()?.line).toBe(0)
+      expect(ed.caret()).toBe(lineStart(1))
+      expect(esc(ed.box)).toBe(false)
+      atRoot()
+      // Every head the climb passed folds again: the outer folds the caret's lines sat under were not
+      // opened to show it.
+      expect(ed.folded()).toEqual(folds)
+      expect(ed.box.value).toBe(root)
+      expect(ed.text()).toBe(DEEP)
    })
 
    it("at the root it is not claimed (D215)", () => {
@@ -646,6 +762,85 @@ describe("what else moves the view", () => {
       ed.load(TEXT)
       atRoot()
       expect(moves).toEqual(["Configuration"])
+   })
+
+   it("climbing and a path step skip a head with no region: a compact list's key (D215)", () => {
+      ed.load(COMPACT)
+      ed.expandAll()
+      click(at(4, "-"))
+      expect(ed.scope()?.line).toBe(4)
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha", "pipe", "1"])
+      // `pipe:` would show its own line alone: the climb goes on to the feed, the caret on the item.
+      expect(esc(ed.box)).toBe(false)
+      expect(ed.scope()?.line).toBe(1)
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha"])
+      expect(ed.caret()).toBe(lineStart(4))
+      // Its step, from the item, as Escape.
+      click(at(4, "-"))
+      step("pipe").click()
+      expect(ed.scope()?.line).toBe(1)
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha"])
+      // Two steps up, from the item: the feed. The entry on the way is the item itself, as an Escape
+      // that passes `pipe:` over leaves it, so the caret goes on the item's line.
+      click(at(4, "-"))
+      step("0 Alpha").click()
+      expect(ed.scope()?.line).toBe(1)
+      expect(ed.caret()).toBe(lineStart(4))
+      // Three: `feeds`, the caret on the feed's line.
+      click(at(4, "-"))
+      step("feeds").click()
+      expect(ed.scope()?.line).toBe(0)
+      expect(ed.caret()).toBe(lineStart(1))
+      // Its step, from a value opened at the root under it: the feed again.
+      step("Configuration").click()
+      click(at(5, "arg"))
+      expect(area()!.value).toBe("y")
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha", "pipe", "1", "arg"])
+      step("pipe").click()
+      expect(area()).toBeNull()
+      expect(ed.scope()?.line).toBe(1)
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha"])
+      expect(ed.text()).toBe(COMPACT)
+   })
+
+   it("a value written past its section's last line keeps the section, its scroll and the caret (D215)", () => {
+      // A kept block (`|+`) whose blank line ends the entry: the scalar runs past the region's last
+      // non-blank line, so its write is not inside the span, and the editor drops the scope.
+      const keep = [
+         "categories:", // 0
+         "  - id: 3", // 1
+         "    path: AI/Agents",
+         "    description: |+", // 3
+         "      Agents that act.", // 4
+         "",
+         "feeds:", // 6
+         "  - id: 0",
+         "    title: Alpha",
+         "",
+      ].join("\n")
+      ed.load(keep)
+      ed.expandAll()
+      click(at(1, "-"))
+      expect(ed.scope()?.line).toBe(1)
+      const path = steps()
+      ed.box.scrollTop = 20
+      click(at(3, "description"))
+      expect(area()!.value).toBe("Agents that act.\n\n")
+      // Hidden, the box loses its scroll in a browser.
+      ed.box.scrollTop = 0
+      setValue("Agents that act now.\n\n")
+      expect(esc(area()!)).toBe(false)
+      expect(area()).toBeNull()
+      expect(ed.text()).toBe(keep.replace("Agents that act.", "Agents that act now."))
+      expect(ed.scope()?.line).toBe(1)
+      expect(steps()).toEqual(path)
+      expect(ed.box.scrollTop).toBe(20)
+      expect(document.activeElement).toBe(ed.box)
+      // The write left the caret after the value, past the section's last line: it goes to the
+      // nearest place the section holds, that line's end.
+      expect(ed.caret()).toBe(lineEnd(4))
+      undo()
+      expect(ed.text()).toBe(keep)
    })
 
    it("the label follows edits: a feed's title edited in its section renames its step (D215)", () => {

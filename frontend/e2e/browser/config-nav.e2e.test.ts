@@ -1,14 +1,15 @@
 // The configuration editor's navigation (D215), driven through the real Settings ›
 // Configuration, where config.ts mounts it over the folding editor in place of D214's value box, on
 // Chrome's own mouse and keyboard: a click on a field's name shows its section alone, a click on a list
-// entry's dash shows the entry, and Escape climbs back to the root as it was, no byte changed; a feed's title
-// holding 🔥 opens raw in the box's place, comes back plain when left, and one Ctrl+Z restores it; a
-// transform's spec opens in a nested folding editor whose `prompt` opens in turn, and the path's root
-// step writes both levels back, the spec as a literal block with no other byte changed, one Ctrl+Z
-// restoring the document; the hover gives a door the pointer cursor and its underline (the door's
-// highlight), and a value's text neither; a drag from a field's name selects and an Alt+click places
-// the caret, neither moving; Review with a value open lists its change; and a line typed after a
-// section's last line stays in view and lands in the document right after that line.
+// entry's dash shows the entry, and Escape climbs back to the root as it was, the caret on the entry it
+// left on the way, no byte changed; a feed's title holding 🔥 opens raw in the box's place, comes back
+// plain when left, and one Ctrl+Z restores it; a transform's spec opens in a nested folding editor whose
+// `prompt` opens in turn, and the path's root step writes both levels back, the spec as a literal block
+// with no other byte changed, one Ctrl+Z restoring the document; the hover gives a door the pointer
+// cursor and its underline (the door's highlight), and a value's text neither; a drag from a field's
+// name selects and an Alt+click places the caret, neither moving; Review with a value open lists its
+// change; and a line typed after a section's last line stays in view and lands in the document right
+// after that line.
 //
 // Every click lands on a glyph where the paint draws it (its row, whose glyphs sit on the box's to half
 // a pixel: config-paint.e2e.test.ts), in the level on show. The document is read whole through the
@@ -215,6 +216,11 @@ describe("browser: the configuration editor's navigation (D215)", () => {
 
          await page.keyboard.press("Escape")
          expect(await pathText(page)).toBe("Configuration › feeds")
+         // The place kept: the caret on the entry it left, folded again.
+         const shown = await boxValue(page)
+         const left = await selection(page)
+         expect(left.from).toBe(shown.indexOf("  - id: 0\n"))
+         expect(left.to).toBe(left.from)
          await page.keyboard.press("Escape")
          await frames(page)
          expect(await pathText(page)).toBe("Configuration")
