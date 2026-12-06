@@ -303,6 +303,52 @@ describe("a value that would not read back", () => {
    })
 })
 
+// A carriage return in a value (a double-quoted "\r") would come back a line break from the field: the box
+// shows it, says so and writes nothing, so no text changes that the operator did not change.
+describe("a value holding a carriage return", () => {
+   const CR =
+      "This value holds a carriage return, which the box would write as a line break. Edit it in the text instead."
+
+   it("opens read-only with the message, and Done writes nothing, edited or not", () => {
+      const doc = 'k: "a\\rb"\nz: end\n'
+      ed.load(doc)
+      caretAt(0, 4)
+      f2()
+      const d = top()
+      const msg = d.querySelector<HTMLElement>(".srr-config-box-err")!
+      expect(msg.textContent).toBe(CR)
+      expect(area(d).readOnly).toBe(true)
+      button("Done").click()
+      expect(boxes()).toEqual([d])
+      // Even a field changed by a script writes nothing: an edit elsewhere in it would lose the "\r".
+      setValue("a\nb!")
+      button("Done").click()
+      expect(boxes()).toEqual([d])
+      expect(msg.textContent).toBe(CR)
+      expect(ed.text()).toBe(doc)
+      expect(changes).toBe(1) // the load's
+      button("Cancel").click()
+      expect(boxes()).toEqual([])
+      expect(ed.text()).toBe(doc)
+   })
+
+   it("a spec holding one opens its nested editor read-only, and Done writes nothing", () => {
+      const doc = 'transforms:\n  deals: "use: rewrite\\rprompt: x"\n'
+      ed.load(doc)
+      ed.expandAll()
+      caretAt(1, 4)
+      f2()
+      const d = top()
+      const ta = d.querySelector<HTMLTextAreaElement>(".srr-config-editor textarea.srr-config-text")!
+      expect(ta.readOnly).toBe(true)
+      expect(d.querySelector(".srr-config-box-err")!.textContent).toBe(CR)
+      button("Done", d).click()
+      expect(boxes()).toEqual([d])
+      expect(ed.text()).toBe(doc)
+      button("Cancel", d).click()
+   })
+})
+
 describe("the ✎", () => {
    it("shows at the caret's line end only on a text value", () => {
       caretAt(25, 2)

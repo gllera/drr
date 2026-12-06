@@ -30,13 +30,16 @@
 // value needs (prose folded within 100 columns, as the server folds it), the comment of its line kept,
 // and the editor's replace writes it as one undoable step, through the fold model, whatever folded
 // lines the span holds (D209: only this explicit action, and a suggestion taken, may replace hidden
-// lines). An unchanged value writes nothing: the value as the textarea showed it (a textarea writes a
-// "\r" of the value as a line break) or as the nested editor loaded it. Neither does a document that
-// moved while the box was up (nothing edits it under a modal dialog, but a load could). The box never
-// writes a value that would not read back as typed: before writing, readScalar reads the edited
-// document at the scalar's start, and when it finds no value or another one (a quoted value before a
-// line whose leading whitespace holds a tab, which yaml.v3 refuses), Done writes nothing and the box
-// stays open with a message under the field (div.formerr.srr-config-box-err, role alert) saying so.
+// lines). An unchanged value writes nothing: the value as the textarea showed it or as the nested editor
+// loaded it. Neither does a document that moved while the box was up (nothing edits it under a modal
+// dialog, but a load could). The box never writes a value that would not read back as typed: before
+// writing, readScalar reads the edited document at the scalar's start, and when it finds no value or
+// another one (a quoted value before a line whose leading whitespace holds a tab, which yaml.v3 refuses),
+// Done writes nothing and the box stays open with a message under the field
+// (div.formerr.srr-config-box-err, role alert) saying so. Nor does it write a value holding a carriage
+// return (a double-quoted "\r"), which the textarea and the nested editor turn into a line break, so an
+// edit anywhere in it would change that character too: such a value opens read-only, the message saying
+// why already under the field, and its Done writes nothing.
 //
 // The ✎: span.srr-config-fold-line.srr-config-pen-line in the editor's overlay, laid out as a fold
 // hint's line is (manage.css): a hidden copy of the caret's row's text, then, when the row is a folded
@@ -62,6 +65,9 @@ import { h } from "./kit"
 const SEP = " › "
 // Done's message when the value would not read back as typed where it stands.
 const DECLINED = "This value cannot be written here as typed. Edit it in the text instead."
+// The message a value holding a carriage return opens with: the field would write it as a line break.
+const CR_DECLINED =
+   "This value holds a carriage return, which the box would write as a line break. Edit it in the text instead."
 // The nested editor's keys, after the folding's in its box's description: its own boxes and its cards.
 const NESTED_KEYS =
    "F2 edits the value at the cursor in a box; Ctrl+Shift+Space says what the field at the cursor does."
@@ -155,6 +161,8 @@ function mount(
       const label = title.join(SEP)
       const prose = t.node?.prose === true
       const yaml = t.node?.yaml
+      // A carriage return the field would turn into a line break: shown read-only, never written.
+      const cr = t.sc.value.includes("\r")
       let read: () => string
       let shown: string
       let field: HTMLElement
@@ -164,6 +172,7 @@ function mount(
          inner.load(t.sc.value)
          inner.box.setAttribute("aria-label", label)
          inner.describe(NESTED_KEYS)
+         inner.setReadOnly(cr)
          const innerPaint = paintLayer(inner, yaml)
          const innerDocs = docsView(inner, innerPaint, yaml, steps)
          const innerBox = mount(inner, innerPaint, yaml, steps, title)
@@ -187,14 +196,19 @@ function mount(
             "aria-label": label,
          })
          ta.value = t.sc.value
+         ta.readOnly = cr
          read = () => ta.value
          shown = ta.value
          field = ta
       }
       let d: HTMLDialogElement | null = null
-      const err = h("div", { class: "formerr srr-config-box-err", role: "alert" })
+      const err = h("div", { class: "formerr srr-config-box-err", role: "alert" }, cr ? CR_DECLINED : "")
       const done = (): void => {
          if (d === null) return
+         if (cr) {
+            err.textContent = CR_DECLINED
+            return
+         }
          const value = read()
          const e = value === shown || ed.text() !== t.text ? null : placeScalar(t.text, t.sc, value, prose)
          if (e !== null) {
