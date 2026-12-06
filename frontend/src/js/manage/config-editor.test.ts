@@ -685,6 +685,22 @@ describe("the error anchor", () => {
       ed.anchor(39)(false)
       expect(ed.box.scrollLeft).toBe(0)
    })
+
+   // A browser may scroll the box it focuses to the selection's end (a long line selected); the
+   // scroll back to the line's start comes after the focus, so it wins.
+   it("goes back to column 0 after the focus, even when the focus scrolls the box sideways", () => {
+      const focus = vi.spyOn(ed.box, "focus").mockImplementation(() => {
+         ed.box.scrollLeft = 80
+      })
+      try {
+         ed.anchor(39)(true)
+         expect(focus).toHaveBeenCalledOnce()
+         expect(selected()).toBe("    url: https://b.example.com/rss")
+         expect(ed.box.scrollLeft).toBe(0)
+      } finally {
+         focus.mockRestore()
+      }
+   })
 })
 
 describe("read-only, load", () => {

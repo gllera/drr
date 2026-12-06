@@ -78,8 +78,9 @@
 // now holding it goes on top. A selection end a fold hides collapses to the end of the fold's first
 // line, and a caret so moved that was in view is scrolled back into view; a caret out of view stays
 // there, so an arrow click never jumps to it. An error anchor unfolds down to its line, centres its
-// row and scrolls back to the line's start (scrollLeft 0). An undo or redo opens the folds hiding
-// its selection's ends and scrolls the caret's row into view.
+// row and scrolls back to the line's start (scrollLeft 0, set after the focus, since a browser may
+// scroll a box it focuses to the selection's end). An undo or redo opens the folds hiding its
+// selection's ends and scrolls the caret's row into view.
 
 import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
@@ -584,8 +585,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
             model.unfoldHiding(line)
             const s = model.lineStart(line)
             render({ start: s, end: select ? s + model.lineText(line).length : s }, { top: box.scrollTop, left: 0 })
+            // After the focus, which may scroll the box to the selection's end (a long line selected).
             box.focus()
             box.scrollTop = rowOfDoc(s) * lh - box.clientHeight / 2
+            box.scrollLeft = 0
             onScroll()
          }
       },
