@@ -236,6 +236,8 @@ func TestPlanEffects(t *testing.T) {
 		{"a new branch", "category", "new:3", func(d *configDoc) { d.Categories = append(d.Categories, categoryConfig{Path: "AI/Tools"}) }, []string{"resort"}},
 		{"the tree's sources", "category_sources", "", func(d *configDoc) { d.CategorySources.Tags = []string{"english", "spanish"} }, []string{"resort"}},
 		{"the relevance profile", "relevance_profile", "", func(d *configDoc) { d.RelevanceProfile = new("Go, security and Rust") }, []string{"resort"}},
+		{"changing the relevance profile", "relevance_profile", "", func(d *configDoc) { d.RelevanceProfile = new("Go and Rust") }, []string{"resort"}},
+		{"clearing the relevance profile", "relevance_profile", "", func(d *configDoc) { d.RelevanceProfile = nil }, nil},
 		{"a watch rule's spec", "watch", "rust", func(d *configDoc) { d.Watch["rust"] = "title=/rust|go/i" }, []string{"watch-restart"}},
 		{"a feed's url", "feed", "0", func(d *configDoc) { d.Feeds[0].URL = "https://a2.example.com/feed" }, []string{"seen-kept"}},
 		{"a feed's title", "feed", "0", func(d *configDoc) { d.Feeds[0].Title = "Alpha" }, nil},
@@ -257,6 +259,39 @@ func TestPlanEffects(t *testing.T) {
 				t.Errorf("change %+v, want %s %s with effects %v", p.Changes[0], tc.kind, tc.key, tc.effects)
 			}
 		})
+	}
+}
+
+// D189, D204: the profile's change names a "resort" exactly when SetProfile
+// re-scores: a non-empty new profile that differs, both trimmed. Setting one
+// from none and changing one re-sort; clearing one does not; a change of
+// surrounding whitespace is no change at all.
+func TestProfileResorts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		was, now *string
+		want     bool
+	}{
+		{"set from none", nil, new("Go"), true},
+		{"changed", new("Go"), new("Rust"), true},
+		{"cleared", new("Go"), nil, false},
+		{"cleared to blanks", new("Go"), new(" \n"), false},
+		{"whitespace only", new("Go"), new(" Go\n"), false},
+		{"none to blanks", nil, new("  "), false},
+	} {
+		if got := profileResorts(tc.was, tc.now); got != tc.want {
+			t.Errorf("%s: profileResorts = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	seedConfigFixture(t)
+	base := storeDoc(t)
+	if base.RelevanceProfile == nil {
+		t.Fatal("the fixture holds no profile")
+	}
+	again := cloneDoc(t, &base)
+	again.RelevanceProfile = new("  " + *base.RelevanceProfile + "\n")
+	if p := planOf(t, &base, &again); len(p.Changes) != 0 {
+		t.Errorf("a whitespace-only change lists:\n%s", changesText(p.Changes))
 	}
 }
 

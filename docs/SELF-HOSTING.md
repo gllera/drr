@@ -912,8 +912,9 @@ turns the reader's controls on but scores nothing, so a threshold above all show
 digest's editions aside) until the key is configured.
 
 An article is scored only when a source claims its feed or tag, as for sorting, so claim a feed
-that stays unscored. Changing the profile or a branch's tier re-scores the last 7 days, which costs
-about as much as a tree edit (the sorting section above); older articles are scored with
+that stays unscored. Setting or changing the profile, or changing a branch's tier, re-scores the last
+7 days, which costs about as much as a tree edit (the sorting section above); clearing the profile
+costs nothing and leaves the scored tiers as they are (the model's scoring just stops for new articles); older articles are scored with
 `drr category sort --again --since …`. The sorter's system block is cached for an hour, so a round
 every 10 minutes pays for the profile once. The Sorting status line in the dialog shows the 7-day
 split ("must 12 % · read 31 % · maybe 39 % · skip 18 % · 7 unscored"), `drr_overview` the same, and

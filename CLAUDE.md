@@ -104,7 +104,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   row of at most 2,000 code points, set by `PUT /api/relevance-profile`, `drr category profile`,
   `drr_set_relevance_profile` or Settings › Categories); an unscored article has a NULL tier, which
   is not a tier. A branch may carry a fixed tier (`--tier`, inherited down the tree) that replaces the
-  model's; with no profile only fixed tiers are written, and a profile or tier edit re-scores the last
+  model's; with no profile only fixed tiers are written, and setting or changing the profile, or a tier edit, re-scores the last
   7 days. The reader's per-device threshold (`drr-min-tier`, the lane sheet's threshold button and the
   `t` key, hidden without a profile) filters the lanes, their counts (`ut` buckets) and mark lane read to
   articles at or above it, and hides the unscored; the saved lane ignores it, and a lane under it

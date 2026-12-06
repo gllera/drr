@@ -1132,7 +1132,7 @@ describe("relevance in the Categories section (D189)", () => {
       expect(box.compareDocumentPosition(d.querySelector(".cat-tree")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(d.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things")
       expect(box.textContent).toContain(
-         "What you follow, and your situation, so the model can tell what affects you. Saving re-scores the last 7 days.",
+         "What you follow, and your situation, so the model can tell what affects you. Saving a new profile re-scores the last 7 days; clearing it keeps the scores.",
       )
    })
 

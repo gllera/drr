@@ -128,7 +128,10 @@ func annotateChanges(ctx context.Context, db *DB, from, to *configDoc, cs []conf
 //     (D137). A holder the list leaves whose set changes all the same (a
 //     feed removed and its URL given to another, which the holder then
 //     claims) is set again in step 3, and the note goes on the change of
-//     each feed it claims anew. And the profile;
+//     each feed it claims anew. And the profile, only when it is set or
+//     changed to a non-empty text (both trimmed as SetProfile trims
+//     them): clearing it leaves the scored tiers as they are and costs
+//     nothing (D189);
 //   - "watch-restart" for a watch rule whose spec changes, which drops its
 //     hits and matches from now on;
 //   - "seen-kept" for a feed whose URL changes, which keeps its seen history
@@ -158,7 +161,11 @@ func setEffects(cs []configChange, from, to *configDoc) {
 		c.Effects = nil
 		switch {
 		case c.Kind == "relevance_profile":
-			c.Effects = []string{"resort"}
+			// SetProfile re-scores only for a profile that is set and new;
+			// clearing one moves gen alone and leaves the tiers as they are.
+			if profileResorts(from.RelevanceProfile, to.RelevanceProfile) {
+				c.Effects = []string{"resort"}
+			}
 		case c.Kind == "category":
 			listed[c.Key] = true // a new branch's claims re-sort with its addition
 			if c.Op != '~' || branchMetaChanges(c, wasName[c.Key], nowName[c.Key]) || !slices.Equal(was[c.Key], now[c.Key]) {
@@ -191,6 +198,13 @@ func setEffects(cs []configChange, from, to *configDoc) {
 			}
 		}
 	}
+}
+
+// profileResorts is whether setting the relevance profile from was to now
+// makes the engine re-score the window: the new text, trimmed as SetProfile
+// trims it, is not empty and differs from the old one, trimmed (D189).
+func profileResorts(was, now *string) bool {
+	return strings.TrimSpace(orZero(now)) != "" && strings.TrimSpace(orZero(now)) != strings.TrimSpace(orZero(was))
 }
 
 // treeHolder is the tree's key among sourceSets' holders; a branch's is its

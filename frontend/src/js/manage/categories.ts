@@ -72,7 +72,7 @@ import type { CategoryView, OverviewView, SortingView } from "./types"
 
 const PROFILE_MAX = 2000
 const PROFILE_HINT =
-   "What you follow, and your situation, so the model can tell what affects you. Saving re-scores the last 7 days."
+   "What you follow, and your situation, so the model can tell what affects you. Saving a new profile re-scores the last 7 days; clearing it keeps the scores."
 const TIER_OPTIONS: ReadonlyArray<readonly [string, string]> = [
    ["none", "None"],
    ["skip", "Skip"],
