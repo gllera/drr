@@ -569,13 +569,11 @@ func validateCategoryTree(want []categoryConfig, live []engine.Category) error {
 		if err := checkCategoryEntry(c); err != nil {
 			return fmt.Errorf("category %q: %w", c.Path, err)
 		}
-		segs := splitCategoryPath(c.Path)
 		key := categoryPathKey(c.Path)
 		if inDoc[key] {
 			return fmt.Errorf("category %q: listed twice in the document (names match ignoring case)", c.Path)
 		}
-		if len(segs) > 1 {
-			parent := strings.Join(segs[:len(segs)-1], "/")
+		if parent, _, child := splitParent(c.Path); child {
 			if pk := categoryPathKey(parent); !known[pk] && !inDoc[pk] {
 				return fmt.Errorf("category %q: its parent %q is neither in the store nor earlier in the document", c.Path, parent)
 			}
@@ -627,7 +625,6 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 		ids[categoryPathKey(paths[c.ID])] = c.ID
 	}
 	for _, c := range want {
-		segs := splitCategoryPath(c.Path)
 		key := categoryPathKey(c.Path)
 		desc := strings.TrimSpace(c.Description)
 		patchTier, err := tierPatch(c.Tier)
@@ -643,10 +640,11 @@ func applyCategoryTree(ctx context.Context, db *DB, want []categoryConfig, live 
 			continue
 		}
 		parent := engine.TopLevel
-		if len(segs) > 1 {
-			parent = ids[categoryPathKey(strings.Join(segs[:len(segs)-1], "/"))]
+		parentPath, name, child := splitParent(c.Path)
+		if child {
+			parent = ids[categoryPathKey(parentPath)]
 		}
-		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: segs[len(segs)-1], Description: desc, Closed: orZero(c.Closed), Tier: newTier(patchTier)})
+		id, err := db.tx.AddCategory(ctx, engine.NewCategory{Parent: parent, Name: name, Description: desc, Closed: orZero(c.Closed), Tier: newTier(patchTier)})
 		if err != nil {
 			return nil, fmt.Errorf("category %q: %w", c.Path, err)
 		}

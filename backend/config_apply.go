@@ -295,7 +295,7 @@ func afterDeletions(store *configDoc, dels []configChange) configDoc {
 	out.Feeds = make([]docFeed, 0, len(store.Feeds))
 	goneURL := map[string]bool{}
 	for _, f := range store.Feeds {
-		if f.ID != nil && goneFeed[strconv.Itoa(*f.ID)] {
+		if goneFeed[idText(f.ID)] {
 			goneURL[f.URL] = true
 			continue
 		}
@@ -304,7 +304,7 @@ func afterDeletions(store *configDoc, dels []configChange) configDoc {
 	released := func(url string) bool { return goneURL[url] }
 	var roots []string // the removed branches' path keys
 	for _, b := range store.Categories {
-		if b.ID != nil && goneBranch[strconv.FormatInt(*b.ID, 10)] {
+		if goneBranch[idText(b.ID)] {
 			roots = append(roots, categoryPathKey(b.Path))
 		}
 	}

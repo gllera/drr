@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-
-	"drr/internal/jsonx"
 )
 
 // The configuration editor's routes (D204; the config editor
@@ -435,13 +433,10 @@ func changeLabels(cs []configChange) []string {
 	return out
 }
 
-// editorDocYAML is doc as the editor opens it: YAML under configEditHeader.
-// GET /api/config writes the store's document so, and a plan its next base,
-// so the client can send either back as base.
+// editorDocYAML is doc as the editor opens it: YAML under configEditHeader,
+// the text drr store edit opens (editText). GET /api/config writes the
+// store's document so, and a plan its next base, so the client can send
+// either back as base.
 func editorDocYAML(doc *configDoc) ([]byte, error) {
-	raw, err := jsonx.Marshal(doc)
-	if err != nil {
-		return nil, fmt.Errorf("config: encode the document: %w", err)
-	}
-	return docToYAML(raw, configEditHeader, nil)
+	return editText(doc, configEditHeader)
 }

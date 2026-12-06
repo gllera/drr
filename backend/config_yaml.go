@@ -76,22 +76,6 @@ func yamlErrf(n *yaml.Node, format string, args ...any) *yamlError {
 	return &yamlError{Line: line, Msg: fmt.Sprintf(format, args...)}
 }
 
-// pointerToken escapes one JSON pointer reference token (RFC 6901).
-func pointerToken(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
-}
-
-func splitPointer(p string) []string {
-	if p == "" {
-		return nil
-	}
-	parts := strings.Split(p[1:], "/")
-	for i, t := range parts {
-		parts[i] = strings.ReplaceAll(strings.ReplaceAll(t, "~1", "/"), "~0", "~")
-	}
-	return parts
-}
-
 func commentBlock(lines []string) string {
 	out := make([]string, len(lines))
 	for i, l := range lines {
@@ -446,7 +430,7 @@ func yamlWrap(s string, width int) []string {
 	return append(lines, line.String())
 }
 
-func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*yaml.Node, error) {
+func yamlBuild(dec *jsontext.Decoder, ptr jsontext.Pointer, notes map[string][]string) (*yaml.Node, error) {
 	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, err
@@ -461,8 +445,8 @@ func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*y
 			}
 			name := kt.String()
 			key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}
-			cptr := ptr + "/" + pointerToken(name)
-			if c, ok := notes[cptr]; ok && len(c) > 0 {
+			cptr := ptr.AppendToken(name)
+			if c, ok := notes[string(cptr)]; ok && len(c) > 0 {
 				key.HeadComment = commentBlock(c)
 			}
 			val, err := yamlBuild(dec, cptr, notes)
@@ -478,12 +462,12 @@ func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*y
 	case '[':
 		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 		for i := 0; dec.PeekKind() != ']'; i++ {
-			cptr := ptr + "/" + strconv.Itoa(i)
+			cptr := ptr.AppendToken(strconv.Itoa(i))
 			el, err := yamlBuild(dec, cptr, notes)
 			if err != nil {
 				return nil, err
 			}
-			if c, ok := notes[cptr]; ok && len(c) > 0 {
+			if c, ok := notes[string(cptr)]; ok && len(c) > 0 {
 				el.HeadComment = commentBlock(c)
 			}
 			n.Content = append(n.Content, el)
@@ -701,13 +685,13 @@ func yamlEmitScalar(enc *jsontext.Encoder, n *yaml.Node) error {
 }
 
 // yamlLineOf gives the 1-based line of the member a JSON pointer names, or 0 when it names none.
-func yamlLineOf(yamlDoc []byte, pointer string) int {
+func yamlLineOf(yamlDoc []byte, pointer jsontext.Pointer) int {
 	n, err := yamlParse(yamlDoc)
 	if err != nil {
 		return 0
 	}
 	line := n.Line
-	for _, tok := range splitPointer(pointer) {
+	for tok := range pointer.Tokens() {
 		switch n.Kind {
 		case yaml.MappingNode:
 			var next *yaml.Node

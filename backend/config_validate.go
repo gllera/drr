@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -163,7 +164,7 @@ func (c *endCheck) checkTransforms() {
 		}
 		t, err := aitx.Parse(name, []byte(spec))
 		if err != nil {
-			c.add("/transforms/"+pointerToken(name), "", err)
+			c.add(string(jsontext.Pointer("/transforms").AppendToken(name)), "", err)
 			continue
 		}
 		c.uses[name] = t.Use
@@ -180,7 +181,7 @@ func (c *endCheck) checkRecipes() {
 		raw := c.merged.Recipes[name]
 		r, err := normalizeRecipe(name, raw, c.transforms)
 		if err != nil {
-			c.add("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), err)
+			c.add(string(jsontext.Pointer("/recipes").AppendToken(name)), fmt.Sprintf("recipe %q", name), err)
 			r = raw
 		} else {
 			valid[name] = true
@@ -204,7 +205,7 @@ func (c *endCheck) checkRecipes() {
 			continue
 		}
 		if err := stripOnePerRecipe(name, c.recipes, nil, nil); err != nil {
-			c.add("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), err)
+			c.add(string(jsontext.Pointer("/recipes").AppendToken(name)), fmt.Sprintf("recipe %q", name), err)
 		}
 	}
 }
@@ -213,7 +214,7 @@ func (c *endCheck) checkWatchAndProfile() {
 	for _, name := range slices.Sorted(maps.Keys(c.merged.Watch)) {
 		// validateWatchRule's errors name the rule.
 		if err := validateWatchRule(name, c.merged.Watch[name]); err != nil {
-			c.add("/watch/"+pointerToken(name), "", err)
+			c.add(string(jsontext.Pointer("/watch").AppendToken(name)), "", err)
 		}
 	}
 	if p := c.merged.RelevanceProfile; p != nil {
@@ -548,7 +549,7 @@ func (c *endCheck) feedNames(keys []int) []string {
 // no message names it by its key.
 func (c *endCheck) checkRemovals() {
 	for _, name := range slices.Sorted(maps.Keys(c.uses)) {
-		ptr, use := "/transforms/"+pointerToken(name), c.uses[name]
+		ptr, use := string(jsontext.Pointer("/transforms").AppendToken(name)), c.uses[name]
 		if err := checkAIUse(name, use, c.feeds, c.recipes, c.newURLs, nil); err != nil {
 			c.add(ptr, "", err)
 		}
@@ -667,7 +668,7 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 				// would not, so the check fails closed.
 				return fmt.Errorf("config check: recipe %q of the change list is not in the end state", name)
 			}
-			judge("/recipes/"+pointerToken(name), fmt.Sprintf("recipe %q", name), func(s *stagedStore) error {
+			judge(string(jsontext.Pointer("/recipes").AppendToken(name)), fmt.Sprintf("recipe %q", name), func(s *stagedStore) error {
 				if err := commandRefusal(cli, r.Ingest, r.Pipe, s.cmds); err != nil {
 					return err
 				}

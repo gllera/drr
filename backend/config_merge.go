@@ -623,9 +623,8 @@ func branchParents(set *itemSet) map[string]string {
 	}
 	parents := map[string]string{}
 	for _, key := range set.keys {
-		path := set.items[key].label
-		if i := strings.LastIndexByte(path, '/'); i >= 0 {
-			if p, ok := byPath[categoryPathKey(path[:i])]; ok {
+		if parent, _, child := splitParent(set.items[key].label); child {
+			if p, ok := byPath[categoryPathKey(parent)]; ok {
 				parents[key] = p
 			}
 		}

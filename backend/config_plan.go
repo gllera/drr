@@ -699,7 +699,7 @@ func mergedYAML(p *configPlan) ([]byte, error) {
 		if ptr == "" {
 			header = append(header, note)
 		} else {
-			notes[ptr] = append(notes[ptr], note)
+			notes[string(ptr)] = append(notes[string(ptr)], note)
 		}
 	}
 	return docToYAML(raw, header, notes)
@@ -709,7 +709,7 @@ func mergedYAML(p *configPlan) ([]byte, error) {
 // that conflicts; above its item when d lacks the member (mine removed it);
 // and in the header (pointer "") when d lacks the item too. The note names
 // what its place does not.
-func (d *docItems) conflictNote(c configConflict) (pointer, note string) {
+func (d *docItems) conflictNote(c configConflict) (pointer jsontext.Pointer, note string) {
 	ki := slices.IndexFunc(docKinds, func(k docKind) bool { return k.name == c.Kind })
 	if ki < 0 {
 		return "", fmt.Sprintf("conflict: %s %s: the store now has %s", c.Kind, c.Key, readableJSON(c.Store))
@@ -725,8 +725,8 @@ func (d *docItems) conflictNote(c configConflict) (pointer, note string) {
 	default:
 		has = "the store now has none"
 	}
-	member := "/" + pointerToken(k.member)
-	var item string // the item's pointer, "" when d lacks it
+	member := jsontext.Pointer("").AppendToken(k.member)
+	var item jsontext.Pointer // the item's pointer, "" when d lacks it
 	key := c.Key
 	switch k.shape {
 	case shapeValue, shapeObject:
@@ -735,11 +735,11 @@ func (d *docItems) conflictNote(c configConflict) (pointer, note string) {
 		}
 	case shapeNamedText, shapeNamedObject:
 		if set.items[key] != nil {
-			item = member + "/" + pointerToken(key)
+			item = member.AppendToken(key)
 		}
 	case shapeList:
 		if i := slices.Index(set.keys, key); i >= 0 {
-			item = member + "/" + strconv.Itoa(i)
+			item = member.AppendToken(strconv.Itoa(i))
 		}
 	}
 	whole := k.shape == shapeValue || k.shape == shapeNamedText // the item is its one field
@@ -747,7 +747,7 @@ func (d *docItems) conflictNote(c configConflict) (pointer, note string) {
 	case item != "" && (c.Field == "" || whole):
 		return item, "conflict: " + has
 	case item != "" && mapHas(set.items[key].fields, c.Field):
-		return item + "/" + pointerToken(c.Field), "conflict: " + has
+		return item.AppendToken(c.Field), "conflict: " + has
 	case item != "":
 		return item, "conflict: " + c.Field + ": " + has
 	}
@@ -777,7 +777,7 @@ func decodeEditDoc(yamlDoc []byte) (*configDoc, error) {
 		ye := &yamlError{Msg: strings.TrimPrefix(err.Error(), "json: ")}
 		var se *json.SemanticError
 		if errors.As(err, &se) {
-			ye.Line, ye.Msg = yamlLineOf(yamlDoc, string(se.JSONPointer)), decodeErrorText(se)
+			ye.Line, ye.Msg = yamlLineOf(yamlDoc, se.JSONPointer), decodeErrorText(se)
 		}
 		return nil, ye
 	}
@@ -786,7 +786,7 @@ func decodeEditDoc(yamlDoc []byte) (*configDoc, error) {
 
 // decodeErrorText says what a decode refused, naming the member by its path.
 func decodeErrorText(se *json.SemanticError) string {
-	toks := splitPointer(string(se.JSONPointer))
+	toks := slices.Collect(se.JSONPointer.Tokens())
 	if errors.Is(se.Err, json.ErrUnknownName) && len(toks) > 0 {
 		msg := fmt.Sprintf("unknown member %q", toks[len(toks)-1])
 		if len(toks) > 1 {
@@ -863,7 +863,7 @@ func jsonKindText(k jsontext.Kind) string {
 // the single items are named alike in both. A member mine leaves out (one
 // the store set) is pointed at by its entry.
 func lineOfError(mineYAML []byte, mine, merged *configDoc, pointer string) int {
-	toks := splitPointer(pointer)
+	toks := slices.Collect(jsontext.Pointer(pointer).Tokens())
 	if len(toks) == 0 {
 		return 0
 	}
@@ -884,12 +884,12 @@ func lineOfError(mineYAML []byte, mine, merged *configDoc, pointer string) int {
 			entry = 2
 		}
 	}
-	for n := len(toks); n >= entry; n-- {
-		var b strings.Builder
-		for _, t := range toks[:n] {
-			b.WriteString("/" + pointerToken(t))
-		}
-		if line := yamlLineOf(mineYAML, b.String()); line > 0 {
+	var p jsontext.Pointer
+	for _, t := range toks {
+		p = p.AppendToken(t)
+	}
+	for n := len(toks); n >= entry; n, p = n-1, p.Parent() {
+		if line := yamlLineOf(mineYAML, p); line > 0 {
 			return line
 		}
 	}
@@ -902,20 +902,12 @@ func entryIDs(doc *configDoc, member string) []string {
 	var ids []string
 	if member == "feeds" {
 		for _, f := range doc.Feeds {
-			id := ""
-			if f.ID != nil {
-				id = strconv.Itoa(*f.ID)
-			}
-			ids = append(ids, id)
+			ids = append(ids, idText(f.ID))
 		}
 		return ids
 	}
 	for _, c := range doc.Categories {
-		id := ""
-		if c.ID != nil {
-			id = strconv.FormatInt(*c.ID, 10)
-		}
-		ids = append(ids, id)
+		ids = append(ids, idText(c.ID))
 	}
 	return ids
 }
