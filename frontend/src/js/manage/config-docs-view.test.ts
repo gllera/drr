@@ -412,6 +412,17 @@ describe("beside the popup", () => {
       expect(card()!.hasAttribute("aria-hidden")).toBe(false)
    })
 
+   it("typing that keeps the highlighted offer at the same place leaves its card as it is", () => {
+      caretAt(16, LINES[16].length)
+      typeText(ed.box, "\n    - #")
+      expect(activeLabel()).toBe("#ai")
+      const head = card()!.firstElementChild
+      typeText(ed.box, "a")
+      expect(activeLabel()).toBe("#ai")
+      expect(part("name")).toBe("#ai")
+      expect(card()!.firstElementChild).toBe(head)
+   })
+
    it("a popup with no highlighted offer (a new name typed) shows no card, and the pointer rests on nothing", () => {
       // A new feed's tag, typed where the document's tags match: no offer is active.
       caretAt(16, LINES[16].length)

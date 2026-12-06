@@ -210,6 +210,19 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    const unlayer = ed.layer(el)
 
    const registry = highlights()
+   // The highlights this paint adds its ranges to, each resolved and its priority set once (the
+   // registry's, shared by every paint): the kinds' by kind, then the marks' and the door's.
+   const kinds = new Map<string, Highlight>()
+   const kindHl = (reg: HighlightRegistry, kind: string): Highlight => {
+      let hl = kinds.get(kind)
+      if (hl === undefined) {
+         hl = highlightOf(reg, `srr-syn-${kind}`)
+         kinds.set(kind, hl)
+      }
+      return hl
+   }
+   const markHl = registry === null ? null : highlightOf(registry, MARKED, 1)
+   const doorHl = registry === null ? null : highlightOf(registry, DOOR, 1)
    let syn = scan(ed.text(), schema)
    // The marked lines.
    let marks = new Set<number>()
@@ -229,7 +242,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
       ranges = []
       if (registry === null) return
       for (const [kind, node, a, b] of runs) {
-         const hl = highlightOf(registry, `srr-syn-${kind}`)
+         const hl = kindHl(registry, kind)
          const r = new StaticRange({ startContainer: node, startOffset: a, endContainer: node, endOffset: b })
          hl.add(r)
          ranges.push([hl, r])
@@ -242,7 +255,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    // first, then each marked line's row that is drawn gets its class and its range in the marks'
    // highlight.
    function applyMarks(): void {
-      const hl = registry === null ? null : highlightOf(registry, MARKED, 1)
+      const hl = markHl
       for (const r of marked) hl?.delete(r)
       marked = []
       for (const e of rowsEl.querySelectorAll<HTMLElement>(".srr-config-marked"))
@@ -265,7 +278,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    // The door's range put on the drawn row that shows its line, the last one taken back first; none
    // while that line is not drawn.
    function applyDoor(): void {
-      const hl = registry === null ? null : highlightOf(registry, DOOR, 1)
+      const hl = doorHl
       if (doorRange !== null) hl?.delete(doorRange)
       doorRange = null
       if (door === null || hl === null) return

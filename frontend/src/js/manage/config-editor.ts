@@ -31,7 +31,9 @@
 // (Chrome: 1.45 × the font size to 1/64 px), since the computed line-height would put the rows 7 px
 // off the box's lines by its 1,000th (the computed value is the fallback, as in jsdom). The span's
 // box is read in viewport pixels, so the measure assumes no ancestor transform (a scale would scale
-// every row).
+// every row). They are measured at every render (a load, a fold, an undo, a scope move) and when the
+// box or the span changes size (a resize, a font load: the ResizeObserver watches both), not on a
+// keystroke that leaves the box as typed, which only draws.
 // Only the rows in view and 50 around them are drawn. A box with no height draws none under a
 // ResizeObserver (the edit pane hidden during a Review), which redraws it when it gets its size
 // back; with no ResizeObserver (jsdom) it draws every row. The overlay covers the box's client area
@@ -114,7 +116,7 @@
 //     what goes in it takes the pointer only where it says so) and the margin. layer(el) puts a
 //     layer under the box (in main, before it) and places it as the overlay is placed: over the box's
 //     client area, sized at every draw, put back unscrolled at every placement; its removal is
-//     returned. geometry() is the measure of the last draw (the line height, the padding, the
+//     returned. geometry() is the last measure (the line height, the padding, the
 //     character width); drawnRows() the box rows drawn, and rowLine(row) the line a row shows (-1
 //     for the end row and past the rows), so a layer draws the margin's rows at its places.
 //   - The events, each on…(fn) returning its unsubscribe, dispose() dropping them all (and every
@@ -139,7 +141,9 @@
 //     resolved at the point itself (a row half scrolled out has its middle off the box) by
 //     caretPositionFromPoint (or caretRangeFromPoint), and the character before or after that
 //     caret whose box holds the point is the one, wide glyphs and emoji included. With no layout
-//     (jsdom) both fall back to code points × the character width.
+//     (jsdom) both fall back to code points × the character width. posAt's answer is kept for the
+//     same point, the box where it was, until the next draw, placement or change, so the views that
+//     ask it for one pointermove (the navigation's hover, the card) share one reading.
 //   - replace(from, to, text) is the operator's explicit replacement (an opened value written back,
 //     config-value-view.ts; a suggestion taken): the one input that may replace a span holding hidden
 //     lines (D209's rule binds what the box sends, not this). Its line breaks are written "\n", as a load
@@ -234,7 +238,7 @@ export interface FoldEditor {
    onComposition(fn: (on: boolean) => void): () => void
    composing(): boolean // from compositionstart until onComposition(false)
    caret(): number // the selection's end
-   caretBox(): { x: number; y: number; h: number } // in .srr-config-main's pixels, as on screen
+   caretBox(): CaretBox // in .srr-config-main's pixels, as on screen
    posAt(clientX: number, clientY: number): number | null // the character under a viewport point
    replace(from: number, to: number, text: string): boolean // edit's step, the caret after the text; false: nothing written
    selection(): [number, number] // the selection, start <= end
@@ -253,6 +257,13 @@ export interface FoldEditor {
    regionEnd(line: number): number // the last line of the region a line starts; -1 for none
    select(from: number, to: number): void // select document offsets, shown
    doc(): Snapshot // the document as a DOM-free reader takes it (config-keys.ts's keyEdit)
+}
+
+// The caret's box: its x, its row's top and the line height, in .srr-config-main's pixels (caretBox).
+export interface CaretBox {
+   x: number
+   y: number
+   h: number
 }
 
 // A snapshot of the document for a DOM-free reader (doc(): config-keys.ts's keyEdit).
@@ -301,6 +312,13 @@ interface Pending {
 interface Scroll {
    top: number
    left: number
+}
+// The box's client area in .srr-config-main's pixels.
+interface Area {
+   left: number
+   top: number
+   width: number
+   height: number
 }
 type Dir = "forward" | "backward" | "none"
 // A write's record (replace's, edit's), its history step's meta: the lines it folds again after its
@@ -426,7 +444,7 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    let composition = false
    let compSel: Sel | null = null
    let compAt: Scroll | null = null
-   // The metrics (measured at each redraw) and the rows drawn.
+   // The metrics (measured at each render and resize) and the rows drawn.
    let lh = 16
    let padTop = 0
    let padLeft = 0
@@ -434,6 +452,11 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    let drawn: [number, number] = [0, -1]
    // The layers under the box (layer()), placed as the overlay is.
    const layers = new Set<HTMLElement>()
+   // posAt's last answer, for the same point with the box where it was and scrolled as it was, until
+   // the next draw, placement or change (each moves epoch on): the navigation's hover and the card
+   // both ask it for every pointermove.
+   let epoch = 0
+   let lastAt: { epoch: number; key: string; pos: number | null } | null = null
    // The marks (setMarks): each marked line's messages, in line order.
    let marks: ReadonlyMap<number, readonly string[]> = new Map()
    // It redraws the rows when the box's size changes (one with no height draws none, see draw).
@@ -545,12 +568,19 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       return [clamp(Math.floor(top / lh)), clamp(Math.ceil((top + ch) / lh) - 1)]
    }
 
-   // An element over the box's client area, as the overlay and the layers are (CSSOM).
-   function cover(e: HTMLElement): void {
-      e.style.left = `${box.offsetLeft + box.clientLeft}px`
-      e.style.top = `${box.offsetTop + box.clientTop}px`
-      e.style.width = `${box.clientWidth}px`
-      e.style.height = `${box.clientHeight}px`
+   // The box's client area in .srr-config-main's pixels, read before the writes that place on it.
+   const clientArea = (): Area => ({
+      left: box.offsetLeft + box.clientLeft,
+      top: box.offsetTop + box.clientTop,
+      width: box.clientWidth,
+      height: box.clientHeight,
+   })
+   // An element over the box's client area a, as the overlay and the layers are (CSSOM).
+   function cover(e: HTMLElement, a: Area): void {
+      e.style.left = `${a.left}px`
+      e.style.top = `${a.top}px`
+      e.style.width = `${a.width}px`
+      e.style.height = `${a.height}px`
    }
    // An element put back unscrolled (a browser's find may scroll an overflow: hidden box).
    function unscroll(e: HTMLElement): void {
@@ -558,11 +588,15 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       if (e.scrollLeft !== 0) e.scrollLeft = 0
    }
 
-   function place(): void {
-      rowsEl.style.transform = `translateY(${box.offsetTop + box.clientTop - box.scrollTop}px)`
-      hintsEl.style.transform = `translate(${-box.scrollLeft}px, ${-box.scrollTop}px)`
-      for (const e of [margin, overlay, ...layers]) unscroll(e)
-      hooks.place.emit(box.scrollTop, box.scrollLeft)
+   // place puts the margin's and the hints' rows at the box's scroll s (the box's client area's top
+   // at top), every element over it put back unscrolled first (draw does that before its own
+   // writes: unscrolled), and emits onPlace. Every read comes before the first write.
+   function place(s: Scroll = scroll(), top = box.offsetTop + box.clientTop, unscrolled = false): void {
+      epoch++
+      if (!unscrolled) for (const e of [margin, overlay, ...layers]) unscroll(e)
+      rowsEl.style.transform = `translateY(${top - s.top}px)`
+      hintsEl.style.transform = `translate(${-s.left}px, ${-s.top}px)`
+      hooks.place.emit(s.top, s.left)
    }
 
    // A margin row's mark: span.srr-config-mark, its line's messages in its title; "" for a line not
@@ -590,10 +624,16 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       return s === null ? model.lineCount() - 1 : model.lineOf(s.to)
    }
 
-   // draw draws the rows in view and around them, and says whether it did.
+   // draw draws the rows in view and around them, and says whether it did. It reads the box (its
+   // client area, its scroll, the rows in view) and puts the elements over it back unscrolled before
+   // it writes anything, so its writes force no layout of their own.
    function draw(): boolean {
-      const all = box.clientHeight <= 0
+      epoch++
+      const area = clientArea()
+      const all = area.height <= 0
       if (all && ro !== null) return false
+      const at = scroll()
+      for (const e of [margin, overlay, ...layers]) unscroll(e)
       const rows = model.rows()
       const [a, b] = inView()
       drawn = all ? [0, rows.length - 1] : [Math.max(0, a - AROUND), Math.min(rows.length - 1, b + AROUND)]
@@ -639,8 +679,8 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       rowsEl.replaceChildren(rowFrag)
       hintsEl.replaceChildren(hintFrag)
       margin.style.setProperty("--digits", String(String(model.lineCount()).length))
-      for (const e of [overlay, ...layers]) cover(e)
-      place()
+      for (const e of [overlay, ...layers]) cover(e, area)
+      place(at, area.top, true)
       hooks.draw.emit()
       return true
    }
@@ -736,6 +776,7 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    // whose line break before it goes, its text kept, joins the line above; one that gets an insertion
    // at its start keeps its text, after the insertion.
    function apply(c: Change): Change {
+      epoch++
       const old = model.text
       const inverse = model.apply(c)
       for (const ref of kept) {
@@ -766,8 +807,9 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       history.push(c, inverse, kind, before, after, now())
       if (model.projection() !== box.value) render(after, null)
       else {
+         // The metrics stay: a resize or a font load re-measures (the ResizeObserver).
          prev = box.value
-         redraw()
+         draw()
       }
       edited()
    }
@@ -1037,8 +1079,8 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    })
 
    box.addEventListener("scroll", onScroll)
-   margin.addEventListener("scroll", place)
-   overlay.addEventListener("scroll", place)
+   margin.addEventListener("scroll", () => place())
+   overlay.addEventListener("scroll", () => place())
    // The selection may have moved (a key, a pointer, a selection made); changes say it themselves.
    for (const type of ["select", "keyup", "pointerup"]) box.addEventListener(type, () => hooks.caret.emit())
 
@@ -1076,7 +1118,9 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    })
    pressable(overlay, ".srr-config-fold-hint", (line) => refold(() => model.unfold(line)))
 
+   // A font load changes the probe's size: the metrics are measured again.
    ro?.observe(box)
+   ro?.observe(probe)
 
    // A write's span must lie in the text.
    function inText(what: string, from: number, to: number): void {
@@ -1090,9 +1134,11 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
    // The ruler holding a row's text, laid out on box row `row` as the box lays the row (in the
    // overlay, which covers the box's client area), for the length of use, then emptied again.
    function measured<T>(text: string, row: number, use: (t: Text) => T): T {
+      const left = `${padLeft - box.scrollLeft}px`
+      const top = `${padTop + row * lh - box.scrollTop}px`
       ruler.textContent = text
-      ruler.style.left = `${padLeft - box.scrollLeft}px`
-      ruler.style.top = `${padTop + row * lh - box.scrollTop}px`
+      ruler.style.left = left
+      ruler.style.top = top
       try {
          return use(ruler.firstChild as Text)
       } finally {
@@ -1189,6 +1235,19 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       return true
    }
 
+   // posAt's answer, b the box's viewport rect.
+   function posIn(b: DOMRect, clientX: number, clientY: number): number | null {
+      const x = clientX - b.left - box.clientLeft
+      const y = clientY - b.top - box.clientTop
+      if (x < 0 || y < 0 || x >= box.clientWidth || y >= box.clientHeight || lh <= 0) return null
+      const rows = model.rows()
+      const row = Math.floor((y + box.scrollTop - padTop) / lh)
+      const line = row >= 0 && row < rows.length ? rows[row] : -1
+      if (line < 0) return null
+      const col = colAt(model.lineText(line), row, x + box.scrollLeft - padLeft, clientX, clientY)
+      return col === null ? null : model.lineStart(line) + col
+   }
+
    return {
       el,
       box,
@@ -1243,7 +1302,7 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       layer(el: HTMLElement): () => void {
          main.insertBefore(el, box)
          layers.add(el)
-         cover(el)
+         cover(el, clientArea())
          unscroll(el)
          return () => {
             layers.delete(el)
@@ -1263,30 +1322,25 @@ export function foldEditor(o: { now?: () => number; entryName?: (line: number) =
       onComposition: (fn) => hooks.composition.add(fn),
       composing: () => composition,
       caret: () => model.boxToDoc(box.selectionEnd),
-      caretBox(): { x: number; y: number; h: number } {
+      caretBox(): CaretBox {
+         // The box read before the ruler is written.
+         const a = clientArea()
+         const s = scroll()
          const p = box.selectionEnd
          const v = box.value
          const start = v.lastIndexOf("\n", p - 1) + 1
          const end = v.indexOf("\n", p)
          const row = model.rowAt(p)
          const w = widthTo(v.slice(start, end < 0 ? v.length : end), row, p - start)
-         return {
-            x: box.offsetLeft + box.clientLeft + padLeft + w - box.scrollLeft,
-            y: box.offsetTop + box.clientTop + padTop + row * lh - box.scrollTop,
-            h: lh,
-         }
+         return { x: a.left + padLeft + w - s.left, y: a.top + padTop + row * lh - s.top, h: lh }
       },
       posAt(clientX: number, clientY: number): number | null {
          const b = box.getBoundingClientRect()
-         const x = clientX - b.left - box.clientLeft
-         const y = clientY - b.top - box.clientTop
-         if (x < 0 || y < 0 || x >= box.clientWidth || y >= box.clientHeight || lh <= 0) return null
-         const rows = model.rows()
-         const row = Math.floor((y + box.scrollTop - padTop) / lh)
-         const line = row >= 0 && row < rows.length ? rows[row] : -1
-         if (line < 0) return null
-         const col = colAt(model.lineText(line), row, x + box.scrollLeft - padLeft, clientX, clientY)
-         return col === null ? null : model.lineStart(line) + col
+         const key = `${clientX} ${clientY} ${b.left} ${b.top} ${box.scrollLeft} ${box.scrollTop}`
+         if (lastAt !== null && lastAt.epoch === epoch && lastAt.key === key) return lastAt.pos
+         const pos = posIn(b, clientX, clientY)
+         lastAt = { epoch, key, pos }
+         return pos
       },
       // The operator's explicit replacement (an opened value written back, a suggestion taken): edit's
       // step, its line breaks written "\n", the caret after the text.

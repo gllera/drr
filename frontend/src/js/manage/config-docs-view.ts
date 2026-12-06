@@ -26,8 +26,10 @@
 //     in or ends (right after a key, before its colon, included). The chord is claimed (preventDefault,
 //     stopPropagation), from a keydown listener in the capture phase on the editor's element, as the
 //     popup's keys are; the card goes once the caret leaves that word.
-//   - show(o, at), the popup's onHighlight: the highlighted offer's card, beside the list, until the
-//     highlight moves or the popup closes (show(null, null)). A step offer's card is its step's; a key
+//   - show(o, at, caret), the popup's onHighlight (caret: the caret's box the popup was placed by,
+//     measured again when not given): the highlighted offer's card, beside the list, until the
+//     highlight moves or the popup closes (show(null, null)); a call for the same card at the same
+//     place (typing that keeps the highlighted offer) leaves it as it is. A step offer's card is its step's; a key
 //     offer's its member's (the offer's kind says which it is); a value offer has none, nor a list with no
 //     highlighted offer (show(null, the list's box)).
 //     While the popup shows, the pointer rests on nothing.
@@ -49,7 +51,7 @@
 //
 // Nothing here names a member of the document: the card says what the schema and the steps passed in say.
 
-import { isSpace, modified, type FoldEditor } from "./config-editor"
+import { isSpace, modified, type CaretBox, type FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
 import { kindLabel, nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
 import { lineAt, pathAt, type Syntax } from "./config-syntax"
@@ -57,7 +59,7 @@ import type { Offer } from "./config-suggest"
 import { h } from "./kit"
 
 export interface DocsView {
-   show(o: Offer | null, at: DOMRect | null): void
+   show(o: Offer | null, at: DOMRect | null, caret?: CaretBox | null): void
    dispose(): void
 }
 
@@ -154,9 +156,9 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       return c === null ? null : { from: k.from, to: k.to, card: c }
    }
 
-   // The caret's x and row, in the overlay's pixels (caretBox gives .srr-config-main's).
-   function caretAt(): { x: number; band: Band } {
-      const c = ed.caretBox()
+   // The caret's x and row, in the overlay's pixels (caretBox gives .srr-config-main's), from the box
+   // given (the popup's) or measured.
+   function caretAt(c: CaretBox = ed.caretBox()): { x: number; band: Band } {
       const top = c.y - overlay.offsetTop
       return { x: c.x - overlay.offsetLeft, band: [top, top + c.h] }
    }
@@ -297,8 +299,12 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       }
    }
 
+   // The popup's card as last shown: what decides its content and its place. The same again leaves the
+   // card as it is (typing keeps the highlighted offer, and the popup tells it again on every keystroke).
+   let shownFor = ""
+
    // The popup's highlighted offer: its card beside the list (right, else left), off the caret's row.
-   function show(o: Offer | null, at: DOMRect | null): void {
+   function show(o: Offer | null, at: DOMRect | null, caretBox: CaretBox | null = null): void {
       if (disposed) return
       popup = at !== null
       if (o === null || at === null) {
@@ -311,19 +317,25 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       const r = overlay.getBoundingClientRect()
       const W = overlay.clientWidth
       const H = overlay.clientHeight
-      const { band } = caretAt()
+      const { band } = caretAt(caretBox ?? undefined)
+      const cw = ed.geometry().cw
+      const key = JSON.stringify([c, at.top, at.left, at.right, r.top, r.left, W, H, band, cw])
+      if (mode === "popup" && key === shownFor) return
       const top = at.top - r.top
       const right = at.right - r.left + GAP
       const left = at.left - r.left - GAP
       const ys = (ch: number): number[] => [top, H - ch, band[0] - ch, band[1]]
-      const min = MIN_CH * ed.geometry().cw
+      const min = MIN_CH * cw
       const tries: Try[] = []
       if (W <= 0) tries.push({ room: null, spots: () => [[right, top]] })
       else {
          if (W - right >= min) tries.push({ room: W - right, spots: (_, ch) => ys(ch).map((y) => [right, y]) })
          if (left >= min) tries.push({ room: left, spots: (cw, ch) => ys(ch).map((y) => [left - cw, y]) })
       }
-      if (open(c, tries, [band])) mode = "popup"
+      if (open(c, tries, [band])) {
+         mode = "popup"
+         shownFor = key
+      }
    }
 
    const ac = new AbortController()
@@ -333,8 +345,9 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       (e) => {
          if (popup || ed.composing() || e.pointerType === "touch" || e.buttons !== 0) return cancel()
          if (mode === "hover" && word !== null) {
-            const w = under(e.clientX, e.clientY)
-            if (w !== null && w.from === word.from && w.to === word.to) return
+            // Still over its word (the same token, whose card shows): no card to build.
+            const pos = ed.posAt(e.clientX, e.clientY)
+            if (pos !== null && word.from <= pos && pos < word.to) return
             hide()
          } else if (mode !== null) return
          cancel()

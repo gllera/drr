@@ -95,6 +95,7 @@
 // cleared.
 
 import type { Change } from "./config-history"
+import { HASH, SP, TAB } from "./config-scalar"
 
 export type Bias = "after" | "before"
 
@@ -106,7 +107,6 @@ export interface Span {
 
 const SECTION = /^[^\s#:-][^:]*:[ \t]*(#.*)?$/
 
-const indentOf = (l: string): number => l.length - l.replace(/^[ \t]+/, "").length
 // A line of blanks only; a comment line (its first non-blank a #). The editing keys read lines with them too.
 export const isBlank = (l: string): boolean => l.trim() === ""
 export const isComment = (l: string): boolean => l.trim().startsWith("#")
@@ -194,21 +194,33 @@ export class FoldModel {
       if (this.#scope !== null) this.#regions(...this.#lines())
    }
 
-   // The regions of lines [a, b] as if they were the whole text, and their indents.
+   // The regions of lines [a, b] as if they were the whole text, and their indents. One pass over
+   // the characters, no line sliced: a line's indent is its leading spaces and tabs, and the first
+   // character after them says whether it is blank or a comment (isBlank's and isComment's answer,
+   // which the rare character outside printable ASCII there asks for).
    #regions(a: number, b: number): void {
       const end = this.#end
       const indent = this.#indent
+      const t = this.#text
+      const starts = this.#starts
       const stack: number[] = []
       let prev = -1 // the previous non-blank line
       const close = (): void => {
          const s = stack.pop() as number
-         if (!isComment(this.lineText(s)) && prev > s) end[s] = prev
+         if (prev <= s) return
+         const c = t.charCodeAt(starts[s] + indent[s])
+         const comment = c === HASH || ((c <= SP || c >= 0x7f) && isComment(this.lineText(s)))
+         if (!comment) end[s] = prev
       }
       for (let l = a; l <= b; l++) {
          end[l] = -1
-         const t = this.lineText(l)
-         indent[l] = indentOf(t)
-         if (isBlank(t)) continue
+         const s = starts[l]
+         const e = l + 1 < starts.length ? starts[l + 1] - 1 : t.length
+         let i = s
+         while (i < e && (t.charCodeAt(i) === SP || t.charCodeAt(i) === TAB)) i++
+         indent[l] = i - s
+         const c = t.charCodeAt(i)
+         if (i === e || ((c <= SP || c >= 0x7f) && isBlank(t.slice(i, e)))) continue
          while (stack.length && indent[stack[stack.length - 1]] >= indent[l]) close()
          stack.push(l)
          prev = l

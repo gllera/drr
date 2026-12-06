@@ -47,21 +47,22 @@
 // insert is one line, so that offset is on the caret's row: the box's caret is moved by the difference.
 // A replace that wrote nothing moves no caret.
 //
-// onHighlight(fn): fn gets the active offer and its row's viewport box each time the list is drawn or
-// placed while it shows (null and the list's box while no offer is active), and (null, null) once when
+// onHighlight(fn): fn gets the active offer, its row's viewport box and the caret's box the list was
+// placed by (caretBox's, so the card measures it no second time) each time the list is drawn or placed
+// while it shows (null and the list's box while no offer is active), and (null, null, null) once when
 // it closes (the documentation card). It returns its unsubscribe; a listener that throws is reported and
 // stops neither the list nor the others (the editor's Listeners).
 //
 // Nothing here names a member of the document: suggest() reads the schema passed in.
 
-import { isSpace, Listeners, modified, type FoldEditor } from "./config-editor"
+import { isSpace, Listeners, modified, type CaretBox, type FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
 import { firstSentence, type SchemaNode, type StepDoc } from "./config-schema"
 import { filter, suggest, type Ask, type Offer } from "./config-suggest"
 import { h } from "./kit"
 
 export interface SuggestView {
-   onHighlight(fn: (o: Offer | null, at: DOMRect | null) => void): () => void
+   onHighlight(fn: (o: Offer | null, at: DOMRect | null, caret: CaretBox | null) => void): () => void
    dispose(): void
 }
 
@@ -87,7 +88,8 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
    let typing = "" // the inputType of the input the editor is handling
    let seen: { text: string; pos: number } | null = null // what the last ask read
    const hidden: Element[] = [] // the overlay's children hidden while the list shows
-   const highlights = new Listeners<[o: Offer | null, at: DOMRect | null]>()
+   const highlights = new Listeners<[o: Offer | null, at: DOMRect | null, caret: CaretBox | null]>()
+   let caret: CaretBox | null = null // the caret's box place() measured last
 
    function close(): void {
       if (ask === null) return
@@ -101,7 +103,8 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       box.removeAttribute("aria-activedescendant")
       ed.overlay.setAttribute("aria-hidden", "true")
       for (const e of hidden.splice(0)) e.removeAttribute("aria-hidden")
-      highlights.emit(null, null)
+      caret = null
+      highlights.emit(null, null, null)
    }
 
    // Asks at the caret (explicitly or as typing asks) and shows what is left to offer, or closes.
@@ -176,7 +179,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       const row = active < 0 ? list : list.children[active]
       if (row === undefined) return
       const at = row.getBoundingClientRect()
-      highlights.emit(active < 0 ? null : shown[active], at)
+      highlights.emit(active < 0 ? null : shown[active], at, caret)
    }
 
    // Below the caret's row (above it when only above has room), inside the overlay; closed when the
@@ -184,6 +187,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
    function place(): void {
       if (ask === null) return
       const c = ed.caretBox()
+      caret = c
       const o = ed.overlay
       const w = o.clientWidth
       const hgt = o.clientHeight
