@@ -16,8 +16,10 @@ package main
 //
 // Adding a member to the document: add the Go field, run the tests (they fail, naming its path),
 // write its doc in fieldDocs with any hint, run `make generate`. A new built-in step (mod's, the
-// ingest's or a pipe token) needs its line in stepDocs the same way. Only a new kind of hint or of ref needs frontend code: the unions of
-// frontend/src/js/manage/config-schema.ts, which the typecheck holds the generated file to.
+// ingest's or a pipe token) needs its line in stepDocs the same way, and an entry in stepArgs when a
+// parameter of it names an entry of the document (#ai's name=, a transform). Only a new kind of hint
+// or of ref needs frontend code: the unions of frontend/src/js/manage/config-schema.ts, which the
+// typecheck holds the generated file to.
 //
 // D210's fold reads the schema's prose (yamlProsePath), so what the server folds and what the
 // editor's box wraps cannot disagree.
@@ -37,6 +39,7 @@ import (
 	"drr/aitx"
 	"drr/engine"
 	"drr/ingest"
+	"drr/mod"
 )
 
 // The node kinds, frontend/src/js/manage/config-schema.ts's NodeKind.
@@ -208,10 +211,26 @@ var stepDocs = map[string]string{
 		"in a recipe's pipe it stands for the default recipe's steps, and the default recipe cannot use it.",
 }
 
-// stepDoc is one built-in step, emitted as config-schema.ts's StepDoc.
+// stepArg is a built-in step's parameter that names an entry of the document: the parameter's
+// name and the ref kind (refKinds) of what it names, emitted as config-schema.ts's StepDoc.arg. The
+// editor offers the step once more with it for each name of that kind the document holds
+// (D214).
+type stepArg struct {
+	Name, Ref string
+}
+
+// stepArgs are the built-in steps' parameters that name an entry of the document, by step;
+// TestConfigStepArgs holds each to stepDocs, the schema's sources and the step's own reading.
+var stepArgs = map[string]stepArg{
+	mod.AIStep: {Name: "name", Ref: "transform"},
+}
+
+// stepDoc is one built-in step, emitted as config-schema.ts's StepDoc: Arg is its stepArgs entry,
+// nil without one.
 type stepDoc struct {
 	Name, Doc string
 	Ingest    bool
+	Arg       *stepArg
 }
 
 // configSteps are the built-in steps of stepDocs, sorted by name; an ingest names an Ingest one, a
@@ -221,7 +240,11 @@ func configSteps() []stepDoc {
 	ingests := ingest.Builtins()
 	var out []stepDoc
 	for _, name := range slices.Sorted(maps.Keys(stepDocs)) {
-		out = append(out, stepDoc{Name: name, Doc: stepDocs[name], Ingest: slices.Contains(ingests, name)})
+		s := stepDoc{Name: name, Doc: stepDocs[name], Ingest: slices.Contains(ingests, name)}
+		if a, ok := stepArgs[name]; ok {
+			s.Arg = &a
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -467,7 +490,8 @@ const tsWidth = 120
 // typed by manage/config-schema.ts's SchemaNode and StepDoc, members in document order, laid out as
 // prettier (format-check-fe) keeps them. A node with a doc, a yaml, an item, fields or a label is
 // written one member a line, any other on one line; a false flag, an empty list and an empty doc
-// are left out, so each literal satisfies SchemaNode's optional `true` members.
+// are left out, so each literal satisfies SchemaNode's optional `true` members. A step's arg, when
+// it has one, is written on one line after its ingest flag.
 func configSchemaTS() ([]byte, error) {
 	root, err := configSchemaOf(reflect.TypeFor[configDoc](), fieldDocs)
 	if err != nil {
@@ -478,8 +502,8 @@ func configSchemaTS() ([]byte, error) {
 //
 // The configuration document's schema, which the configuration editor's assists read: each
 // member's kind from the Go types of the document, its doc and hints from fieldDocs, and the
-// built-in steps' docs from stepDocs. Regenerate with ` + "`make generate`; `make verify`" + ` fails when
-// this file is stale.
+// built-in steps' docs from stepDocs, with the parameter that names an entry from stepArgs.
+// Regenerate with ` + "`make generate`; `make verify`" + ` fails when this file is stale.
 
 import type { SchemaNode, StepDoc } from "./manage/config-schema"
 
@@ -489,7 +513,11 @@ import type { SchemaNode, StepDoc } from "./manage/config-schema"
 	w.node(root, "", len(head))
 	w.WriteString("\n\nexport const CONFIG_STEPS: StepDoc[] = [\n")
 	for _, s := range configSteps() {
-		fmt.Fprintf(&w, "   {\n      name: %s,\n      doc: %s,\n      ingest: %t,\n   },\n", w.str(s.Name), w.str(s.Doc), s.Ingest)
+		fmt.Fprintf(&w, "   {\n      name: %s,\n      doc: %s,\n      ingest: %t,\n", w.str(s.Name), w.str(s.Doc), s.Ingest)
+		if s.Arg != nil {
+			fmt.Fprintf(&w, "      arg: { name: %s, ref: %s },\n", w.str(s.Arg.Name), w.str(s.Arg.Ref))
+		}
+		w.WriteString("   },\n")
 	}
 	w.WriteString("]\n")
 	if w.err != nil {

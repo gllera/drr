@@ -6,7 +6,7 @@
 // a new field offered with no code change. ‸ marks the caret in each document.
 import { describe, expect, it } from "vitest"
 
-import type { SchemaNode } from "./config-schema"
+import type { SchemaNode, StepDoc } from "./config-schema"
 import { filter, suggest, type Ask, type Offer } from "./config-suggest"
 import { scan } from "./config-syntax"
 import { SCHEMA, STEPS } from "../testkit/config-schema"
@@ -298,9 +298,10 @@ describe("suggest: references, read from the document", () => {
    })
 })
 
-describe("suggest: steps", () => {
-   const pipeSteps = ["#ai", "#ai name=deals", "#ai name=summary", "#embed", "#readability", "#strip"]
+// The pipe steps, with #ai once more for each transform (its generated arg names a transform).
+const pipeSteps = ["#ai", "#ai name=deals", "#ai name=summary", "#embed", "#readability", "#strip"]
 
+describe("suggest: steps", () => {
    it("at - # under a step node: every step plus #ai name=<t> for each transform, written quoted", () => {
       const r = ask(put(6, "      - #‸"))
       expect(labels(r.a)).toEqual(pipeSteps)
@@ -345,6 +346,26 @@ describe("suggest: steps", () => {
       expect(labels(ask(put(6, "      - ‸"), true).a)).toEqual(pipeSteps)
       // An unquoted step's arguments go inside the quotes.
       expect(lineOf(take(ask(put(6, "      - #st‸ max=3"), true), "#strip"))).toBe("      - '#strip max=3‸'")
+   })
+})
+
+// The step parameters that name an entry come from the generated steps (StepDoc.arg), never from here.
+describe("suggest: a step's parameter that names an entry (D214)", () => {
+   // The offers at a recipe's `- #`, over these steps.
+   const at6 = (steps: StepDoc[]): string[] | null => {
+      const text = put(6, "      - #‸")
+      const pos = text.indexOf("‸")
+      return labels(suggest(scan(text.replace("‸", ""), SCHEMA), pos, false, SCHEMA, steps))
+   }
+
+   it("a step whose arg names a ref kind is offered once more for each name of that kind", () => {
+      const x: StepDoc = { name: "#x", doc: "A new step.", ingest: false, arg: { name: "use", ref: "recipe" } }
+      expect(at6([...STEPS, x])).toEqual([...pipeSteps, "#x", "#x use=default", "#x use=pages"])
+   })
+
+   it("a step without one is offered alone, whatever its name", () => {
+      const plain = STEPS.map((s): StepDoc => ({ name: s.name, doc: s.doc, ingest: s.ingest }))
+      expect(at6(plain)).toEqual(["#ai", "#embed", "#readability", "#strip"])
    })
 })
 

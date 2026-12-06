@@ -2,8 +2,8 @@
 //
 // The configuration document's schema, which the configuration editor's assists read: each
 // member's kind from the Go types of the document, its doc and hints from fieldDocs, and the
-// built-in steps' docs from stepDocs. Regenerate with `make generate`; `make verify` fails when
-// this file is stale.
+// built-in steps' docs from stepDocs, with the parameter that names an entry from stepArgs.
+// Regenerate with `make generate`; `make verify` fails when this file is stale.
 
 import type { SchemaNode, StepDoc } from "./manage/config-schema"
 
@@ -233,6 +233,7 @@ export const CONFIG_STEPS: StepDoc[] = [
       name: "#ai",
       doc: "Rewrites the article with a stored AI transform: #ai name=<transform>.",
       ingest: false,
+      arg: { name: "name", ref: "transform" },
    },
    {
       name: "#dedupmedia",

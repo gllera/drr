@@ -33,8 +33,10 @@
 //     name, a new tag say), the Ask is `free`: what the document holds is a choice there, not the
 //     only right answer, and the popup lets Enter be a line break until one is picked.
 //   - a step (a node with `step`): the steps; a list's item those whose StepDoc flag says they are not
-//     a member's own value, a member's own value those it says are; in a list each transform's
-//     `#ai name=<t>` after `#ai`. A step is written quoted, since a bare # starts a YAML comment:
+//     a member's own value, a member's own value those it says are; after a step whose StepDoc has an
+//     `arg` (a parameter naming an entry, generated: #ai's name=), the step with that parameter for
+//     each name of its ref kind the document holds (`#ai name=<t>`, a transform's). A step is written
+//     quoted, since a bare # starts a YAML comment:
 //     `'#strip '` with the caret before the closing quote. Inside a quote typed already, the name, a
 //     blank and that closing quote when none follows.
 // Typing (explicit false) asks less: a key or a value needs a typed word, but right after `key: ` (the
@@ -64,8 +66,6 @@ export interface Ask {
    free: boolean // the place may take a name the document does not hold yet: the offers are a choice
 }
 
-// The step that rewrites through a stored transform, named by `name=` (spec §4: `#ai name=<transform>`).
-const AI = "#ai"
 const WORDS = new Set<Kind>(["key", "string", "number", "bool", "error", "step"])
 // A map of text: the reader reads `k: <v>` as a member and its value, to ask whether v reads as text.
 const PLAIN: SchemaNode = { kind: "map", item: { kind: "text" } }
@@ -170,11 +170,13 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
          rest = text(next).replaceAll("'", "''")
          to = next.to
       }
-      const names = inList ? refs(s, schema, "transform", li).map((r) => r.label) : []
       const offers: Offer[] = []
       for (const d of steps) {
          if (d.ingest === inList) continue
-         for (const label of [d.name, ...(d.name === AI ? names.map((n) => `${AI} name=${n}`) : [])]) {
+         // A parameter naming an entry (the generated arg): the step again with each name of its kind.
+         const a = d.arg
+         const named = a ? refs(s, schema, a.ref, li).map((r) => `${d.name} ${a.name}=${r.label}`) : []
+         for (const label of [d.name, ...named]) {
             let insert: string
             let caret: number
             if (!q) {

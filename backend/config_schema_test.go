@@ -454,6 +454,44 @@ func TestConfigSchemaCoversEveryStep(t *testing.T) {
 	}
 }
 
+// A built-in step's parameter that names an entry of the document is generated (stepArgs, emitted
+// as StepDoc's arg), so the editor offers `#ai name=<transform>` from the schema with no step named
+// in the frontend: each entry names a step of stepDocs, a parameter, and a ref kind some node of the
+// schema is the source of; the #ai step reads its transform from that parameter; and configSteps
+// carries it (D214).
+func TestConfigStepArgs(t *testing.T) {
+	if len(stepArgs) == 0 {
+		t.Fatal("no step's parameter names an entry")
+	}
+	sources := map[string]bool{}
+	schemaWalk(configSchema(), "", func(_ string, n *schemaNode, _ bool) {
+		if n.Source != "" {
+			sources[n.Source] = true
+		}
+	})
+	for step, a := range stepArgs {
+		if _, ok := stepDocs[step]; !ok {
+			t.Errorf("stepArgs[%q] names no step of stepDocs", step)
+		}
+		if a.Name == "" || !slices.Contains(refKinds, a.Ref) || !sources[a.Ref] {
+			t.Errorf("stepArgs[%q] = %+v: no parameter, or no ref kind the schema has a source of", step, a)
+		}
+	}
+	ai, ok := stepArgs[mod.AIStep]
+	if !ok || ai.Ref != "transform" {
+		t.Fatalf("%s's parameter is not a transform's name: %+v", mod.AIStep, ai)
+	}
+	if got := mod.AITransforms([]string{mod.AIStep + " " + ai.Name + "=deals"}); !slices.Equal(got, []string{"deals"}) {
+		t.Errorf("%s %s=deals names the transforms %q, not deals", mod.AIStep, ai.Name, got)
+	}
+	for _, s := range configSteps() {
+		want, ok := stepArgs[s.Name]
+		if (s.Arg != nil) != ok || (ok && *s.Arg != want) {
+			t.Errorf("configSteps' %s has the arg %+v, stepArgs %+v", s.Name, s.Arg, want)
+		}
+	}
+}
+
 // D210 folds the prose the schema marks, the same two paths as before: yamlProsePath reads the
 // schema's prose, so the server's folding and the editor's box cannot disagree. A spec's prompt is
 // prose to the box, but a spec is one text the server never folds: schemaAt never enters yaml.
@@ -525,6 +563,7 @@ func TestConfigSchemaTS(t *testing.T) {
 		"export const CONFIG_STEPS: StepDoc[] = [",
 		`      name: "#strip",`,
 		`      ingest: true,`,
+		`      arg: { name: "name", ref: "transform" },`,
 	} {
 		if !strings.Contains(src, "\n"+line+"\n") && !strings.Contains(src, " "+line+"\n") {
 			t.Errorf("the generated schema lacks the line %q", line)

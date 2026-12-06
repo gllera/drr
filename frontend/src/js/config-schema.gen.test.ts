@@ -37,7 +37,13 @@ describe("config-schema.gen", () => {
    })
    it("holds the fixture the assists' tests run over, member for member", () => {
       expect(unlike(SCHEMA, CONFIG_SCHEMA, "")).toEqual([])
-      for (const s of STEPS) expect(CONFIG_STEPS.find((g) => g.name === s.name)?.ingest, s.name).toBe(s.ingest)
+      for (const s of STEPS) {
+         const g = CONFIG_STEPS.find((x) => x.name === s.name)
+         expect(g?.ingest, s.name).toBe(s.ingest)
+         // The parameter that names an entry: the fixture's steps are the generated ones' (a new step,
+         // with an arg or not, needs no edit here or in the fixture).
+         expect(g?.arg, s.name).toEqual(s.arg)
+      }
    })
    it("admits a member the fixture lacks and names one the generated schema lacks", () => {
       const grown: SchemaNode = {

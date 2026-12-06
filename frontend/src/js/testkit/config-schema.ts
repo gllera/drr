@@ -99,7 +99,12 @@ export const SCHEMA: SchemaNode = {
 }
 
 export const STEPS: StepDoc[] = [
-   { name: "#ai", doc: "Rewrites the article through a stored AI transform.", ingest: false },
+   {
+      name: "#ai",
+      doc: "Rewrites the article through a stored AI transform.",
+      ingest: false,
+      arg: { name: "name", ref: "transform" },
+   },
    { name: "#digest", doc: "Writes one digest edition a day.", ingest: true },
    { name: "#embed", doc: "Embeds the media an article links to.", ingest: false },
    { name: "#feed", doc: "Reads an RSS or Atom feed.", ingest: true },

@@ -187,7 +187,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   a member to the document: add the Go field; run the tests, which fail naming its path; write its
   doc (and any hint) in `fieldDocs`; run `make generate`. A member whose JSON its Go type does not
   show (a `time.Time`, a `[]byte`) fails until its entry gives its kind. A new built-in step
-  (`mod.Builtins()`, `ingest.Builtins()`) needs its `stepDocs` line the same way.
+  (`mod.Builtins()`, `ingest.Builtins()`) needs its `stepDocs` line the same way, and a `stepArgs`
+  entry when a parameter of it names an entry of the document (`#ai`'s `name=`, a transform: the
+  editor offers the step with each such name).
 
 ## Invariants (preserve when editing)
 

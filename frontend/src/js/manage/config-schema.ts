@@ -41,11 +41,13 @@ export interface SchemaNode {
    fields?: Record<string, SchemaNode> // a record's members, in document order
 }
 
-// A built-in step: its name (`#strip`), its one-line doc, and whether it is an ingest step.
+// A built-in step: its name (`#strip`), its one-line doc, whether it is an ingest step, and the parameter
+// of it that names an entry of the document, with that entry's ref kind (#ai's `name=`, a transform).
 export interface StepDoc {
    name: string
    doc: string
    ingest: boolean
+   arg?: { name: string; ref: RefKind }
 }
 
 export function nodeAt(root: SchemaNode, path: Seg[]): SchemaNode | null {
