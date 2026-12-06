@@ -758,3 +758,12 @@ func TestStagedStoreKeepsCommandsIn(t *testing.T) {
 	none.putFeed(0, &Feed{})
 	none.putRecipe("r", Recipe{})
 }
+
+// The editor refuses "#default x=1" in a feed pipe, at the feed entry as every normalizeFeed error is (D218 B1).
+func TestValidateEndStateRefusesDefaultWithParameters(t *testing.T) {
+	seedConfigFixture(t)
+	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Feeds[0].Pipe = []string{"#default x=1"} }))
+	if !hasError(ces, "/feeds/0", "#default takes no parameters") {
+		t.Fatalf("no error at /feeds/0 in:\n%s", errorsText(ces))
+	}
+}

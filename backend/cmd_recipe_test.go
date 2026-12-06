@@ -196,3 +196,16 @@ func TestValidatePipeChecksParameters(t *testing.T) {
 		})
 	}
 }
+
+// #default takes no parameters (D218 B1): the save check read only a
+// step's first word, while the fetch expands the exact token, so
+// '#default x=1' saved and then failed every fetch of the feed.
+func TestValidatePipeDefaultTakesNoParameters(t *testing.T) {
+	err := validatePipe([]string{"#default x=1"}, true)
+	if err == nil || !strings.Contains(err.Error(), "#default takes no parameters") {
+		t.Fatalf("validatePipe(#default x=1) = %v, want %q", err, "#default takes no parameters")
+	}
+	if err := validatePipe([]string{"#readability", "#default"}, true); err != nil {
+		t.Fatalf("validatePipe(#readability, #default) = %v, want nil", err)
+	}
+}
