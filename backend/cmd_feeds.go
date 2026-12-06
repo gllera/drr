@@ -207,21 +207,26 @@ func validateRecipeRef(recipes map[string]Recipe, name string) error {
 }
 
 // validateTag rejects tags that OPML import would mutate or refuse, so that
-// export → import -a is always identity. It splits on "/" and validates each
-// segment through normalizeGroupName (same rules import applies): the segment
-// must survive normalization unchanged — no uppercasing, spaces, dashes,
-// non-ASCII letters, or empty/numeric-only segments allowed.
+// export → import -a is always identity. Each "/"-separated part must be
+// non-empty, not all digits, and made only of a–z, 0–9 and _: exactly the
+// parts normalizeGroupName leaves unchanged.
 func validateTag(tag string) error {
 	if tag == "" {
 		return nil
 	}
+	// D218 B5: its own messages. normalizeGroupName's are written for
+	// an OPML import ("use -g to override tag") and mean nothing in the editor.
 	for seg := range strings.SplitSeq(tag, "/") {
-		norm, err := normalizeGroupName(seg)
-		if err != nil {
-			return fmt.Errorf("tag %q: segment %q: %w", tag, seg, err)
+		switch {
+		case seg == "":
+			return fmt.Errorf("tag %q: a part between slashes is empty", tag)
+		case strings.Trim(seg, "0123456789") == "":
+			return fmt.Errorf("tag %q: part %q is all digits: add a letter or an _", tag, seg)
 		}
-		if norm != seg {
-			return fmt.Errorf("tag %q: segment %q is not normalized (OPML import would change it to %q)", tag, seg, norm)
+		for _, r := range seg {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+				return fmt.Errorf("tag %q: part %q may hold only a–z, 0–9 and _", tag, seg)
+			}
 		}
 	}
 	return nil
