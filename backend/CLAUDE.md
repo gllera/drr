@@ -30,7 +30,8 @@ The root `Makefile` is the entry point; prefer it over raw `go` commands.
 - `make lint-be` — golangci-lint, gate-clean (`backend/.golangci.yml` says why each rule is on or
   off). `make format-be` / `make format-check-be` — gofmt.
 - `make generate` / `make generate-check` — rewrite / freshness-check
-  `frontend/src/js/format.gen.ts` from the wire declarations (`drr gen-ts`, hidden; an untagged
+  `frontend/src/js/format.gen.ts` from the wire declarations and
+  `frontend/src/js/config-schema.gen.ts` from `config_schema.go` (`drr gen-ts`, hidden; an untagged
   `go run` with `DRR_CONFIG_INLINE='{}'`).
 - `make verify-be` — vet, gofmt, lint, build, tests, generate-check, the script gates
   (`check-coverage-test`, `drr-update-test`, `drr-deploy-test`, `check-docs`) and `release-bins`.
@@ -177,7 +178,16 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (`applyConfigPlan`: the check, the batched feed and branch deletions, one write session,
   `errPlanMoved`) and `cmd_store_edit.go` (`drr store edit`: the editor loop, the error block, the
   prompt, a kept file and its `.base`, `--resume`; `stdinIsTerminal` and `editAnswers` are its
-  test seams, as the stdlib has no pty).
+  test seams, as the stdlib has no pty). `config_schema.go` (D214) is the document's
+  schema the editor's assists read, which `drr gen-ts` writes into
+  `frontend/src/js/config-schema.gen.ts`: the members and their kinds by reflection over
+  `configDoc` (a transform's spec's keys from `aitx.SpecKeys`), each member's one-line doc and its
+  hints (`values`, `ref`/`source`, `prose`, `step`, `label`) from `fieldDocs`, one line per
+  built-in step from `stepDocs`, and `schemaAt`, through which `yamlProsePath` reads `prose`. Adding
+  a member to the document: add the Go field; run the tests, which fail naming its path; write its
+  doc (and any hint) in `fieldDocs`; run `make generate`. A member whose JSON its Go type does not
+  show (a `time.Time`, a `[]byte`) fails until its entry gives its kind. A new built-in step
+  (`mod.Builtins()`, `ingest.Builtins()`) needs its `stepDocs` line the same way.
 
 ## Invariants (preserve when editing)
 

@@ -54,8 +54,9 @@ verify-fe: typecheck-fe lint-fe format-check-fe test-fe build-fe smoke-fe
 verify-be: vet-be format-check-be lint-be build-be test-be generate-check check-coverage-test drr-update-test drr-deploy-test check-docs release-bins
 
 # frontend/src/js/format.gen.ts is generated from the backend's Go
-# data-contract declarations (drr gen-ts). generate rewrites it;
-# generate-check (in verify-be) fails when it is stale. Both run an UNTAGGED
+# data-contract declarations, and frontend/src/js/config-schema.gen.ts from
+# the configuration document's types (drr gen-ts). generate rewrites both;
+# generate-check (in verify-be) fails when either is stale. Both run an UNTAGGED
 # `go run` (the stub shell), never the build-be binary: build-be embeds the
 # reader and so needs Node, and the generator must not (D18).
 # DRR_CONFIG_INLINE={} pins an empty config: the generator must not depend on —

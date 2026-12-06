@@ -61,7 +61,7 @@ All from the repository root:
 | `make typecheck-fe`, `make lint-fe`, `make lint-be`, `make format-fe`, `make format-be` | One check or fixer each (`format-check-*` check only) |
 | `make build-fe` / `make build-be` | `dist/drrf/` / `dist/drr` with the reader embedded |
 | `make dev-fe [DRR_DATA=<dir>]` | Parcel's dev server on loopback (`DEV_HOST`), proxying `/api/` and `/assets/` to a `drr serve` |
-| `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go` |
+| `make generate` / `make generate-check` | Rewrite / freshness-check `frontend/src/js/format.gen.ts` from `backend/api_dto.go`, and `frontend/src/js/config-schema.gen.ts` (the configuration editor's schema) from `backend/config_schema.go` |
 | `make check-docs` | The docs gate (`scripts/check-docs.sh`, with its own test first) |
 | `make design-fixture` / `make design` / `make design-shots` | The design harness (`frontend/CLAUDE.md`) |
 | `make test-race-be` | `-race -shuffle=on`: a lane of `make gate`, outside `make verify` (`backend/CLAUDE.md`) |

@@ -110,7 +110,7 @@ type CLI struct {
 	Serve     ServeCmd       `cmd:"" help:"Serve the reader, its read API, the admin API and /assets/ (and optionally the fetch loop)."`
 	Mcp       McpCmd         `cmd:"" help:"Serve the drr MCP tool interface over stdio."`
 	Config    ConfigCmd      `cmd:"" aliases:"c" help:"Print resolved configuration."`
-	GenTS     GenTSCmd       `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts from the Go data-contract declarations."`
+	GenTS     GenTSCmd       `cmd:"" name:"gen-ts" hidden:"" help:"Generate frontend/src/js/format.gen.ts and config-schema.gen.ts from the Go declarations."`
 	Version   VersionCmd     `cmd:"" help:"Print version information."`
 }
 

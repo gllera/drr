@@ -44,8 +44,10 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
 Entry: `src/index.html` → `src/styles.css` + `src/js/app.ts`. The service worker is `src/sw.ts`;
 the build's version label is substituted by `parcel/transformer-define.js`. `src/js/format.gen.ts`
 is **generated** (`make generate` from `backend/api_dto.go` and the backend's constants: the API's
-wire interfaces and bounds, `#sanitize`'s URL schemes, `drr_feed_health`'s thresholds). Never edit
-it.
+wire interfaces and bounds, `#sanitize`'s URL schemes, `drr_feed_health`'s thresholds), and so is
+`src/js/config-schema.gen.ts` (from `backend/config_schema.go`: the configuration document's schema
+and the built-in steps' docs, typed by `manage/config-schema.ts`, D214). Never edit
+either.
 
 ### The client core (no DOM)
 

@@ -1,0 +1,575 @@
+package main
+
+// D214: the configuration document's schema, which drr gen-ts writes into
+// frontend/src/js/config-schema.gen.ts for the editor's assists (colors, the value box, the
+// suggestions, the documentation cards). Its members come from the Go types by reflection and
+// their docs and hints from fieldDocs, so a member added to the document without a doc fails here,
+// naming its path, and once documented `make generate` alone brings it to the editor.
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"drr/aitx"
+	"drr/engine"
+	"drr/ingest"
+	"drr/internal/jsonx"
+	"drr/mod"
+)
+
+// schemaJoin appends seg to a dotted path.
+func schemaJoin(path, seg string) string {
+	if path == "" {
+		return seg
+	}
+	return path + "." + seg
+}
+
+// schemaWalk calls fn with every node under n, through its fields, its item and its yaml, with
+// the node's dotted path as fieldDocs spells it ("*" for a list's item or a map's entry; a text's
+// yaml continues at the text's own path) and whether it is a record's member.
+func schemaWalk(n *schemaNode, path string, fn func(path string, n *schemaNode, member bool)) {
+	if n.Item != nil {
+		fn(schemaJoin(path, "*"), n.Item, false)
+		schemaWalk(n.Item, schemaJoin(path, "*"), fn)
+	}
+	for _, f := range n.Fields {
+		fn(schemaJoin(path, f.Name), f.Node, true)
+		schemaWalk(f.Node, schemaJoin(path, f.Name), fn)
+	}
+	if n.YAML != nil {
+		schemaWalk(n.YAML, path, fn)
+	}
+}
+
+// schemaIn is the node at a dotted path, entering a text's yaml as the editor's walk does.
+func schemaIn(t *testing.T, n *schemaNode, path string) *schemaNode {
+	t.Helper()
+	for seg := range strings.SplitSeq(path, ".") {
+		if n.YAML != nil {
+			n = n.YAML
+		}
+		var next *schemaNode
+		if seg == "*" {
+			next = n.Item
+		} else if i := slices.IndexFunc(n.Fields, func(f schemaField) bool { return f.Name == seg }); i >= 0 {
+			next = n.Fields[i].Node
+		}
+		if next == nil {
+			t.Fatalf("the schema has no %s (at %q)", path, seg)
+		}
+		n = next
+	}
+	return n
+}
+
+// fillDoc sets everything reachable from v to a value that is not zero, a map to the one key "*"
+// and a list to one item, so the document's JSON holds every member it can hold, at the paths
+// fieldDocs spells. A raw JSON value stays empty: the document never writes one (out).
+func fillDoc(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillDoc(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			// An embedded struct of an unexported type is promoted, so its exported fields are set.
+			if f := v.Type().Field(i); f.IsExported() || f.Anonymous {
+				fillDoc(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		if v.Type() != reflect.TypeFor[jsontext.Value]() {
+			s := reflect.MakeSlice(v.Type(), 1, 1)
+			fillDoc(s.Index(0))
+			v.Set(s)
+		}
+	case reflect.Map:
+		m := reflect.MakeMap(v.Type())
+		e := reflect.New(v.Type().Elem()).Elem()
+		fillDoc(e)
+		m.SetMapIndex(reflect.ValueOf("*").Convert(v.Type().Key()), e)
+		v.Set(m)
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(1)
+	default:
+		panic("fillDoc: the document holds a " + v.Type().String() + ", which this test cannot fill: teach fillDoc its kind")
+	}
+}
+
+// docMemberPaths are the members of the document as drr writes it: a configDoc with every member
+// set, through jsonx, each object member's dotted path ("*" for a list's item or a map's entry).
+// The schema's reflection must find exactly these.
+func docMemberPaths(t *testing.T) []string {
+	t.Helper()
+	var doc configDoc
+	fillDoc(reflect.ValueOf(&doc).Elem())
+	b, err := jsonx.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v any
+	if err := jsonx.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				if k != "*" { // a map's entry, not a member
+					paths = append(paths, schemaJoin(path, k))
+				}
+				walk(e, schemaJoin(path, k))
+			}
+		case []any:
+			for _, e := range v {
+				walk(e, schemaJoin(path, "*"))
+			}
+		}
+	}
+	walk(v, "")
+	return paths
+}
+
+// checkDoc holds a doc to what a card shows and the generated file keeps: one line ending with a
+// period, with no double quote (the file's strings are double-quoted, and prettier, which
+// format-check-fe runs over the file, would requote a string that holds one).
+func checkDoc(t *testing.T, what, doc string) {
+	t.Helper()
+	if doc == "" || strings.ContainsAny(doc, "\n\"") || !strings.HasSuffix(doc, ".") {
+		t.Errorf("%s: doc %q is not one line ending with a period, without a double quote", what, doc)
+	}
+}
+
+func TestConfigSchemaCoversEveryMember(t *testing.T) {
+	root, err := configSchemaOf(reflect.TypeFor[configDoc](), fieldDocs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.Kind != "record" || root.Doc != "" {
+		t.Fatalf("root = %s with doc %q, want an undocumented record", root.Kind, root.Doc)
+	}
+	var members, paths []string
+	schemaWalk(root, "", func(path string, n *schemaNode, member bool) {
+		paths = append(paths, path)
+		switch {
+		case !member && n.Doc != "":
+			t.Errorf("%s: an item or entry has the doc %q", path, n.Doc)
+		case member:
+			members = append(members, path)
+			if d := fieldDocs[path]; n.Doc != d.Doc {
+				t.Errorf("%s: doc %q, fieldDocs has %q", path, n.Doc, d.Doc)
+			}
+			checkDoc(t, path, n.Doc)
+		}
+	})
+	want := docMemberPaths(t)
+	for _, k := range aitx.SpecKeys {
+		want = append(want, "transforms.*."+k)
+	}
+	slices.Sort(want)
+	slices.Sort(members)
+	if !slices.Equal(members, want) {
+		t.Fatalf("the schema's members\n%q\nthe document's members and the spec's keys\n%q", members, want)
+	}
+	for _, k := range slices.Sorted(maps.Keys(fieldDocs)) {
+		if !slices.Contains(paths, k) {
+			t.Errorf("fieldDocs[%q] names no member, item or entry of the document", k)
+		}
+	}
+}
+
+func TestConfigSchemaNewFieldNeedsDoc(t *testing.T) {
+	typ := reflect.TypeOf(struct {
+		configDoc
+		X int `json:"x_new"`
+	}{})
+	if _, err := configSchemaOf(typ, fieldDocs); err == nil || !strings.Contains(err.Error(), "x_new") {
+		t.Fatalf("a member with no doc: err = %v, want one naming x_new", err)
+	}
+	docs := maps.Clone(fieldDocs)
+	docs["x_new"] = fieldDoc{Doc: "A member added to the document."}
+	n, err := configSchemaOf(typ, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := n.Fields[len(n.Fields)-1]
+	if last.Name != "x_new" || last.Node.Kind != "int" || last.Node.Doc != docs["x_new"].Doc {
+		t.Fatalf("the last member is %s %+v, want x_new, an int with its doc", last.Name, last.Node)
+	}
+
+	// The error names every path at fault, and refuses an entry that names nothing (a member
+	// removed or misspelt) and a hint on a node that cannot take it.
+	for _, c := range []struct {
+		name string
+		edit func(map[string]fieldDoc)
+		want []string
+	}{
+		{"two undocumented", func(d map[string]fieldDoc) {
+			delete(d, "feeds.*.expire_days")
+			delete(d, "transforms.*.prompt")
+		}, []string{"feeds.*.expire_days", "transforms.*.prompt"}},
+		{"unknown", func(d map[string]fieldDoc) { d["feeds.*.expire_dayz"] = fieldDoc{Doc: "A typo."} }, []string{"feeds.*.expire_dayz"}},
+		{"a doc on an item", func(d map[string]fieldDoc) { d["feeds.*"] = fieldDoc{Doc: "A feed.", Label: []string{"id"}} }, []string{"feeds.*"}},
+		{"a kind on a Go member", func(d map[string]fieldDoc) {
+			e := d["feeds.*.title"]
+			e.Kind = "int"
+			d["feeds.*.title"] = e
+		}, []string{"feeds.*.title"}},
+		{"a spec key with no kind", func(d map[string]fieldDoc) {
+			e := d["transforms.*.title"]
+			e.Kind = ""
+			d["transforms.*.title"] = e
+		}, []string{"transforms.*.title"}},
+		{"prose on a number", func(d map[string]fieldDoc) {
+			e := d["feeds.*.expire_days"]
+			e.Prose = true
+			d["feeds.*.expire_days"] = e
+		}, []string{"feeds.*.expire_days"}},
+		{"an unknown ref kind", func(d map[string]fieldDoc) { d["categories.*.tags.*"] = fieldDoc{Ref: "tags"} }, []string{"categories.*.tags.*"}},
+		{"a label naming no member", func(d map[string]fieldDoc) { d["feeds.*"] = fieldDoc{Label: []string{"id", "name"}} }, []string{"feeds.*"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			docs := maps.Clone(fieldDocs)
+			c.edit(docs)
+			_, err := configSchemaOf(reflect.TypeFor[configDoc](), docs)
+			for _, w := range c.want {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Errorf("err = %v, want one naming %s", err, w)
+				}
+			}
+		})
+	}
+}
+
+// opaqueJSON writes its own JSON, so its kind in the document cannot be read from its Go type.
+type opaqueJSON struct{ V int }
+
+func (o opaqueJSON) MarshalJSON() ([]byte, error) { return jsonx.Marshal(fmt.Sprint(o.V)) }
+
+// A member whose JSON its Go type does not show (a marshaler, a struct with no exported field, a
+// []byte written as base64 text) fails loudly, naming its path, rather than get a wrong kind;
+// the table may then give its kind.
+func TestConfigSchemaOpaqueTypeNeedsKind(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		typ  reflect.Type
+	}{
+		{"time.Time", reflect.TypeOf(struct {
+			configDoc
+			X time.Time `json:"x_new"`
+		}{})},
+		{"a json.Marshaler", reflect.TypeOf(struct {
+			configDoc
+			X *opaqueJSON `json:"x_new"`
+		}{})},
+		{"no exported field", reflect.TypeOf(struct {
+			configDoc
+			X struct{ _ int } `json:"x_new"`
+		}{})},
+		{"bytes", reflect.TypeOf(struct {
+			configDoc
+			X []byte `json:"x_new"`
+		}{})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			docs := maps.Clone(fieldDocs)
+			docs["x_new"] = fieldDoc{Doc: "A member added to the document."}
+			if _, err := configSchemaOf(c.typ, docs); err == nil || !strings.Contains(err.Error(), "x_new") {
+				t.Fatalf("err = %v, want one naming x_new", err)
+			}
+			docs["x_new"] = fieldDoc{Kind: kindText, Doc: "A member added to the document."}
+			n, err := configSchemaOf(c.typ, docs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if x := n.field("x_new"); x == nil || x.Kind != kindText || x.Item != nil || len(x.Fields) > 0 {
+				t.Fatalf("x_new = %+v, want the table's text", x)
+			}
+		})
+	}
+}
+
+func TestConfigSchemaKinds(t *testing.T) {
+	root := configSchema()
+	kind := func(path, want string) *schemaNode {
+		t.Helper()
+		n := schemaIn(t, root, path)
+		if n.Kind != want {
+			t.Errorf("%s is a %s, want a %s", path, n.Kind, want)
+		}
+		return n
+	}
+	hints := func(path, ref, source string) {
+		t.Helper()
+		if n := schemaIn(t, root, path); n.Ref != ref || n.Source != source {
+			t.Errorf("%s: ref %q source %q, want %q %q", path, n.Ref, n.Source, ref, source)
+		}
+	}
+	kind("version", "int")
+	kind("feeds.*.expire_days", "int")
+	kind("feeds.*.id", "int")
+	kind("categories.*.id", "int")
+	kind("feeds.*.no_title", "bool")
+	kind("categories.*.closed", "bool")
+	for _, p := range []string{"feeds.*", "recipes.*"} {
+		kind(p+".pipe", "list")
+		if !kind(p+".pipe.*", "text").Step || !kind(p+".ingest", "text").Step {
+			t.Errorf("%s: a pipe's items and the ingest are steps", p)
+		}
+		if kind(p+".secrets.*", "text").Step {
+			t.Errorf("%s: a secret scope is not a step", p)
+		}
+	}
+	kind("recipes", "map")
+	kind("watch.*", "text")
+	hints("feeds.*.recipe", "recipe", "")
+	hints("recipes", "", "recipe")
+	hints("transforms", "", "transform")
+	hints("feeds.*.url", "", "feed")
+	kind("feeds.*.tag", "text")
+	hints("feeds.*.tag", "tag", "tag")
+	hints("categories.*.tags.*", "tag", "")
+	hints("category_sources.tags.*", "tag", "")
+	hints("categories.*.feeds.*", "feed", "")
+	hints("category_sources.feeds.*", "feed", "")
+
+	// Every kind of ref has a node marked source of the same kind, where its choices come from.
+	sources := map[string]bool{}
+	var refs []string
+	schemaWalk(root, "", func(path string, n *schemaNode, _ bool) {
+		sources[n.Source] = true
+		if n.Ref != "" {
+			refs = append(refs, path)
+		}
+	})
+	for _, p := range refs {
+		if r := schemaIn(t, root, p).Ref; !sources[r] {
+			t.Errorf("%s: ref %q, which no node is the source of", p, r)
+		}
+	}
+
+	// A branch's tier is one of engine's tier names, or none, which clears it.
+	tier := kind("categories.*.tier", "text")
+	if want := []string{"skip", "maybe", "read", "must", "none"}; !slices.Equal(tier.Values, want) {
+		t.Errorf("tier values %q, want %q", tier.Values, want)
+	}
+	for i, v := range tier.Values {
+		got, ok := engine.ParseTierName(v)
+		if !ok || (v == "none" && got != engine.NoTier) || (v != "none" && engine.TierName(got) != v) || (v != "none" && got != i) {
+			t.Errorf("tier value %q parses as %d, %v", v, got, ok)
+		}
+	}
+
+	for _, p := range []string{"categories.*.description", "relevance_profile"} {
+		if !kind(p, "text").Prose {
+			t.Errorf("%s is prose", p)
+		}
+	}
+	if kind("categories.*.path", "text").Prose {
+		t.Error("a branch's path is not prose")
+	}
+
+	// A transform's spec is a text holding YAML whose members are aitx.SpecKeys, in that order.
+	spec := kind("transforms.*", "text")
+	if spec.YAML == nil || spec.YAML.Kind != "record" {
+		t.Fatalf("transforms.* holds no YAML record: %+v", spec)
+	}
+	var keys []string
+	for _, f := range spec.YAML.Fields {
+		keys = append(keys, f.Name)
+	}
+	if !slices.Equal(keys, aitx.SpecKeys) {
+		t.Errorf("the spec's members %q, want aitx.SpecKeys %q", keys, aitx.SpecKeys)
+	}
+	if !kind("transforms.*.prompt", "text").Prose {
+		t.Error("a spec's prompt is prose")
+	}
+	uses := []string{string(aitx.UseRewrite), string(aitx.UseSummary), string(aitx.UseDigest)}
+	if got := kind("transforms.*.use", "text").Values; !slices.Equal(got, uses) {
+		t.Errorf("use values %q, want %q", got, uses)
+	}
+	kind("transforms.*.fields", "map")
+	kind("transforms.*.fields.*", "text")
+	kind("transforms.*.dedup.*", "text")
+
+	if got := kind("feeds.*", "record").Label; !slices.Equal(got, []string{"id", "title"}) {
+		t.Errorf("a feed's label %q, want id, title", got)
+	}
+	if got := kind("categories.*", "record").Label; !slices.Equal(got, []string{"id", "path"}) {
+		t.Errorf("a branch's label %q, want id, path", got)
+	}
+}
+
+// registeredByTests is a step this test binary's tests register (processing_test.go's modules,
+// feed_test.go's ingest strategies), named #test-*: drr has none.
+func registeredByTests(name string) bool { return strings.HasPrefix(name, "#test-") }
+
+// builtinIngests are drr's ingest built-ins, without the test binary's.
+func builtinIngests() []string { return slices.DeleteFunc(ingest.Builtins(), registeredByTests) }
+
+// Every built-in step has its line: mod's, the ingest's (a new one of either fails here until
+// documented), and #default, the one pipe token that is not a module.
+func TestConfigSchemaCoversEveryStep(t *testing.T) {
+	ingests := builtinIngests()
+	want := slices.DeleteFunc(mod.Builtins(), registeredByTests)
+	want = append(want, pipeDefault)
+	want = append(want, ingests...)
+	for _, name := range want {
+		checkDoc(t, name, stepDocs[name])
+	}
+	for name := range stepDocs {
+		if !slices.Contains(want, name) {
+			t.Errorf("stepDocs[%q] names no built-in step", name)
+		}
+	}
+	steps := configSteps()
+	if !slices.IsSortedFunc(steps, func(a, b stepDoc) int { return strings.Compare(a.Name, b.Name) }) || len(steps) != len(want) {
+		t.Fatalf("configSteps is not every step sorted by name: %+v", steps)
+	}
+	for _, s := range steps {
+		if s.Doc != stepDocs[s.Name] || s.Ingest != slices.Contains(ingests, s.Name) {
+			t.Errorf("step %+v: doc or ingest flag wrong", s)
+		}
+	}
+	if i := slices.IndexFunc(steps, func(s stepDoc) bool { return s.Name == pipeDefault }); i < 0 || steps[i].Ingest {
+		t.Errorf("%s is not a pipe step of configSteps", pipeDefault)
+	}
+}
+
+// D210 folds the prose the schema marks, the same two paths as before: yamlProsePath reads the
+// schema's prose, so the server's folding and the editor's box cannot disagree. A spec's prompt is
+// prose to the box, but a spec is one text the server never folds: schemaAt never enters yaml.
+func TestConfigYAMLProseFromSchema(t *testing.T) {
+	root := configSchema()
+	var prose []string
+	var walk func(n *schemaNode, path []string)
+	walk = func(n *schemaNode, path []string) {
+		if got := yamlProsePath(path); got != n.Prose {
+			t.Errorf("yamlProsePath(%q) = %v, the schema's prose %v", path, got, n.Prose)
+		}
+		if n.Prose {
+			prose = append(prose, strings.Join(path, "."))
+		}
+		at := func(seg string) []string { return append(path[:len(path):len(path)], seg) }
+		switch n.Kind {
+		case "list":
+			walk(n.Item, at("3"))
+		case "map":
+			walk(n.Item, at("name"))
+		}
+		for _, f := range n.Fields {
+			walk(f.Node, at(f.Name))
+		}
+	}
+	walk(root, nil)
+	if want := []string{"categories.3.description", "relevance_profile"}; !slices.Equal(prose, want) {
+		t.Errorf("prose paths %q, want D210's %q", prose, want)
+	}
+	if !schemaIn(t, root, "transforms.*.prompt").Prose {
+		t.Error("a spec's prompt is not prose")
+	}
+	if p := []string{"transforms", "deals", "prompt"}; schemaAt(p) != nil || yamlProsePath(p) {
+		t.Errorf("schemaAt(%q) entered a spec's yaml", p)
+	}
+	if schemaAt([]string{"feeds", "x"}) != nil || schemaAt([]string{"nope"}) != nil || schemaAt([]string{"version", "0"}) != nil {
+		t.Error("schemaAt found a node off the schema")
+	}
+	if n := schemaAt([]string{"feeds", "*", "pipe", "0"}); n == nil || !n.Step {
+		t.Error("schemaAt does not take * for a list's index")
+	}
+}
+
+func TestConfigSchemaTS(t *testing.T) {
+	a, err := configSchemaTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := configSchemaTS(); err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("two runs differ (%v)", err)
+	}
+	src := string(a)
+	if !strings.HasPrefix(src, "// Code generated by drr gen-ts") {
+		t.Errorf("no generated-code header:\n%s", src[:min(200, len(src))])
+	}
+	for _, line := range []string{
+		`import type { SchemaNode, StepDoc } from "./manage/config-schema"`,
+		"export const CONFIG_SCHEMA: SchemaNode = {",
+		`   kind: "record",`,
+		"   fields: {",
+		`      version: {`,
+		`         kind: "int",`,
+		`item: { kind: "text", step: true },`,
+		`label: ["id", "title"],`,
+		`values: ["skip", "maybe", "read", "must", "none"],`,
+		`source: "transform",`,
+		`prose: true,`,
+		`yaml: {`,
+		"export const CONFIG_STEPS: StepDoc[] = [",
+		`      name: "#strip",`,
+		`      ingest: true,`,
+	} {
+		if !strings.Contains(src, "\n"+line+"\n") && !strings.Contains(src, " "+line+"\n") {
+			t.Errorf("the generated schema lacks the line %q", line)
+		}
+	}
+	// A false flag, an empty list or an empty doc is never written, so the literals satisfy
+	// SchemaNode's optional `true` members; a step's ingest flag is a boolean either way.
+	for _, bad := range []string{"prose: false", "step: false", `doc: ""`, ": []", `ref: ""`, `source: ""`} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the generated schema holds %q", bad)
+		}
+	}
+	if strings.Count(src, "ingest: false") != len(stepDocs)-len(builtinIngests()) {
+		t.Errorf("not every pipe step says ingest: false")
+	}
+	// A member name that is not an identifier would be quoted; every name the document has is one.
+	for name, want := range map[string]bool{"x_new": true, "$a1": true, "": false, "1a": false, "a-b": false, "é": false} {
+		if tsIdent(name) != want {
+			t.Errorf("tsIdent(%q) = %v", name, !want)
+		}
+	}
+}
+
+// gen-ts writes both generated files, and --check fails when either is stale, naming it.
+func TestGenTSWritesAndChecksTheSchema(t *testing.T) {
+	dir := t.TempDir()
+	cmd := GenTSCmd{Out: filepath.Join(dir, "format.gen.ts"), SchemaOut: filepath.Join(dir, "config-schema.gen.ts")}
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(cmd.SchemaOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := configSchemaTS(); !bytes.Equal(got, want) {
+		t.Fatal("gen-ts wrote another schema than configSchemaTS")
+	}
+	cmd.Check = true
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("--check over fresh files: %v", err)
+	}
+	if err := os.WriteFile(cmd.SchemaOut, append(got, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Run(); err == nil || !strings.Contains(err.Error(), "config-schema.gen.ts is stale") {
+		t.Fatalf("--check over a stale schema: %v", err)
+	}
+}

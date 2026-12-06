@@ -616,7 +616,7 @@ func TestSummaryImageUsesArticleAsset(t *testing.T) {
 		replyMessage("end_turn", answer)(w, r)
 	})
 	useSummaryWith(t, api.srv.URL, nil)
-	media := &Feed{Title: "Media", URL: "stub://media", Ingest: "#asset-stub", Summarize: true}
+	media := &Feed{Title: "Media", URL: "stub://media", Ingest: "#test-asset-stub", Summarize: true}
 	seedFeed(t, db, media)
 	writeCacheFile(t, globals.CacheDir, "pic.jpg", jpegBytes)
 	key := contentHashKey(".jpg", sha256.Sum256([]byte(jpegBytes)))

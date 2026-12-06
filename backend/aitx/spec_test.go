@@ -578,3 +578,41 @@ func TestDigestDryRunRendersRefs(t *testing.T) {
 		t.Error("a rewrite's title template saw .date")
 	}
 }
+
+// D214: SpecKeys are the keys Parse reads, which the configuration editor's schema
+// documents: a spec holding each of them, with a valid value, parses and has each one's effect,
+// and a key outside them is refused. Parse refuses any key SpecKeys does not list, so a key added
+// to its switch alone fails its own test until it is listed here too.
+func TestSpecKeysAreParsed(t *testing.T) {
+	valid := map[string]string{
+		"use":      "use: rewrite\n",
+		"prompt":   "prompt: Pick the deal.\n",
+		"fields":   "fields:\n  product: text\n",
+		"template": "template: '<p>{{.product}}</p>'\n",
+		"title":    "title: '{{.product}}'\n",
+		"dedup":    "dedup: [product]\n",
+	}
+	var spec strings.Builder
+	for _, k := range SpecKeys {
+		v, ok := valid[k]
+		if !ok {
+			t.Fatalf("SpecKeys lists %q, which this test has no valid value for", k)
+		}
+		spec.WriteString(v)
+	}
+	if len(valid) != len(SpecKeys) {
+		t.Fatalf("SpecKeys = %q, want the %d keys of the spec", SpecKeys, len(valid))
+	}
+	tr, err := Parse("deals", []byte(spec.String()))
+	if err != nil {
+		t.Fatalf("a spec with every key of SpecKeys: %v", err)
+	}
+	if tr.Use != UseRewrite || tr.Prompt != "Pick the deal." || len(tr.Fields) != 1 || tr.template == "" ||
+		tr.title == "" || len(tr.dedup) != 1 {
+		t.Fatalf("a key of SpecKeys had no effect: %+v", tr)
+	}
+	_, err = Parse("deals", []byte(spec.String()+"notes: x\n"))
+	if err == nil || !strings.Contains(err.Error(), `unknown key "notes" (only use, prompt, fields, template, title and dedup)`) {
+		t.Fatalf("an unknown key: %v", err)
+	}
+}

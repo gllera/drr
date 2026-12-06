@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -206,6 +207,11 @@ func Register(name string, fn FetchFunc) {
 	}
 	registry[name] = fn
 }
+
+// Builtins returns the names of the registered built-in strategies, sorted
+// (#digest, #feed): the configuration editor documents each, and its test fails
+// on one it has no line for (D214).
+func Builtins() []string { return slices.Sorted(maps.Keys(registry)) }
 
 // Builtin is the token of the zero-config built-in fetcher (registered as
 // "feed" → "#feed"). It is the final fallback of Select and the value callers

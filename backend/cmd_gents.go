@@ -22,12 +22,17 @@ import (
 // lived in a hand-kept frontend/src/js/format.legacy.ts until the static reader
 // was deleted.
 //
+// It also emits frontend/src/js/config-schema.gen.ts, the configuration
+// document's schema the configuration editor reads (config_schema.go,
+// D214).
+//
 // Hidden dev tooling: run via `make generate`
 // (`DRR_CONFIG_INLINE='{}' go run . gen-ts`);
 // `make verify` runs `--check` so a stale file fails loudly.
 type GenTSCmd struct {
-	Out   string `default:"../frontend/src/js/format.gen.ts" help:"TypeScript output path (default is relative to backend/)."`
-	Check bool   `help:"Verify the output file matches what would be generated; non-zero exit on drift."`
+	Out       string `default:"../frontend/src/js/format.gen.ts" help:"TypeScript output path (default is relative to backend/)."`
+	SchemaOut string `default:"../frontend/src/js/config-schema.gen.ts" help:"The configuration schema's output path (default is relative to backend/)."`
+	Check     bool   `help:"Verify the output files match what would be generated; non-zero exit on drift."`
 }
 
 // tsTypes lists the Go structs whose JSON encodings the frontend reads,
@@ -94,21 +99,29 @@ func tsLiteral(v any) (string, error) {
 }
 
 func (o *GenTSCmd) Run() error {
-	ts, err := generateTS()
-	if err != nil {
-		return err
-	}
-	if o.Check {
-		disk, err := os.ReadFile(o.Out)
+	for _, f := range []struct {
+		path string
+		gen  func() ([]byte, error)
+	}{{o.Out, generateTS}, {o.SchemaOut, configSchemaTS}} {
+		ts, err := f.gen()
 		if err != nil {
-			return fmt.Errorf("read %s: %w (run `make generate`)", o.Out, err)
+			return err
+		}
+		if !o.Check {
+			if err := os.WriteFile(f.path, ts, 0o644); err != nil {
+				return err
+			}
+			continue
+		}
+		disk, err := os.ReadFile(f.path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w (run `make generate`)", f.path, err)
 		}
 		if !bytes.Equal(disk, ts) {
-			return fmt.Errorf("%s is stale relative to the Go declarations: run `make generate`", o.Out)
+			return fmt.Errorf("%s is stale relative to the Go declarations: run `make generate`", f.path)
 		}
-		return nil
 	}
-	return os.WriteFile(o.Out, ts, 0o644)
+	return nil
 }
 
 func generateTS() ([]byte, error) {

@@ -40,19 +40,16 @@ const yamlMaxDepth = 64
 const yamlFoldWidth = 100
 
 // yamlProsePath reports whether the value at path (member names and sequence indexes from the
-// root) is prose an operator writes for a model to read: the relevance profile or a category's
-// description. Only these are folded (D210). Every other string is code or a name (pipe
+// root) is prose an operator writes for a model to read: a member the configuration schema marks
+// prose, the relevance profile or a category's description, which the editor's box wraps too
+// (D214). Only these are folded (D210). Every other string is code or a name (pipe
 // steps, selectors, patterns, URLs, commands, titles), where a line break reads as two things, so
 // it keeps its one line however long. The position decides, not the name: a watch rule or a
-// transform the operator names description is code like the rest.
+// transform the operator names description is code like the rest, and a transform's spec is one
+// text, whatever its prompt is to the box (schemaAt never enters its yaml).
 func yamlProsePath(path []string) bool {
-	switch len(path) {
-	case 1:
-		return path[0] == "relevance_profile"
-	case 3:
-		return path[0] == "categories" && path[2] == "description"
-	}
-	return false
+	n := schemaAt(path)
+	return n != nil && n.Prose
 }
 
 // yamlError is a refusal of a YAML document, with the 1-based line it concerns (0 when none

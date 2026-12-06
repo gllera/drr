@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"regexp"
+	"slices"
 	"strings"
 	texttemplate "text/template"
 
@@ -174,10 +175,15 @@ func (t *Transform) System() string {
 // IsDigest reports whether t is a digest transform (D159).
 func (t *Transform) IsDigest() bool { return t.Use == UseDigest }
 
+// SpecKeys are the keys a spec may hold, in the order the spec's documentation gives them
+// (D214): the configuration editor's schema documents each, so Parse refuses any key
+// they do not list, and TestSpecKeysAreParsed holds each to a case of Parse's switch.
+var SpecKeys = []string{"use", "prompt", "fields", "template", "title", "dedup"}
+
 // Parse reads a transform's YAML spec: the keys prompt, fields and template,
 // each required, and title (D151), use (D156; rewrite when
 // absent) and dedup (D184; a rewrite's only), optional; no
-// other. Fields keep the file's order.
+// other (SpecKeys). Fields keep the file's order.
 func Parse(name string, spec []byte) (*Transform, error) {
 	if err := ValidName(name); err != nil {
 		return nil, err
@@ -202,6 +208,10 @@ func Parse(name string, spec []byte) (*Transform, error) {
 			return nil, fmt.Errorf("transform %q: key %q is given twice", name, k)
 		}
 		seen[k] = true
+		if !slices.Contains(SpecKeys, k) {
+			last := len(SpecKeys) - 1
+			return nil, fmt.Errorf("transform %q: unknown key %q (only %s and %s)", name, k, strings.Join(SpecKeys[:last], ", "), SpecKeys[last])
+		}
 		switch k {
 		case "prompt":
 			s, err := textValue(k, v, maxPromptBytes)
@@ -231,8 +241,8 @@ func Parse(name string, spec []byte) (*Transform, error) {
 			t.Use = u
 		case "dedup":
 			dedupNode = v
-		default:
-			return nil, fmt.Errorf("transform %q: unknown key %q (only use, prompt, fields, template, title and dedup)", name, k)
+		default: // a key of SpecKeys no case reads, which TestSpecKeysAreParsed finds
+			return nil, fmt.Errorf("transform %q: key %q is not read", name, k)
 		}
 	}
 	if t.Use == UseSummary && t.title != "" {

@@ -1518,12 +1518,12 @@ func TestUploadAssetsFailsFeedOnUploadError(t *testing.T) {
 	}
 }
 
-// assetStubItems is the per-call result of the "asset-stub" ingest strategy; a
+// assetStubItems is the per-call result of the "test-asset-stub" ingest strategy; a
 // test sets it before driving fetchURL. Registered once below.
 var assetStubItems []*mod.RawItem
 
 func init() {
-	ingest.Register("asset-stub", func(_ context.Context, _ *http.Client, _ []byte, req ingest.Request) (ingest.Result, error) {
+	ingest.Register("test-asset-stub", func(_ context.Context, _ *http.Client, _ []byte, req ingest.Request) (ingest.Result, error) {
 		// A real ingest strategy hands each fetch its own items, and the pipeline
 		// rewrites an item's content in place: a shared pointer let one feed's
 		// upload step strip another feed's markers (and raced under -race).
@@ -1572,7 +1572,7 @@ func TestFetchDoesNotReconvertAlreadySeenArticleAsset(t *testing.T) {
 			cacheDir:  cacheDir,
 			seen:      windowPool(ch),
 		}
-		items, err := ch.fetchURL(context.Background(), run, buf, nil, "#asset-stub")
+		items, err := ch.fetchURL(context.Background(), run, buf, nil, "#test-asset-stub")
 		if err != nil {
 			t.Fatalf("fetch: %v", err)
 		}

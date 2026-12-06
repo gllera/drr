@@ -1,6 +1,9 @@
 package ingest
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestSelectPrecedence(t *testing.T) {
 	tests := []struct {
@@ -33,6 +36,20 @@ func TestBuiltinsRegistered(t *testing.T) {
 	for _, name := range []string{"#feed"} {
 		if _, ok := registry[name]; !ok {
 			t.Errorf("built-in %q is not registered", name)
+		}
+	}
+}
+
+// D214: Builtins lists the registry's strategies, sorted, each one
+// IsBuiltin accepts: the configuration editor's step docs are held to it.
+func TestBuiltinsListsTheRegistry(t *testing.T) {
+	got := Builtins()
+	if want := []string{Digest, Builtin}; !slices.Equal(got, want) {
+		t.Fatalf("Builtins() = %q, want %q", got, want)
+	}
+	for _, name := range got {
+		if !IsBuiltin(name) {
+			t.Errorf("IsBuiltin(%q) = false", name)
 		}
 	}
 }

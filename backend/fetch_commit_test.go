@@ -859,14 +859,14 @@ func assertStoreClean(t *testing.T) {
 	}
 }
 
-// mediaFixture seeds a feed whose fetch is the "asset-stub" ingest
+// mediaFixture seeds a feed whose fetch is the "test-asset-stub" ingest
 // (feed_test.go) returning one article with an upload marker for a cache file,
 // plus a plain RSS feed, and returns both feeds and the uploaded file's key.
 func mediaFixture(t *testing.T) (media, plain *Feed, key, dir string) {
 	t.Helper()
 	db, dir := setupTestDB(t)
 	allowLoopback(t)
-	media = &Feed{Title: "Media", URL: "stub://media", Ingest: "#asset-stub"}
+	media = &Feed{Title: "Media", URL: "stub://media", Ingest: "#test-asset-stub"}
 	plain = &Feed{Title: "Plain", URL: rssServer(t)}
 	seedFeed(t, db, media)
 	seedFeed(t, db, plain)
@@ -1077,14 +1077,14 @@ func TestFetchProcessFailureStoresTheOriginalUnderItsOwnType(t *testing.T) {
 
 // D90: the removal waits for the cycle end, not the feed's commit, so a second
 // feed of the same cycle referencing the same cache file still uploads (or
-// claims) it. Both feeds use the asset-stub strategy, which hands each caller
+// claims) it. Both feeds use the test-asset-stub strategy, which hands each caller
 // its own copy of the same item. One worker runs the two feeds one after the
 // other, so the second fetches only once the first has committed: a source
 // removed at the first commit would leave the second's marker naming no file.
 func TestFetchSharedSourceServesEveryFeedBeforeRemoval(t *testing.T) {
 	media, _, key, dir := mediaFixture(t)
 	globals.Workers = 1
-	second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#asset-stub"}
+	second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#test-asset-stub"}
 	seedFeed(t, reopenDB(t), second)
 	src := filepath.Join(globals.CacheDir, "pic.jpg")
 	logs := captureLogs(t)
@@ -1140,7 +1140,7 @@ func TestFetchSourceSharedWithAnUncommittedRecordIsKept(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			media, _, key, dir := mediaFixture(t)
-			second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#asset-stub"}
+			second := &Feed{Title: "Media 2", URL: "stub://media2", Ingest: "#test-asset-stub"}
 			seedFeed(t, reopenDB(t), second)
 			src := filepath.Join(globals.CacheDir, "pic.jpg")
 			only := []int{media.id, second.id}
@@ -1231,7 +1231,7 @@ func TestFetchFailedCycleEndStillRemovesConsumedSources(t *testing.T) {
 // key is counted (size 0) and charges nothing.
 func TestFetchFeedSuppliedAssetKeysNeverGate(t *testing.T) {
 	db, _ := setupTestDB(t)
-	f := &Feed{Title: "Phantom", URL: "stub://phantom", Ingest: "#asset-stub"}
+	f := &Feed{Title: "Phantom", URL: "stub://phantom", Ingest: "#test-asset-stub"}
 	seedFeed(t, db, f)
 	const phantom = "assets/ab/0123456789abcdef.png"
 	t.Cleanup(func() { assetStubItems = nil })
