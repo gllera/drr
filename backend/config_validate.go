@@ -555,6 +555,9 @@ func (c *endCheck) checkRemovals() {
 		if err := checkDigestUse(name, use, c.feeds, c.recipes, c.newURLs); err != nil {
 			c.add(ptr, "", err)
 		}
+		if err := checkSummaryName(name, use); err != nil { // D218 B2
+			c.add(ptr, "", err)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.store.Transforms)) {
 		if mapHas(c.merged.Transforms, name) {

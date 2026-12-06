@@ -442,6 +442,9 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if err := checkDigestUse(name, parsed[name].Use, storedFeeds, recipes, stagedURLs); err != nil {
 			return badRequest{err}
 		}
+		if err := checkSummaryName(name, parsed[name].Use); err != nil { // D218 B2
+			return badRequest{err}
+		}
 	}
 	// The tree's own sources, read once for the check and the apply: nothing
 	// between them writes them (applyCategoryTree adds branches and patches

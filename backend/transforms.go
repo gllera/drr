@@ -57,12 +57,27 @@ func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
 	if err := checkAIUse(name, t.Use, all, rs, nil, nil); err != nil {
 		return badRequest{err}
 	}
+	if err := checkSummaryName(name, t.Use); err != nil {
+		return badRequest{err}
+	}
 	changed, err := db.PutTransform(ctx, name, string(spec))
 	if err != nil {
 		return err
 	}
 	if !changed {
 		return errRollback
+	}
+	return nil
+}
+
+// checkSummaryName refuses the transform named summaryTransform with a use
+// other than summary (D218 B2): the summary engine looks it up by
+// name and, finding another use, stops every summary with only a log warning.
+// A use: summary transform under another name stays allowed: it never runs,
+// but it is a draft to swap in by renaming.
+func checkSummaryName(name string, use aitx.Use) error {
+	if name == summaryTransform && use != aitx.UseSummary {
+		return fmt.Errorf("transform %q has use %q, but the summary engine runs only a transform of use %q under that name: set use: %s, or rename it", name, use, aitx.UseSummary, aitx.UseSummary)
 	}
 	return nil
 }

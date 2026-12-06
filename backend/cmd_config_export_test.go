@@ -844,3 +844,15 @@ func TestStoreExportYAML(t *testing.T) {
 		t.Fatalf("a JSON document with an unknown member = %v, want it imported as before", err)
 	}
 }
+
+// store import refuses a transform named summary with another use, as
+// setTransform does (D218 B2).
+func TestImportRefusesSummaryNameWithAnotherUse(t *testing.T) {
+	setupTestDB(t)
+	captureCmdStdout(t)
+	doc := configDoc{Transforms: map[string]string{"summary": testTransformSpec}}
+	err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, &doc) })
+	if !errors.Is(err, errValidation) || !strings.Contains(err.Error(), `transform "summary"`) {
+		t.Fatalf("import = %v, want errValidation naming transform summary", err)
+	}
+}

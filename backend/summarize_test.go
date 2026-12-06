@@ -320,7 +320,14 @@ func TestSummaryNothingToSummarizeWith(t *testing.T) {
 			useSummaryWith(t, baseURL, nil)
 		}},
 		{"rewrite transform", `transform \"summary\" has use \"rewrite\"`, func(t *testing.T, baseURL string) {
-			putTransform(t, "summary", strings.Replace(summarizeSpec, "use: summary", "use: rewrite", 1))
+			// Written past setTransform, which now refuses it (D218
+			// B2): a store from before that check may hold one.
+			if err := withDB(true, func(ctx context.Context, db *DB) error {
+				_, err := db.PutTransform(ctx, "summary", strings.Replace(summarizeSpec, "use: summary", "use: rewrite", 1))
+				return err
+			}); err != nil {
+				t.Fatalf("put transform summary: %v", err)
+			}
 			useSummaryWith(t, baseURL, nil)
 		}},
 	} {

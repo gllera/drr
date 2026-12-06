@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"drr/aitx"
 	"drr/internal/jsonx"
 )
 
@@ -765,5 +766,40 @@ func TestValidateEndStateRefusesDefaultWithParameters(t *testing.T) {
 	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Feeds[0].Pipe = []string{"#default x=1"} }))
 	if !hasError(ces, "/feeds/0", "#default takes no parameters") {
 		t.Fatalf("no error at /feeds/0 in:\n%s", errorsText(ces))
+	}
+}
+
+// A transform named summary must have use: summary (D218 B2): the
+// summary engine looks it up by name and, with another use, every summary
+// stops with only a log warning.
+func TestCheckSummaryName(t *testing.T) {
+	err := checkSummaryName("summary", aitx.UseRewrite)
+	if err == nil || !strings.Contains(err.Error(), "summary") || !strings.Contains(err.Error(), string(aitx.UseRewrite)) {
+		t.Fatalf("checkSummaryName(summary, rewrite) = %v, want an error naming summary and the use", err)
+	}
+	for _, name := range []string{"summary", "brief"} {
+		if err := checkSummaryName(name, aitx.UseSummary); err != nil {
+			t.Errorf("checkSummaryName(%q, summary) = %v, want nil", name, err)
+		}
+	}
+	if err := checkSummaryName("deals", aitx.UseRewrite); err != nil {
+		t.Errorf("checkSummaryName(deals, rewrite) = %v, want nil", err)
+	}
+}
+
+func TestSetTransformRefusesSummaryWithAnotherUse(t *testing.T) {
+	setupTestDB(t)
+	err := transformSet(t, "summary", testTransformSpec) // use defaults to rewrite
+	var br badRequest
+	if !errors.As(err, &br) || !strings.Contains(err.Error(), "summary") {
+		t.Fatalf("set summary with use rewrite = %v, want a badRequest naming summary", err)
+	}
+}
+
+func TestValidateEndStateRefusesSummaryWithAnotherUse(t *testing.T) {
+	seedConfigFixture(t)
+	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Transforms["summary"] = testTransformSpec }))
+	if !hasError(ces, "/transforms/summary", `transform "summary"`) {
+		t.Fatalf("no error at /transforms/summary in:\n%s", errorsText(ces))
 	}
 }
