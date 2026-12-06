@@ -33,7 +33,10 @@
 //     "refused" and the message says so.
 //   - Else the parent's replace writes it as one undoable step, through its fold model (D209: only this
 //     explicit action may replace hidden lines), and the result is "written". The view is then spent: the
-//     navigation disposes it, and a second commit() writes nothing.
+//     navigation disposes it, and a second commit() writes nothing. A replace that left the parent's text
+//     as it was (the parent read-only, as during a Review, or composing) wrote nothing: the result is
+//     "refused", the view stays open with the message that it could not be written now, and a later
+//     commit() tries again.
 // The message clears on the next input in the field. pending() is whether the field holds now what it
 // did not open with (a nested editor: its text()).
 //
@@ -65,6 +68,8 @@ export interface ValueView {
 
 // The message when the value would not read back as typed where it stands.
 const DECLINED = "This value cannot be written here as typed. Edit it in the text instead."
+// The message when the parent takes no write now (read-only during a Review, or composing).
+const NOT_NOW = "This value could not be written now. Try again."
 // The message a value holding a carriage return opens with: the field would write it as a line break.
 const CR_DECLINED =
    "This value holds a carriage return, which the field would write as a line break. Edit it in the text instead."
@@ -134,15 +139,21 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
          const value = read()
          if (spent || value === shown || into.text() !== t.text) return "unchanged"
          const e = placeScalar(t.text, t.sc, value, prose)
-         // Reached when the field differs from what it opened with but the scalar already reads the same: nothing to write.
+         // Reached when the field differs from what it opened with but the scalar already reads the
+         // same: nothing to write.
          if (e === null) return "unchanged"
          const out = t.text.slice(0, e.from) + e.text + t.text.slice(e.to)
          if (readScalar(out, t.sc.from)?.value !== value) {
             err.textContent = DECLINED
             return "refused"
          }
-         spent = true
          into.replace(e.from, e.to, e.text)
+         // replace writes nothing while the parent is read-only or composing: the value stays.
+         if (into.text() === t.text) {
+            err.textContent = NOT_NOW
+            return "refused"
+         }
+         spent = true
          return "written"
       },
       dispose(): void {

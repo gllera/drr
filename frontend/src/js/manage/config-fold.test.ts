@@ -784,6 +784,39 @@ describe("the scope", () => {
       expect(x.foldedLines()).toEqual([])
    })
 
+   // Leaving refolds the head only when nothing inside the span changed since setScope, so an edit made
+   // in the entry itself shows once the scope goes, as one made a level deeper does (D215).
+   it("a change inside the span keeps the head open when the scope goes; none refolds it", () => {
+      const x = m(SCOPED)
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      const p = x.lineStart(3) + 4
+      x.apply({ from: p, to: p, text: "x" })
+      expect(x.scope()).not.toBeNull()
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([])
+      expect(x.projection()).toContain("    xtitle: One\n")
+      // Its undo, inside the span too, marks it as well: the text as it was, the head still open.
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      const was = x.text
+      const inv = x.apply({ from: p, to: p, text: "y" })
+      x.apply(inv)
+      expect(x.text).toBe(was)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([])
+      // Entered again with no change, the head folds again as it went.
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([ITEM])
+      // A setScope of another line ends it the same way: changed, the head stays open.
+      x.setScope(ITEM)
+      x.apply({ from: p, to: p, text: "z" })
+      x.setScope(1)
+      expect(x.folded(ITEM)).toBe(false)
+   })
+
    it("a scope dropped by a change refolds nothing: the change shows", () => {
       const x = m(SCOPED)
       x.fold(ITEM)
@@ -796,6 +829,23 @@ describe("the scope", () => {
       x.setScope(ITEM)
       x.load(SCOPED)
       x.clearScope()
+      expect(x.foldedLines()).toEqual([])
+   })
+
+   // A fold outside the span hides nothing while the scope lasts and stays folded for when it goes: a
+   // line shown under the scope opens only the span's folds over it (D215).
+   it("unfoldHiding opens the span's folds alone", () => {
+      const x = m(SCOPED)
+      x.fold(1)
+      x.setScope(ITEM)
+      x.fold(ITEM)
+      x.unfoldHiding(3)
+      expect(x.foldedLines()).toEqual([1])
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([1])
+      // With no scope, every fold over the line opens, as before.
+      x.fold(ITEM)
+      x.unfoldHiding(3)
       expect(x.foldedLines()).toEqual([])
    })
 

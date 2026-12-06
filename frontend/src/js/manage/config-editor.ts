@@ -153,11 +153,12 @@
 //     alone, the span of a head line and its region. enter(line) scopes the model (a line out of
 //     range: nothing), puts the caret at the span's start with the box scrolled to the top and the
 //     left, and emits onScope, then onCaret, never onChange: no text changed. leave() shows the
-//     whole document again, the head folded again when its entry unfolded it (config-fold.ts's
-//     rule, as for an enter() of another line): the selection kept (an end a fold hides collapsed,
-//     as folding does, that refold's included), the head line on top of the view (the row now
-//     holding it, when a fold hides it), the sideways scroll kept; onScope, then onCaret. A change
-//     the model drops the scope for (an undo, a redo or a replace whose change is not inside the
+//     whole document again, the head folded again when its entry unfolded it and nothing inside the
+//     span changed since, an undo or a redo there included (config-fold.ts's rule, as for an
+//     enter() of another line): the selection kept (an end a fold hides collapsed, as folding does,
+//     that refold's included), the head line on top of the view (the row now holding it, when a
+//     fold hides it), the sideways scroll kept; onScope, then onCaret. A change the model drops
+//     the scope for (an undo, a redo or a replace whose change is not inside the
 //     span, and every load) emits onScope after its onChange and before its onCaret. An edit
 //     through the box never drops it: the box holds the span alone, so Backspace at its start and
 //     Delete at its end have nothing to remove. An error anchor's go on a line outside the span

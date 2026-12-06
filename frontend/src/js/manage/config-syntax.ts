@@ -72,16 +72,12 @@ export interface LineSyntax {
    indent: number
    tokens: Tok[]
    path: Seg[]
+   own: number // how many segments of its path the line opened: its dashes and its key (pathAt's)
 }
 
 export interface Syntax {
    text: string
    lines: LineSyntax[]
-}
-
-// The line scan builds: own is how many segments of its path the line opened (its dashes and its key).
-interface Line extends LineSyntax {
-   own: number
 }
 
 // What follows an entry's indicator on its line (see the header).
@@ -244,7 +240,7 @@ function fill(t: string, L: LineSyntax, end: number): void {
 
 class Reader {
    private stack: Entry[] = []
-   private pending: Line[] = [] // blank lines whose path the next line settles
+   private pending: LineSyntax[] = [] // blank lines whose path the next line settles
    private block: Block | null = null
    private cont: Cont | null = null
    private here: Seg[] | null = null // the line's path once its last entry is placed
@@ -258,12 +254,12 @@ class Reader {
       this.schema = schema
    }
 
-   blank(L: Line): void {
+   blank(L: LineSyntax): void {
       this.pending.push(L)
    }
 
    // A line with a non-blank; end is the end of its last one.
-   line(L: Line, end: number): void {
+   line(L: LineSyntax, end: number): void {
       const t = this.t
       const col = L.indent
       const b = this.block
@@ -334,7 +330,7 @@ class Reader {
       const inner = b.inner
       if (!inner) return
       if (b.indent >= 0) {
-         const keep: Line[] = []
+         const keep: LineSyntax[] = []
          for (const p of this.pending) {
             if (p.indent >= b.indent) inner.blank(p)
             else keep.push(p)
@@ -374,7 +370,7 @@ class Reader {
 
    // The content from i: its `- ` items, one loop step each (a line may hold thousands), then a key, or
    // after a dash a value.
-   private content(L: Line, i: number, end: number): void {
+   private content(L: LineSyntax, i: number, end: number): void {
       const t = this.t
       let item = false
       while (t.charCodeAt(i) === DASH && wsOrEnd(t, i + 1, end)) {
@@ -405,7 +401,7 @@ class Reader {
    }
 
    // Pushes the entry a dash or a key at col opens; false when nothing can be opened there.
-   private place(L: Line, col: number, dash: boolean, seg: Seg): boolean {
+   private place(L: LineSyntax, col: number, dash: boolean, seg: Seg): boolean {
       const st = this.stack
       while (st.length && st[st.length - 1].indent > col) st.pop()
       let top = st.at(-1)
@@ -455,7 +451,7 @@ class Reader {
    }
 
    // The value at i of the entry e; what follows the entry.
-   private value(L: Line, i: number, end: number, e: Entry): Value {
+   private value(L: LineSyntax, i: number, end: number, e: Entry): Value {
       const t = this.t
       if (i >= end) return "open"
       const c = t.charCodeAt(i)
@@ -480,7 +476,7 @@ class Reader {
    }
 
    // A block scalar's header: | or >, then a chomping and an indentation indicator in either order.
-   private header(L: Line, i: number, end: number, e: Entry): Value {
+   private header(L: LineSyntax, i: number, end: number, e: Entry): Value {
       const t = this.t
       let j = i + 1
       let digit = 0
@@ -508,7 +504,7 @@ class Reader {
    }
 
    // A quoted scalar's inside from `from` (after its opening quote, or a continuation line's start).
-   private quoteBody(L: Line, from: number, end: number, q: number, node: SchemaNode | null, col: number): void {
+   private quoteBody(L: LineSyntax, from: number, end: number, q: number, node: SchemaNode | null, col: number): void {
       const close = closeQuote(this.t, from, end, q)
       if (close < 0) {
          this.text(L, from, end, node, false)
@@ -521,7 +517,7 @@ class Reader {
    }
 
    // A plain scalar from i to a " #" or the line's end; false (and no token) when it holds a ": ".
-   private plain(L: Line, i: number, end: number, node: SchemaNode | null, typed: boolean): boolean {
+   private plain(L: LineSyntax, i: number, end: number, node: SchemaNode | null, typed: boolean): boolean {
       const t = this.t
       let stop = end
       for (let j = i; j < end; j++) {
@@ -538,7 +534,7 @@ class Reader {
    }
 
    // A scalar's text: its step and the rest when its node has `step`, else one token of its kind.
-   private text(L: Line, from: number, to: number, node: SchemaNode | null, typed: boolean): void {
+   private text(L: LineSyntax, from: number, to: number, node: SchemaNode | null, typed: boolean): void {
       const t = this.t
       if (from >= to) return
       if (node?.step && stepHash(t, from, to)) {
@@ -551,7 +547,7 @@ class Reader {
 
    // A flow collection's text from i, with its unclosed frames in open (node: the node of the collection
    // opened at i, when open is empty); past its close, after().
-   private flow(L: Line, i: number, end: number, open: Frame[], col: number, node: SchemaNode | null): void {
+   private flow(L: LineSyntax, i: number, end: number, open: Frame[], col: number, node: SchemaNode | null): void {
       const t = this.t
       let j = i
       while (j < end) {
@@ -622,14 +618,14 @@ class Reader {
    }
 
    // After a closed value: a comment, else error text.
-   private after(L: Line, j: number, end: number): void {
+   private after(L: LineSyntax, j: number, end: number): void {
       const k = skipWs(this.t, j, end)
       if (k < end && k > j && this.t.charCodeAt(k) === HASH) emit(L, k, end, "comment")
    }
 }
 
 export function scan(text: string, schema: SchemaNode): Syntax {
-   const lines: Line[] = []
+   const lines: LineSyntax[] = []
    const reader = new Reader(text, [], schema)
    for (let start = 0; ;) {
       let eol = text.indexOf("\n", start)
@@ -638,7 +634,7 @@ export function scan(text: string, schema: SchemaNode): Syntax {
       while (text.charCodeAt(start + indent) === SP) indent++
       let end = eol
       while (end > start + indent && isBlank(text.charCodeAt(end - 1))) end--
-      const L: Line = { start, indent, tokens: [], path: [], own: 0 }
+      const L: LineSyntax = { start, indent, tokens: [], path: [], own: 0 }
       lines.push(L)
       if (skipWs(text, start + indent, end) >= end) reader.blank(L)
       else {
@@ -676,7 +672,7 @@ export function tokenAt(s: Syntax, pos: number): Tok | null {
 export function pathAt(s: Syntax, pos: number): Seg[] {
    const L = s.lines[lineAt(s, pos)]
    const t = s.text
-   const own = (L as Partial<Line>).own ?? 0
+   const own = L.own
    let open = L.path.length - own
    let seen = 0
    const frames: { seq: boolean; i: number; key: string | null }[] = []

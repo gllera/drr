@@ -1684,6 +1684,35 @@ describe("the scope", () => {
       inv()
    })
 
+   // An edit in the entry itself keeps it open on leaving, as one a level deeper does (D209's touched
+   // rule opens the fold holding it), and so does its undo: only an entry looked at folds again
+   // (D215).
+   it("leave after an edit in the section keeps the entry open, its undo included", () => {
+      const root = ed.box.value
+      ed.enter(30)
+      const t = ed.box.value.indexOf("Alpha")
+      caret(t + 5)
+      typeText(ed.box, "x")
+      ed.leave()
+      expect(ed.folded()).not.toContain(31)
+      expect(ed.box.value).toContain("    title: Alphax\n")
+      inv()
+      // Entered again, the edit undone inside it: still a change, so still open.
+      ed.enter(30)
+      key(ed.box, { key: "z", code: "KeyZ", ctrlKey: true })
+      expect(ed.text()).toBe(DOC)
+      expect(ed.scope()?.line).toBe(30)
+      ed.leave()
+      expect(ed.folded()).not.toContain(31)
+      // Loaded again, every entry folded, and entered with no change: it folds again as it went.
+      ed.load(DOC)
+      expect(ed.box.value).toBe(root)
+      ed.enter(30)
+      ed.leave()
+      expect(ed.box.value).toBe(root)
+      inv()
+   })
+
    it("Enter at a section's last line keeps the new line in view", () => {
       ed.enter(30)
       caret(ed.box.value.length)

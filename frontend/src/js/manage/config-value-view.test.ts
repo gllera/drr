@@ -172,6 +172,23 @@ describe("commit", () => {
       expect(readScalar(t, lineStart(t, 15))?.value).toBe(long)
    })
 
+   // replace writes nothing while the parent is read-only (a Review in flight) or composing: the value
+   // is not written, so it stays, refused with a message, and is written once the parent takes it.
+   it("a parent that cannot take the write now refuses it, the value kept (D215)", () => {
+      const v = open(25)
+      setValue(v, "Bar")
+      ed.setReadOnly(true)
+      expect(v.commit()).toBe("refused")
+      expect(msg(v).textContent).toBe("This value could not be written now. Try again.")
+      expect(ed.text()).toBe(TEXT)
+      expect(changes).toBe(0)
+      expect(v.pending()).toBe(true)
+      ed.setReadOnly(false)
+      expect(v.commit()).toBe("written")
+      expect(ed.text()).toBe(TEXT.replace("    title: Foo\n", "    title: Bar\n"))
+      expect(changes).toBe(1)
+   })
+
    it("a parent that moved since the target was read is left alone (D215)", () => {
       const v = open(25)
       setValue(v, "Bar")
