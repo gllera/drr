@@ -23,6 +23,19 @@ import { backspace, clip, key, paste, selectAll, typeText } from "../testkit/tex
 import type { ConfigChangeView, ConfigPlanView, OverviewView } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
+// The live check is the real one, but it reads opened() while it is built: drawConfig must give it
+// the opened text by then (D214).
+const atMount = vi.hoisted(() => ({ opened: [] as string[] }))
+vi.mock("./config-check", async (importOriginal) => {
+   const real = await importOriginal<typeof import("./config-check")>()
+   return {
+      ...real,
+      liveCheck: (o: Parameters<typeof real.liveCheck>[0]) => {
+         atMount.opened.push(o.opened())
+         return real.liveCheck(o)
+      },
+   }
+})
 
 import * as refresh from "../refresh"
 import { drawConfig, type ConfigEditor } from "./config"
@@ -1220,6 +1233,14 @@ describe("folding (D209)", () => {
 describe("the live check (D214)", () => {
    beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
    afterEach(() => void vi.useRealTimers())
+
+   it("is built with the opened text already known", () => {
+      stubFetch({})
+      atMount.opened.length = 0
+      draw()
+      // GET's text, its line breaks normalized: what the leave check compares with.
+      expect(atMount.opened).toEqual([OPENED])
+   })
 
    it("checks the text after a pause, left of Review, and holds while a Review runs and its list shows", async () => {
       const held = pending()

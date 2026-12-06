@@ -151,6 +151,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    const errList = h("ul", { class: "formerr srr-config-errors", role: "alert" })
    const ed = foldEditor()
    ed.load(opened)
+   // The editor's text after its first load: GET's, its line breaks normalized;
+   // known before the views over the editor mount, the live check among them.
+   const loaded = ed.text()
    // Its text in color by token kind (D214).
    const paint = paintLayer(ed, CONFIG_SCHEMA)
    // Suggestions at the caret: keys, values and steps (D214).
@@ -170,8 +173,6 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       post: (req) => mapi<ConfigPlanView>("POST", "/api/config/plan", req),
       listErrors: showErrors,
    })
-   // The editor's text after its first load: GET's, its line breaks normalized.
-   const loaded = ed.text()
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
    const editRow = h("div", { class: "row" }, check.el, reviewBtn)
    const editPane = h("div", { class: "srr-config-edit" }, errList, ed.el, editRow)
