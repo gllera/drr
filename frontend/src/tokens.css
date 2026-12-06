@@ -13,6 +13,10 @@
    --fg-2: #5e5c56; /* dimmed ink for read / secondary text — stays legible (>=4.5:1), unlike --muted */
    --muted: #8a8780; /* metadata / chrome only — intentionally below AA for body text */
    --faint: #d5d2cb; /* in-flow hairlines / dividers */
+   /* Selected text's background (styles.css ::selection): the hairline color in
+      every theme but dark high contrast, whose lifted --faint would leave the
+      selected text under 3:1. */
+   --selection: var(--faint);
    --border: #cbc7be; /* component edges (cards / menus) — a touch stronger than --faint */
    --hover: rgba(0, 0, 0, 0.04);
    --accent: #b35650;
@@ -170,14 +174,6 @@
       --syn-selection: rgba(0, 80, 200, 0.28);
    }
 }
-@media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
-   :root {
-      --fg-2: #ccc;
-      --muted: #aaa;
-      --faint: #777;
-      --border: #999;
-   }
-}
 
 /* Dark mode — token reassignments only. The per-element dark rules
    (a {color}) stay in styles.css. Screen only, like every dark block: paper is
@@ -252,11 +248,17 @@
       --glass-border: var(--border);
    }
 }
-/* The configuration editor's colors under high contrast in the dark theme
-   (D214): after the dark block, since a dark high-contrast block
-   before it loses to it in source order. */
+/* High contrast in the dark theme: the secondary inks, and the configuration
+   editor's colors (D214). After the dark block, which sets the same :root
+   tokens at the same specificity: a block before it loses to it in source
+   order. */
 @media screen and (prefers-contrast: more) and (prefers-color-scheme: dark) {
    :root {
+      --fg-2: #ccc;
+      --muted: #aaa;
+      --faint: #777;
+      --border: #999;
+      --selection: #4a4a48; /* --fg on it at 5.4:1 */
       --syn-key: #a9d4ff;
       --syn-string: #c4e5ca;
       --syn-number: #90e2e1;

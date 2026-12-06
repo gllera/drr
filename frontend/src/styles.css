@@ -4634,7 +4634,7 @@ dialog.srr-dialog {
 
 /* Selection */
 ::selection {
-   background: var(--faint);
+   background: var(--selection);
 }
 
 /* Dark mode — component-level overrides only; token reassignments and the dark

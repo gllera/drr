@@ -170,6 +170,74 @@ describe("browser: a11y (axe-core)", () => {
       }
    })
 
+   // High contrast raises the secondary inks (tokens.css) in both themes. Its dark
+   // block sets the same :root tokens as the dark theme's block, at the same
+   // specificity, so it must come after it in source order: written before it,
+   // it lost, and dark high contrast kept the dark theme's low-contrast inks.
+   // The selection, --faint elsewhere, has its own color there, or the lifted
+   // --faint would leave selected text under 3:1.
+   it("high contrast raises the secondary inks in the dark theme as in the light", async () => {
+      const [page, close] = await open()
+      const TOKENS = ["--fg-2", "--muted", "--faint", "--border"]
+      // Each token's color, --bg's, --fg's and the selection's, as computed rgb channels.
+      const read = () =>
+         page.evaluate((names: string[]) => {
+            const probe = document.createElement("div")
+            document.body.append(probe)
+            const channels = (css: string) => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
+            const rgb = (name: string) => {
+               probe.style.color = `var(${name})`
+               return channels(getComputedStyle(probe).color)
+            }
+            const out = {
+               bg: rgb("--bg"),
+               fg: rgb("--fg"),
+               inks: names.map(rgb),
+               selection: channels(getComputedStyle(document.body, "::selection").backgroundColor),
+            }
+            probe.remove()
+            return out
+         }, TOKENS)
+      const lum = (c: number[]) => {
+         const [r, g, b] = c.map((v) => {
+            const s = v / 255
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+         })
+         return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const ratio = (a: number[], b: number[]) => {
+         const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p)
+         return (x + 0.05) / (y + 0.05)
+      }
+      try {
+         const seen: Record<string, Awaited<ReturnType<typeof read>>> = {}
+         for (const scheme of ["light", "dark"])
+            for (const contrast of ["no-preference", "more"]) {
+               await page.emulateMediaFeatures([
+                  { name: "prefers-color-scheme", value: scheme },
+                  { name: "prefers-contrast", value: contrast },
+               ])
+               const theme = `${scheme}/${contrast}`
+               seen[theme] = await read()
+               // Selected text stays legible in every theme (the selection is --faint but in dark high contrast).
+               expect(ratio(seen[theme].fg, seen[theme].selection), `${theme} selected text`).toBeGreaterThanOrEqual(
+                  4.5,
+               )
+            }
+         for (const scheme of ["light", "dark"]) {
+            const plain = seen[`${scheme}/no-preference`]
+            const more = seen[`${scheme}/more`]
+            expect(more.bg, `${scheme} --bg`).toEqual(plain.bg)
+            TOKENS.forEach((t, i) => expect(more.inks[i], `${scheme} ${t}`).not.toEqual(plain.inks[i]))
+            // The two inks that carry text reach 7:1 (WCAG AAA) on the page under high contrast.
+            expect(ratio(more.inks[0], more.bg), `${scheme} --fg-2`).toBeGreaterThanOrEqual(7)
+            expect(ratio(more.inks[1], more.bg), `${scheme} --muted`).toBeGreaterThanOrEqual(7)
+         }
+      } finally {
+         await close()
+      }
+   })
+
    it("the reader surface has no serious/critical violations", async () => {
       const [page, close] = await open()
       try {
