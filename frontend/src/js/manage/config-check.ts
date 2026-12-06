@@ -21,11 +21,13 @@
 // nothing; the newer text is posted without waiting for it. Only the newest check's answer is shown.
 //
 // Marks: a check tracks every line of the text it posts (ed.track), so its answer's lines map to
-// where those lines are now, whatever was edited during the flight. An error at a line past the
-// posted text's last line marks that last line; one at line 0 is listed only. The marks go to the
-// paint (setMarks: 0-based lines) and follow their lines through every later change, undo and redo
-// included, until the next answer replaces them; a marked line deleted takes its mark with it (the
-// paint is told only when a mark moves). A failed check keeps the marks found before it.
+// where those lines are now, whatever was edited during the flight. Its answer keeps the lines its
+// errors name and releases the others; a check dropped or failed releases them all, and an answer
+// releases those of the errors it replaces, so the edits stop paying for them at once. An error at
+// a line past the posted text's last line marks that last line; one at line 0 is listed only. The
+// marks go to the paint (setMarks: 0-based lines) and follow their lines through every later change,
+// undo and redo included, until the next answer replaces them; a marked line deleted takes its mark
+// with it (the paint is told only when a mark moves). A failed check keeps the marks found before it.
 //
 // The status line (el), left of Review: empty, `Checking…`, `No errors · 3 changes` (`1 change`,
 // or `No errors` for a plan with nothing to apply), `2 errors` (`1 error`), a button that lists the
@@ -50,7 +52,7 @@
 
 import { ApiError } from "../api"
 import { errText } from "./api"
-import type { FoldEditor } from "./config-editor"
+import type { FoldEditor, Tracked } from "./config-editor"
 import type { Mark, Paint } from "./config-paint"
 import { h } from "./kit"
 import type { ConfigError, ConfigErrorsView, ConfigPlanView } from "./types"
@@ -75,17 +77,21 @@ const DELAY_MS = 800
 // The status line's states.
 type State = "" | "checking" | "ok" | "errors" | "conflicts" | "failed"
 
-// An error of the answer shown, its line followed: at() is its 0-based line now, -1 once deleted;
-// null for an error with no line.
+// An error of the answer shown, its line followed: at.line() is its 0-based line now, -1 once
+// deleted; null for an error with no line.
 interface Found {
    message: string
-   at: (() => number) | null
+   at: Tracked | null
 }
 
-// The check in flight: its text, and a reader of each of its lines.
+// The check in flight: its text, and each of its lines followed.
 interface Flight {
    text: string
-   lines: (() => number)[]
+   lines: Tracked[]
+}
+
+const releaseAll = (ts: Iterable<Tracked | null>): void => {
+   for (const t of ts) t?.release()
 }
 
 export function liveCheck(o: CheckOpts): LiveCheck {
@@ -138,8 +144,9 @@ export function liveCheck(o: CheckOpts): LiveCheck {
          disposed = true
          off()
          stopTimer()
+         releaseAll(flight?.lines ?? [])
          flight = null
-         found = []
+         drop()
          region.remove()
       },
    }
@@ -164,6 +171,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
    function abandon(): void {
       waiting = false
       if (flight === null) return
+      releaseAll(flight.lines)
       flight = null
       show(...answered)
    }
@@ -172,7 +180,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
    function remark(): void {
       const now: Mark[] = []
       for (const f of found) {
-         const line = f.at?.() ?? -1
+         const line = f.at?.line() ?? -1
          if (line >= 0) now.push({ line, message: f.message })
       }
       if (
@@ -187,7 +195,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
    // The errors of the answer shown, as listErrors lists them: each at its 1-based line now, 0 for
    // one with no line or whose line was deleted.
    function shownErrors(): ConfigError[] {
-      return found.map((f) => ({ line: (f.at?.() ?? -1) + 1, message: f.message }))
+      return found.map((f) => ({ line: (f.at?.line() ?? -1) + 1, message: f.message }))
    }
 
    function changed(): void {
@@ -199,7 +207,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
          // Nothing to check: the store's own document.
          answered = ["", ""]
          checkedText = null
-         found = []
+         drop()
          abandon()
          remark()
          show(...answered)
@@ -230,7 +238,8 @@ export function liveCheck(o: CheckOpts): LiveCheck {
    }
 
    function send(text: string): void {
-      const n = text.split("\n").length
+      let n = 1
+      for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) n++
       const f: Flight = { text, lines: Array.from({ length: n }, (_, i) => ed.track(i)) }
       flight = f
       show("checking", "Checking…")
@@ -268,6 +277,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
          return
       }
       // No check: the marks found before stay, and the text is checked again after its next change.
+      releaseAll(f.lines)
       answered = ["failed", `Not checked: ${reason(e)}`]
       checkedText = null
       show(...answered)
@@ -279,10 +289,13 @@ export function liveCheck(o: CheckOpts): LiveCheck {
       answered = status
       checkedText = posted = f.text
       const last = f.lines.length
+      drop()
       found = errs.map((x) => ({
          message: x.message,
          at: Number.isInteger(x.line) && x.line > 0 ? f.lines[Math.min(x.line, last) - 1] : null,
       }))
+      const named = new Set(found.map((x) => x.at))
+      releaseAll(f.lines.filter((t) => !named.has(t)))
       remark()
       show(...answered)
    }
@@ -292,6 +305,12 @@ export function liveCheck(o: CheckOpts): LiveCheck {
       if (n === saidCount) return
       saidCount = n
       region.textContent = n === 0 ? "No errors" : counted(n, "error", "errors")
+   }
+
+   // The errors shown go, their lines no longer followed.
+   function drop(): void {
+      releaseAll(found.map((x) => x.at))
+      found = []
    }
 
    // A list the button opened goes, once: the text it was listed for changed.

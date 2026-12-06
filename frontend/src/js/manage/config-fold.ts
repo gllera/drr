@@ -85,10 +85,10 @@
 // that ends the span ends at the span's end only for a change inside it.
 // Each apply rebuilds the line starts and the regions in one linear pass each.
 //
-// Anchors are document offsets moved through every apply: one before the change
-// stays, one at or after its end moves by the delta (an insertion at the anchor
-// moves it after the inserted text), one inside a removal goes to its start.
-// load() kills them all (live becomes false; a dead anchor never moves again).
+// mapPos moves a document offset through a change: one before the change stays,
+// one at or after its end moves by the delta (an insertion at the offset moves it
+// after the inserted text), one inside a removal goes to its start. The editor
+// keeps its followed positions (an error link's line, spec §7) with it.
 //
 // Lines are 0-based here. The caches (hidden lines, rows, row starts, the
 // projection) are rebuilt lazily after a fold, a load, an apply or a scope set or
@@ -98,45 +98,46 @@ import type { Change } from "./config-history"
 
 export type Bias = "after" | "before"
 
-// A document offset the model keeps through every change (an error link's line, spec §7).
-export interface Anchor {
-   pos: number
-   live: boolean
-}
-
 // The scope's span of the text (D215): [from, to), whole lines.
 export interface Span {
    from: number
    to: number
 }
 
-const MAX_HINT = 80
 const SECTION = /^[^\s#:-][^:]*:[ \t]*(#.*)?$/
-const NAME_FIELD = /^[ \t]*(title|path|name):[ \t]*(.*?)\s*$/
-const OWN_FIELD = /^(title|path|name):/
-const BLOCK = /^[|>][+\-\d]{0,2}$/
 
 const indentOf = (l: string): number => l.length - l.replace(/^[ \t]+/, "").length
-const isBlank = (l: string): boolean => l.trim() === ""
-const isComment = (l: string): boolean => l.trim().startsWith("#")
+// A line of blanks only; a comment line (its first non-blank a #). The editing keys read lines with them too.
+export const isBlank = (l: string): boolean => l.trim() === ""
+export const isComment = (l: string): boolean => l.trim().startsWith("#")
 
-// D205's unquote: single quotes with '' as one quote, double quotes with \" as one.
-function unquote(s: string): string {
-   const t = s.trim()
-   if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1).replaceAll("''", "'")
-   if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1).replaceAll('\\"', '"')
-   return t
+// The offset each line of text starts at: 0, then each one after a "\n".
+export function lineStarts(text: string): number[] {
+   const starts = [0]
+   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1)
+   return starts
 }
 
-function cut(s: string): string {
-   const cs = Array.from(s)
-   return cs.length > MAX_HINT ? cs.slice(0, MAX_HINT - 1).join("") + "…" : s
+// The last index i < n whose value at(i) is at most x, over values that ascend (0 when none is): the
+// line holding an offset, the row holding a box offset or a line. Every such search is this one.
+export function lastAtMost(n: number, at: (i: number) => number, x: number): number {
+   let lo = 0
+   let hi = n - 1
+   while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (at(mid) <= x) lo = mid
+      else hi = mid - 1
+   }
+   return lo
 }
+
+// The display column after character ch at column c: one on, a tab to the next stop of 2.
+export const nextColumn = (c: number, ch: string): number => (ch === "\t" ? (Math.floor(c / 2) + 1) * 2 : c + 1)
 
 // Display columns: code points, tab stops of 2.
 export function columns(line: string): number {
    let c = 0
-   for (const ch of line) c = ch === "\t" ? (Math.floor(c / 2) + 1) * 2 : c + 1
+   for (const ch of line) c = nextColumn(c, ch)
    return c
 }
 
@@ -156,7 +157,6 @@ export class FoldModel {
    #indent: number[] = [0]
    #folded = new Set<number>()
    #view: View | null = null
-   #anchors: Anchor[] = []
    #scope: Span | null = null
    // Whether setScope unfolded the scope's head line, which folds again when the scope goes; a change
    // inside the span clears it.
@@ -172,8 +172,6 @@ export class FoldModel {
 
    load(text: string): void {
       this.#folded = new Set()
-      for (const a of this.#anchors) a.live = false
-      this.#anchors = []
       this.#scope = null
       this.#headUnfolded = false
       this.#setText(text)
@@ -182,9 +180,7 @@ export class FoldModel {
    #setText(text: string): void {
       this.#text = text
       this.#view = null
-      const starts = [0]
-      for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1)
-      this.#starts = starts
+      this.#starts = lineStarts(text)
       this.#computeRegions()
    }
 
@@ -284,14 +280,8 @@ export class FoldModel {
    }
 
    lineOf(pos: number): number {
-      let lo = 0
-      let hi = this.#starts.length - 1
-      while (lo < hi) {
-         const mid = (lo + hi + 1) >> 1
-         if (this.#starts[mid] <= pos) lo = mid
-         else hi = mid - 1
-      }
-      return lo
+      const starts = this.#starts
+      return lastAtMost(starts.length, (i) => starts[i], pos)
    }
 
    lineText(line: number): string {
@@ -443,14 +433,7 @@ export class FoldModel {
 
    // The last row whose start is <= p.
    #rowAt(v: View, p: number): number {
-      let lo = 0
-      let hi = v.rowStarts.length - 1
-      while (lo < hi) {
-         const mid = (lo + hi + 1) >> 1
-         if (v.rowStarts[mid] <= p) lo = mid
-         else hi = mid - 1
-      }
-      return lo
+      return lastAtMost(v.rowStarts.length, (i) => v.rowStarts[i], p)
    }
 
    // The row holding box offset p: the end row for an offset on it, where the document offset it maps
@@ -503,36 +486,24 @@ export class FoldModel {
       return v.rowStarts[r] + this.lineText(line).length === p ? line : -1
    }
 
+   // A folded top-level section's hint: its entry count, "(n)"; "" for any other line (a list entry's
+   // name is the editor's owner's, which reads the schema: config-editor.ts's entryName).
    hint(line: number): string {
       const end = this.regionEnd(line)
       if (end < 0) return ""
       const text = this.lineText(line).replace(/\r$/, "")
-      if (this.#indent[line] === 0 && this.#folded.has(line) && SECTION.test(text)) {
-         const first = this.#firstContent(line + 1, end)
-         if (first < 0) return ""
-         const ind = this.#indent[first]
-         const items = this.lineText(first).trim().startsWith("- ")
-         let n = 0
-         for (let k = first; k <= end; k++) {
-            const t = this.lineText(k)
-            if (isBlank(t) || isComment(t) || this.#indent[k] !== ind) continue
-            if (!items || t.trim().startsWith("- ")) n++
-         }
-         return `(${n})`
+      if (this.#indent[line] !== 0 || !this.#folded.has(line) || !SECTION.test(text)) return ""
+      const first = this.#firstContent(line + 1, end)
+      if (first < 0) return ""
+      const ind = this.#indent[first]
+      const items = this.lineText(first).trim().startsWith("- ")
+      let n = 0
+      for (let k = first; k <= end; k++) {
+         const t = this.lineText(k)
+         if (isBlank(t) || isComment(t) || this.#indent[k] !== ind) continue
+         if (!items || t.trim().startsWith("- ")) n++
       }
-      if (!text.trim().startsWith("- ")) return ""
-      const dash = this.#indent[line]
-      let fieldIndent = dash + 1
-      while (text[fieldIndent] === " " || text[fieldIndent] === "\t") fieldIndent++
-      if (OWN_FIELD.test(text.slice(fieldIndent))) return ""
-      for (let k = line + 1; k <= end; k++) {
-         if (this.#indent[k] !== fieldIndent) continue
-         const m = NAME_FIELD.exec(this.lineText(k).replace(/\r$/, ""))
-         if (!m) continue
-         if (m[2] === "" || BLOCK.test(m[2])) return ""
-         return cut(unquote(m[2]))
-      }
-      return ""
+      return `(${n})`
    }
 
    // The document change a box change makes: box [from, to) becomes text.
@@ -595,15 +566,14 @@ export class FoldModel {
          if (this.#end[l] >= 0 && this.#runEnd(l, false) === e) folded.add(l)
       }
       this.#folded = folded
-      for (const a of this.#anchors) a.pos = a.pos < from ? a.pos : a.pos >= to ? a.pos + delta : from
       return { from, to: from + text.length, text: old.slice(from, to) }
    }
+}
 
-   anchor(pos: number): Anchor {
-      const a = { pos: Math.max(0, Math.min(pos, this.#text.length)), live: true }
-      this.#anchors.push(a)
-      return a
-   }
+// A document offset moved through change c: one before it stays, one at or after its end moves by the
+// length c adds, one inside its removal goes to its start.
+export function mapPos(pos: number, c: Change): number {
+   return pos < c.from ? pos : pos >= c.to ? pos + c.text.length - (c.to - c.from) : c.from
 }
 
 // The change from prev to cur in box offsets: prev's [from, to) became text. The common prefix

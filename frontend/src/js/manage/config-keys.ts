@@ -3,9 +3,9 @@
 // (config-editor.ts, D209). keyEdit says, DOM-free, what a key writes; editingKeys listens for the
 // keys on the editor and writes each edit as one undoable step through the editor's edit().
 //
-// keyEdit(key, doc). The document is its text, the selection in its offsets, its folded lines, the
-// editor's indentation regions (regionEnd, config-fold.ts's: no YAML parse) and the section on show
-// (D215's span, null at the root). Lines are 0-based. The edit is [from, to) of the text becoming
+// keyEdit(key, doc). The document (the editor's doc() snapshot) is its text, the selection in its
+// offsets, its folded lines, the editor's indentation regions (regionEnd, config-fold.ts's: no YAML
+// parse) and the section on show (D215's span, null at the root). The end row is decided once, first. Lines are 0-based. The edit is [from, to) of the text becoming
 // text, the selection after it (offsets in the new text) and the lines to fold again after it
 // (numbered in the new text). null means the key writes nothing (no neighbour, an edge, nothing to
 // outdent): the key is still claimed. Every edit stays inside the span, so the editor keeps the
@@ -68,21 +68,16 @@
 //
 // No member of the document is named here.
 
-import { columns } from "./config-fold"
-import { letterOf, modified, onMac, type FoldEditor } from "./config-editor"
+import { columns, isBlank, isComment, lastAtMost, lineStarts } from "./config-fold"
+import { letterOf, modified, onMac, type FoldEditor, type Snapshot } from "./config-editor"
 import { h } from "./kit"
 import { CONFIG_TAB_KEY } from "../keys"
 import { lsGet, lsSet } from "../storage"
 
 export type EditKey = "enter" | "indent" | "outdent" | "comment" | "up" | "down"
 
-export interface Doc {
-   text: string
-   sel: [number, number] // document offsets, start <= end
-   folded: number[] // the folded lines, 0-based
-   regionEnd(line: number): number // the last line of the region a line starts; -1 for none
-   span: { from: number; to: number } | null // the section on show (D215), null at the root
-}
+// The document keyEdit reads: the editor's snapshot (FoldEditor.doc()).
+export type Doc = Snapshot
 
 export interface Edit {
    from: number
@@ -107,33 +102,24 @@ const OPENER = new RegExp(String.raw`^( *(?:- +)*)${KEY}(?: +[|>][-+0-9]*)?${COM
 // it.
 const BARE_KEY = new RegExp(String.raw`^ *${KEY}${COMMENT_TAIL} *$`)
 
+// Spaces only: a tab is never indentation here (YAML refuses one there).
 const indentOf = (s: string): number => s.length - s.replace(/^ */, "").length
-const isBlank = (s: string): boolean => s.trim() === ""
-const isComment = (s: string): boolean => s.trimStart().startsWith("#")
 
 // A document's lines, and what keyEdit reads of it: the span's first and last lines, and its folded
 // lines inside them, in order.
 class Ctx {
-   readonly starts: number[] = [0]
+   readonly starts: number[]
    readonly first: number
    readonly last: number
    readonly folded: number[]
    constructor(readonly d: Doc) {
-      const t = d.text
-      for (let i = t.indexOf("\n"); i >= 0; i = t.indexOf("\n", i + 1)) this.starts.push(i + 1)
+      this.starts = lineStarts(d.text)
       this.first = d.span === null ? 0 : this.of(d.span.from)
       this.last = d.span === null ? this.starts.length - 1 : this.of(d.span.to)
       this.folded = d.folded.filter((f) => f >= this.first && f <= this.last).sort((a, b) => a - b)
    }
    of(pos: number): number {
-      let lo = 0
-      let hi = this.starts.length - 1
-      while (lo < hi) {
-         const mid = (lo + hi + 1) >> 1
-         if (this.starts[mid] <= pos) lo = mid
-         else hi = mid - 1
-      }
-      return lo
+      return lastAtMost(this.starts.length, (i) => this.starts[i], pos)
    }
    start(l: number): number {
       return this.starts[l]
@@ -147,7 +133,7 @@ class Ctx {
    isFolded(l: number): boolean {
       return this.folded.includes(l)
    }
-   // A line a fold hides: the caret's only on the end row.
+   // A line a fold hides: the caret's only on the end row (keyEdit).
    hidden(l: number): boolean {
       return this.folded.some((f) => f < l && l <= this.d.regionEnd(f))
    }
@@ -159,14 +145,22 @@ class Ctx {
 
 export function keyEdit(key: EditKey, d: Doc): Edit | null {
    const c = new Ctx(d)
+   const [a, b] = d.sel
+   // The end row (the empty row under a hidden last line) is a line after the text, as text typed
+   // there goes on a line of its own (config-fold.ts's boxChange): Enter starts one more, as the box's
+   // own line break does there, and Tab puts its spaces on a line of their own; every other key has no
+   // line there to act on (the line above it is hidden).
+   if (a === b && c.hidden(c.of(a))) {
+      if (key === "enter") return insert(b, "\n\n")
+      if (key === "indent") return insert(b, "\n" + " ".repeat(UNIT))
+      return null
+   }
    switch (key) {
       case "enter":
          return enter(c)
       case "indent":
          return indent(c)
       case "outdent":
-         // On the end row there is no line to outdent: the line above it is hidden.
-         if (d.sel[0] === d.sel[1] && c.hidden(c.of(d.sel[0]))) return null
          return lineEdit(c, touched(c), (s) => {
             const n = Math.min(UNIT, indentOf(s))
             return n > 0 ? { col: 0, del: n, ins: "" } : null
@@ -188,7 +182,6 @@ function insert(pos: number, text: string, fold: number[] = []): Edit {
 function enter(c: Ctx): Edit | null {
    const [a, b] = c.d.sel
    const l = c.of(a)
-   if (a === b && c.hidden(l)) return insert(b, "\n\n")
    const before = c.d.text.slice(c.start(l), a)
    const atEnd = b === c.end(c.of(b))
    const ind = " ".repeat(indentOf(before))
@@ -241,8 +234,6 @@ function indent(c: Ctx): Edit | null {
    const lb = c.of(b)
    const whole = a < b && a === c.start(la) && b === c.end(la)
    if (lb === la && !whole) {
-      // The end row: its spaces go on a line of their own after the hidden last line.
-      if (a === b && c.hidden(la)) return insert(b, "\n" + " ".repeat(UNIT))
       const col = columns(c.d.text.slice(c.start(la), a))
       const text = " ".repeat(UNIT - (col % UNIT))
       return { from: a, to: b, text, sel: [a + text.length, a + text.length], fold: [] }
@@ -252,7 +243,6 @@ function indent(c: Ctx): Edit | null {
 
 function comment(c: Ctx): Edit | null {
    const [first, last] = touched(c)
-   if (c.hidden(first)) return null
    const lines: number[] = []
    for (let l = first; l <= last; l++) if (!isBlank(c.text(l))) lines.push(l)
    if (lines.length === 0) return null
@@ -383,7 +373,6 @@ function move(c: Ctx, dir: "up" | "down"): Edit | null {
    let first = c.of(a)
    let lastLine = c.of(b)
    if (b > a && lastLine > first && b === c.start(lastLine)) lastLine--
-   if (c.hidden(first)) return null
    while (first < lastLine && isBlank(c.text(first))) first++
    const l = headOf(c, first)
    if (l < 0) return null
@@ -495,14 +484,7 @@ export function editingKeys(ed: FoldEditor): EditingKeys {
                said.textContent = focus ? "Tab moves the focus" : "Tab indents"
                return
             }
-            const sc = ed.scope()
-            const r = keyEdit(k, {
-               text: ed.text(),
-               sel: ed.selection(),
-               folded: ed.folded().map((l) => l - 1),
-               regionEnd: (l) => ed.regionEnd(l),
-               span: sc === null ? null : { from: sc.from, to: sc.to },
-            })
+            const r = keyEdit(k, ed.doc())
             if (r !== null) ed.edit(r.from, r.to, r.text, { sel: r.sel, fold: r.fold })
          },
          { signal: ac.signal },

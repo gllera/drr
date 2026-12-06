@@ -5,12 +5,16 @@
 // The DOM:
 //   div.srr-config-editor
 //     div.srr-config-margin[aria-hidden] > div.srr-config-rows (translated by -scrollTop)
-//       div.srr-config-row[data-row][data-line]: span.srr-config-num, span.srr-config-arrow[data-line]
+//       div.srr-config-row[data-row][data-line]: span.srr-config-mark[title] on a marked line (setMarks),
+//         span.srr-config-num, span.srr-config-arrow[data-line]
 //     div.srr-config-main
 //       textarea.srr-config-text[wrap=off][aria-describedby=srr-config-desc-<n>]
 //       div.srr-config-overlay[aria-hidden] > div.srr-config-hints (translated by both scrolls)
 //         span.srr-config-fold-line: span.srr-config-fold-text (the folded line's text, hidden),
-//           span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name
+//           span.srr-config-fold-hint[data-row][data-line]: "⋯" and its span.srr-config-fold-name (a
+//             folded top-level section's entry count, the model's hint; else a list entry's name, the
+//             owner's entryName option; cut to 80 code points); .srr-config-marked[title] when a line
+//             its fold hides is marked
 //       (in the overlay too: span.srr-config-probe, the measure below, and the ruler
 //       span.srr-config-fold-line.srr-config-ruler, hidden and empty but while the hooks use it)
 //     p.srr-config-desc#srr-config-desc-<n>: the box's description, visually hidden (n counts the
@@ -106,13 +110,15 @@
 // navigation (config-nav.ts, D215) and the editing keys (config-keys.ts, D216) are views
 // over the editor, built on these alone. Lines are 0-based and offsets the document's (text()),
 // never the box's.
-//   - The elements: main (a layer under the box goes in it, before the box), the overlay (over the
-//     box's client area, clipped to it: what goes in it takes the pointer only where it says so) and
-//     the margin. geometry() is the measure of the last draw (the line height, the padding, the
+//   - The elements: main (holding the box), the overlay (over the box's client area, clipped to it:
+//     what goes in it takes the pointer only where it says so) and the margin. layer(el) puts a
+//     layer under the box (in main, before it) and places it as the overlay is placed: over the box's
+//     client area, sized at every draw, put back unscrolled at every placement; its removal is
+//     returned. geometry() is the measure of the last draw (the line height, the padding, the
 //     character width); drawnRows() the box rows drawn, and rowLine(row) the line a row shows (-1
 //     for the end row and past the rows), so a layer draws the margin's rows at its places.
 //   - The events, each on…(fn) returning its unsubscribe, dispose() dropping them all (and every
-//     track(), which reads -1 from then on); a listener that throws is reported (reportError) and
+//     track(), which reads -1 from then on, and every anchor, which falls back to its line number); a listener that throws is reported (reportError) and
 //     stops neither the editor nor the others. onDraw after every draw, onPlace at every placement
 //     (the box's scroll; every draw places), so a layer follows the scroll as the margin does.
 //     onChange after each document change (an edit, an undo, a redo, a replace, a load), never for
@@ -145,7 +151,9 @@
 //     as it is then; the caret goes after the text, its fold opened if it would hide it, and is
 //     scrolled into view. Nothing while read-only or during a composition, nor for the text
 //     already there: it answers whether it wrote.
-//   - selection() is the selection in the document, [start, end]. edit(from, to, text, {sel,
+//   - selection() is the selection in the document, [start, end]; doc() a DOM-free snapshot of the
+//     text, that selection, the folded lines (0-based), the regions and the scope's span, which
+//     config-keys.ts's keyEdit reads. edit(from, to, text, {sel,
 //     fold}) is the editing keys' write (D216) and ＋ New entry's, and replace's step: its
 //     text as given, then the lines `fold` (numbered after it) folded again and sel selected, its
 //     folds opened if they would hide it. Its undo closes the same folds again as replace's, and
@@ -155,12 +163,19 @@
 //     A redo folds the same lines again and selects sel. Nothing while read-only or during a
 //     composition, nor for the text already there: it answers whether it wrote.
 //   - track(line) follows a line through every change: an insertion at its start keeps it on its
-//     text, a removal of its line break before it joins it to the line above; it reads -1 once a
-//     change removes all its text and a line break beside it, and after a load. The readers are
-//     held weakly: one dropped stops costing the edits.
-//   - hintOf(line) is the drawn ⋯ hint of the (outermost) fold hiding a line; null when the line
-//     shows or that hint is not drawn. A draw replaces every hint, so a mark on one is put back on
-//     every onDraw.
+//     text, a removal of its line break before it joins it to the line above; its line() reads -1
+//     once a change removes all its text and a line break beside it, after a load, and once it is
+//     released (release(): it stops costing the edits at once). The editor keeps every followed
+//     position in one set, weakly held, a dropped one costing the edits until it is collected: the
+//     tracked lines' starts, and the error anchors' (anchor(n)), which never die and move as
+//     config-fold.ts's mapPos moves an offset (one inside a removal goes to its start) until a load.
+//   - setMarks(marks) takes the live check's marks (the paint's setMarks passes them on): each
+//     marked line, 0-based, and its messages. A drawn row whose line is marked gets
+//     span.srr-config-mark in its margin row, its title the line's messages, one per line; a drawn
+//     hint whose fold hides marked lines (the lines between its row's line and the next row's: it is
+//     their outermost fold) gets the class srr-config-marked and their messages in its title, in line
+//     order. Every draw draws them with the rows; setMarks moves them on the rows and hints drawn, in
+//     place. A line not drawn, outside the scope's span or past the text marks nothing.
 //   - describe(extra) puts its owner's sentence after the box's description (the keys of the
 //     assists it mounted, which this module does not name), in place of the one put there before;
 //     "" leaves the folding's alone. describedBy(id, on) is how a view names an element in the box's
@@ -185,10 +200,9 @@
 //     lineOf(from); regionEnd(line) the model's (a span line's ends within the span). select(from,
 //     to) selects document offsets: it leaves first when an end lies outside the span, opens the
 //     folds hiding either end, scrolls the selection's end into view and emits onCaret. enter,
-//     leave and select do nothing during a composition. The margin's numbers stay the document's,
-//     and hintOf(line) is null for a line outside the span.
+//     leave and select do nothing during a composition. The margin's numbers stay the document's.
 
-import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
+import { FoldModel, columns, diffText, lastAtMost, mapPos, nextColumn, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
 import { h } from "./kit"
 
@@ -206,7 +220,8 @@ export interface FoldEditor {
    focus(): void
    dispose(): void
    // The hooks (D214); lines are 0-based, offsets the document's (text()).
-   main: HTMLElement // .srr-config-main: a layer under the box goes in it, before the box
+   main: HTMLElement // .srr-config-main, holding the box
+   layer(el: HTMLElement): () => void // a layer under the box, placed as the overlay; returns its removal
    overlay: HTMLElement // .srr-config-overlay: over the box's client area
    margin: HTMLElement // .srr-config-margin
    geometry(): { lh: number; padTop: number; padLeft: number; cw: number }
@@ -226,8 +241,8 @@ export interface FoldEditor {
    // one "other" step, hidden lines included, then o.sel selected (offsets after it) and the lines
    // o.fold folded again; false when nothing was written (read-only, composing, the text already there)
    edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): boolean
-   track(line: number): () => number // the line now; -1 once deleted
-   hintOf(line: number): HTMLElement | null // the drawn ⋯ hint of the fold hiding a line
+   track(line: number): Tracked // a line followed through every change
+   setMarks(marks: ReadonlyMap<number, readonly string[]>): void // the marked lines' messages
    describe(extra: string): void // the owner's sentence after the description's, in place of the last
    describedBy(id: string, on: boolean): void // an element's id put in the box's aria-describedby, or taken out
    // The scope (D215): the box shows one section alone.
@@ -237,10 +252,22 @@ export interface FoldEditor {
    onScope(fn: () => void): () => void // after the scope is set, cleared or dropped
    regionEnd(line: number): number // the last line of the region a line starts; -1 for none
    select(from: number, to: number): void // select document offsets, shown
+   doc(): Snapshot // the document as a DOM-free reader takes it (config-keys.ts's keyEdit)
+}
+
+// A snapshot of the document for a DOM-free reader (doc(): config-keys.ts's keyEdit).
+export interface Snapshot {
+   text: string
+   sel: [number, number] // document offsets, start <= end
+   folded: number[] // the folded lines, 0-based
+   regionEnd(line: number): number // the last line of the region a line starts; -1 for none
+   span: { from: number; to: number } | null // the section on show (D215), null at the root
 }
 
 const AROUND = 50
 const PROBE = 64
+// A hint's name is cut to this many code points, "…" its last.
+const MAX_HINT = 80
 const DESCRIPTION =
    "List entries are folded. Expand all shows every line. " +
    "Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it."
@@ -282,9 +309,18 @@ interface Written {
    fold: number[]
    close: number[]
 }
-// A line track() follows: its line's start, -1 once deleted.
-interface Tracked {
+// A line track() follows: line() is the line now, -1 once deleted, after a load or once released.
+export interface Tracked {
+   line(): number
+   release(): void
+}
+// A position the editor keeps through every change (a tracked line's start, an error anchor's): -1
+// once gone. A tracked line's dies with its line and stays on line starts; an anchor's never dies
+// (mapPos: one inside a removal goes to its start). ref is its entry in the set.
+interface Kept {
    pos: number
+   dies: boolean
+   ref: WeakRef<Kept>
 }
 // The caret APIs that resolve a point to a text offset (Chrome has both, jsdom neither).
 type Hit = Document & {
@@ -319,7 +355,42 @@ const cpBefore = (s: string, o: number): number =>
    o >= 2 && /[\udc00-\udfff]/.test(s[o - 1]) && /[\ud800-\udbff]/.test(s[o - 2]) ? 2 : 1
 const cpAt = (s: string, o: number): number => ((s.codePointAt(o) ?? 0) > 0xffff ? 2 : 1)
 
-export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
+// Whether the layout gives a Range its box (jsdom does not); each editor and paint asks once.
+export const rangeRects = (): boolean =>
+   typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect === "function"
+// The viewport box of [a, b) of a text node.
+function rectOf(t: Text, a: number, b: number): DOMRect {
+   const r = document.createRange()
+   r.setStart(t, a)
+   r.setEnd(t, b)
+   return r.getBoundingClientRect()
+}
+// The viewport x of the caret at offset off of a text node, where the layout puts it: a collapsed
+// range's box, else (a collapsed range with no box) the edge of the character beside it; null with
+// none (no layout). The editor's ruler and the paint's rows are read with it.
+export function caretLeft(t: Text, off: number): number | null {
+   const at = rectOf(t, off, off)
+   if (at.height > 0) return at.left
+   if (off > 0) {
+      const b = rectOf(t, off - 1, off)
+      if (b.height > 0) return b.right
+   }
+   if (off < t.length) {
+      const b = rectOf(t, off, off + 1)
+      if (b.height > 0) return b.left
+   }
+   return null
+}
+
+// A name cut to MAX_HINT code points.
+function cut(s: string): string {
+   const cs = Array.from(s)
+   return cs.length > MAX_HINT ? cs.slice(0, MAX_HINT - 1).join("") + "…" : s
+}
+
+// o.now is the history's clock; o.entryName(line) a folded list entry's name for its hint (the owner's,
+// which reads the schema: config-doors.ts's entryName), "" for none.
+export function foldEditor(o: { now?: () => number; entryName?: (line: number) => string } = {}): FoldEditor {
    const now = o.now ?? (() => performance.now())
    const model = new FoldModel()
    const history = new History<Written>()
@@ -361,9 +432,14 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    let padLeft = 0
    let cw = 0
    let drawn: [number, number] = [0, -1]
+   // The layers under the box (layer()), placed as the overlay is.
+   const layers = new Set<HTMLElement>()
+   // The marks (setMarks): each marked line's messages, in line order.
+   let marks: ReadonlyMap<number, readonly string[]> = new Map()
    // It redraws the rows when the box's size changes (one with no height draws none, see draw).
    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw())
-   // The hooks' listeners, and the lines tracked (weakly: a reader dropped costs the edits nothing).
+   // The hooks' listeners, and the positions kept (weakly: a reader dropped costs the edits nothing
+   // once collected; one released, at once).
    const hooks = {
       draw: new Listeners<[]>(),
       place: new Listeners<[number, number]>(),
@@ -372,14 +448,24 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       composition: new Listeners<[boolean]>(),
       scope: new Listeners<[]>(),
    }
-   const tracked = new Set<WeakRef<Tracked>>()
-   // Every track() reads -1 from now on.
+   const kept = new Set<WeakRef<Kept>>()
+   function keep(pos: number, dies: boolean): Kept {
+      const k = { pos, dies } as Kept
+      k.ref = new WeakRef(k)
+      kept.add(k.ref)
+      return k
+   }
+   const release = (k: Kept): void => {
+      k.pos = -1
+      kept.delete(k.ref)
+   }
+   // Every position kept is gone from now on: a track() reads -1, an anchor its line number.
    const untrack = (): void => {
-      for (const ref of tracked) {
-         const t = ref.deref()
-         if (t !== undefined) t.pos = -1
+      for (const ref of kept) {
+         const k = ref.deref()
+         if (k !== undefined) k.pos = -1
       }
-      tracked.clear()
+      kept.clear()
    }
    // Whether a scope was last reported (onScope): a change that drops it reports it after its
    // onChange.
@@ -423,16 +509,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
 
    // The row showing a document position (a hidden one: its fold's first line).
    function rowOfDoc(pos: number): number {
-      const line = model.lineOf(pos)
       const rows = model.rows()
-      let lo = 0
-      let hi = rows[rows.length - 1] < 0 ? rows.length - 2 : rows.length - 1
-      while (lo < hi) {
-         const mid = (lo + hi + 1) >> 1
-         if (rows[mid] <= line) lo = mid
-         else hi = mid - 1
-      }
-      return lo
+      // The end row (-1) is no line's.
+      const n = rows[rows.length - 1] < 0 ? rows.length - 1 : rows.length
+      return lastAtMost(n, (i) => rows[i], model.lineOf(pos))
    }
 
    function measure(): void {
@@ -465,14 +545,49 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       return [clamp(Math.floor(top / lh)), clamp(Math.ceil((top + ch) / lh) - 1)]
    }
 
+   // An element over the box's client area, as the overlay and the layers are (CSSOM).
+   function cover(e: HTMLElement): void {
+      e.style.left = `${box.offsetLeft + box.clientLeft}px`
+      e.style.top = `${box.offsetTop + box.clientTop}px`
+      e.style.width = `${box.clientWidth}px`
+      e.style.height = `${box.clientHeight}px`
+   }
+   // An element put back unscrolled (a browser's find may scroll an overflow: hidden box).
+   function unscroll(e: HTMLElement): void {
+      if (e.scrollTop !== 0) e.scrollTop = 0
+      if (e.scrollLeft !== 0) e.scrollLeft = 0
+   }
+
    function place(): void {
       rowsEl.style.transform = `translateY(${box.offsetTop + box.clientTop - box.scrollTop}px)`
       hintsEl.style.transform = `translate(${-box.scrollLeft}px, ${-box.scrollTop}px)`
-      for (const e of [margin, overlay]) {
-         if (e.scrollTop !== 0) e.scrollTop = 0
-         if (e.scrollLeft !== 0) e.scrollLeft = 0
-      }
+      for (const e of [margin, overlay, ...layers]) unscroll(e)
       hooks.place.emit(box.scrollTop, box.scrollLeft)
+   }
+
+   // A margin row's mark: span.srr-config-mark, its line's messages in its title; "" for a line not
+   // marked.
+   const markOf = (line: number): HTMLElement | "" => {
+      const msgs = marks.get(line)
+      return msgs === undefined ? "" : h("span", { class: "srr-config-mark", title: msgs.join("\n") })
+   }
+   // A folded row's hint marked with the messages of the lines its fold hides, the lines up to the next
+   // row's (past the last row: up to the last line shown), in line order; unmarked for none.
+   function markHint(hint: HTMLElement, r: number): void {
+      const out: string[] = []
+      if (marks.size > 0) {
+         const rows = model.rows()
+         const next = r + 1 < rows.length && rows[r + 1] >= 0 ? rows[r + 1] : lastLine() + 1
+         for (const [l, msgs] of marks) if (l > rows[r] && l < next) out.push(...msgs)
+      }
+      hint.classList.toggle("srr-config-marked", out.length > 0)
+      if (out.length > 0) hint.title = out.join("\n")
+      else hint.removeAttribute("title")
+   }
+   // The last line the box shows from: the span's under a scope, else the text's.
+   function lastLine(): number {
+      const s = model.scope()
+      return s === null ? model.lineCount() - 1 : model.lineOf(s.to)
    }
 
    // draw draws the rows in view and around them, and says whether it did.
@@ -494,19 +609,21 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          const row = h(
             "div",
             { class: "srr-config-row", "data-row": r, "data-line": num },
+            markOf(line),
             h("span", { class: "srr-config-num" }, num),
             h("span", { class: "srr-config-arrow", "data-line": num }, glyph),
          )
          row.style.top = top
          rowFrag.append(row)
          if (!folded) continue
-         const name = model.hint(line)
+         const name = model.hint(line) || cut(o.entryName?.(line) ?? "")
          const hint = h(
             "span",
             { class: "srr-config-fold-hint", "data-row": r, "data-line": num },
             name === "" ? "⋯" : "⋯ ",
             name === "" ? "" : h("span", { class: "srr-config-fold-name" }, name),
          )
+         markHint(hint, r)
          // After a hidden copy of the line's text, the layout starts the hint where the box's line
          // ends, whatever its glyphs' widths (a wide CJK glyph, an emoji from a fallback font).
          const at = h(
@@ -522,10 +639,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       rowsEl.replaceChildren(rowFrag)
       hintsEl.replaceChildren(hintFrag)
       margin.style.setProperty("--digits", String(String(model.lineCount()).length))
-      overlay.style.left = `${box.offsetLeft + box.clientLeft}px`
-      overlay.style.top = `${box.offsetTop + box.clientTop}px`
-      overlay.style.width = `${box.clientWidth}px`
-      overlay.style.height = `${box.clientHeight}px`
+      for (const e of [overlay, ...layers]) cover(e)
       place()
       hooks.draw.emit()
       return true
@@ -617,31 +731,30 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       hooks.scope.emit()
    }
 
-   // apply applies a document change to the model and moves the lines tracked through it. A line is
-   // deleted when the change removes all its text and a line break beside it; one whose line break
-   // before it goes, its text kept, joins the line above; one that gets an insertion at its start
-   // keeps its text, after the insertion.
+   // apply applies a document change to the model and moves the positions kept through it (mapPos).
+   // A tracked line is deleted when the change removes all its text and a line break beside it; one
+   // whose line break before it goes, its text kept, joins the line above; one that gets an insertion
+   // at its start keeps its text, after the insertion.
    function apply(c: Change): Change {
       const old = model.text
       const inverse = model.apply(c)
-      const delta = c.text.length - (c.to - c.from)
-      for (const ref of tracked) {
-         const t = ref.deref()
-         if (t === undefined) {
-            tracked.delete(ref)
+      for (const ref of kept) {
+         const k = ref.deref()
+         if (k === undefined) {
+            kept.delete(ref)
             continue
          }
-         const s = t.pos
-         if (c.from <= s && s <= c.to) {
+         const s = k.pos
+         if (k.dies && c.from <= s && s <= c.to) {
             const nl = old.indexOf("\n", s)
             const e = nl < 0 ? old.length : nl
             if (c.to > e || (c.from < s && c.to >= e)) {
-               t.pos = -1
-               tracked.delete(ref)
+               release(k)
                continue
             }
          }
-         t.pos = model.lineStart(model.lineOf(s < c.from ? s : s >= c.to ? s + delta : c.from))
+         const p = mapPos(s, c)
+         k.pos = k.dies ? model.lineStart(model.lineOf(p)) : p
       }
       return inverse
    }
@@ -986,26 +1099,16 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          ruler.textContent = ""
       }
    }
-   const rangeRects = typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect === "function"
-   // The box of [a, b) of the ruler's text.
-   const rectOf = (t: Text, a: number, b: number): DOMRect => {
-      const r = document.createRange()
-      r.setStart(t, a)
-      r.setEnd(t, b)
-      return r.getBoundingClientRect()
-   }
-
+   const rects = rangeRects()
    // The distance from a row's text start to the caret at its offset col: where the layout puts it,
    // else code points × the character width (no layout: jsdom).
    function widthTo(text: string, row: number, col: number): number {
       if (col <= 0) return 0
       const est = columns(text.slice(0, col)) * cw
-      if (!rangeRects) return est
+      if (!rects) return est
       return measured(text, row, (t) => {
-         const at = rectOf(t, col, col)
-         if (at.height > 0) return at.left - ruler.getBoundingClientRect().left
-         const upTo = rectOf(t, 0, col)
-         return upTo.height > 0 ? upTo.right - ruler.getBoundingClientRect().left : est
+         const x = caretLeft(t, col)
+         return x === null ? est : x - ruler.getBoundingClientRect().left
       })
    }
 
@@ -1019,7 +1122,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    function colAt(text: string, row: number, x: number, clientX: number, clientY: number): number | null {
       const half = cw / 2
       const hit = document as Hit
-      if (text !== "" && rangeRects && (hit.caretPositionFromPoint || hit.caretRangeFromPoint)) {
+      if (text !== "" && rects && (hit.caretPositionFromPoint || hit.caretRangeFromPoint)) {
          const col = measured(text, row, (t): number | null | undefined => {
             const r = ruler.getBoundingClientRect()
             if (r.width <= 0) return undefined
@@ -1063,7 +1166,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       let at = 0
       let i = 0
       for (const ch of text) {
-         at = ch === "\t" ? (Math.floor(at / 2) + 1) * 2 : at + 1
+         at = nextColumn(at, ch)
          if (c < at) return i
          i += ch.length
       }
@@ -1111,10 +1214,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       collapseAll: () => refold(() => model.foldAll()),
       openNotes: (isNote) => refold(() => model.unfoldNotes(isNote)),
       anchor(n: number): (select: boolean) => void {
-         const a: Anchor = model.anchor(model.lineStart(lineIn(n)))
+         const a = keep(model.lineStart(lineIn(n)), false)
          return (select) => {
             if (composing) return
-            const line = a.live ? model.lineOf(a.pos) : lineIn(n)
+            const line = a.pos >= 0 ? model.lineOf(a.pos) : lineIn(n)
             if (outside(model.lineStart(line))) unscope()
             model.unfoldHiding(line)
             const s = model.lineStart(line)
@@ -1137,6 +1240,16 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       main,
       overlay,
       margin,
+      layer(el: HTMLElement): () => void {
+         main.insertBefore(el, box)
+         layers.add(el)
+         cover(el)
+         unscroll(el)
+         return () => {
+            layers.delete(el)
+            el.remove()
+         }
+      },
       geometry: () => ({ lh, padTop, padLeft, cw }),
       drawnRows: () => [drawn[0], drawn[1]],
       rowLine(row: number): number {
@@ -1187,16 +1300,25 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          return [s.start, s.end]
       },
       edit,
-      track(line: number): () => number {
-         const t: Tracked = { pos: line >= 0 && line < model.lineCount() ? model.lineStart(line) : -1 }
-         if (t.pos >= 0) tracked.add(new WeakRef(t))
-         return () => (t.pos < 0 ? -1 : model.lineOf(t.pos))
+      track(line: number): Tracked {
+         const k: Kept | null = line >= 0 && line < model.lineCount() ? keep(model.lineStart(line), true) : null
+         return {
+            line: () => (k === null || k.pos < 0 ? -1 : model.lineOf(k.pos)),
+            release(): void {
+               if (k !== null) release(k)
+            },
+         }
       },
-      hintOf(line: number): HTMLElement | null {
-         if (!(line >= 0 && line < model.lineCount())) return null
-         const s = model.lineStart(line)
-         if (!hidden(s) || outside(s)) return null
-         return hintsEl.querySelector<HTMLElement>(`.srr-config-fold-hint[data-row="${rowOfDoc(s)}"]`)
+      setMarks(m: ReadonlyMap<number, readonly string[]>): void {
+         marks = new Map([...m].sort((p, q) => p[0] - q[0]))
+         // In place: no row is drawn again.
+         for (const row of rowsEl.querySelectorAll<HTMLElement>(".srr-config-row")) {
+            row.querySelector(".srr-config-mark")?.remove()
+            const mark = markOf(Number(row.dataset.line) - 1)
+            if (mark !== "") row.prepend(mark)
+         }
+         for (const hint of hintsEl.querySelectorAll<HTMLElement>(".srr-config-fold-hint"))
+            markHint(hint, Number(hint.dataset.row))
       },
       describe(extra: string): void {
          desc.textContent = extra === "" ? DESCRIPTION : `${DESCRIPTION} ${extra}`
@@ -1241,6 +1363,17 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          if (outside(sel.start) || outside(sel.end)) unscope()
          travel(sel)
          hooks.caret.emit()
+      },
+      doc(): Snapshot {
+         const s = toDoc(boxSel())
+         const span = model.scope()
+         return {
+            text: model.text,
+            sel: [s.start, s.end],
+            folded: model.foldedLines(),
+            regionEnd: (l) => model.regionEnd(l),
+            span: span === null ? null : { from: span.from, to: span.to },
+         }
       },
    }
 }

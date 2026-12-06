@@ -3,10 +3,11 @@
 // a comment line, a `tags: []` key, a tag item and a bool and a fixed choice added.
 import { describe, expect, it } from "vitest"
 
-import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
+import { doorAt, doorOfLine, entryName, headOf, isDash, samePath, words, type Door } from "./config-doors"
 import { FoldModel } from "./config-fold"
 import type { SchemaNode } from "./config-schema"
 import { scan } from "./config-syntax"
+import { DOC } from "../testkit/config-doc"
 import { SCHEMA } from "../testkit/config-schema"
 
 const TEXT = [
@@ -260,5 +261,27 @@ describe("dash doors (D215)", () => {
       const d = doorOfLine(s, schema, starts[1] + 5, (l) => end(l))
       expect(d).toMatchObject({ kind: "select", from: starts[1] })
       expect(text.slice(d!.from, d!.to)).toBe("  -")
+   })
+})
+
+// D209: a folded entry's ⋯ hint names it by its last label member (a feed's title, a category's path).
+describe("entryName (D209)", () => {
+   const name = (text: string, l: number): string =>
+      entryName(scan(text, SCHEMA), SCHEMA, l, new FoldModel(text).regionEnd(l))
+   it("names a list entry by its last label member, read as the codec reads it", () => {
+      expect(name(DOC, 30)).toBe("Alpha")
+      expect(name(DOC, 36)).toBe('Beta "B"')
+      expect(name(DOC, 20)).toBe("AI/Agents")
+      // The dash line holds the member itself: the folded line shows it.
+      expect(name(DOC, 39)).toBe("")
+      expect(name(DOC, 22)).toBe("")
+      // No list entry.
+      expect(name(DOC, 5)).toBe("")
+      expect(name(DOC, 11)).toBe("")
+   })
+   it("a comment is no part of the name; a block value and an empty one give none", () => {
+      expect(name("feeds:\n  - id: 1\n    title: Alpha # note\n", 1)).toBe("Alpha")
+      expect(name("feeds:\n  - id: 1\n    title: |\n      Alpha\n", 1)).toBe("")
+      expect(name("feeds:\n  - id: 1\n    title:\n    url: u\n", 1)).toBe("")
    })
 })

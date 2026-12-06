@@ -121,7 +121,7 @@
 // No member of the document is named here: what a place is comes from the schema passed in.
 
 import { doorAt, doorOfLine, hasPrefix, headOf, samePath, words, type Door } from "./config-doors"
-import { Listeners, modified, type FoldEditor } from "./config-editor"
+import { Listeners, modified, type FoldEditor, type Tracked } from "./config-editor"
 import { keysSentence } from "./config-keys"
 import type { Paint } from "./config-paint"
 import { nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
@@ -214,7 +214,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    const add = h("button", { class: "srr-config-new", type: "button", onclick: () => newEntryHere() }, "＋ New entry")
    // The entry ＋ last entered, until the next scope change: its editor level, and the head line of
    // the section ＋ was pressed in, followed through the edits.
-   let made: { e: Edit; head: () => number } | null = null
+   let made: { e: Edit; head: Tracked } | null = null
 
    const top = (): Level => levels[levels.length - 1]
    // ＋ takes no click while locked, or while the box on show is read-only (a spec holding a
@@ -539,8 +539,8 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       // A change (an undo of ＋, a redo) that took the entry ＋ entered away drops its scope: the
       // section ＋ was pressed in shows again, when its head line is still there.
       if (made?.e === e && !writing && lv === top() && e.ed.scope() === null) {
-         const line = made.head()
-         made = null
+         const line = made.head.line()
+         forget()
          if (line >= 0 && e.ed.regionEnd(line) >= 0) batch(() => back(e, line))
       }
       const i = levels.indexOf(lv)
@@ -566,7 +566,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
 
    function scoped(lv: Level, e: Edit): void {
       unhover(e)
-      made = null
+      forget()
       const sc = e.ed.scope()
       e.entered = sc !== null
       if (sc !== null && sc.from === sc.to) {
@@ -598,7 +598,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       batch(() => {
          const head = section === null ? null : e.ed.track(section.line)
          // Nothing written (read-only, composing): nothing entered.
-         if (!e.ed.edit(ins.at, ins.at, ins.text, { sel: ins.sel })) return
+         if (!e.ed.edit(ins.at, ins.at, ins.text, { sel: ins.sel })) return head?.release()
          const syn = e.paint.syntax()
          const L = syn.lines[ins.head]
          const door = L === undefined ? null : doorOf(e, L.start + L.indent)
@@ -608,7 +608,14 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          e.ed.focus()
          // Held after the enter, whose onScope clears it.
          if (entered && head !== null) made = { e, head }
+         else head?.release()
       })
+   }
+
+   // The entry ＋ entered is forgotten, its section's head line no longer followed.
+   function forget(): void {
+      made?.head.release()
+      made = null
    }
 
    // The section ＋ was pressed in, entered again after the change that took its entry away, the
@@ -710,6 +717,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          for (const f of lv.off) f()
          unhover(lv.edit!)
          ed.leave()
+         forget()
          ed.box.setAttribute("aria-label", rootLabel)
          ac.abort()
          moves.clear()

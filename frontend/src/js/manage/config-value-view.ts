@@ -44,6 +44,7 @@
 // No member of the document is named here: what a value is (text, prose, YAML) comes from the schema.
 
 import { docsView, type DocsView } from "./config-docs-view"
+import { entryName } from "./config-doors"
 import { foldEditor, type FoldEditor } from "./config-editor"
 import { paintLayer, type Paint } from "./config-paint"
 import { placeScalar, readScalar, type Scalar } from "./config-scalar"
@@ -94,11 +95,13 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
    let docs: DocsView | null = null
    let off = (): void => {}
    if (yaml !== undefined) {
-      const inner = foldEditor()
+      // A folded entry's hint names it by the spec's schema labels, read on the paint's scan, which
+      // the first load's hints read: the paint is mounted before it.
+      const inner = foldEditor({ entryName: (l) => entryName(paint.syntax(), yaml, l, inner.regionEnd(l)) })
+      const paint = paintLayer(inner, yaml)
       inner.load(t.sc.value)
       inner.box.setAttribute("aria-label", o.label)
       inner.setReadOnly(cr)
-      const paint = paintLayer(inner, yaml)
       docs = docsView(inner, paint, yaml, o.steps)
       nested = { editor: inner, paint, schema: yaml }
       read = () => inner.text()

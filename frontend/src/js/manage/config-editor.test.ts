@@ -3,16 +3,26 @@
 // fold (cancelled and not), undo and redo across folds, IME input, the error anchor, read-only and
 // load. After every action the box shows the projection of the document by the folds (inv).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { entryName } from "./config-doors"
 import { foldEditor, type FoldEditor } from "./config-editor"
+import { scan, type Syntax } from "./config-syntax"
 import { DOC, ENTRY_FOLDS, ENTRY_ROWS, bigDoc, naiveProjection } from "../testkit/config-doc"
+import { SCHEMA } from "../testkit/config-schema"
 import { backspace, clip, compose, del, input, key, paste, selectAll, typeText } from "../testkit/textarea"
 
 let clock = 0
 let ed: FoldEditor
+// A folded entry's name, as config.ts names it: by the schema's label, on a scan of the text now.
+let syn: Syntax | null = null
+const names = (l: number): string => {
+   const t = ed.text()
+   if (syn?.text !== t) syn = scan(t, SCHEMA)
+   return entryName(syn, SCHEMA, l, ed.regionEnd(l))
+}
 
 beforeEach(() => {
    clock = 0
-   ed = foldEditor({ now: () => clock })
+   ed = foldEditor({ now: () => clock, entryName: names })
    ed.load(DOC)
    document.body.append(ed.el)
 })
@@ -31,6 +41,14 @@ const inv = (): void =>
 const nums = (): string[] => [...ed.el.querySelectorAll(".srr-config-row .srr-config-num")].map((e) => e.textContent!)
 const arrow = (line: number) => ed.el.querySelector<HTMLElement>(`.srr-config-arrow[data-line="${line}"]`)!
 const hint = (line: number) => ed.el.querySelector<HTMLElement>(`.srr-config-fold-hint[data-line="${line}"]`)
+// The drawn ⋯ hint a mark on a line (0-based) puts on, null for none; the mark taken off again.
+const markedHint = (line: number): HTMLElement | null => {
+   ed.setMarks(new Map([[line, ["m"]]]))
+   const hs = [...ed.overlay.querySelectorAll<HTMLElement>(".srr-config-fold-hint.srr-config-marked")]
+   ed.setMarks(new Map())
+   expect(hs.length).toBeLessThanOrEqual(1)
+   return hs[0] ?? null
+}
 const lines = DOC.split("\n")
 // The document offset where 0-based line l starts, in text t.
 const lineStart = (l: number, t = DOC): number => t.split("\n").slice(0, l).join("\n").length + (l > 0 ? 1 : 0)
@@ -106,6 +124,11 @@ describe("the view", () => {
       ed.collapseAll()
       expect(hint(30)!.textContent).toBe("⋯ (3)")
       inv()
+   })
+
+   it("cuts a long name", () => {
+      ed.load(`feeds:\n  - id: 1\n    title: ${"x".repeat(100)}\n`)
+      expect(hint(2)!.querySelector(".srr-config-fold-name")!.textContent).toBe("x".repeat(79) + "…")
    })
 
    // Final review I3 (D209): the margin and the overlay are aria-hidden, so a screen
@@ -1401,30 +1424,30 @@ describe("the hooks (D214)", () => {
    it("track follows a line through edits, undo and redo; -1 once deleted, and after a load", () => {
       const at = ed.track(35) // "  # conflict: the store removed this entry", after feed 0's fold
       const version = ed.track(3)
-      expect(at()).toBe(35)
+      expect(at.line()).toBe(35)
       // Two lines pasted above it, at its start (after the fold's run).
       caret(rowStart(17))
       expect(paste(ed.box, "a\nb\n")).toBe(true)
       expect(ed.text().split("\n")[37]).toBe(lines[35])
-      expect(at()).toBe(37)
-      expect(version()).toBe(3)
+      expect(at.line()).toBe(37)
+      expect(version.line()).toBe(3)
       expect(ctrl("z")).toBe(false)
-      expect(at()).toBe(35)
+      expect(at.line()).toBe(35)
       expect(ctrl("z", { shiftKey: true })).toBe(false)
-      expect(at()).toBe(37)
+      expect(at.line()).toBe(37)
       // The line deleted with its line break: its row selected whole, then Backspace.
       const r = ed.box.value.split("\n").indexOf(lines[35])
       ed.box.setSelectionRange(rowStart(r), rowStart(r + 1))
       expect(backspace(ed.box)).toBe(true)
       expect(ed.text()).not.toContain(lines[35])
-      expect(at()).toBe(-1)
+      expect(at.line()).toBe(-1)
       // Undone, the line is back; a deleted line stays deleted.
       expect(ctrl("z")).toBe(false)
       expect(ed.text()).toContain(lines[35])
-      expect(at()).toBe(-1)
-      expect(version()).toBe(3)
+      expect(at.line()).toBe(-1)
+      expect(version.line()).toBe(3)
       ed.load(DOC)
-      expect(version()).toBe(-1)
+      expect(version.line()).toBe(-1)
    })
 
    it("track: a line joined to the one above follows its text; a line emptied stays", () => {
@@ -1432,20 +1455,20 @@ describe("the hooks (D214)", () => {
       const title = ed.track(31)
       // Its line break before it removed (through replace, the folded lines included): it joins line 31.
       ed.replace(lineStart(32) - 1, lineStart(32), " ")
-      expect(url()).toBe(31)
-      expect(title()).toBe(31)
+      expect(url.line()).toBe(31)
+      expect(title.line()).toBe(31)
       ed.load(DOC)
       const t = ed.track(31)
       // Its text removed, its line breaks kept: the line is still there.
       ed.replace(lineStart(31), lineStart(32) - 1, "")
-      expect(t()).toBe(31)
+      expect(t.line()).toBe(31)
       // A replace over a block deletes the lines inside it, not the line it starts on.
       ed.load(DOC)
       const deals = ed.track(10)
       const prompt = ed.track(11)
       const tail = ed.track(18)
       ed.replace(lineStart(10) + "  deals:".length, lineStart(17) + lines[17].length, " x")
-      expect([deals(), prompt(), tail()]).toEqual([10, -1, 11])
+      expect([deals.line(), prompt.line(), tail.line()]).toEqual([10, -1, 11])
    })
 
    it("caret and rowLine: the caret's document offset, and the line each box row shows", () => {
@@ -1531,34 +1554,34 @@ describe("the hooks (D214)", () => {
       }
    })
 
-   it("hintOf: the drawn ⋯ hint of the fold hiding a line, its outermost; null for a line shown or a hint not drawn", () => {
+   it("setMarks marks the drawn ⋯ hint of the fold hiding a line, its outermost; none for a line shown or a hint not drawn", () => {
       ed.expandAll()
       arrow(5).click() // lines 5–8 hidden by the fold of line 4
-      expect(ed.hintOf(6)).toBe(hint(5))
-      expect(ed.hintOf(8)).toBe(hint(5))
-      expect(ed.hintOf(4)).toBeNull() // the folded line itself shows
-      expect(ed.hintOf(2)).toBeNull()
-      expect(ed.hintOf(-1)).toBeNull()
-      expect(ed.hintOf(999)).toBeNull()
+      expect(markedHint(6)).toBe(hint(5))
+      expect(markedHint(8)).toBe(hint(5))
+      expect(markedHint(4)).toBeNull() // the folded line itself shows
+      expect(markedHint(2)).toBeNull()
+      expect(markedHint(-1)).toBeNull()
+      expect(markedHint(999)).toBeNull()
       // Folds inside folds: the outermost's hint, the one drawn.
       ed.load(DOC)
-      expect(ed.hintOf(32)).toBe(hint(31))
+      expect(markedHint(32)).toBe(hint(31))
       arrow(30).click() // "feeds:" folded over feed 0's fold
-      expect(ed.hintOf(32)).toBe(hint(30))
+      expect(markedHint(32)).toBe(hint(30))
       // A hint redrawn is the new element.
-      const was = ed.hintOf(32)
+      const was = markedHint(32)
       ed.box.scrollTop = 0
       ed.expandAll()
       ed.collapseAll()
-      expect(ed.hintOf(32)).not.toBe(was)
-      expect(ed.hintOf(32)).toBe(hint(30))
+      expect(markedHint(32)).not.toBe(was)
+      expect(markedHint(32)).toBe(hint(30))
       // Only the rows in view and 50 around them are drawn: feed i is row 5 + i, its line 5 + 7i.
       sized(200)
       ed.load(bigDoc(200))
       const feed = (i: number): number => 5 + 7 * i
-      expect(ed.hintOf(feed(1) + 1)).toBe(hint(feed(1) + 1))
+      expect(markedHint(feed(1) + 1)).toBe(hint(feed(1) + 1))
       expect(hint(feed(150) + 1)).toBeNull()
-      expect(ed.hintOf(feed(150) + 1)).toBeNull()
+      expect(markedHint(feed(150) + 1)).toBeNull()
    })
 
    it("geometry, caretBox and posAt by the geometry where nothing is laid out (jsdom)", () => {
@@ -1671,10 +1694,10 @@ describe("the hooks (D214)", () => {
       ed.onCaret(() => log.push("caret"))
       const at = ed.track(4)
       ed.dispose()
-      expect(at()).toBe(-1)
+      expect(at.line()).toBe(-1)
       log.length = 0
       typeText(ed.box, "z")
-      expect(at()).toBe(-1)
+      expect(at.line()).toBe(-1)
       ed.load(DOC)
       expect(log).toEqual([])
    })
@@ -1921,9 +1944,9 @@ describe("the scope", () => {
       expect(nums()).toEqual(["30", "31", "36", "37", "40"])
       sinv()
       // A line the scope hides has no hint: no fold hides it.
-      expect(ed.hintOf(40)!.textContent).toBe("⋯")
-      expect(ed.hintOf(41)).toBeNull()
-      expect(ed.hintOf(0)).toBeNull()
+      expect(markedHint(40)!.textContent).toBe("⋯")
+      expect(markedHint(41)).toBeNull()
+      expect(markedHint(0)).toBeNull()
       ed.leave()
       expect(ed.folded()).toEqual([...OUTSIDE, 31, 37, 40])
       inv()

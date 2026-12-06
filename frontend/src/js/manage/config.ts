@@ -105,6 +105,7 @@ import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
 import { counted, errorBody, errorLines, isErrorsView, isRecord, liveCheck } from "./config-check"
 import { docsView } from "./config-docs-view"
+import { entryName } from "./config-doors"
 import { foldEditor } from "./config-editor"
 import { editingKeys, keysSentence } from "./config-keys"
 import { navigate } from "./config-nav"
@@ -174,13 +175,15 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    let asked: { answer: Promise<boolean>; resolve: (ok: boolean) => void } | null = null
 
    const errList = h("ul", { class: "formerr srr-config-errors", role: "alert" })
-   const ed = foldEditor()
+   // A folded entry's hint names it by its schema label (D209), read on the paint's scan.
+   const ed = foldEditor({ entryName: (l) => entryName(paint.syntax(), CONFIG_SCHEMA, l, ed.regionEnd(l)) })
+   // Its text in color by token kind (D214); mounted before the first load, whose
+   // hints read its scan.
+   const paint = paintLayer(ed, CONFIG_SCHEMA)
    ed.load(opened)
    // The editor's text after its first load: GET's, its line breaks normalized;
-   // known before the views over the editor mount, the live check among them.
+   // known before the other views over the editor mount, the live check among them.
    const loaded = ed.text()
-   // Its text in color by token kind (D214).
-   const paint = paintLayer(ed, CONFIG_SCHEMA)
    // Suggestions at the caret: keys, values and steps (D214).
    const suggestions = suggestView(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
    // What a field or a step does: on hover, on Ctrl+Shift+Space, and beside

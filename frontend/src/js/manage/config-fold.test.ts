@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FoldModel, columns, diffText } from "./config-fold"
+import { FoldModel, columns, diffText, mapPos } from "./config-fold"
 import { DOC, ENTRY_FOLDS, ENTRY_ROWS, REGIONS, bigDoc, naiveProjection, naiveRegions } from "../testkit/config-doc"
 
 // D209: the fold model.
@@ -188,12 +188,13 @@ describe("against the naive oracles", () => {
 })
 
 describe("hints", () => {
-   it("name a folded entry and count a folded section", () => {
+   // A folded entry's name is the editor's owner's, read from the schema (config-doors.ts's entryName).
+   it("count a folded section, and name no entry", () => {
       const x = m()
       x.foldEntries()
-      expect(x.hint(30)).toBe("Alpha")
-      expect(x.hint(36)).toBe('Beta "B"')
-      expect(x.hint(20)).toBe("AI/Agents")
+      expect(x.hint(30)).toBe("")
+      expect(x.hint(36)).toBe("")
+      expect(x.hint(20)).toBe("")
       expect(x.hint(39)).toBe("")
       expect(x.hint(22)).toBe("")
       expect(x.hint(5)).toBe("")
@@ -204,10 +205,6 @@ describe("hints", () => {
       expect(x.hint(19)).toBe("(2)")
       expect(x.hint(24)).toBe("(2)")
       expect(x.hint(29)).toBe("(3)")
-   })
-   it("cuts a long title", () => {
-      const x = m(`l:\n  - id: 1\n    title: ${"x".repeat(100)}\n`)
-      expect(x.hint(1)).toBe("x".repeat(79) + "…")
    })
 })
 
@@ -365,23 +362,21 @@ describe("edits through folds", () => {
       expect(x.text).toBe("abc")
    })
 
-   it("anchors follow their line", () => {
+   it("mapPos follows an offset's line", () => {
       const x = entries()
-      const a = x.anchor(x.lineStart(36))
-      x.apply(x.boxChange(0, 0, "a\nb\n"))
-      expect(a.pos).toBe(x.lineStart(38))
-      const at = a.pos
-      x.apply({ from: at, to: at, text: "q" })
-      expect(a.pos).toBe(at + 1)
-      const from = a.pos - 3
-      x.apply({ from, to: a.pos + 2, text: "" })
-      expect(a.pos).toBe(from)
-      expect(a.live).toBe(true)
-      x.load(DOC)
-      expect(a.live).toBe(false)
-      const pos = a.pos
-      x.apply({ from: 0, to: 0, text: "zz" })
-      expect(a.pos).toBe(pos)
+      let a = x.lineStart(36)
+      const move = (c: { from: number; to: number; text: string }): void => {
+         x.apply(c)
+         a = mapPos(a, c)
+      }
+      move(x.boxChange(0, 0, "a\nb\n"))
+      expect(a).toBe(x.lineStart(38))
+      const at = a
+      move({ from: at, to: at, text: "q" })
+      expect(a).toBe(at + 1)
+      const from = a - 3
+      move({ from, to: a + 2, text: "" })
+      expect(a).toBe(from)
    })
 
    it("on the end row, typed text goes on a new line after the hidden last line", () => {

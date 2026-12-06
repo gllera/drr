@@ -70,6 +70,7 @@ import {
    SQ,
    TAB,
 } from "./config-scalar"
+import { lastAtMost } from "./config-fold"
 import { nodeAt, type SchemaNode } from "./config-schema"
 
 export type Kind = "key" | "string" | "number" | "bool" | "comment" | "punct" | "step" | "error"
@@ -638,14 +639,7 @@ export function scan(text: string, schema: SchemaNode): Syntax {
 }
 
 export function lineAt(s: Syntax, pos: number): number {
-   let lo = 0
-   let hi = s.lines.length - 1
-   while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if (s.lines[mid].start <= pos) lo = mid
-      else hi = mid - 1
-   }
-   return lo
+   return lastAtMost(s.lines.length, (i) => s.lines[i].start, pos)
 }
 
 export function tokenAt(s: Syntax, pos: number): Tok | null {

@@ -46,6 +46,13 @@
 // (readScalar's walk up, once per line of a long document, is quadratic), so a spec's own line opens its
 // value here: no label member or reference source lies in a spec.
 //
+// entryName(syn, schema, line, end) is a folded list entry's name for its ⋯ hint (the folding editor's
+// entryName option, D209): the value of the last of its node's `label` members (a feed's title, a
+// category's path), read with lineScalar on that member's own line within the entry's lines [line, end],
+// its first line only; "" when the entry's dash line holds that member itself (the folded line shows
+// it), when the entry has none or its node no label, for a block value, and for a line that is no
+// list entry.
+//
 // isDash(text, tok) is whether a token is a dash: a one-character `-` punctuation token (a list item's, not
 // a number's sign or a document marker); samePath(a, b) whether two paths are segment for segment the same,
 // and hasPrefix(path, prefix) whether path starts with prefix (a null segment of prefix matching any).
@@ -122,6 +129,24 @@ export function words(syn: Syntax, schema: SchemaNode, path: Seg[]): string[] {
       n = n === null ? null : nodeAt(n, [seg])
    }
    return out
+}
+
+// A folded list entry's name for its hint: its last label member's value (see the header).
+export function entryName(syn: Syntax, schema: SchemaNode, line: number, end: number): string {
+   const L = syn.lines[line]
+   if (L === undefined || L.dash < 0) return ""
+   const path = pathAt(syn, L.dash)
+   const label = nodeAt(schema, path)?.label
+   if (label === undefined || label.length === 0) return ""
+   const member = [...path, label[label.length - 1]]
+   for (let l = line; l <= end && l < syn.lines.length; l++) {
+      if (!samePath(syn.lines[l].path, member)) continue
+      if (l === line) return ""
+      const sc = lineScalar(syn.text, syn.lines[l])
+      if (sc === null || sc.style === "literal" || sc.style === "folded") return ""
+      return sc.value.split("\n", 1)[0]
+   }
+   return ""
 }
 
 // The first line whose path starts with `path`; -1 for [] or none.

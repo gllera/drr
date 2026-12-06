@@ -4,7 +4,7 @@
 // manage.css), so the caret, the selection, the IME and every editing behaviour are the textarea's;
 // the layer only shows the same glyphs, in the same font, at the same places, in color.
 //
-// The DOM, in the editor's .srr-config-main before the box:
+// The DOM, in the editor's .srr-config-main before the box (its layer(), which places it as the overlay):
 //   div.srr-config-paint[aria-hidden][inert] (over the box's client area, clipped to it)
 //     div.srr-config-paint-rows (translated by both of the box's scrolls)
 //       div.srr-config-paint-row[data-row][data-line] (data-line 1-based, as the margin's): the
@@ -64,12 +64,11 @@
 // end, in the highlight srr-config-marked: its wavy underline (manage.css), a highlight of its own,
 // above the kinds' and with only the decoration, since a highlight that sets a color paints the
 // decorations of the text in its ranges in that color (an underline of the row would take the token
-// colors); each paint keeps its own ranges there, as for the kinds. Its margin row gets a
-// span.srr-config-mark whose title holds the line's messages, one per line; a line a fold hides
-// marks the ⋯ hint of that fold (hintOf: the outermost fold's, drawn), its title the messages too.
-// setMarks moves the classes, the titles and the ranges on the rows and hints drawn, in place: no
-// row is drawn again. Every draw replaces the margin's rows and the hints, so the marks are put back
-// on every draw; a line not drawn, or past the text, marks nothing until it is.
+// colors); each paint keeps its own ranges there, as for the kinds. The editor's own rows carry the
+// rest (its setMarks, passed the marked lines' messages): the margin row's span.srr-config-mark, and
+// the ⋯ hint of the fold hiding a marked line. setMarks moves the classes and the ranges on the rows
+// drawn, in place: no row is drawn again. Every draw replaces the paint rows, so their marks are put
+// back on every draw; a line not drawn, or past the text, marks nothing until it is.
 //
 // The door (setDoor, fed by the navigation's hover, config-nav.ts; D215): one span [from, to)
 // of document offsets on one line, a field's name or a list entry's dash area, put as one range on that
@@ -82,7 +81,7 @@
 // The paint never writes to the box (its value, its selection, its scroll) and names no member of the
 // document: the kinds come from the reader, which reads the schema passed in.
 
-import type { FoldEditor } from "./config-editor"
+import { caretLeft, rangeRects, type FoldEditor } from "./config-editor"
 import type { SchemaNode } from "./config-schema"
 import { lineAt, scan, type Syntax } from "./config-syntax"
 import { h } from "./kit"
@@ -101,13 +100,6 @@ export interface Paint {
 
 // Half a pixel: the self-check's tolerance between the caret and its painted place.
 const SLACK = 0.5
-
-function span(cls: string, text: string): HTMLSpanElement {
-   const s = document.createElement("span")
-   s.className = cls
-   s.textContent = text
-   return s
-}
 
 // The Custom Highlight API's registry, the document's: one highlight per kind, named srr-syn-<kind>
 // (manage.css colors each), and the marks' (MARKED, the underline), shared by every paint of the
@@ -171,7 +163,7 @@ function rowContent(s: Syntax, line: number, into: HTMLElement): Run[] {
          into.append(n)
          return [from, n]
       }
-      const e = span(cls, text)
+      const e = h("span", { class: cls }, text)
       into.append(e)
       return [from, e.firstChild as Text]
    }
@@ -208,36 +200,19 @@ function caretX(row: HTMLElement, col: number): number | null {
       const r = row.getBoundingClientRect()
       return col === 0 && r.height > 0 ? r.left : null
    }
-   const [node, off] = p
-   const r = document.createRange()
-   r.setStart(node, off)
-   r.setEnd(node, off)
-   const at = r.getBoundingClientRect()
-   if (at.height > 0) return at.left
-   // A collapsed range with no box: the edge of the character beside it.
-   if (off > 0) {
-      r.setStart(node, off - 1)
-      const b = r.getBoundingClientRect()
-      if (b.height > 0) return b.right
-   }
-   if (off < node.length) {
-      r.setStart(node, off)
-      r.setEnd(node, off + 1)
-      const b = r.getBoundingClientRect()
-      if (b.height > 0) return b.left
-   }
-   return null
+   return caretLeft(p[0], p[1])
 }
 
 export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    const rowsEl = h("div", { class: "srr-config-paint-rows" })
    const el = h("div", { class: "srr-config-paint", "aria-hidden": "true", inert: "" }, rowsEl)
-   ed.main.insertBefore(el, ed.box)
+   // Under the box, over its client area, never scrolled: the editor places it as its overlay.
+   const unlayer = ed.layer(el)
 
    const registry = highlights()
    let syn = scan(ed.text(), schema)
-   // The marks' messages by line.
-   let marks = new Map<number, string[]>()
+   // The marked lines.
+   let marks = new Set<number>()
    let disposed = false
 
    // The scan of the text now, read again when the text moved on.
@@ -263,40 +238,24 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
 
    // This paint's ranges in the marks' highlight.
    let marked: StaticRange[] = []
-   // The marks put on the drawn rows, the margin's rows and the hints, in place (no row is drawn
-   // again): every mark taken off first, then each line's on the paint row (its class, and its range
-   // in the marks' highlight) and the margin row that show it, else on the hint of the fold that
-   // hides it.
+   // The marks put on the drawn paint rows, in place (no row is drawn again): every mark taken off
+   // first, then each marked line's row that is drawn gets its class and its range in the marks'
+   // highlight.
    function applyMarks(): void {
       const hl = registry === null ? null : highlightOf(registry, MARKED, 1)
       for (const r of marked) hl?.delete(r)
       marked = []
-      for (const m of ed.margin.querySelectorAll(".srr-config-mark")) m.remove()
-      for (const e of [
-         ...rowsEl.querySelectorAll<HTMLElement>(".srr-config-marked"),
-         ...ed.overlay.querySelectorAll<HTMLElement>(".srr-config-fold-hint.srr-config-marked"),
-      ]) {
+      for (const e of rowsEl.querySelectorAll<HTMLElement>(".srr-config-marked"))
          e.classList.remove("srr-config-marked")
-         if (e.classList.contains("srr-config-fold-hint")) e.removeAttribute("title")
-      }
-      for (const [line, msgs] of marks) {
+      for (const line of marks) {
          const row = rowsEl.querySelector<HTMLElement>(`.srr-config-paint-row[data-line="${line + 1}"]`)
-         if (row !== null) {
-            row.classList.add("srr-config-marked")
-            const r = hl === null ? null : markRange(row)
-            if (r !== null) {
-               hl!.add(r)
-               marked.push(r)
-            }
-            const m = ed.margin.querySelector(`.srr-config-row[data-row="${row.dataset.row}"]`)
-            m?.prepend(h("span", { class: "srr-config-mark", title: msgs.join("\n") }))
-            continue
+         if (row === null) continue
+         row.classList.add("srr-config-marked")
+         const r = hl === null ? null : markRange(row)
+         if (r !== null) {
+            hl!.add(r)
+            marked.push(r)
          }
-         const hint = ed.hintOf(line)
-         if (hint === null) continue
-         hint.classList.add("srr-config-marked")
-         // A fold hiding two marked lines: every message, in line order.
-         hint.title = hint.title === "" ? msgs.join("\n") : `${hint.title}\n${msgs.join("\n")}`
       }
    }
 
@@ -340,24 +299,17 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
       highlight(runs)
       applyMarks()
       applyDoor()
-      const box = ed.box
-      el.style.left = `${box.offsetLeft + box.clientLeft}px`
-      el.style.top = `${box.offsetTop + box.clientTop}px`
-      el.style.width = `${box.clientWidth}px`
-      el.style.height = `${box.clientHeight}px`
    }
 
    function place(top: number, left: number): void {
       rowsEl.style.transform = `translate(${-left}px, ${-top}px)`
-      if (el.scrollTop !== 0) el.scrollTop = 0
-      if (el.scrollLeft !== 0) el.scrollLeft = 0
    }
 
    // The self-check (header): true when the paint is off the box's text, false when on it, null when
    // it cannot tell. Two probes, each true, false or null: the caret's place, and a column.
-   const rangeRects = typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect === "function"
+   const rects = rangeRects()
    function off(): boolean | null {
-      if (!rangeRects || ed.composing() || ed.box.clientHeight <= 0) return null
+      if (!rects || ed.composing() || ed.box.clientHeight <= 0) return null
       const at = caretOff()
       const col = columnOff()
       return at === null && col === null ? null : at === true || col === true
@@ -429,15 +381,15 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    return {
       syntax: fresh,
       setMarks(list: Mark[]): void {
-         marks = new Map()
+         const byLine = new Map<number, string[]>()
          for (const m of list) {
-            const msgs = marks.get(m.line)
-            if (msgs === undefined) marks.set(m.line, [m.message])
+            const msgs = byLine.get(m.line)
+            if (msgs === undefined) byLine.set(m.line, [m.message])
             else msgs.push(m.message)
          }
-         // A fold's hint lists its lines' messages in line order.
-         marks = new Map([...marks].sort((p, q) => p[0] - q[0]))
+         marks = new Set(byLine.keys())
          applyMarks()
+         ed.setMarks(byLine)
       },
       setDoor(span: { from: number; to: number } | null): void {
          door = span === null ? null : { from: span.from, to: span.to }
@@ -447,12 +399,13 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
          disposed = true
          for (const f of offs) f()
          ro?.disconnect()
-         marks = new Map()
+         marks = new Set()
          applyMarks()
+         ed.setMarks(new Map())
          door = null
          applyDoor()
          highlight([])
-         el.remove()
+         unlayer()
          ed.el.classList.remove("srr-config-plain", "srr-config-composing")
       },
    }
