@@ -72,6 +72,8 @@
 //   - load() during a composition replaces the model and the box's text at once, as a replaced
 //     text must; the composition's selection is dropped, and its compositionend is diffed
 //     unbounded against the new projection, as from an unknown caret (above).
+// An arrow or a hint acts on the release of a press on it over the arrow or hint of the same line,
+// never on the click, which a redraw between the press and the release would lose (pressable).
 // Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes) keeps the selection
 // in document offsets and the document line on top of the view, at its offset in its row, and the
 // horizontal scroll (spec §3: the box does not jump); when the operation hides that line, the row
@@ -531,26 +533,39 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    margin.addEventListener("scroll", place)
    overlay.addEventListener("scroll", place)
 
-   const closest = (e: Event, selector: string): HTMLElement | null =>
-      e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null
-   // A press on an arrow or a hint leaves the focus and the selection in the box.
-   margin.addEventListener("mousedown", (e) => {
-      if (closest(e, ".srr-config-arrow")) e.preventDefault()
+   // pressable makes the elements matching selector in container (the arrows in the margin, the
+   // hints in the overlay) act on their line (data-line, 0-based out). A press on one leaves the
+   // focus and the selection in the box, and the release of the main button over the one of the
+   // same line acts. Not the click: draw() replaces every arrow and hint, and a click whose press
+   // target a redraw replaced never fires (Chrome fires none), so the container, which outlives the
+   // redraws, follows the press by its line, as VS Code's gutter does. A press that leaves the
+   // container is dropped. A click no press made (detail 0: a script's) acts at once.
+   function pressable(container: HTMLElement, selector: string, act: (line: number) => void): void {
+      let pressed = -1
+      const lineAt = (e: Event): number => {
+         const t = e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null
+         return t === null ? -1 : Number(t.dataset.line) - 1
+      }
+      container.addEventListener("mousedown", (e) => {
+         const line = lineAt(e)
+         if (line >= 0) e.preventDefault()
+         pressed = e.button === 0 ? line : -1
+      })
+      container.addEventListener("mouseup", (e) => {
+         const line = pressed
+         pressed = -1
+         if (line >= 0 && e.button === 0 && lineAt(e) === line) act(line)
+      })
+      container.addEventListener("mouseleave", () => (pressed = -1))
+      container.addEventListener("click", (e) => {
+         const line = e.detail === 0 ? lineAt(e) : -1
+         if (line >= 0) act(line)
+      })
+   }
+   pressable(margin, ".srr-config-arrow", (line) => {
+      if (model.regionEnd(line) >= 0) refold(() => (model.folded(line) ? model.unfold(line) : model.fold(line)))
    })
-   overlay.addEventListener("mousedown", (e) => {
-      if (closest(e, ".srr-config-fold-hint")) e.preventDefault()
-   })
-   margin.addEventListener("click", (e) => {
-      const a = closest(e, ".srr-config-arrow")
-      if (a === null) return
-      const line = Number(a.dataset.line) - 1
-      if (model.regionEnd(line) < 0) return
-      refold(() => (model.folded(line) ? model.unfold(line) : model.fold(line)))
-   })
-   overlay.addEventListener("click", (e) => {
-      const hint = closest(e, ".srr-config-fold-hint")
-      if (hint !== null) refold(() => model.unfold(Number(hint.dataset.line) - 1))
-   })
+   pressable(overlay, ".srr-config-fold-hint", (line) => refold(() => model.unfold(line)))
 
    ro?.observe(box)
 

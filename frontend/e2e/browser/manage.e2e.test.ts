@@ -748,6 +748,53 @@ describe("browser: the management dialogs", () => {
       }
    })
 
+   // D209: every redraw replaces the margin's arrows and the overlay's
+   // hints, and Chrome fires no click when the element pressed is gone by the
+   // release. An arrow or a hint acts on the release over the same line's, so
+   // a redraw between the press and the release (the ResizeObserver's here,
+   // the box resized) loses nothing, and the focus stays in the box.
+   it("folding: an arrow or a hint pressed before a redraw acts on its release", async () => {
+      const [page, close] = await open()
+      // Press what `sel` names, resize the box to `height` (a redraw), wait
+      // for the element pressed to be replaced, and release.
+      const pressAcrossRedraw = async (sel: string, height: string) => {
+         await frames(page)
+         const at = await page.$eval(sel, (e) => {
+            ;(window as unknown as { pressed: Element }).pressed = e
+            const r = e.getBoundingClientRect()
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+         })
+         await page.mouse.move(at.x, at.y)
+         await page.mouse.down()
+         await page.$eval(BOX, (e, h) => ((e as HTMLTextAreaElement).style.height = h), height)
+         await page.waitForFunction(() => !(window as unknown as { pressed: Element }).pressed.isConnected, {
+            timeout: 5_000,
+         })
+         await page.mouse.up()
+      }
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await marginDrawn(page)
+         const id0 = await rowOf(page, "  - id: 0")
+         expect(await arrowAt(page, id0)).toBe("▸")
+         await page.focus(BOX)
+         await pressAcrossRedraw(`${CONFIG} .srr-config-row[data-row="${id0}"] .srr-config-arrow`, "200px")
+         expect(await arrowAt(page, id0)).toBe("▾")
+         expect(await $value(page, BOX)).toContain("  - id: 0\n    title: ")
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), BOX)).toBe(true)
+         // Folded again by a plain click, then unfolded by its hint.
+         await clickArrow(page, id0)
+         expect(await arrowAt(page, id0)).toBe("▸")
+         await pressAcrossRedraw(`${CONFIG} .srr-config-fold-hint[data-row="${id0}"]`, "220px")
+         expect(await arrowAt(page, id0)).toBe("▾")
+         expect(await hintAt(page, id0)).toBeNull()
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), BOX)).toBe(true)
+      } finally {
+         await close()
+      }
+   })
+
    // D206: the editor's discard guard is the section's leave
    // check. On a desktop, with the section list beside the editor: a row for
    // another section, and Escape (which closes Settings there), ask "Discard

@@ -172,6 +172,76 @@ describe("folding", () => {
       inv()
    })
 
+   // A mouse press and release, as a browser sends them: the release acts, and the click after it
+   // (detail 1, a mouse's) does not act again.
+   const press = (el: Element, type: "mousedown" | "mouseup" | "click"): boolean =>
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1 }))
+   const mouseClick = (el: Element): void => {
+      press(el, "mousedown")
+      press(el, "mouseup")
+      press(el, "click")
+   }
+
+   it("a mouse click on an arrow or a hint acts once, on the release", () => {
+      expect(press(arrow(31), "mousedown")).toBe(false)
+      expect(ed.folded()).toContain(31)
+      press(arrow(31), "mouseup")
+      expect(ed.folded()).not.toContain(31)
+      press(arrow(31), "click")
+      expect(ed.folded()).not.toContain(31)
+      mouseClick(arrow(31))
+      expect(ed.folded()).toContain(31)
+      mouseClick(hint(37)!)
+      expect(ed.folded()).not.toContain(37)
+      inv()
+   })
+
+   // Parked follow-up of D209: draw() replaces every arrow and hint, and a browser fires no click
+   // when the element pressed is gone by the release. The release over the same line's new arrow acts.
+   it("an arrow or a hint pressed before a redraw acts on its release over the new one", () => {
+      const old = arrow(31)
+      expect(press(old, "mousedown")).toBe(false)
+      // A redraw lands mid-click (here an edit's, on another line): every arrow is a new element.
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      expect(arrow(31)).not.toBe(old)
+      expect(old.isConnected).toBe(false)
+      press(arrow(31), "mouseup")
+      expect(ed.folded()).not.toContain(31)
+      // No click follows (the press target is gone); one on an ancestor would not act either.
+      press(ed.el.querySelector(".srr-config-rows")!, "click")
+      expect(ed.folded()).not.toContain(31)
+      inv()
+      // The same for a hint.
+      const h37 = hint(37)!
+      expect(press(h37, "mousedown")).toBe(false)
+      typeText(ed.box, "y")
+      expect(hint(37)).not.toBe(h37)
+      press(hint(37)!, "mouseup")
+      expect(ed.folded()).not.toContain(37)
+      expect(ed.text()).toBe(DOC.replace("version: 1", "version: 1xy"))
+      inv()
+   })
+
+   it("a release over another line's arrow, or after the press left the margin, does nothing", () => {
+      press(arrow(31), "mousedown")
+      press(arrow(37), "mouseup")
+      expect(ed.folded()).toContain(31)
+      expect(ed.folded()).toContain(37)
+      const margin = ed.el.querySelector(".srr-config-margin")!
+      press(arrow(31), "mousedown")
+      margin.dispatchEvent(new MouseEvent("mouseleave"))
+      press(arrow(31), "mouseup")
+      expect(ed.folded()).toContain(31)
+      // Another button's press does nothing, and still leaves the focus in the box.
+      expect(arrow(31).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 2 }))).toBe(
+         false,
+      )
+      arrow(31).dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 2 }))
+      expect(ed.folded()).toContain(31)
+      inv()
+   })
+
    it("folding a region holding the selection moves the caret to the end of its first line", () => {
       arrow(31).click()
       const t = ed.box.value.indexOf("title: Alpha")
