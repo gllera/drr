@@ -9,6 +9,12 @@ package main
 // A string with line breaks is a literal block; a long one-line description or profile is a folded
 // block wrapped within yamlFoldWidth columns (yamlFold, D210), and the value never changes.
 //
+// yaml.v3 counts every character above U+FFFF (emoji, flags) as unprintable and double-quotes
+// the scalar holding one with \UXXXXXXXX escapes, or a block collapses to a quoted line. So the
+// writer swaps each such character for a free private-use placeholder before encoding and back
+// after, keeps the result only when reading it back gives the document the plain encoding does,
+// and falls back to that plain encoding otherwise (D213).
+//
 // Reading is the hostile side: the YAML arrives over HTTP too. The yaml.Node tree is checked
 // before anything is expanded: aliases, anchors, merge keys, duplicate keys, non-string keys,
 // a second document and nesting past yamlMaxDepth are refused, each with its line.
@@ -102,24 +108,140 @@ func commentBlock(lines []string) string {
 }
 
 // docToYAML turns a JSON document into YAML. header becomes the head comment of the document and
-// notes[pointer] the comment above that member.
+// notes[pointer] the comment above that member. Characters above U+FFFF are written as themselves
+// (yamlPlaceholders, D213).
 func docToYAML(jsonDoc []byte, header []string, notes map[string][]string) ([]byte, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(jsonDoc))
-	root, err := yamlBuild(dec, "", notes)
+	build := func() (*yaml.Node, error) {
+		dec := jsontext.NewDecoder(bytes.NewReader(jsonDoc))
+		root, err := yamlBuild(dec, "", notes)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+			return nil, errors.New("config yaml: trailing data after the JSON document")
+		}
+		if len(header) > 0 {
+			root.HeadComment = commentBlock(header)
+		}
+		return root, nil
+	}
+	root, err := build()
 	if err != nil {
 		return nil, err
-	}
-	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("config yaml: trailing data after the JSON document")
-	}
-	if len(header) > 0 {
-		root.HeadComment = commentBlock(header)
 	}
 	plain, err := yamlEncode(root)
 	if err != nil {
 		return nil, err
 	}
-	return yamlFold(root, plain), nil
+	today := yamlFold(root, plain)
+
+	comments := append([]string(nil), header...)
+	for _, c := range notes {
+		comments = append(comments, c...)
+	}
+	swap, ok := yamlPlaceholders(root, comments)
+	if swap == nil || !ok {
+		return today, nil
+	}
+	// yamlFold changed root's styles: the swapped tree is a fresh one.
+	fresh, err := build()
+	if err != nil {
+		return today, nil
+	}
+	yamlSwap(fresh, swap)
+	plain, err = yamlEncode(fresh)
+	if err != nil {
+		return today, nil
+	}
+	pairs := make([]string, 0, 2*len(swap))
+	for real, ph := range swap {
+		pairs = append(pairs, string(ph), string(real))
+	}
+	text := []byte(strings.NewReplacer(pairs...).Replace(string(yamlFold(fresh, plain))))
+	// The proof: the text must read back as the very document the plain encoding does. A string that
+	// starts with U+FEFF is a real input that fails it: yaml.v3 takes it for a byte order mark at any
+	// place in the scalar and escapes every character of a double-quoted one, placeholders too.
+	want, err := docFromYAML(today)
+	if err != nil {
+		return today, nil
+	}
+	if got, err := docFromYAML(text); err != nil || !bytes.Equal(got, want) {
+		return today, nil
+	}
+	return text, nil
+}
+
+// yamlPlaceholders maps each distinct rune above U+FFFF in root's scalar values to a private-use
+// rune (U+E000..U+F8FF), taken in order of first appearance (a depth-first walk, a key before its
+// value), that appears in no scalar or comment of root and in none of comments, so
+// swapping the text back cannot touch anything else. yaml.v3 writes such a rune only escaped (its
+// is_printable stops at U+FFFF) and a private-use one as itself. It is nil, true when root holds
+// none, and nil, false when the area has fewer free runes than there are distinct ones.
+func yamlPlaceholders(root *yaml.Node, comments []string) (map[rune]rune, bool) {
+	used := make(map[rune]bool)
+	var wide []rune
+	seen := make(map[rune]bool)
+	note := func(s string, scalar bool) {
+		for _, r := range s {
+			switch {
+			case r >= 0xE000 && r <= 0xF8FF:
+				used[r] = true
+			case scalar && r > 0xFFFF && !seen[r]:
+				seen[r] = true
+				wide = append(wide, r)
+			}
+		}
+	}
+	for _, c := range comments {
+		note(c, false)
+	}
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			note(n.Value, true)
+		}
+		note(n.HeadComment+n.LineComment+n.FootComment, false)
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(root)
+	if len(wide) == 0 {
+		return nil, true
+	}
+	swap := make(map[rune]rune, len(wide))
+	next := rune(0xE000)
+	for _, r := range wide {
+		for next <= 0xF8FF && used[next] {
+			next++
+		}
+		if next > 0xF8FF {
+			return nil, false
+		}
+		swap[r] = next
+		next++
+	}
+	return swap, true
+}
+
+// yamlSwap rewrites every scalar of root through swap. A string with line breaks had its block
+// style decided on the real text, which yaml.v3 could not write as a block: it is decided again.
+func yamlSwap(root *yaml.Node, swap map[rune]rune) {
+	if root.Kind == yaml.ScalarNode {
+		v := strings.Map(func(r rune) rune {
+			if ph, ok := swap[r]; ok {
+				return ph
+			}
+			return r
+		}, root.Value)
+		if v != root.Value {
+			root.Value = v
+			root.Style = yamlStrStyle(v)
+		}
+	}
+	for _, c := range root.Content {
+		yamlSwap(c, swap)
+	}
 }
 
 func yamlEncode(root *yaml.Node) ([]byte, error) {
@@ -375,14 +497,7 @@ func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*y
 		return n, nil
 	case '"':
 		s := tok.String()
-		n := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s}
-		if strings.Contains(s, "\n") {
-			n.Style = yaml.LiteralStyle
-			if !literalHolds(s) {
-				n.Style = yaml.DoubleQuotedStyle
-			}
-		}
-		return n, nil
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yamlStrStyle(s), Value: s}, nil
 	case '0':
 		raw := tok.String()
 		if i, err := strconv.ParseInt(raw, 10, 64); err == nil {
@@ -402,6 +517,18 @@ func yamlBuild(dec *jsontext.Decoder, ptr string, notes map[string][]string) (*y
 	default: // 'n'
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}, nil
 	}
+}
+
+// yamlStrStyle is the style of the string s: a literal block when it has line breaks and yaml.v3
+// writes it as one that reads back, double quotes when it cannot, and the default otherwise.
+func yamlStrStyle(s string) yaml.Style {
+	if !strings.Contains(s, "\n") {
+		return 0
+	}
+	if literalHolds(s) {
+		return yaml.LiteralStyle
+	}
+	return yaml.DoubleQuotedStyle
 }
 
 // literalHolds reports whether yaml.v3 writes s as a literal block that reads back as s. It does not

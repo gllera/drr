@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 	"testing"
@@ -35,6 +37,9 @@ var yamlTrickyStrings = []string{
 	"line\r\nbreak", "no final newline\nlast", "two\nlines\n", "trailing space \nline", "\n", "\n\n x",
 	"  lead\nsecond\n", "ünïcödé ✓ 日本", "'quoted'", "\"dq\"", "* star", "& amp", "! bang", "@at", "`tick",
 	"a #b", ": x", "?", "[a]", "{a}", "%x", "|", ">", "line\n  indented\n", "x\u00a0y", "\u0085", "\x01",
+	// Characters above U+FFFF are written as themselves (D213).
+	"\U0001f525", "\U0001f1ea\U0001f1f8 flag", "a \U0001f525\nb\n", "\x01\U0001f525", "\U0001f525: x",
+	"#\U0001f525", "\ue000\U0001f525", "  \U0001f525 lead",
 }
 
 func TestConfigYAMLRoundTripScalars(t *testing.T) {
@@ -423,10 +428,10 @@ func TestConfigYAMLFoldEdgeCases(t *testing.T) {
 		{"- " + p, true},
 		{"#" + p, true},
 		{p + " -", true},
+		{p + " 🔥 " + p, true},
 		{p + "\t" + p, false},
 		{" " + p, false},
 		{p + " ", false},
-		{p + " 🔥 " + p, false},
 		{p + " \ufeff " + p, false},
 		{p + "\u2028" + p, false},
 		{p + "\u0085" + p, false},
@@ -465,8 +470,15 @@ func TestConfigYAMLFoldEdgeCases(t *testing.T) {
 	for _, s := range yamlTrickyStrings {
 		for _, v := range []string{s + " " + p, p + " " + s + " " + p, p + " " + s} {
 			y := yamlRoundTrip(t, yamlCatDoc(t, v, ""), nil)
-			if got := strings.Contains(y, "description: >-\n"); got != yamlFoldable(v) {
-				t.Errorf("%q: folded %v, foldable %v:\n%s", v, got, yamlFoldable(v), y)
+			// docToYAML folds the text it has swapped: a rune above U+FFFF is a private-use one there.
+			want := yamlFoldable(strings.Map(func(r rune) rune {
+				if r > 0xffff {
+					return 0xe000
+				}
+				return r
+			}, v))
+			if got := strings.Contains(y, "description: >-\n"); got != want {
+				t.Errorf("%q: folded %v, foldable %v:\n%s", v, got, want, y)
 			}
 		}
 	}
@@ -511,5 +523,159 @@ func TestConfigYAMLFoldStable(t *testing.T) {
 	}
 	if !strings.Contains(string(y1), "relevance_profile: >-\n") {
 		t.Fatalf("not folded:\n%s", y1)
+	}
+}
+
+// Characters above U+FFFF (emoji, flags) are written as themselves, not as \UXXXXXXXX escapes
+// (D213).
+func TestConfigYAMLEmojiAsThemselves(t *testing.T) {
+	in := []byte(`{"feeds":[{"title":"MagistraThor 🇪🇸","pipe":["#strip block=\"/(?:👍|🛎|━|Abre\\suna\\scuenta|#[A-Za-z]).*/\" max=30"]}],"watch":{"🔥 deals":"x"}}`)
+	y := yamlRoundTrip(t, in, nil)
+	for _, want := range []string{
+		"  - title: MagistraThor 🇪🇸\n",
+		"      - '#strip block=\"/(?:👍|🛎|━|Abre\\suna\\scuenta|#[A-Za-z]).*/\" max=30'\n",
+		"  🔥 deals: x\n",
+	} {
+		if !strings.Contains(y, want) {
+			t.Errorf("missing %q:\n%s", want, y)
+		}
+	}
+	if strings.Contains(y, `\U`) || strings.Contains(y, `\"`) {
+		t.Errorf("escapes left:\n%s", y)
+	}
+}
+
+func TestConfigYAMLEmojiBlocks(t *testing.T) {
+	in := []byte(`{"transforms":{"t":` + yamlQuote(t, "prompt: |\n  Hola 👋\n  dos\n") + `}}`)
+	y := yamlRoundTrip(t, in, nil)
+	// A control character keeps its escape, the emoji beside it is itself.
+	if c := yamlRoundTrip(t, []byte(`{"c":`+yamlQuote(t, "\x01\U0001F525")+`}`), nil); !strings.Contains(c, "c: \"\\x01🔥\"\n") {
+		t.Errorf("control character form:\n%s", c)
+	}
+	if !strings.Contains(y, "  t: |\n    prompt: |\n") {
+		t.Errorf("not a literal block:\n%s", y)
+	}
+	words := strings.Fields(yamlProse(300))[:30]
+	desc := strings.Join(words[:15], " ") + " 🔥 " + strings.Join(words[15:], " ")
+	y = yamlRoundTrip(t, yamlCatDoc(t, desc, ""), nil)
+	if !strings.Contains(y, "description: >-\n") || !strings.Contains(y, "🔥") {
+		t.Errorf("not folded:\n%s", y)
+	}
+	for i, l := range strings.Split(y, "\n") {
+		if n := utf8.RuneCountInString(l); n > yamlFoldWidth {
+			t.Errorf("line %d is %d columns:\n%s", i+1, n, y)
+		}
+	}
+}
+
+// A value that holds private-use runes already keeps them: a placeholder is never one of them.
+func TestConfigYAMLEmojiKeepsPrivateUse(t *testing.T) {
+	in := []byte(`{"a":` + yamlQuote(t, "\ue000 kept \U0001f525") + `,"b":` + yamlQuote(t, "\ue001") + `,"c":` + yamlQuote(t, "\ue000\U0001f525\ue001") + `}`)
+	y := yamlRoundTrip(t, in, nil)
+	if !strings.Contains(y, "🔥") || strings.Contains(y, `\U`) {
+		t.Errorf("not written as itself:\n%s", y)
+	}
+}
+
+// A private-use rune in a comment is kept too: the swap back must not turn it into an emoji.
+func TestConfigYAMLEmojiKeepsPrivateUseComments(t *testing.T) {
+	in := []byte(`{"a":` + yamlQuote(t, "\U0001f525") + `,"b":` + yamlQuote(t, "\ue000") + `}`)
+	y, err := docToYAML(in, []string{"\ue000 head"}, map[string][]string{"/a": {"\ue000 note"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# \ue000 head\n", "# \ue000 note\n", "a: \U0001f525\n"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("missing %q:\n%s", want, y)
+		}
+	}
+	out, err := docFromYAML(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlJSONEqual(t, in, out)
+}
+
+// With no free placeholder left, the text is byte for byte what the encoding gave before the swap
+// existed, folds included: the plain description still folds beside the emoji one.
+func TestConfigYAMLEmojiFallback(t *testing.T) {
+	var all strings.Builder
+	for r := rune(0xE000); r <= 0xF8FF; r++ {
+		all.WriteRune(r)
+	}
+	in := []byte(`{"a":` + yamlQuote(t, all.String()) + `,"b":"🔥","categories":[{"path":"p","description":` +
+		yamlQuote(t, yamlProse(300)+" 🔥 "+yamlProse(100)) + `},{"path":"q","description":` + yamlQuote(t, yamlProse(300)) + `}]}`)
+	y := yamlRoundTrip(t, in, nil)
+	if !strings.Contains(y, "\nb: \"\\U0001F525\"\n") || strings.Count(y, "description: >-\n") != 1 {
+		t.Errorf("not today's form:\n%s", y)
+	}
+	if want := yamlBeforeSwap(t, in); y != want {
+		t.Errorf("differs from the pre-swap pipeline:\n%s\n---\n%s", y, want)
+	}
+}
+
+// A string starting with U+FEFF is escaped whole by yaml.v3, placeholders included, so the swap
+// back misses them and the read-back proof sends the document to today's text.
+func TestConfigYAMLEmojiFallbackOnBOM(t *testing.T) {
+	in := []byte(`{"a":` + yamlQuote(t, "\U0001F525") + `,"b":` + yamlQuote(t, "\ufeffx \U0001F525") + `}`)
+	y := yamlRoundTrip(t, in, nil)
+	if want := yamlBeforeSwap(t, in); y != want {
+		t.Errorf("differs from the pre-swap pipeline:\n%s\n---\n%s", y, want)
+	}
+}
+
+// yamlBeforeSwap is the text docToYAML gave before D213: a fresh build, encoded and folded.
+func yamlBeforeSwap(t *testing.T, in []byte) string {
+	t.Helper()
+	root, err := yamlBuild(jsontext.NewDecoder(bytes.NewReader(in)), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := yamlEncode(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(yamlFold(root, plain))
+}
+
+func TestConfigYAMLEmojiComments(t *testing.T) {
+	in := []byte(`{"a":"🔥"}`)
+	y, err := docToYAML(in, []string{"head 🔥"}, map[string][]string{"/a": {"note 👋"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# head 🔥\n", "# note 👋\n", "a: 🔥\n"} {
+		if !strings.Contains(string(y), want) {
+			t.Errorf("missing %q:\n%s", want, y)
+		}
+	}
+	out, err := docFromYAML(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yamlJSONEqual(t, in, out)
+}
+
+// A document with nothing above U+FFFF is written exactly as before the swap existed.
+func TestConfigYAMLNoEmojiUnchanged(t *testing.T) {
+	docs := [][]byte{
+		[]byte(`{"z":1,"a":{"m":[1,2,{"q":"x\ny"}],"b":null},"k":"v"}`),
+		[]byte(`{"a":0,"b":-1,"c":30,"d":true,"e":false,"f":null,"g":1.5}`),
+		[]byte(`{"feeds":[{"url":"https://example.com/a"},{"url":"https://example.com/b"}]}`),
+		yamlCatDoc(t, yamlProse(500), yamlProse(300)),
+	}
+	for _, s := range yamlTrickyStrings {
+		if !strings.ContainsFunc(s, func(r rune) bool { return r > 0xFFFF }) {
+			docs = append(docs, []byte(`{"s":`+yamlQuote(t, s)+`}`), yamlCatDoc(t, s+" "+yamlProse(150), ""))
+		}
+	}
+	for _, in := range docs {
+		got, err := docToYAML(in, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := yamlBeforeSwap(t, in); string(got) != want {
+			t.Errorf("%s changed:\n%s\n---\n%s", in, got, want)
+		}
 	}
 }
