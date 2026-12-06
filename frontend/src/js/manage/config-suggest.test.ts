@@ -283,6 +283,15 @@ describe("suggest: references, read from the document", () => {
       expect(labels(ask(at(31, "  feeds:", "    - h‸")).a)).toHaveLength(3)
    })
 
+   it("feed: a label is read as the codec reads it: its escapes decoded, a folded title whole", () => {
+      const lines = [...DOC]
+      lines[31] = "  feeds: [‸]"
+      lines[41] = '    title: "Caf\\u00e9\\tBar"'
+      lines.splice(34, 1, "    title: >-", "      Alpha", "      and more")
+      const r = ask(lines.join("\n"), true)
+      expect(r.a!.offers.map((o) => o.detail)).toEqual(["0 · Alpha and more", "12 · Café\tBar", ""])
+   })
+
    it("feed: typing part of a title finds the feed by its detail, after the URLs that hold it", () => {
       const r = ask(at(31, "  feeds:", "    - sec‸"))
       // Suggest offers every feed; the popup filters by what is typed, the detail last.

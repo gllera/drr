@@ -86,10 +86,10 @@
 // redraw) and they are disposed unwritten (their commit would write nothing: config-value-view.ts), a
 // move: when the change drops this level's scope too (every load does), the onScope the editor emits next
 // reports it, so one load is one move; an emptied scope (from === to: Select all, then Delete) climbs as
-// Escape does; otherwise the section path is read again from the head line (pathAt at its own dash,
-// isDash, or else its key) and the path redrawn. onScope: an emptied scope climbs; otherwise the section
-// path is read again ([] once the scope is gone: a load, an undo or a redo outside the span, an error
-// link outside it, leave), and that is a move. onPlace: the hover clears.
+// Escape does; otherwise the section path is read again from the head line (pathAt at its own dash, or
+// else its own key, as the reader records them) and the path redrawn. onScope: an emptied scope climbs;
+// otherwise the section path is read again ([] once the scope is gone: a load, an undo or a redo outside
+// the span, an error link outside it, leave), and that is a move. onPlace: the hover clears.
 //
 // The box's accessible name. Level 0's is the editor's own (Configuration document (YAML)) at the root,
 // and `<root>: ` followed by its section path in words, joined by ` › `, in a section. A value's label
@@ -120,7 +120,7 @@
 //
 // No member of the document is named here: what a place is comes from the schema passed in.
 
-import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
+import { doorAt, doorOfLine, hasPrefix, headOf, samePath, words, type Door } from "./config-doors"
 import type { FoldEditor } from "./config-editor"
 import { keysSentence } from "./config-keys"
 import type { Paint } from "./config-paint"
@@ -269,8 +269,8 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       if (sc === null) return []
       const syn = e.paint.syntax()
       const L = syn.lines[sc.line]
-      const k = L.tokens.find((t) => t.kind === "key" || isDash(syn.text, t))
-      return k === undefined ? L.path : pathAt(syn, k.from)
+      const at = L.dash >= 0 ? L.dash : L.key
+      return at < 0 ? L.path : pathAt(syn, at)
    }
 
    const doorOf = (e: Edit, pos: number): Door | null =>
@@ -531,8 +531,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
             if (up.line < 0) e.ed.leave()
             else {
                e.ed.enter(up.line)
-               if (was.length > up.path.length && samePath(up.path, was.slice(0, up.path.length)))
-                  onWay(e, up.path, was)
+               if (was.length > up.path.length && hasPrefix(was, up.path)) onWay(e, up.path, was)
             }
          }
          e.ed.focus()

@@ -29,9 +29,9 @@
 // placeholder key that the map's own names refuse (a spec's `fields` takes no `new-2`): the key is
 // selected, to be renamed. An indentation level is 2 spaces; no tab is written.
 
-import { isDash, headOf } from "./config-doors"
+import { hasPrefix, isDash, headOf } from "./config-doors"
 import { nodeAt, type SchemaNode } from "./config-schema"
-import type { Seg, Syntax } from "./config-syntax"
+import { isPunct, type Seg, type Syntax } from "./config-syntax"
 
 export interface Insert {
    at: number // the document offset where `text` goes
@@ -52,8 +52,7 @@ function required(n: SchemaNode | undefined): string[] {
 // The first of `new`, `new-2`, … that the map at `path` holds no key named.
 function freeKey(syn: Syntax, path: Seg[]): string {
    const held = new Set<Seg>()
-   for (const L of syn.lines)
-      if (L.path.length > path.length && path.every((s, i) => L.path[i] === s)) held.add(L.path[path.length])
+   for (const L of syn.lines) if (L.path.length > path.length && hasPrefix(L.path, path)) held.add(L.path[path.length])
    for (let n = 1; ; n++) {
       const key = n === 1 ? "new" : `new-${n}`
       if (!held.has(key)) return key
@@ -72,12 +71,11 @@ export function newEntry(
    const head = headOf(syn, path)
    if (head < 0) return null
    const H = syn.lines[head]
-   // The head's key (after any dashes it opened): nothing but its colon and a comment may follow
+   // The head's own key (after any dashes it opened): nothing but its colon and a comment may follow
    // it.
-   const key = H.tokens.find((t) => t.kind === "key")
+   const key = H.tokens.find((t) => t.from === H.key)
    if (key === undefined) return null
-   if (H.tokens.some((t) => t.from > key.to && t.kind !== "comment" && !(t.kind === "punct" && text[t.from] === ":")))
-      return null
+   if (H.tokens.some((t) => t.from > key.to && t.kind !== "comment" && !isPunct(text, t, ":"))) return null
    const col = key.from - H.start
 
    // The region's last line.

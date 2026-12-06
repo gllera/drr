@@ -12,17 +12,18 @@
 // through a dash the dash area's. `line` is the 0-based line of pos. The rules, for pos on line L:
 //   1. A line that continues a value opens nothing: readScalar(text, L.start) is a scalar that starts
 //      before L.start (the lines of a block, such as a spec's keys inside the outer document).
-//   2. The dash area is L's own first `-` (a dash token: followed by a blank or the line's end) with the
-//      blanks before it, L.start <= pos <= dash.
+//   2. The dash area is L's own first `-` (a dash token: followed by a blank or the line's end; the
+//      reader's L.dash) with the blanks before it, L.start <= pos <= dash.
 //        - A key token follows the dash on L, or nothing but a comment follows and regionEnd(L) >= 0: a
 //          section door, its path pathAt(syn, dash).
 //        - A scalar follows: a value door when it is a text (isText) whose node has no `values`, its path
 //          pathAt(syn, scalar.from); else (a number, a yes/no, a fixed choice) a select door.
 //        - Anything else (an empty item that heads no region, a flow collection): null.
-//   3. A key is L's own key: the first key token of L after any dashes (and a quoted key's quote), on a
-//      line that opened it itself, so not a key inside a flow mapping and not one on a line that continues
-//      a block scalar. It is under pos when key.from <= pos < key.to: the key's own characters (the colon is
-//      not; F2's doorOfLine still reaches the key from a caret just after the name). Its path is pathAt(syn, key.from).
+//   3. A key is L's own key (the reader's L.key): the first key token of L after any dashes (and a quoted
+//      key's quote), on a line that opened it itself, so not a key inside a flow mapping and not one on a
+//      line that continues a block scalar. It is under pos when key.from <= pos < key.to: the key's own
+//      characters (the colon is not; F2's doorOfLine still reaches the key from a caret just after the
+//      name). Its path is pathAt(syn, key.from).
 //        - When L's value scalar starts after the key: a value door (a text with no `values`), else a
 //          select door.
 //        - With no scalar, regionEnd(L) >= 0 and nothing after the colon but a comment: a section door.
@@ -38,34 +39,33 @@
 // unchanged: a path in words names a key as itself and a list item by the values of its node's `label`
 // members (`new` in place of the first when the item has none), else by its 1-based index.
 //
+// lineScalar(text, L) is the value scalar a line opens after its own dash or key (the reader's L.dash and
+// L.key), read by the codec from that line on (valueOn); null on a line that opens no entry (a value's
+// later line, a comment, a blank line). words reads the label members' values with it, and the
+// suggestions the names a reference may point at. Unlike rule 1 it never looks above the line
+// (readScalar's walk up, once per line of a long document, is quadratic), so a spec's own line opens its
+// value here: no label member or reference source lies in a spec.
+//
 // isDash(text, tok) is whether a token is a dash: a one-character `-` punctuation token (a list item's, not
-// a number's sign or a document marker); samePath(a, b) whether two paths are segment for segment the same.
+// a number's sign or a document marker); samePath(a, b) whether two paths are segment for segment the same,
+// and hasPrefix(path, prefix) whether path starts with prefix (a null segment of prefix matching any).
 // The navigation (config-nav.ts) reads a section's head and its steps with them.
 
-import { readScalar, type Scalar } from "./config-scalar"
+import { COLON, DQ, readScalar, SQ, valueOn, type Scalar } from "./config-scalar"
 import { nodeAt, type SchemaNode } from "./config-schema"
-import { lineAt, pathAt, tokenAt, type Seg, type Syntax, type Tok } from "./config-syntax"
+import { isPunct, lineAt, pathAt, tokenAt, type LineSyntax, type Seg, type Syntax, type Tok } from "./config-syntax"
 
 export type Door =
    | { kind: "section"; from: number; to: number; line: number; path: Seg[] }
    | { kind: "value"; from: number; to: number; line: number; path: Seg[]; sc: Scalar; node: SchemaNode | null }
    | { kind: "select"; from: number; to: number; line: number; sc: Scalar }
 
-const SP = 32
-const TAB = 9
-const CR = 13
-const DASH = 45
-const COLON = 58
-const SQ = 39
-const DQ = 34
-
-const blank = (c: number): boolean => c === SP || c === TAB || c === CR
-
-// What a line is made of, for the doors: its own dash and key, and its value scalar.
+// What a line is made of, for the doors: its own first dash (its offset, -1 for none) and key, and its
+// value scalar.
 interface Shape {
    l: number
    start: number
-   dash: Tok | null
+   dash: number
    key: Tok | null
    sc: Scalar | null
 }
@@ -81,15 +81,24 @@ export function isText(syn: Syntax, sc: Scalar, node: SchemaNode | null): boolea
 // Whether two paths are segment for segment the same.
 export const samePath = (a: Seg[], b: Seg[]): boolean => a.length === b.length && a.every((s, i) => s === b[i])
 
+// Whether path starts with prefix, segment for segment; a null in prefix matches any segment.
+export const hasPrefix = (path: Seg[], prefix: (Seg | null)[]): boolean =>
+   prefix.length <= path.length && prefix.every((s, i) => s === null || s === path[i])
+
 // Whether token k of text is a dash: one `-` alone as punctuation.
 export function isDash(text: string, k: Tok): boolean {
-   return k.kind === "punct" && k.to === k.from + 1 && text.charCodeAt(k.from) === DASH
+   return isPunct(text, k, "-")
+}
+
+// The value scalar line L opens after its own dash or key; null for a line that opens no entry.
+export function lineScalar(text: string, L: LineSyntax): Scalar | null {
+   return L.dash < 0 && L.key < 0 ? null : valueOn(text, L.start)
 }
 
 // The value of the member at `path` (a list item's member), read on the first line with that path (its
 // key's line), or null when the item has none.
 function memberValue(syn: Syntax, path: Seg[]): string | null {
-   for (const L of syn.lines) if (samePath(L.path, path)) return readScalar(syn.text, L.start)?.value ?? null
+   for (const L of syn.lines) if (samePath(L.path, path)) return lineScalar(syn.text, L)?.value ?? null
    return null
 }
 
@@ -118,36 +127,17 @@ export function words(syn: Syntax, schema: SchemaNode, path: Seg[]): string[] {
 // The first line whose path starts with `path`; -1 for [] or none.
 export function headOf(syn: Syntax, path: Seg[]): number {
    if (path.length === 0) return -1
-   return syn.lines.findIndex((L) => L.path.length >= path.length && path.every((s, i) => L.path[i] === s))
+   return syn.lines.findIndex((L) => hasPrefix(L.path, path))
 }
 
-// Line l's own dash and key, and its value scalar; null when the line continues a value (rule 1).
+// Line l's own dash and key (the reader's), and its value scalar; null when the line continues a value
+// (rule 1).
 function shape(syn: Syntax, l: number): Shape | null {
    const L = syn.lines[l]
-   const t = syn.text
-   const sc = readScalar(t, L.start)
+   const sc = readScalar(syn.text, L.start)
    if (sc !== null && sc.from < L.start) return null
-   let dash: Tok | null = null
-   let key: Tok | null = null
-   let dashes = 0
-   for (const k of L.tokens) {
-      const c = t.charCodeAt(k.from)
-      if (isDash(t, k)) {
-         if (dash === null) {
-            const next = t.charCodeAt(k.to)
-            if (k.to < t.length && !blank(next) && next !== 10) return { l, start: L.start, dash: null, key: null, sc }
-            if (t.slice(L.start, k.from).trim() !== "") return { l, start: L.start, dash: null, key: null, sc }
-            dash = k
-         }
-         dashes++
-      } else if (k.kind === "key") {
-         // Own only when the line opened it: its path records the dashes and the key it opened.
-         if (L.own > dashes) key = k
-         break
-      } else if (k.kind === "punct" && (c === SQ || c === DQ)) continue
-      else break
-   }
-   return { l, start: L.start, dash, key, sc }
+   const key = L.tokens.find((k) => k.from === L.key) ?? null
+   return { l, start: L.start, dash: L.dash, key, sc }
 }
 
 // Whether nothing but a comment (and the colon's own punctuation) follows position `from` on the line.
@@ -180,20 +170,20 @@ function keyDoor(syn: Syntax, schema: SchemaNode, s: Shape, regionEnd: (line: nu
 
 function dashDoor(syn: Syntax, schema: SchemaNode, s: Shape, regionEnd: (line: number) => number): Door | null {
    const dash = s.dash
-   if (dash === null) return null
+   if (dash < 0) return null
    const from = s.start
-   const to = dash.to
-   const section = (): Door => ({ kind: "section", from, to, line: s.l, path: pathAt(syn, dash.from) })
+   const to = dash + 1
+   const section = (): Door => ({ kind: "section", from, to, line: s.l, path: pathAt(syn, dash) })
    if (s.key !== null) return section()
-   if (s.sc !== null && s.sc.from > dash.from) return scalarDoor(syn, schema, s, s.sc, from, to)
-   if (s.sc === null && regionEnd(s.l) >= 0 && bare(syn, s.l, dash.to)) return section()
+   if (s.sc !== null && s.sc.from > dash) return scalarDoor(syn, schema, s, s.sc, from, to)
+   if (s.sc === null && regionEnd(s.l) >= 0 && bare(syn, s.l, to)) return section()
    return null
 }
 
 export function doorAt(syn: Syntax, schema: SchemaNode, pos: number, regionEnd: (line: number) => number): Door | null {
    const s = shape(syn, lineAt(syn, pos))
    if (s === null) return null
-   if (s.dash !== null && pos >= s.start && pos <= s.dash.from) return dashDoor(syn, schema, s, regionEnd)
+   if (s.dash >= 0 && pos >= s.start && pos <= s.dash) return dashDoor(syn, schema, s, regionEnd)
    if (s.key !== null && pos >= s.key.from && pos < s.key.to) return keyDoor(syn, schema, s, regionEnd)
    return null
 }

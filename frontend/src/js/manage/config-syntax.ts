@@ -33,7 +33,10 @@
 // container's at their column, where the next member is typed (after a spec's last line, at or past its
 // indentation, the spec's container: its nested reader settles them). pathAt refines a line's path to a
 // position: on the line's own dashes and key (a line records how many segments it opened), and inside
-// a one-line flow collection (its item's index, a flow mapping's key).
+// a one-line flow collection (its item's index, a flow mapping's key). A line also records where its
+// first own dash and its own key token start (dash, key), so the doors, the navigation and the new
+// entry's template read them instead of searching the tokens: a key in a flow mapping or on a value's
+// later line is no line's own.
 //
 // The structure is by indentation, with a stack of entries (column, Seg): a `- ` at column c is the
 // next item of a list at c (an "indentless" list may sit at its key's column, as `k:\n- x`), a key
@@ -53,6 +56,20 @@
 // Cost: one pass with char-code loops, no per-character allocation, and per line its tokens and one
 // path; a 1,000-line document reads in about a millisecond.
 
+import {
+   closeQuote,
+   COLON,
+   DASH,
+   DQ,
+   GT,
+   HASH,
+   PIPE,
+   plainStart,
+   skipBlanks as skipWs,
+   SP,
+   SQ,
+   TAB,
+} from "./config-scalar"
 import { nodeAt, type SchemaNode } from "./config-schema"
 
 export type Kind = "key" | "string" | "number" | "bool" | "comment" | "punct" | "step" | "error"
@@ -73,6 +90,8 @@ export interface LineSyntax {
    tokens: Tok[]
    path: Seg[]
    own: number // how many segments of its path the line opened: its dashes and its key (pathAt's)
+   dash: number // the offset of its first own dash, -1 for none
+   key: number // the offset of its own key token (a quoted key's inside), -1 for none (or an empty quoted key)
 }
 
 export interface Syntax {
@@ -124,25 +143,14 @@ interface Key {
    quoted: boolean
 }
 
-const SP = 32
-const TAB = 9
+// The rest of the YAML character rules (the codes, plainStart, closeQuote) are config-scalar.ts's.
 const CR = 13
-const HASH = 35
-const DASH = 45
-const COLON = 58
 const COMMA = 44
-const SQ = 39
-const DQ = 34
-const BSL = 92
-const PIPE = 124
-const GT = 62
 const LBRACK = 91
 const RBRACK = 93
 const LBRACE = 123
 const RBRACE = 125
 
-// The characters that cannot start a plain scalar (YAML's c-indicator; - ? : can, before a non-blank).
-const INDICATORS = ",[]{}#&*!|>'\"%@`"
 const WORDS = new Set(["true", "True", "TRUE", "false", "False", "FALSE", "null", "Null", "NULL", "~"])
 const NUMBER =
    /^[-+]?(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|(?:\.\d[\d_]*|\d[\d_]*(?:\.[\d_]*)?)(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF))$|^\.(?:nan|NaN|NAN)$/
@@ -160,34 +168,9 @@ const marker = (t: string, i: number, end: number): boolean =>
 const stepHash = (t: string, i: number, end: number): boolean =>
    t.charCodeAt(i) === HASH && (i + 1 >= end || !isBlank(t.charCodeAt(i + 1)))
 
-function skipWs(t: string, j: number, end: number): number {
-   while (j < end && isWs(t.charCodeAt(j))) j++
-   return j
-}
-
 function trimEnd(t: string, from: number, to: number): number {
    while (to > from && isWs(t.charCodeAt(to - 1))) to--
    return to
-}
-
-function plainStart(t: string, i: number, end: number): boolean {
-   const c = t.charCodeAt(i)
-   if (c === DASH || c === COLON || c === 63) return !wsOrEnd(t, i + 1, end) // 63 is "?"
-   return !INDICATORS.includes(t[i])
-}
-
-// The closing quote of a quoted scalar whose inside starts at from, or -1 when the line ends first:
-// "\x" escapes in double quotes, '' is one quote in single ones.
-function closeQuote(t: string, from: number, end: number, q: number): number {
-   for (let j = from; j < end; j++) {
-      const c = t.charCodeAt(j)
-      if (q === DQ && c === BSL) j++
-      else if (c === q) {
-         if (q === SQ && j + 1 < end && t.charCodeAt(j + 1) === SQ) j++
-         else return j
-      }
-   }
-   return -1
 }
 
 function unquote(s: string, q: number): string {
@@ -201,6 +184,11 @@ function scalarKind(t: string, from: number, to: number): Kind {
       if (NUMBER.test(t.slice(from, to))) return "number"
    }
    return "string"
+}
+
+// Whether token k is the punctuation of the one character ch: a dash, a colon, a quote, a bracket.
+export function isPunct(text: string, k: Tok | undefined, ch: string): boolean {
+   return k?.kind === "punct" && k.to === k.from + 1 && text[k.from] === ch
 }
 
 // The node of a flow collection's current item.
@@ -375,6 +363,7 @@ class Reader {
       let item = false
       while (t.charCodeAt(i) === DASH && wsOrEnd(t, i + 1, end)) {
          if (!this.place(L, i - L.start, true, 0)) return
+         if (L.dash < 0) L.dash = i
          emit(L, i, i + 1, "punct")
          i = skipWs(t, i + 1, end)
          if (i >= end) return
@@ -383,11 +372,11 @@ class Reader {
       const k = this.keyAt(i, end)
       if (k) {
          if (!this.place(L, i - L.start, false, k.seg)) return
-         if (k.quoted) {
-            emit(L, i, i + 1, "punct")
-            emit(L, i + 1, k.to, "key")
-            emit(L, k.to, k.to + 1, "punct")
-         } else emit(L, i, k.to, "key")
+         const from = k.quoted ? i + 1 : i
+         if (k.quoted) emit(L, i, from, "punct")
+         emit(L, from, k.to, "key")
+         if (k.to > from) L.key = from
+         if (k.quoted) emit(L, k.to, k.to + 1, "punct")
          emit(L, k.colon, k.colon + 1, "punct")
          const e = this.stack[this.stack.length - 1]
          e.value = this.value(L, skipWs(t, k.colon + 1, end), end, e)
@@ -634,7 +623,7 @@ export function scan(text: string, schema: SchemaNode): Syntax {
       while (text.charCodeAt(start + indent) === SP) indent++
       let end = eol
       while (end > start + indent && isBlank(text.charCodeAt(end - 1))) end--
-      const L: LineSyntax = { start, indent, tokens: [], path: [], own: 0 }
+      const L: LineSyntax = { start, indent, tokens: [], path: [], own: 0, dash: -1, key: -1 }
       lines.push(L)
       if (skipWs(text, start + indent, end) >= end) reader.blank(L)
       else {

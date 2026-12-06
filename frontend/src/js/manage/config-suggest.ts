@@ -46,8 +46,10 @@
 // first, then the rest, then a value offer whose detail holds it (a feed found by its title: the detail
 // names the item; a key's or a step's detail is its doc, never searched), each group in the offers' order.
 
+import { hasPrefix, lineScalar } from "./config-doors"
+import { single } from "./config-scalar"
 import { nodeAt, type RefKind, type SchemaNode, type StepDoc } from "./config-schema"
-import { lineAt, pathAt, scan, type Kind, type LineSyntax, type Seg, type Syntax, type Tok } from "./config-syntax"
+import { isPunct, lineAt, pathAt, scan, type Kind, type Seg, type Syntax, type Tok } from "./config-syntax"
 
 export interface Offer {
    label: string
@@ -75,7 +77,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
    const li = lineAt(s, pos)
    const toks = s.lines[li].tokens
    const text = (k: Tok | undefined): string => (k === undefined ? "" : t.slice(k.from, k.to))
-   const punct = (k: Tok | undefined, c: string): boolean => k?.kind === "punct" && text(k) === c
+   const punct = (k: Tok | undefined, c: string): boolean => isPunct(t, k, c)
    const quote = (k: Tok | undefined): string => (punct(k, "'") ? "'" : punct(k, '"') ? '"' : "")
 
    let i = toks.findIndex((k) => k.from < pos && pos <= k.to)
@@ -107,7 +109,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
       const present = new Set<string>()
       s.lines.forEach((L, n) => {
          const seg = L.path[at.length]
-         if (n !== li && L.path.length === at.length + 1 && typeof seg === "string" && prefixed(L.path, at))
+         if (n !== li && L.path.length === at.length + 1 && typeof seg === "string" && hasPrefix(L.path, at))
             present.add(seg)
       })
       return ask(
@@ -151,7 +153,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
                insert =
                   (q === "'" ? label.replaceAll("'", "''") : label.replace(/["\\]/g, "\\$&")) + (t[to] === q ? "" : q)
             else {
-               insert = node.kind === "text" && !readsAsText(label, flow) ? `'${label.replaceAll("'", "''")}'` : label
+               insert = node.kind === "text" && !readsAsText(label, flow) ? single(label) : label
                if (colon && last!.to === from) insert = " " + insert
             }
             return { label, insert, caret: insert.length, detail, byDetail: true, node, step: null }
@@ -239,11 +241,6 @@ export function filter(offers: Offer[], typed: string): Offer[] {
    return [...head, ...mid, ...tail]
 }
 
-function prefixed(path: Seg[], at: (Seg | null)[]): boolean {
-   for (let k = 0; k < at.length; k++) if (at[k] !== null && at[k] !== path[k]) return false
-   return true
-}
-
 // Whether v, written plain as a value, reads back as that one text: the line reader's own reading of
 // `k: v`, one string token from the value's start to its end. In a flow collection an indicator ends it.
 function readsAsText(v: string, flow: boolean): boolean {
@@ -292,16 +289,16 @@ function refs(s: Syntax, schema: SchemaNode, kind: RefKind, skip: number): { lab
          // A label member of an item that holds the source: the item's detail.
          const member = lb ? L.path[lb.depth] : undefined
          if (lb && L.path.length === lb.depth + 1 && typeof member === "string" && lb.members.includes(member)) {
-            const v = lineValue(s.text, L)
+            const v = lineScalar(s.text, L)?.value
             const item = JSON.stringify(L.path.slice(0, lb.depth))
             if (v && !labels.get(item)?.has(member)) labels.set(item, (labels.get(item) ?? new Map()).set(member, v))
          }
-         if (!prefixed(L.path, src.at)) return
+         if (!hasPrefix(L.path, src.at)) return
          if (src.node.kind === "map") {
             const key = L.path[n]
             if (L.path.length === n + 1 && typeof key === "string") vals.push({ v: key, item: null })
          } else if (L.path.length === n) {
-            const v = lineValue(s.text, L)
+            const v = lineScalar(s.text, L)?.value
             if (v) vals.push({ v, item: lb ? JSON.stringify(L.path.slice(0, lb.depth)) : null })
          }
       })
@@ -312,29 +309,4 @@ function refs(s: Syntax, schema: SchemaNode, kind: RefKind, skip: number): { lab
       }
    }
    return [...found].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([label, detail]) => ({ label, detail }))
-}
-
-// The scalar a line opens: after its dashes, its key and colon (or its dashes alone), unquoted; null on a
-// line that opens nothing (a value's later line).
-function lineValue(t: string, L: LineSyntax): string | null {
-   const toks = L.tokens
-   const is = (k: Tok | undefined, c: string): boolean => k?.kind === "punct" && t.slice(k.from, k.to) === c
-   const quoted = (k: Tok | undefined): boolean => is(k, "'") || is(k, '"')
-   let i = 0
-   while (is(toks[i], "-")) i++
-   const key = toks[i]?.kind === "key" ? 1 : quoted(toks[i]) && toks[i + 1]?.kind === "key" ? 3 : 0
-   if (key > 0) {
-      i += key
-      if (!is(toks[i], ":")) return null
-      i++
-   } else if (i === 0) return null
-   const k = toks[i] as Tok | undefined
-   if (k !== undefined && quoted(k)) {
-      const q = t[k.from]
-      const inner = toks[i + 1]
-      if (inner?.kind !== "string") return ""
-      const v = t.slice(inner.from, inner.to)
-      return q === "'" ? v.replaceAll("''", "'") : v.replace(/\\(.)/g, "$1")
-   }
-   return k && WORDS.has(k.kind) && k.kind !== "error" && k.kind !== "key" ? t.slice(k.from, k.to) : null
 }

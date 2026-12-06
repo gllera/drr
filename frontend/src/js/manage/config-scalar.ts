@@ -17,7 +17,9 @@
 // indentation, text after the value that is not a comment, a quoted value followed by a line whose
 // leading whitespace holds a tab, which yaml.v3 refuses), so the box never writes over half of a value.
 // Line breaks are "\n" (the editor normalizes "\r"); U+0085, U+2028 and U+2029, which yaml.v3 also takes
-// for breaks, are read as text (the writer escapes them).
+// for breaks, are read as text (the writer escapes them). valueOn(text, ls) is readScalar's step for one
+// line: the scalar whose value starts on the line at ls, read without the lines above it, so it does not
+// know whether an outer scalar covers that line.
 //
 // A Scalar's [from, to) is the scalar's own text: from its first character (a quote, the | or > of a
 // block, a plain value's first character) to the end of its last line that holds the value: past the
@@ -77,17 +79,20 @@ export const FOLD_WIDTH = 100
 // The document's indent: a block's lines sit this far right of the scalar's key or dash.
 const STEP = 2
 
-const SP = 32
-const TAB = 9
+// The exported character codes, skipBlanks, plainStart and closeQuote are the YAML character rules
+// the line reader (config-syntax.ts) and the doors (config-doors.ts) share, so the colors and this
+// codec agree on where a quoted scalar ends and what may start a plain one.
+export const SP = 32
+export const TAB = 9
 const NL = 10
-const HASH = 35
-const DASH = 45
-const COLON = 58
-const SQ = 39
-const DQ = 34
+export const HASH = 35
+export const DASH = 45
+export const COLON = 58
+export const SQ = 39
+export const DQ = 34
 const BSL = 92
-const PIPE = 124
-const GT = 62
+export const PIPE = 124
+export const GT = 62
 
 // The characters that cannot start a plain scalar (YAML's c-indicator; - ? : can, before a non-blank).
 const INDICATORS = ",[]{}#&*!|>'\"%@`"
@@ -100,7 +105,7 @@ function lineEnd(t: string, pos: number): number {
    const e = t.indexOf("\n", pos)
    return e < 0 ? t.length : e
 }
-function skipBlanks(t: string, i: number, end: number): number {
+export function skipBlanks(t: string, i: number, end: number): number {
    while (i < end && isBlank(t.charCodeAt(i))) i++
    return i
 }
@@ -108,15 +113,22 @@ function skipBlanks(t: string, i: number, end: number): number {
 const marker = (t: string, i: number): boolean =>
    (i === 0 || t.charCodeAt(i - 1) === NL) && (t.startsWith("---", i) || t.startsWith("...", i)) && blankz(t, i + 3)
 
-function plainStart(t: string, i: number): boolean {
+// Whether a plain scalar may start at i, the text read as ending at end: not at a blank or a line break,
+// and - ? : only before a non-blank.
+export function plainStart(t: string, i: number, end = t.length): boolean {
    const c = t.charCodeAt(i)
-   if (i >= t.length || isBlank(c) || c === NL) return false
-   if (c === DASH || c === COLON || c === 63) return !blankz(t, i + 1) // 63 is "?"
+   if (i >= end || isBlank(c) || c === NL) return false
+   if (c === DASH || c === COLON || c === 63) {
+      // 63 is "?"
+      const d = t.charCodeAt(i + 1)
+      return !(i + 1 >= end || isBlank(d) || d === NL)
+   }
    return !INDICATORS.includes(t[i])
 }
 
-// The closing quote of a quoted key whose inside starts at from, on its line; -1 when there is none.
-function closeQuote(t: string, from: number, end: number, q: number): number {
+// The closing quote of a quoted scalar whose inside starts at from, or -1 when its line ends first (at
+// end): "\x" escapes in double quotes, '' is one quote in single ones.
+export function closeQuote(t: string, from: number, end: number, q: number): number {
    for (let j = from; j < end; j++) {
       const c = t.charCodeAt(j)
       if (q === DQ && c === BSL) j++
@@ -191,7 +203,7 @@ function tabLeads(t: string, ls: number): boolean {
 }
 
 // The scalar whose value starts on the line at ls.
-function valueOn(t: string, ls: number): Scalar | null {
+export function valueOn(t: string, ls: number): Scalar | null {
    const v = valueStart(t, ls)
    if (v === null) return null
    const c = t.charCodeAt(v.at)
@@ -542,7 +554,8 @@ function literal(v: string, indent: number): string {
    return `|${digit}${chomp}\n` + lines.map((l) => (l === "" ? "" : pad + l)).join("\n")
 }
 
-function single(v: string): string {
+// v single-quoted: each quote doubled.
+export function single(v: string): string {
    return `'${v.replaceAll("'", "''")}'`
 }
 
