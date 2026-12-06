@@ -329,12 +329,13 @@ func yamlErrorsView(err error, in string) configErrorsView {
 }
 
 // errorLinesBudget bounds the bytes of the operator's text editErrorsView
-// reads again to find the errors' lines. lineOfError parses the whole text
-// for each error, so lines for every error of a long document with many
-// would cost their product (an 8 MiB body of thousands of broken entries:
-// minutes). An error past the budget keeps its message, which names its
-// entry, with no line. The first budget/size errors get lines: about 55 for
-// a 300 KB document, and 100 or more only up to about 160 KB.
+// spends finding the errors' lines. An error past the budget keeps its
+// message, which names its entry, with no line. The first budget/size errors
+// get lines: about 55 for a 300 KB document, and 100 or more only up to about
+// 160 KB. It dates from when lineOfError parsed the whole text for each
+// error, so that lines for every error of a long document with many cost
+// their product (an 8 MiB body of thousands of broken entries: minutes);
+// lineOfError now parses it once per request.
 const errorLinesBudget = 16 << 20
 
 // editErrorsView is the 400 for err when the operator must fix the edit: the
@@ -348,10 +349,14 @@ func editErrorsView(err error, mineYAML []byte, mine *configDoc, p *configPlan) 
 	var es []configErrorView
 	if ces, ok := errors.AsType[configErrors](err); ok && len(ces) > 0 {
 		lined := errorLinesBudget / max(len(mineYAML), 1)
+		var lineOf func(pointer string) int
+		if p != nil {
+			lineOf = lineOfError(mineYAML, mine, &p.Merged)
+		}
 		for i, e := range ces {
 			line := 0
-			if p != nil && i < lined {
-				line = lineOfError(mineYAML, mine, &p.Merged, e.Pointer)
+			if lineOf != nil && i < lined {
+				line = lineOf(e.Pointer)
 			}
 			es = append(es, configErrorView{Line: line, Message: e.Msg})
 		}

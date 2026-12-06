@@ -42,7 +42,7 @@ func endStateDoc(t *testing.T, remote bool, edit func(doc *configDoc)) (configDo
 		verr   error
 	)
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		store, err := buildConfigDoc(ctx, db, true)
+		store, reads, err := readConfigDoc(ctx, db, true)
 		if err != nil {
 			return err
 		}
@@ -54,7 +54,7 @@ func endStateDoc(t *testing.T, remote bool, edit func(doc *configDoc)) (configDo
 			return err
 		}
 		edit(&merged)
-		verr = validateEndState(ctx, db, &store, &merged)
+		_, verr = validateEndState(ctx, reads, &store, &merged)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

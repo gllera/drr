@@ -66,7 +66,7 @@ type configPlan struct {
 func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, error) {
 	var p *configPlan
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
-		store, err := buildConfigDoc(ctx, db, true)
+		store, reads, err := readConfigDoc(ctx, db, true)
 		if err != nil {
 			return err
 		}
@@ -83,13 +83,10 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 		if len(conflicts) > 0 {
 			return nil
 		}
-		if err := validateEndState(ctx, db, &p.Store, &p.Merged); err != nil {
+		if p.Changes, err = validateEndState(ctx, reads, &p.Store, &p.Merged); err != nil {
 			return err
 		}
-		if p.Changes, err = diffDocs(&p.Store, &p.Merged); err != nil {
-			return err
-		}
-		return annotateChanges(ctx, db, &p.Store, &p.Merged, p.Changes)
+		return annotateChanges(reads, &p.Store, &p.Merged, p.Changes)
 	})
 	var ces configErrors
 	if err != nil && (p == nil || !errors.As(err, &ces)) {
@@ -100,15 +97,15 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 }
 
 // annotateChanges fills each change of cs, the list diffDocs made from the
-// document from, the store's as db's session reads it, to the document to,
-// with what the plan shows beside it: its side effects and, for a removal,
-// its cost. The plan annotates its list with it, and the apply annotates the
+// document from, the store's as a session read it (reads, readConfigDoc's),
+// to the document to, with what the plan shows beside it: its side effects
+// and, for a removal, its cost. The plan annotates its list with it, and the apply annotates the
 // list it computes again before comparing the two fingerprints, so the two
 // lists are made alike. A store that lacks a removed feed or branch is an
 // error.
-func annotateChanges(ctx context.Context, db *DB, from, to *configDoc, cs []configChange) error {
+func annotateChanges(reads *storeReads, from, to *configDoc, cs []configChange) error {
 	setEffects(cs, from, to)
-	return setCosts(ctx, db, cs)
+	return setCosts(reads, cs)
 }
 
 // setEffects names each change of cs, the list from the document from to the
@@ -274,16 +271,12 @@ func changesField(c *configChange, name string) bool {
 	return slices.ContainsFunc(c.Fields, func(f fieldChange) bool { return f.Name == name })
 }
 
-// setCosts fills each removal's cost from the session's store: a feed's
-// stored and ★ Saved articles; a branch's sub-branches, its whole subtree,
-// which its removal takes (diffDocs lists only the root-most removed branch),
-// and its Total, the articles filed in it, its subtree's rolled up (D136).
-func setCosts(ctx context.Context, db *DB, cs []configChange) error {
-	var (
-		feeds map[int]*Feed
-		tree  []engine.Category
-		read  bool
-	)
+// setCosts fills each removal's cost from reads, the store as the session
+// read it: a feed's stored and ★ Saved articles; a branch's sub-branches, its
+// whole subtree, which its removal takes (diffDocs lists only the root-most
+// removed branch), and its Total, the articles filed in it, its subtree's
+// rolled up (D136).
+func setCosts(reads *storeReads, cs []configChange) error {
 	for i := range cs {
 		c := &cs[i]
 		if c.Op != '-' {
@@ -291,34 +284,21 @@ func setCosts(ctx context.Context, db *DB, cs []configChange) error {
 		}
 		switch c.Kind {
 		case "feed":
-			if feeds == nil {
-				var err error
-				if feeds, err = db.Feeds(ctx); err != nil {
-					return err
-				}
-			}
 			id, err := strconv.Atoi(c.Key)
 			if err != nil {
 				return fmt.Errorf("config plan: feed key %q: %w", c.Key, err)
 			}
-			f := feeds[id]
+			f := reads.feeds[id]
 			if f == nil {
 				return fmt.Errorf("config plan: feed %d is not in the store the plan read", id)
 			}
 			c.Cost = &deleteCost{Articles: int64(f.Total), Saved: int64(f.Saved)}
 		case "category":
-			if !read {
-				var err error
-				if tree, err = db.Tx().Categories(ctx); err != nil {
-					return err
-				}
-				read = true
-			}
 			id, err := strconv.ParseInt(c.Key, 10, 64)
 			if err != nil {
 				return fmt.Errorf("config plan: branch key %q: %w", c.Key, err)
 			}
-			if c.Cost = branchCost(tree, id); c.Cost == nil {
+			if c.Cost = branchCost(reads.tree, id); c.Cost == nil {
 				return fmt.Errorf("config plan: branch %d is not in the store the plan read", id)
 			}
 		}
@@ -853,47 +833,56 @@ func jsonKindText(k jsontext.Kind) string {
 	return ""
 }
 
-// lineOfError is the line of mineYAML, the operator's text, that an error at
-// pointer, a JSON pointer into merged, concerns (D204); 0 when
-// mine holds no such entry (one the store added) or the pointer is "".
+// lineOfError gives, for a JSON pointer into merged, the line of mineYAML,
+// the operator's text, that an error there concerns (D204); 0 when mine
+// holds no such entry (one the store added) or the pointer is "".
 // merged keeps mine's order but drops an entry the store removed and mine
 // left as it was, and adds the store's additions after mine's (mergeDocs), so
-// a feed or a branch is found in mine by its id, and a new one, merged's k-th
-// entry without an id, is mine's k-th; transforms, recipes, watch rules and
-// the single items are named alike in both. A member mine leaves out (one
-// the store set) is pointed at by its entry.
-func lineOfError(mineYAML []byte, mine, merged *configDoc, pointer string) int {
-	toks := slices.Collect(jsontext.Pointer(pointer).Tokens())
-	if len(toks) == 0 {
-		return 0
+// a feed or a branch, a list's entry (docKinds' shapeList), is found in mine
+// by its id, and a new one, merged's k-th entry without an id, is mine's
+// k-th; transforms, recipes, watch rules and the single items are named alike
+// in both. A member mine leaves out (one the store set) is pointed at by its
+// entry. The text is parsed, and the lists' ids read, once for every error.
+func lineOfError(mineYAML []byte, mine, merged *configDoc) func(pointer string) int {
+	root, err := yamlParse(mineYAML)
+	if err != nil {
+		return func(string) int { return 0 }
 	}
-	entry := 1 // how many tokens name the entry
-	if len(toks) > 1 {
-		switch toks[0] {
-		case "feeds", "categories":
-			i, err := strconv.Atoi(toks[1])
-			if err != nil {
-				return 0
-			}
-			j := mineIndex(entryIDs(mine, toks[0]), entryIDs(merged, toks[0]), i)
-			if j < 0 {
-				return 0
-			}
-			toks[1], entry = strconv.Itoa(j), 2
-		case "recipes", "watch", "transforms":
-			entry = 2
+	type entryLists struct{ mine, merged []string }
+	ids := map[string]entryLists{} // a list's member → its entries' ids in each document
+	for _, k := range docKinds {
+		if k.shape == shapeList {
+			ids[k.member] = entryLists{entryIDs(mine, k.member), entryIDs(merged, k.member)}
 		}
 	}
-	var p jsontext.Pointer
-	for _, t := range toks {
-		p = p.AppendToken(t)
-	}
-	for n := len(toks); n >= entry; n, p = n-1, p.Parent() {
-		if line := yamlLineOf(mineYAML, p); line > 0 {
+	return func(pointer string) int {
+		toks := slices.Collect(jsontext.Pointer(pointer).Tokens())
+		if len(toks) == 0 {
+			return 0
+		}
+		entry := 1 // how many tokens name the entry
+		if ki := slices.IndexFunc(docKinds, func(k docKind) bool { return k.member == toks[0] }); ki >= 0 && len(toks) > 1 {
+			switch docKinds[ki].shape {
+			case shapeList:
+				i, err := strconv.Atoi(toks[1])
+				if err != nil {
+					return 0
+				}
+				l := ids[toks[0]]
+				j := mineIndex(l.mine, l.merged, i)
+				if j < 0 {
+					return 0
+				}
+				toks[1], entry = strconv.Itoa(j), 2
+			case shapeNamedText, shapeNamedObject:
+				entry = 2
+			}
+		}
+		if line, depth := yamlFind(root, toks); depth >= entry {
 			return line
 		}
+		return 0
 	}
-	return 0
 }
 
 // entryIDs is the ids of doc's feeds or branches as text, "" for an entry

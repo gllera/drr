@@ -158,9 +158,26 @@ func configDocBytes(ctx context.Context, db *DB) ([]byte, error) {
 // every feed and branch carries its id: the config editor's document
 // (D204). Without, the export's bytes are what they always were.
 func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
+	doc, _, err := readConfigDoc(ctx, db, ids)
+	return doc, err
+}
+
+// storeReads is what readConfigDoc read of the store besides the document,
+// as the session read it: the feeds by id, with their counts; the recipes,
+// `default` seeded (the document's own map, which no reader changes); and
+// the category tree. The configuration editor judges and costs an edit from
+// them (checkAuthority, setCosts), so one plan reads each once.
+type storeReads struct {
+	feeds   map[int]*Feed
+	recipes map[string]Recipe
+	tree    []engine.Category
+}
+
+// readConfigDoc is buildConfigDoc, with what it read of the store.
+func readConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, *storeReads, error) {
 	rules, err := db.WatchRules(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	var watch map[string]string
 	if len(rules) > 0 {
@@ -171,7 +188,7 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	}
 	tfs, err := db.Transforms(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	var transforms map[string]string
 	if len(tfs) > 0 {
@@ -182,11 +199,11 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	}
 	cats, err := db.Tx().Categories(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	all, err := db.Feeds(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	var tree []categoryConfig
 	paths := engine.CategoryPaths(cats)
@@ -210,7 +227,7 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	var treeSrc *treeSourcesConfig
 	rootTags, rootFeeds, err := db.Tx().RootSources(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	ts := treeSourcesConfig{Tags: slices.Clone(rootTags)}
 	for _, id := range rootFeeds {
@@ -224,11 +241,11 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	}
 	recipes, err := db.Recipes(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	dd, err := db.DedupDays(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	feeds := make([]docFeed, 0, len(all))
 	for id, ch := range all {
@@ -243,7 +260,7 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 	})
 	profile, err := db.Tx().Profile(ctx)
 	if err != nil {
-		return configDoc{}, err
+		return configDoc{}, nil, err
 	}
 	var relevance *string
 	if profile != "" {
@@ -259,7 +276,7 @@ func buildConfigDoc(ctx context.Context, db *DB, ids bool) (configDoc, error) {
 		Categories:       tree,
 		CategorySources:  treeSrc,
 		Feeds:            feeds,
-	}, nil
+	}, &storeReads{feeds: all, recipes: recipes, tree: cats}, nil
 }
 
 // ImportAllCmd restores a document written by `drr store export`, JSON or

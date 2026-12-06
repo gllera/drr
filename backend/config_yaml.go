@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -686,12 +687,23 @@ func yamlEmitScalar(enc *jsontext.Encoder, n *yaml.Node) error {
 
 // yamlLineOf gives the 1-based line of the member a JSON pointer names, or 0 when it names none.
 func yamlLineOf(yamlDoc []byte, pointer jsontext.Pointer) int {
-	n, err := yamlParse(yamlDoc)
+	root, err := yamlParse(yamlDoc)
 	if err != nil {
 		return 0
 	}
-	line := n.Line
-	for tok := range pointer.Tokens() {
+	toks := slices.Collect(pointer.Tokens())
+	if line, depth := yamlFind(root, toks); depth == len(toks) {
+		return line
+	}
+	return 0
+}
+
+// yamlFind follows toks, a JSON pointer's reference tokens, down from n, a parsed document, as
+// far as they name members. It gives how many it followed and the 1-based line of the last member
+// it reached (a mapping member's key, a sequence's item), n's own line when it followed none.
+func yamlFind(n *yaml.Node, toks []string) (line, depth int) {
+	line = n.Line
+	for _, tok := range toks {
 		switch n.Kind {
 		case yaml.MappingNode:
 			var next *yaml.Node
@@ -702,19 +714,20 @@ func yamlLineOf(yamlDoc []byte, pointer jsontext.Pointer) int {
 				}
 			}
 			if next == nil {
-				return 0
+				return line, depth
 			}
 			n = next
 		case yaml.SequenceNode:
 			i, err := strconv.Atoi(tok)
 			if err != nil || i < 0 || i >= len(n.Content) || strconv.Itoa(i) != tok {
-				return 0
+				return line, depth
 			}
 			n = n.Content[i]
 			line = n.Line
 		default:
-			return 0
+			return line, depth
 		}
+		depth++
 	}
-	return line
+	return line, depth
 }

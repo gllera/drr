@@ -241,15 +241,15 @@ func deleteEntry(ctx context.Context, c configChange) (cut bool, err error) {
 func writeRest(ctx context.Context, p *configPlan, dels []configChange) (moved bool, wrote []configChange, err error) {
 	expected := afterDeletions(&p.Store, dels)
 	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) error {
-		want, err := changeList(ctx, db, &expected, &p.Merged)
+		store, reads, err := readConfigDoc(ctx, db, true)
 		if err != nil {
 			return err
 		}
-		store, err := buildConfigDoc(ctx, db, true)
+		want, err := changeList(reads, &expected, &p.Merged)
 		if err != nil {
 			return err
 		}
-		now, err := changeList(ctx, db, &store, &p.Merged)
+		now, err := changeList(reads, &store, &p.Merged)
 		if err != nil {
 			return err
 		}
@@ -267,14 +267,14 @@ func writeRest(ctx context.Context, p *configPlan, dels []configChange) (moved b
 }
 
 // changeList is the list from one document to another, annotated as the plan
-// annotates its own (annotateChanges): changesFingerprint hashes the side
-// effects and the costs too.
-func changeList(ctx context.Context, db *DB, from, to *configDoc) ([]configChange, error) {
+// annotates its own (annotateChanges), with reads, the session's:
+// changesFingerprint hashes the side effects and the costs too.
+func changeList(reads *storeReads, from, to *configDoc) ([]configChange, error) {
 	cs, err := diffDocs(from, to)
 	if err != nil {
 		return nil, err
 	}
-	return cs, annotateChanges(ctx, db, from, to, cs)
+	return cs, annotateChanges(reads, from, to, cs)
 }
 
 // afterDeletions is store, the plan's store document, as step 2's deletions

@@ -50,12 +50,15 @@ func (es configErrors) Error() string {
 func (configErrors) Unwrap() error { return errValidation }
 
 // validateEndState judges merged, the document an edit leaves, against store,
-// the store's document as the caller's read session (db's) read it, and
-// returns nil or every error found as configErrors. A store error is returned
-// as it is. On nil, merged is the end state as the store's writers will store
-// it (endCheck.end), each entry in its place, so its indices and ids are the
-// ones the operator's text gave; on an error it is left as it was.
-func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) error {
+// the store's document as the caller's read session read it, and reads, what
+// that read held besides (readConfigDoc), and returns the change list or
+// every error found as configErrors. A store error is returned as it is. On
+// success, merged is the end state as the store's writers will store it
+// (endCheck.end), each entry in its place, so its indices and ids are the
+// ones the operator's text gave, and changes is the list from store to it
+// (diffDocs's), over HTTP the one checkAuthority judged; on an error merged
+// is left as it was.
+func validateEndState(ctx context.Context, reads *storeReads, store, merged *configDoc) (changes []configChange, err error) {
 	c := &endCheck{store: store, merged: merged, end: *merged}
 	c.end.Recipes = maps.Clone(merged.Recipes)
 	c.end.Categories = slices.Clone(merged.Categories)
@@ -73,16 +76,22 @@ func validateEndState(ctx context.Context, db *DB, store, merged *configDoc) err
 	c.checkFeeds()
 	c.checkSources()
 	c.checkRemovals()
-	if isRemoteCaller(ctx) {
-		if err := c.checkAuthority(ctx, db); err != nil {
-			return err
+	judged := isRemoteCaller(ctx)
+	if judged {
+		if changes, err = c.checkAuthority(reads); err != nil {
+			return nil, err
 		}
 	}
 	if len(c.errs) > 0 {
-		return c.errs
+		return nil, c.errs
+	}
+	if !judged {
+		if changes, err = diffDocs(store, &c.end); err != nil {
+			return nil, err
+		}
 	}
 	*merged = c.end
-	return nil
+	return changes, nil
 }
 
 // endCheck is one validation: the two documents, the errors found, and the
@@ -592,29 +601,23 @@ func (c *endCheck) checkRemovals() {
 // feed as the apply's write session will (storeRecipe, storeFeed: D114,
 // D200, D202), in its order (diffDocs's, from the store to the end state as
 // stored, c.end: the list the apply writes), against the store as that
-// session finds it: without the feeds the deletions before it remove and,
-// stricter than the session, which removes them after its writes, without
-// the recipes the edit removes; and with each earlier write of the session
-// made. So a write the session would refuse is refused before any deletion
-// runs.
-func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
-	recipes, err := db.Recipes(ctx)
-	if err != nil {
-		return err
-	}
-	feeds, err := db.Feeds(ctx)
-	if err != nil {
-		return err
-	}
+// session finds it, which is the plan's read of it (reads): without the feeds
+// the deletions before it remove and, stricter than the session, which
+// removes them after its writes, without the recipes the edit removes; and
+// with each earlier write of the session made. So a write the session would
+// refuse is refused before any deletion runs. It returns the list it judged.
+func (c *endCheck) checkAuthority(reads *storeReads) ([]configChange, error) {
+	// Copies: the check removes from them and stages its writes in them.
+	recipes, feeds := maps.Clone(reads.recipes), maps.Clone(reads.feeds)
 	changes, err := diffDocs(c.store, &c.end) // the list the apply writes
 	if err != nil {
 		if len(c.errs) > 0 {
 			// An end state already refused has no change list: an id
 			// listed twice, which mergeDocs refuses before validation, so
 			// only a caller judging a document of its own brings one here.
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	removedRecipes, removedFeeds := map[string]Recipe{}, map[int]*Feed{}
 	for name, r := range recipes {
@@ -666,7 +669,7 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 				// whose names are merged's, and checkRecipes read each one.
 				// Judged as a zero recipe it could pass where the write
 				// would not, so the check fails closed.
-				return fmt.Errorf("config check: recipe %q of the change list is not in the end state", name)
+				return nil, fmt.Errorf("config check: recipe %q of the change list is not in the end state", name)
 			}
 			judge(string(jsontext.Pointer("/recipes").AppendToken(name)), fmt.Sprintf("recipe %q", name), func(s *stagedStore) error {
 				if err := commandRefusal(cli, r.Ingest, r.Pipe, s.cmds); err != nil {
@@ -686,7 +689,7 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 				// byKey, and a document naming an id twice has no change
 				// list (above). A feed skipped would be a write never
 				// judged, so the check fails closed.
-				return fmt.Errorf("config check: feed %s of the change list is not in the end state", ch.Key)
+				return nil, fmt.Errorf("config check: feed %s of the change list is not in the end state", ch.Key)
 			}
 			key, cli := c.feedKeys[i], feedCLI(ch.Op == '+')
 			f := c.feeds[key]
@@ -700,7 +703,7 @@ func (c *endCheck) checkAuthority(ctx context.Context, db *DB) error {
 			all.putFeed(key, f)
 		}
 	}
-	return nil
+	return changes, nil
 }
 
 // stagedStore is the store as the apply's write session finds it at one of

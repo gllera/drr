@@ -367,9 +367,10 @@ func (s *editSession) refused(mine *configDoc, p *configPlan, err error) (bool, 
 	var ces configErrors
 	switch {
 	case errors.As(err, &ces) && p != nil:
+		lineOf := lineOfError(s.text, mine, &p.Merged)
 		errs := make([]editError, len(ces))
 		for i, e := range ces {
-			errs[i] = editError{lineOfError(s.text, mine, &p.Merged, e.Pointer), e.Msg}
+			errs[i] = editError{lineOf(e.Pointer), e.Msg}
 		}
 		return s.fix(errs)
 	case errors.Is(err, errValidation):

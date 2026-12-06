@@ -198,11 +198,15 @@ func TestPlanCosts(t *testing.T) {
 	// The apply's check computes the list again and annotates it with
 	// annotateChanges: the same list, so the same fingerprint.
 	if err := withDB(false, func(ctx context.Context, db *DB) error {
+		_, reads, err := readConfigDoc(ctx, db, true)
+		if err != nil {
+			return err
+		}
 		again, err := diffDocs(&p.Store, &p.Merged)
 		if err != nil {
 			return err
 		}
-		if err := annotateChanges(ctx, db, &p.Store, &p.Merged, again); err != nil {
+		if err := annotateChanges(reads, &p.Store, &p.Merged, again); err != nil {
 			return err
 		}
 		if !reflect.DeepEqual(again, p.Changes) || changesFingerprint(again) != p.Fingerprint {
@@ -829,7 +833,7 @@ func TestLineOfError(t *testing.T) {
 		if tc.line == 0 && tc.pointer != "" && !strings.HasPrefix(tc.pointer, "/feeds/") {
 			t.Fatalf("%s: the expected line was not found", tc.pointer)
 		}
-		if got := lineOfError(mineYAML, &mine, &merged, tc.pointer); got != tc.line {
+		if got := lineOfError(mineYAML, &mine, &merged)(tc.pointer); got != tc.line {
 			t.Errorf("lineOfError(%q) = %d, want %d\n%s", tc.pointer, got, tc.line, mineYAML)
 		}
 	}
