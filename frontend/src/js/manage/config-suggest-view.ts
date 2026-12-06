@@ -22,13 +22,18 @@
 // selection, the box's blur, a composition starting, and the box read-only. It shows the offers
 // filter() keeps for the text typed between the word's start and the caret, less those that would
 // leave the text as it is (the value already typed whole is not an offer, so Enter after it is a line
-// break); with none left it closes. The active offer stays the one it was while the list holds it.
+// break); with none left it closes. The active offer stays the one it was while the list holds it; else
+// it is the first, but where the place may take a name the document does not hold yet (the Ask is
+// `free`: a feed's tag) a list typing opened has none (no aria-selected option, no
+// aria-activedescendant) until ↑ or ↓ picks one, and goes back to none when the one picked leaves it,
+// so typing a new name and pressing Enter writes the name typed. Ctrl+Space's list starts on the first.
 //
 // Keys, from a keydown listener in the capture phase on the editor's element, before the box's own:
-// while it shows, ↑/↓ move the active option (wrapping), Enter and Tab accept it, Escape closes it; each
-// is claimed (preventDefault, stopPropagation), so none reaches the editor or the page's dialog. Any
-// other key, and every key while it is closed, goes on as without it: Enter is a line break, Tab moves
-// the focus, Escape is the page's. Ctrl+Space (no other modifier) asks explicitly, open or not. Nothing
+// while it shows, ↑/↓ move the active option (wrapping; from none, ↓ the first and ↑ the last), Enter
+// and Tab accept it, Escape closes it; each is claimed (preventDefault, stopPropagation), so none
+// reaches the editor or the page's dialog. Any other key, Enter and Tab with no active option, and
+// every key while it is closed, go on as without it: Enter is a line break, Tab moves the focus, Escape
+// is the page's. Ctrl+Space (no other modifier) asks explicitly, open or not. Nothing
 // during a composition. A press on the list keeps the focus in the box; a click on a row accepts it.
 //
 // Accepting is one replace (the editor's one undo step, refused while read-only or composing): the word
@@ -36,7 +41,8 @@
 // insert is one line, so that offset is on the caret's row: the box's caret is moved by the difference.
 //
 // onHighlight(fn): fn gets the active offer and its row's viewport box each time the list is drawn or
-// placed while it shows, and (null, null) once when it closes (the documentation card, Task 9).
+// placed while it shows (null and the list's box while no offer is active), and (null, null) once when
+// it closes (the documentation card).
 //
 // Nothing here names a member of the document: suggest() reads the schema passed in.
 
@@ -68,7 +74,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
 
    let ask: Ask | null = null // the ask on show, null while closed
    let shown: Offer[] = []
-   let active = 0
+   let active = 0 // the active offer's index; -1: none (a free place opened by typing, until ↑ or ↓)
    let explicit = false // opened by Ctrl+Space: it asks so until it closes
    let composing = false
    let typing = "" // the inputType of the input the editor is handling
@@ -115,10 +121,10 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       }
       ask = a
       shown = offers
-      active = Math.max(
-         0,
-         offers.findIndex((o) => o.label === was),
-      )
+      // The active offer stays while it is listed; else the first, but none where the place may take a
+      // new name and typing opened the list: there Enter and Tab stay the editor's until ↑ or ↓ picks.
+      const kept = offers.findIndex((o) => o.label === was)
+      active = kept >= 0 ? kept : a.free && !explicit ? -1 : 0
       seen = { text: s.text, pos }
       list.replaceChildren(
          ...offers.map((o, i) =>
@@ -135,10 +141,15 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       place()
    }
 
-   // The active option marked, scrolled into the list's view and announced.
+   // The active option marked, scrolled into the list's view and announced; with none, no option is.
    function highlight(): void {
       const rows = list.children
       for (let i = 0; i < rows.length; i++) rows[i].setAttribute("aria-selected", String(i === active))
+      if (active < 0) {
+         box.removeAttribute("aria-activedescendant")
+         list.scrollTop = 0
+         return
+      }
       const row = rows[active] as HTMLElement
       box.setAttribute("aria-activedescendant", row.id)
       if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
@@ -146,11 +157,13 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
          list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
    }
 
+   // The active offer and its row's box; with none active, null and the list's box (it still shows).
    function tell(): void {
-      const row = list.children[active]
-      if (ask === null || row === undefined) return
+      if (ask === null) return
+      const row = active < 0 ? list : list.children[active]
+      if (row === undefined) return
       const at = row.getBoundingClientRect()
-      for (const fn of highlights) fn(shown[active], at)
+      for (const fn of highlights) fn(active < 0 ? null : shown[active], at)
    }
 
    // Below the caret's row (above it when only above has room), inside the overlay; closed when the
@@ -173,8 +186,10 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       tell()
    }
 
+   // By one, wrapping; from none, ↓ picks the first and ↑ the last.
    function move(by: number): void {
-      active = (active + by + shown.length) % shown.length
+      const n = shown.length
+      active = active < 0 ? (by > 0 ? 0 : n - 1) : (active + by + n) % n
       highlight()
       tell()
    }
@@ -207,8 +222,10 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
          if (ask === null) return
          if (plain && e.key === "ArrowDown") move(1)
          else if (plain && e.key === "ArrowUp") move(-1)
-         else if (plain && (e.key === "Enter" || e.key === "Tab")) accept(shown[active])
-         else if (plain && e.key === "Escape") close()
+         else if (plain && (e.key === "Enter" || e.key === "Tab")) {
+            if (active < 0) return // none picked: the editor's line break, the browser's focus move
+            accept(shown[active])
+         } else if (plain && e.key === "Escape") close()
          else return
          e.preventDefault()
          e.stopPropagation()

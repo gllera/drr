@@ -29,7 +29,9 @@
 //     item's `label` members' values as detail, unless the source is itself a `ref` of its kind: a name
 //     items share, not the item's own), deduplicated and sorted, the caret's line aside (it holds the
 //     word being typed). A text written plain that would read as another type, or not as one
-//     scalar, is single-quoted.
+//     scalar, is single-quoted. Where the node is the source of its own ref kind (it may introduce a
+//     name, a new tag say), the Ask is `free`: what the document holds is a choice there, not the
+//     only right answer, and the popup lets Enter be a line break until one is picked.
 //   - a step (a node with `step`): the steps; a list's item those whose StepDoc flag says they are not
 //     a member's own value, a member's own value those it says are; in a list each transform's
 //     `#ai name=<t>` after `#ai`. A step is written quoted, since a bare # starts a YAML comment:
@@ -39,7 +41,8 @@
 // blank typed) a value needs none; a step needs its # typed. Ctrl+Space (explicit) asks anywhere.
 //
 // filter keeps the offers whose label holds the typed text, ignoring case: those that start with it
-// first, then the rest, each group in the offers' order.
+// first, then the rest, then a value offer whose detail holds it (a feed found by its title: the detail
+// names the item; a key's or a step's detail is its doc, never searched), each group in the offers' order.
 
 import { nodeAt, type RefKind, type SchemaNode, type StepDoc } from "./config-schema"
 import { lineAt, pathAt, scan, type Kind, type LineSyntax, type Seg, type Syntax, type Tok } from "./config-syntax"
@@ -49,6 +52,7 @@ export interface Offer {
    insert: string
    caret: number // the caret's offset in insert once accepted
    detail: string
+   byDetail: boolean // typing finds it by its detail too: a value's, which names its item (never a doc)
    node: SchemaNode | null // the member a key offer names, or the node a value offer fills
    step: StepDoc | null
 }
@@ -57,6 +61,7 @@ export interface Ask {
    from: number // [from, to): the word typed so far, replaced on accept
    to: number
    offers: Offer[]
+   free: boolean // the place may take a name the document does not hold yet: the offers are a choice
 }
 
 // The step that rewrites through a stored transform, named by `name=` (spec §4: `#ai name=<transform>`).
@@ -89,7 +94,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
    while (dashes < before.length && punct(before[dashes], "-")) dashes++
    const last = before.at(-1)
 
-   const ask = (offers: Offer[]): Ask | null => (offers.length ? { from, to, offers } : null)
+   const ask = (offers: Offer[], free = false): Ask | null => (offers.length ? { from, to, offers, free } : null)
 
    // A key position in the record at path at.
    function keys(at: Seg[]): Ask | null {
@@ -110,7 +115,15 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
             .filter(([k]) => !present.has(k))
             .map(([k, node]) => {
                const insert = keyed ? k : `${k}: `
-               return { label: k, insert, caret: insert.length, detail: node.doc ?? "", node, step: null }
+               return {
+                  label: k,
+                  insert,
+                  caret: insert.length,
+                  detail: node.doc ?? "",
+                  byDetail: false,
+                  node,
+                  step: null,
+               }
             }),
       )
    }
@@ -129,6 +142,8 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
              ? refs(s, schema, node.ref, li)
              : null
       if (!choices) return null
+      // A node that is the source of its own ref kind may introduce a name: the ones there are a choice.
+      const free = node.ref !== undefined && node.source === node.ref
       return ask(
          choices.map(({ label, detail }) => {
             let insert: string
@@ -139,8 +154,9 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
                insert = node.kind === "text" && !readsAsText(label, flow) ? `'${label.replaceAll("'", "''")}'` : label
                if (colon && last!.to === from) insert = " " + insert
             }
-            return { label, insert, caret: insert.length, detail, node, step: null }
+            return { label, insert, caret: insert.length, detail, byDetail: true, node, step: null }
          }),
+         free,
       )
    }
 
@@ -174,7 +190,7 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
                insert = label + " " + q
                caret = label.length + 1
             }
-            offers.push({ label, insert, caret, detail: d.doc, node: null, step: d })
+            offers.push({ label, insert, caret, detail: d.doc, byDetail: false, node: null, step: d })
          }
       }
       return ask(offers)
@@ -210,13 +226,15 @@ export function suggest(s: Syntax, pos: number, explicit: boolean, schema: Schem
 export function filter(offers: Offer[], typed: string): Offer[] {
    const q = typed.toLowerCase()
    const head: Offer[] = []
+   const mid: Offer[] = []
    const tail: Offer[] = []
    for (const o of offers) {
       const l = o.label.toLowerCase()
       if (l.startsWith(q)) head.push(o)
-      else if (l.includes(q)) tail.push(o)
+      else if (l.includes(q)) mid.push(o)
+      else if (o.byDetail && o.detail.toLowerCase().includes(q)) tail.push(o)
    }
-   return head.concat(tail)
+   return [...head, ...mid, ...tail]
 }
 
 function prefixed(path: Seg[], at: (Seg | null)[]): boolean {

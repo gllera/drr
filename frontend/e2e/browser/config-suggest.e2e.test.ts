@@ -4,8 +4,11 @@
 // the caret before the closing quote, one undo step; the list sits below the caret's row (above it at
 // the box's bottom edge) and shows at most 8 rows; with the popup closed, Enter is a line break, Tab
 // moves the focus and Escape is the page's (it asks "Discard your changes?" for edited text), while
-// Escape on the open popup closes it alone; and its text reads at >=4.5:1 in light, dark and both
-// high-contrast themes (emulated: the design harness has no Configuration state).
+// Escape on the open popup closes it alone; typing a new tag where the document's tags match opens it
+// with no active option, so Enter is still a line break until ↓ picks one; a feed offer's long URL is cut
+// with an ellipsis and its id · title stays visible beside it, and typing part of a title finds the feed;
+// and its text reads at >=4.5:1 in light, dark and both high-contrast themes (emulated: the design
+// harness has no Configuration state).
 //
 // The section's document is replaced by each case's through the box (a whole-value input, which the
 // editor diffs and applies as one edit, with every fold open first).
@@ -261,6 +264,130 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          expect(await shown(page)).toBe(false)
          await page.keyboard.press("Enter")
          expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    recipe: x\n\n")
+      } finally {
+         await close()
+      }
+   })
+
+   it("a new tag where the document's tags match: Enter is a line break until ↓ picks one", async () => {
+      // Two more feeds tagged ai/agents and email, and a new one whose tag is being written.
+      const more = [
+         DOC.trimEnd(),
+         "  - title: Beta",
+         "    url: https://b.example.com/rss",
+         "    tag: ai/agents",
+         "  - title: Gamma",
+         "    url: https://c.example.com/rss",
+         "    tag: email",
+         "  - title: Delta",
+         "    url: https://d.example.com/rss",
+         "    tag:",
+         "",
+      ]
+      const [page, close] = await openConfig(more.join("\n"))
+      try {
+         await endOf(page, "    tag:")
+         await page.keyboard.type(" ai")
+         await page.waitForSelector(`${LIST}:not([hidden])`)
+         expect(await labels(page)).toEqual(["ai/agents", "email"])
+         // Nothing is picked: no active option, so Enter is the editor's and writes the tag typed.
+         expect(await page.$(`${LIST} [aria-selected="true"]`)).toBeNull()
+         expect(await page.$eval(BOX, (e) => e.hasAttribute("aria-activedescendant"))).toBe(false)
+         await page.keyboard.press("Enter")
+         expect(await shown(page)).toBe(false)
+         expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    tag: ai\n\n")
+         // ↓ picks the first, and Enter takes it then.
+         await page.keyboard.press("Backspace")
+         await page.keyboard.type("/")
+         await page.waitForSelector(`${LIST}:not([hidden])`)
+         expect(await labels(page)).toEqual(["ai/agents"])
+         await page.keyboard.press("ArrowDown")
+         expect(await page.$eval(BOX, (e) => e.getAttribute("aria-activedescendant"))).toMatch(/-0$/)
+         await page.keyboard.press("Enter")
+         expect(await caretLine(page)).toBe("    tag: ai/agents‸")
+      } finally {
+         await close()
+      }
+   })
+
+   it("a feed offer's id · title stays visible beside a long URL, and typing part of a title finds it", async () => {
+      // A channel feed's URL runs past the list's width.
+      const long = "https://videos.example.com/feeds/videos.xml?channel_id=UC0123456789abcdefghijkl"
+      const doc = [
+         "version: 1",
+         "categories:",
+         "  - path: Tech",
+         "    feeds:",
+         "      - https://a.example.com/rss",
+         "feeds:",
+         "  - id: 0",
+         "    title: Alpha",
+         "    url: https://a.example.com/rss",
+         "  - id: 7",
+         "    title: Hacker News",
+         `    url: ${long}`,
+         "",
+      ]
+      const [page, close] = await openConfig(doc.join("\n"))
+      // The one row's label and detail: their boxes, and whether each shows its whole text.
+      const row = () =>
+         page.$eval(LIST, (l) => {
+            const opts = l.querySelectorAll('[role="option"]')
+            const r = opts[opts.length - 1]
+            const part = (cls: string) => {
+               const e = r.querySelector<HTMLElement>(`.srr-config-suggest-${cls}`)!
+               const b = e.getBoundingClientRect()
+               return { left: b.left, right: b.right, width: b.width, cut: e.scrollWidth > e.clientWidth + 1 }
+            }
+            const label = r.querySelector<HTMLElement>(".srr-config-suggest-label")!
+            return {
+               n: opts.length,
+               list: l.getBoundingClientRect().right,
+               label: part("label"),
+               detail: part("detail"),
+               text: r.querySelector(".srr-config-suggest-detail")!.textContent,
+               ellipsis: getComputedStyle(label).textOverflow,
+            }
+         })
+      try {
+         await endOf(page, "      - https://a.example.com/rss")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("      - https://vid")
+         await page.waitForSelector(`${LIST}:not([hidden])`)
+         let g = await row()
+         expect(g.n).toBe(1)
+         expect(g.text).toBe("7 · Hacker News")
+         // The URL is cut with an ellipsis; the detail shows whole, inside the list, right of it.
+         expect(g.label.cut).toBe(true)
+         expect(g.ellipsis).toBe("ellipsis")
+         expect(g.detail.cut).toBe(false)
+         expect(g.detail.width).toBeGreaterThan(0)
+         expect(g.detail.left).toBeGreaterThanOrEqual(g.label.right)
+         expect(g.detail.right).toBeLessThanOrEqual(g.list)
+         // Part of a title finds the feed, though its URL does not hold it.
+         for (let i = 0; i < "https://vid".length; i++) await page.keyboard.press("Backspace")
+         await page.keyboard.type("hacker")
+         await page.waitForSelector(`${LIST}:not([hidden])`)
+         expect(await labels(page)).toEqual([long])
+         g = await row()
+         expect(g.detail.cut).toBe(false)
+         await page.keyboard.press("Enter")
+         expect(await caretLine(page)).toBe(`      - ${long}‸`)
+         // A key's doc still takes the room its short name leaves, past its 16ch least.
+         await endOf(page, "    title: Hacker News")
+         await page.keyboard.type("\n    exp")
+         await page.waitForSelector(`${LIST}:not([hidden])`)
+         const key = await page.$eval(LIST, (l) => {
+            const d = l.querySelector<HTMLElement>('[role="option"] .srr-config-suggest-detail')!
+            const label = l.querySelector<HTMLElement>('[role="option"] .srr-config-suggest-label')!
+            return {
+               width: d.getBoundingClientRect().width,
+               least: parseFloat(getComputedStyle(d).minWidth),
+               labelCut: label.scrollWidth > label.clientWidth + 1,
+            }
+         })
+         expect(key.labelCut).toBe(false)
+         expect(key.width).toBeGreaterThan(key.least * 1.5)
       } finally {
          await close()
       }

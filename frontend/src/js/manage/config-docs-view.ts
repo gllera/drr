@@ -27,7 +27,8 @@
 //   - show(o, at), the popup's onHighlight: the highlighted offer's card, beside the list, until the
 //     highlight moves or the popup closes (show(null, null)). A step offer's card is its step's; a key
 //     offer's its member's (an offer names a member when its node is a record's member of its label's
-//     name); a value offer has none. While the popup shows, the pointer rests on nothing.
+//     name); a value offer has none, nor a list with no highlighted offer (show(null, the list's box)).
+//     While the popup shows, the pointer rests on nothing.
 // A plain Escape on a hover or keyboard card hides it and is claimed, as the popup claims it while it
 // shows: on its way to the page it would leave Settings or ask the leave question. With no such card
 // showing, Escape is the page's as ever. A hover or keyboard card also goes on any other key pressed on
@@ -263,7 +264,7 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    // The popup's highlighted offer: its card beside the list (right, else left), off the caret's row.
    function show(o: Offer | null, at: DOMRect | null): void {
       if (disposed) return
-      popup = o !== null
+      popup = at !== null
       if (o === null || at === null) {
          if (mode === "popup") hide()
          return

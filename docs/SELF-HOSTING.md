@@ -511,7 +511,9 @@ them above the text with their line links, and each error's line is marked. Typi
 after `key: ` or a step's `#` opens a list of what fits there: the keys the entry does not have yet,
 a field's choices, the recipes, transforms, tags and feeds the document holds, the built-in steps.
 **Ctrl+Space** opens it anywhere; ↑ and ↓ move in it, **Enter** or **Tab** takes the highlighted
-entry, **Escape** closes it. Resting the pointer on a key or a step, or **Ctrl+Shift+Space** with the
+entry, **Escape** closes it. Where a new name is as right as an existing one (a feed's `tag`), the
+list typing opens highlights nothing until ↑ or ↓ picks an entry, so Enter still ends the line with
+the name you typed. Resting the pointer on a key or a step, or **Ctrl+Shift+Space** with the
 cursor on it, shows a card saying what it does; Escape hides the card. **F2**, or the ✎ at the end
 of the cursor's line, opens the text value on that line in a box as plain text, with no quotes or
 escapes; **Done** (**Ctrl+Enter**, **Cmd+Enter** on a Mac) writes it back quoted as it needs, as one

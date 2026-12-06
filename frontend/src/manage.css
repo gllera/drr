@@ -1225,10 +1225,12 @@ dialog.srr-mdlg {
       script places it, CSSOM only), which takes the pointer as the hints do.
       The overlay's font and line height; at most 8 rows show and the list
       scrolls the rest. A row is the offer's name, then its detail (a field's
-      or a step's doc, a feed's id and title) in the secondary ink, cut short
-      with an ellipsis; the active row is tinted as the box's selection is,
-      its detail in the body ink (the secondary ink falls under 4.5:1 on the
-      tint in dark). */
+      or a step's doc, a feed's id and title) in the secondary ink, each cut
+      short with an ellipsis: the detail takes the room the name leaves, and
+      at least 16ch, so a long name (a channel feed's URL) shrinks first and
+      never hides its id and title. The active row is tinted as the box's
+      selection is, its detail in the body ink (the secondary ink falls under
+      4.5:1 on the tint in dark). */
    & .srr-config-suggest {
       position: absolute;
       box-sizing: border-box;
@@ -1263,10 +1265,14 @@ dialog.srr-mdlg {
       color: var(--fg);
    }
    & .srr-config-suggest-label {
-      flex: none;
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
    }
    & .srr-config-suggest-detail {
-      min-width: 0;
+      flex: 1 1 0;
+      min-width: 16ch;
       overflow: hidden;
       text-overflow: ellipsis;
       color: var(--fg-2);

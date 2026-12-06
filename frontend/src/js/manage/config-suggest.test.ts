@@ -248,6 +248,22 @@ describe("suggest: references, read from the document", () => {
       expect(labels(ask(at(26, "    tags: [english,", "      s‸]")).a)).toEqual(tags)
    })
 
+   it("free: a node that is the source of its own ref kind may take a new name; any other place may not", () => {
+      // A feed's tag: source and ref of tag, so a name the document lacks is a new tag.
+      expect(ask(put(46, "  - tag: ‸")).a!.free).toBe(true)
+      expect(ask(put(46, "  - tag: e‸")).a!.free).toBe(true)
+      // A reference alone (a branch's tags, a feed's recipe), fixed values, steps and keys: no.
+      expect(ask(at(26, "    tags: [english, s‸]")).a!.free).toBe(false)
+      expect(ask(put(37, "    recipe: ‸")).a!.free).toBe(false)
+      expect(ask(at(27, "    tier: m‸")).a!.free).toBe(false)
+      expect(ask(put(6, "      - #‸")).a!.free).toBe(false)
+      expect(ask(put(37, "    re‸")).a!.free).toBe(false)
+      // Read from the schema alone: any node marked so is free.
+      const schema = structuredClone(SCHEMA)
+      schema.fields!.feeds.item!.fields!.recipe.source = "recipe"
+      expect(ask(put(37, "    recipe: ‸"), false, schema).a!.free).toBe(true)
+   })
+
    it("a value that would read as another type is quoted", () => {
       const text = at(43, "    tag: 'true'", "  - tag: ‸")
       const r = ask(text)
@@ -265,6 +281,20 @@ describe("suggest: references, read from the document", () => {
       ])
       expect(lineOf(take(r, "https://b.example.com/rss"))).toBe("  feeds: [https://b.example.com/rss‸]")
       expect(labels(ask(at(31, "  feeds:", "    - h‸")).a)).toHaveLength(3)
+   })
+
+   it("feed: typing part of a title finds the feed by its detail, after the URLs that hold it", () => {
+      const r = ask(at(31, "  feeds:", "    - sec‸"))
+      // Suggest offers every feed; the popup filters by what is typed, the detail last.
+      expect(filter(r.a!.offers, "sec").map((o) => o.label)).toEqual(["https://b.example.com/rss"])
+      expect(filter(r.a!.offers, "ALPHA").map((o) => o.label)).toEqual(["https://a.example.com/rss"])
+      expect(filter(r.a!.offers, "b.ex").map((o) => o.label)).toEqual(["https://b.example.com/rss"])
+      // A key's or a step's detail is its doc, which typing never searches.
+      const keys = ask(put(37, "    x‸"), true)
+      expect(filter(keys.a!.offers, FEED.fields!.recipe.doc!.slice(4, 12))).toEqual([])
+      const steps = ask(put(6, "      - #‸"))
+      const doc = STEPS.find((s) => s.name === "#strip")!.doc
+      expect(filter(steps.a!.offers, doc.slice(8, 16))).toEqual([])
    })
 })
 
@@ -348,6 +378,7 @@ describe("filter", () => {
       insert: label,
       caret: label.length,
       detail: "",
+      byDetail: false,
       node: null,
       step: null,
    })
@@ -358,6 +389,21 @@ describe("filter", () => {
       expect(of("", "b", "a")).toEqual(["b", "a"])
       expect(of("zz", "a", "b")).toEqual([])
       expect(of("#S", "#strip", "#ai name=s", "#sanitize")).toEqual(["#strip", "#sanitize"])
+   })
+
+   it("then, last, the offers whose detail names their item and holds it; a doc detail never", () => {
+      const feed = (label: string, detail: string): Offer => ({ ...o(label), detail, byDetail: true })
+      const doc = (label: string, detail: string): Offer => ({ ...o(label), detail, byDetail: false })
+      const got = filter(
+         [
+            feed("https://n.example.com/rss", "3 · Hacker News"),
+            doc("tag", "The hacker's tag."),
+            feed("https://hack.example.com/", "4 · Other"),
+            feed("hacker/x", ""),
+         ],
+         "HACK",
+      )
+      expect(got.map((x) => x.label)).toEqual(["hacker/x", "https://hack.example.com/", "https://n.example.com/rss"])
    })
 })
 

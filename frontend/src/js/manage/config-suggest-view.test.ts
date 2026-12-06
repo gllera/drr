@@ -306,6 +306,69 @@ describe("keys", () => {
    })
 })
 
+// A place that may take a name the document does not hold yet (its node the source of its own ref
+// kind: a feed's tag) offers the names there as a choice, never a correction (D214).
+describe("a place that may take a new name", () => {
+   // A new feed after two others tagged ai/agents and email, its tag being typed.
+   const newTag = (): void => {
+      endOf("    - '#strip'")
+      paste(
+         ed.box,
+         "\n  - title: Beta\n    tag: ai/agents\n  - title: Gamma\n    tag: email\n  - title: Delta\n    tag: ",
+      )
+   }
+
+   it("typed: no active offer, and Enter is a line break with the typed name kept", () => {
+      newTag()
+      typeText(ed.box, "ai")
+      expect(isOpen()).toBe(true)
+      expect(labels()).toEqual(["ai/agents", "email"])
+      expect(active()).toBeNull()
+      expect(options().map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "false"])
+      const spy = vi.spyOn(ed, "replace")
+      // Enter and Tab are the editor's and the browser's: not claimed, nothing taken.
+      expect(press("Enter")).toBe(true)
+      expect(press("Tab")).toBe(true)
+      expect(spy).not.toHaveBeenCalled()
+      typeText(ed.box, "\n") // the browser's line break
+      expect(isOpen()).toBe(false)
+      expect(ed.text()).toContain("    tag: ai\n\n  # a note")
+   })
+
+   it("↓ or ↑ picks one, which Enter or Tab then takes; typing on keeps it while it is listed", () => {
+      newTag()
+      typeText(ed.box, "ai")
+      expect(press("ArrowDown")).toBe(false)
+      expect(active()).toBe(options()[0].id)
+      typeText(ed.box, "/") // still listed: still active
+      expect(labels()).toEqual(["ai/agents"])
+      expect(active()).toBe(options()[0].id)
+      expect(press("Enter")).toBe(false)
+      expect(caretLine()).toBe("    tag: ai/agents‸")
+      // ↑ from none picks the last.
+      endOf("    tag: email")
+      paste(ed.box, "\n  - title: Epsilon\n    tag: ")
+      typeText(ed.box, "ai")
+      press("ArrowUp")
+      expect(active()).toBe(options()[1].id)
+      expect(press("Tab")).toBe(false)
+      expect(caretLine()).toBe("    tag: email‸")
+   })
+
+   it("Ctrl+Space there, and any other place typed, keep the first offer active", () => {
+      newTag()
+      expect(ctrlSpace()).toBe(false)
+      expect(labels()).toEqual(["ai/agents", "email", "english"])
+      expect(active()).toBe(options()[0].id)
+      expect(press("Enter")).toBe(false)
+      expect(caretLine()).toBe("    tag: ai/agents‸")
+      // A reference that must name what the document holds (a recipe): typed, the first is active.
+      typeText(ed.box, "\n    recipe: d")
+      expect(labels()).toEqual(["default"])
+      expect(active()).toBe(options()[0].id)
+   })
+})
+
 describe("onHighlight", () => {
    it("gets the highlighted offer and its row's box on each change, then null on close", () => {
       const seen: [string | null, boolean][] = []

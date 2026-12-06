@@ -19,7 +19,7 @@ import { kindLabel, nodeAt } from "./config-schema"
 import { suggestView } from "./config-suggest-view"
 import { SCHEMA, STEPS } from "../testkit/config-schema"
 import { shimDialog } from "../testkit/dialog"
-import { key, typeText } from "../testkit/textarea"
+import { key, paste, typeText } from "../testkit/textarea"
 
 const LINES = [
    "version: 1",
@@ -354,6 +354,22 @@ describe("beside the popup", () => {
       expect(described()).toEqual([desc()])
       // The popup hid the overlay's other children while it showed, and gave them back.
       expect(card()!.hasAttribute("aria-hidden")).toBe(false)
+   })
+
+   it("a popup with no highlighted offer (a new name typed) shows no card, and the pointer rests on nothing", () => {
+      // A new feed's tag, typed where the document's tags match: no offer is active.
+      caretAt(16, LINES[16].length)
+      paste(ed.box, "\n  - title: Beta\n    tag: english\n  - tag: ")
+      typeText(ed.box, "e")
+      expect(popup().hidden).toBe(false)
+      expect(popup().querySelector('[aria-selected="true"]')).toBeNull()
+      expect(shown()).toBe(false)
+      rest(over(8, "tier"), 1000)
+      expect(shown()).toBe(false)
+      press("Escape")
+      expect(popup().hidden).toBe(true)
+      rest(over(8, "tier"))
+      expect(part("name")).toBe("tier")
    })
 
    it("a step offer's card is the step's; a value offer has none", () => {
