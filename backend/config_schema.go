@@ -69,6 +69,7 @@ type schemaNode struct {
 	Values      []string
 	Ref, Source string
 	Prose, Step bool
+	Required    bool
 	YAML        *schemaNode
 	Label       []string
 	Item        *schemaNode
@@ -93,8 +94,10 @@ func (n *schemaNode) field(name string) *schemaNode {
 // fieldDoc is one entry of fieldDocs, copied onto its node: a member's one-line doc (required on
 // a member, refused on an item or entry) and its hints. Values are fixed choices; Ref takes its
 // choices from the nodes whose Source is of the same kind (a map's keys or a text's values); Prose
-// is wrapped by the box and folded by the server; Step is a pipe or ingest step; Label names the
-// members that name a list's item. Kind is given only where the Go type cannot tell it: a spec's
+// is wrapped by the box and folded by the server; Step is a pipe or ingest step; Required marks a
+// member the validator refuses empty in a new entry (D216: the editor's ＋ New entry
+// writes it, empty; TestConfigSchemaRequiredMatchesValidator holds each mark to the validator, a
+// spec key's to aitx.Parse); Label names the members that name a list's item. Kind is given only where the Go type cannot tell it: a spec's
 // keys, whose list or map holds text, and a member whose JSON is not its Go type's shape (a
 // time.Time, say: text, int or bool), which fails until its entry gives one.
 type fieldDoc struct {
@@ -102,6 +105,7 @@ type fieldDoc struct {
 	Values      []string
 	Ref, Source string
 	Prose, Step bool
+	Required    bool
 	Label       []string
 }
 
@@ -125,10 +129,10 @@ var fieldDocs = map[string]fieldDoc{
 		"and digests use theirs."},
 	"transforms.*.use": {Kind: kindText, Values: []string{string(aitx.UseRewrite), string(aitx.UseSummary), string(aitx.UseDigest)},
 		Doc: "What the transform is for: rewrite (the #ai step, the default), summary or digest."},
-	"transforms.*.prompt": {Kind: kindText, Prose: true, Doc: "The instructions the model follows, in plain words."},
-	"transforms.*.fields": {Kind: kindMap, Doc: "The answer's fields: a name, then its type (text, verbatim, code, link, image, ref or bool, " +
+	"transforms.*.prompt": {Kind: kindText, Prose: true, Required: true, Doc: "The instructions the model follows, in plain words."},
+	"transforms.*.fields": {Kind: kindMap, Required: true, Doc: "The answer's fields: a name, then its type (text, verbatim, code, link, image, ref or bool, " +
 		"with ? when optional) or {list: {…}} of such fields."},
-	"transforms.*.template": {Kind: kindText, Doc: "The HTML the answer is rendered into, with each field as {{.name}}."},
+	"transforms.*.template": {Kind: kindText, Required: true, Doc: "The HTML the answer is rendered into, with each field as {{.name}}."},
 	"transforms.*.title": {Kind: kindText, Doc: "Optional: a template for the article's new title, with each field as {{.name}}. " +
 		"A summary takes none."},
 	"transforms.*.dedup": {Kind: kindList, Doc: "Optional, rewrites only: the answer's fields that identify a deal, " +
@@ -136,7 +140,7 @@ var fieldDocs = map[string]fieldDoc{
 	"categories":        {Doc: "The category tree, each branch after its parent: the topics an AI model sorts articles into."},
 	"categories.*":      {Label: []string{"id", "path"}},
 	"categories.*.id":   {Doc: "The branch's id, which keeps a renamed branch the same branch. A new branch has none."},
-	"categories.*.path": {Doc: "The branch's place in the tree: its parents' names and its own, joined by /."},
+	"categories.*.path": {Required: true, Doc: "The branch's place in the tree: its parents' names and its own, joined by /."},
 	"categories.*.description": {Prose: true, Doc: "What belongs in the branch, in plain words: the instructions the sorting model follows, " +
 		"at most 600 characters."},
 	"categories.*.tags":    {Doc: "Tags whose feeds' articles are sorted only within this branch and its sub-branches."},
@@ -158,8 +162,8 @@ var fieldDocs = map[string]fieldDoc{
 	"feeds":                    {Doc: "Every feed, each a source of articles with its own settings."},
 	"feeds.*":                  {Label: []string{"id", "title"}},
 	"feeds.*.id":               {Doc: "The feed's id, which keeps the feed the same when its URL changes. A new feed has none."},
-	"feeds.*.title":            {Doc: "The feed's name in the reader."},
-	"feeds.*.url": {Source: "feed", Doc: "The address the feed's ingest fetches; " +
+	"feeds.*.title":            {Required: true, Doc: "The feed's name in the reader."},
+	"feeds.*.url": {Source: "feed", Required: true, Doc: "The address the feed's ingest fetches; " +
 		"a #digest feed's is digest:<tags>?lang=<language>."},
 	"feeds.*.tag": {Source: "tag", Ref: "tag", Doc: "The tag the reader groups the feed under, which digests and category sources " +
 		"also name: lowercase letters, digits, _ and /."},
@@ -446,6 +450,10 @@ func (b *schemaBuild) apply(n *schemaNode, path string, member, tableKind bool) 
 		b.fail(path, "the kind comes from the Go type")
 	}
 	n.Doc, n.Values, n.Ref, n.Source, n.Prose, n.Step, n.Label = d.Doc, d.Values, d.Ref, d.Source, d.Prose, d.Step, d.Label
+	n.Required = d.Required
+	if n.Required && !member {
+		b.fail(path, "only a member is required, not a list's item or a map's entry")
+	}
 	text := n.Kind == kindText
 	if (len(n.Values) > 0 || n.Prose || n.Step) && !text {
 		b.fail(path, "values, prose and step are a text's hints")
@@ -571,6 +579,9 @@ func (w *tsWriter) node(n *schemaNode, ind string, col int) {
 	}
 	if n.Step {
 		flat = append(flat, "step: true")
+	}
+	if n.Required {
+		flat = append(flat, "required: true")
 	}
 	if n.Doc == "" && n.YAML == nil && len(n.Label) == 0 && n.Item == nil && len(n.Fields) == 0 {
 		if one := "{ " + strings.Join(flat, ", ") + " }"; col+utf8.RuneCountInString(one+",") <= tsWidth {

@@ -93,6 +93,14 @@
 // a raw value's field's, and a nested editor's box's at its root; in a section that box's is the label
 // followed by the section's words. A draw sets a name only when it differs from the box's.
 //
+// ＋ New entry (D216). While the level on show is an editor level whose section is a list or a map
+// (nodeAt: any depth, an opened spec's too), the path row ends with button.srr-config-new, `＋ New entry`,
+// its aria-label `New entry in ` and the place in words. A click asks config-template.ts's newEntry for
+// the entry at the section's end and writes it with one replace, then enters the new entry as a door
+// enters a section (its head line has a region, or a key after its dash; a scalar entry stays in the
+// list) and selects the Insert's selection, the box focused. Nothing while locked (lock(on): config.ts
+// locks it with the fold buttons), read-only or composing.
+//
 // The API: editor() is the editor on show (null for a raw value); pending() whether an open value differs
 // from what it opened with; closeValues() leaves every open value, innermost first, and is false (that
 // value staying open) at a refusal; focus() focuses the box of the level on show: an open value's field
@@ -106,8 +114,9 @@
 import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
 import type { FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
-import type { SchemaNode, StepDoc } from "./config-schema"
+import { nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
 import { pathAt, type Seg } from "./config-syntax"
+import { newEntry } from "./config-template"
 import { valueView, type Commit, type ValueView } from "./config-value-view"
 import { h } from "./kit"
 
@@ -119,6 +128,7 @@ export interface Nav {
    closeValues(): boolean // commit and close every open value, innermost first; false, and stays, at a refusal
    focus(): void // the focus to the box on show: an open value's field, or the editor's
    onMove(fn: () => void): () => void // after every move: a section entered or left, a value opened or closed
+   lock(on: boolean): void // disables ＋ New entry while on (the view's lock, config.ts)
    dispose(): void
 }
 
@@ -183,6 +193,9 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
    // The steps drawn.
    let drawn = ""
    let disposed = false
+   // ＋ New entry (D216): the button, which draw shows for a list or a map section, and the lock.
+   let locked = false
+   const add = h("button", { class: "srr-config-new", type: "button", onclick: () => newEntryHere() }, "＋ New entry")
 
    const top = (): Level => levels[levels.length - 1]
 
@@ -559,6 +572,26 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       return `${o.root}: ${w.join(SEP)}`
    }
 
+   // ＋ New entry: the section on show gets an entry from the schema (config-template.ts) as one write, then
+   // the new entry is entered, as a door enters it (a scalar entry has no region: the list stays on show),
+   // and its caret or key selected.
+   function newEntryHere(): void {
+      const lv = top()
+      const e = lv.edit
+      if (locked || e === null || e.composing || e.ed.box.readOnly) return
+      const ins = newEntry(e.paint.syntax(), e.schema, lv.path, e.ed.text(), (l) => e.ed.regionEnd(l))
+      if (ins === null) return
+      batch(() => {
+         e.ed.replace(ins.at, ins.at, ins.text)
+         const syn = e.paint.syntax()
+         const L = syn.lines[ins.head]
+         const door = L === undefined ? null : doorOf(e, L.start + L.indent)
+         if (door?.kind === "section" || e.ed.regionEnd(ins.head) >= 0) e.ed.enter(ins.head)
+         e.ed.select(ins.sel[0], ins.sel[1])
+         e.ed.focus()
+      })
+   }
+
    // The editor levels' boxes named, and the path drawn when its steps changed.
    function draw(): void {
       if (disposed) return
@@ -579,7 +612,16 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
          } else
             for (let k = 0; k < lv.path.length; k++) all.push({ level: i, prefix: lv.path.slice(0, k + 1), text: w[k] })
       })
-      const key = JSON.stringify(all)
+      const lv = top()
+      const node = lv.edit === null || lv.path.length === 0 ? null : nodeAt(lv.edit.schema, lv.path)
+      const listed = node !== null && (node.kind === "list" || node.kind === "map")
+      add.disabled = locked
+      if (listed)
+         add.setAttribute(
+            "aria-label",
+            `New entry in ${[...lv.full, ...words(lv.edit!.paint.syntax(), lv.edit!.schema, lv.path)].join(SEP)}`,
+         )
+      const key = JSON.stringify([all, listed])
       if (key === drawn) return
       drawn = key
       el.replaceChildren(
@@ -590,6 +632,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
                   : h("button", { class: "srr-config-step", type: "button", onclick: () => toStep(s) }, s.text)
             return i === 0 ? [step] : [h("span", { class: "srr-config-sep", "aria-hidden": "true" }, "›"), step]
          }),
+         ...(listed ? [add] : []),
       )
    }
 
@@ -628,6 +671,10 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
             return true
          }),
       focus: focusTop,
+      lock(on: boolean): void {
+         locked = on
+         add.disabled = on
+      },
       onMove(fn: () => void): () => void {
          moves.add(fn)
          return () => void moves.delete(fn)

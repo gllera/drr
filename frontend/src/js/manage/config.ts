@@ -304,6 +304,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    function lockView(on: boolean): void {
       locked = on
       foldButtons()
+      nav.lock(on)
    }
 
    // Expand all and Collapse all: disabled while locked, and while a raw value

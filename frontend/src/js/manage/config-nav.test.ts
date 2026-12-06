@@ -711,6 +711,98 @@ describe("the spec", () => {
    })
 })
 
+// D216: ＋ New entry, in the path row of a section that is a list or a map.
+describe("＋ New entry", () => {
+   const add = (): HTMLButtonElement | null => nav.el.querySelector<HTMLButtonElement>("button.srr-config-new")
+   const adds = (): number => nav.el.querySelectorAll("button.srr-config-new").length
+
+   it("shows ＋ in a list or map section only", () => {
+      expect(adds()).toBe(0)
+      click(at(17, "feeds", 2))
+      expect(adds()).toBe(1)
+      expect(add()!.textContent).toBe("＋ New entry")
+      expect(add()!.type).toBe("button")
+      expect(add()!.getAttribute("aria-label")).toBe("New entry in feeds")
+      click(at(18, "-", 0)) // feed 0: a record
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha"])
+      expect(adds()).toBe(0)
+      nav.el.querySelectorAll("button.srr-config-step")[0].dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      expect(adds()).toBe(0)
+      ed.load(DEEP)
+      ed.expandAll()
+      click(at(0, "feeds", 2))
+      click(at(1, "-", 0))
+      click(at(3, "pipe", 1))
+      expect(steps()).toEqual(["Configuration", "feeds", "0 Alpha", "pipe"])
+      expect(adds()).toBe(1)
+      expect(add()!.getAttribute("aria-label")).toBe("New entry in feeds › 0 Alpha › pipe")
+   })
+
+   it("＋ adds a feed and opens it, the caret after the first required member (D216)", () => {
+      click(at(17, "feeds", 2))
+      add()!.click()
+      const t = ed.text()
+      expect(t).toBe(TEXT.replace("# where\n", "# where\n  - title: \n    url: \n"))
+      expect(ed.scope()?.line).toBe(30)
+      expect(steps()).toEqual(["Configuration", "feeds", "new"])
+      expect(ed.box.value).toBe("  - title: \n    url: ")
+      expect(selected()).toBe("")
+      expect(ed.box.value.slice(0, ed.box.selectionStart).endsWith("- title: ")).toBe(true)
+      expect(add()).toBeNull()
+   })
+
+   it("a map entry has its key selected (D216)", () => {
+      click(at(1, "transforms", 2))
+      expect(add()!.getAttribute("aria-label")).toBe("New entry in transforms")
+      add()!.click()
+      expect(ed.text()).toContain("  new: |-\n    prompt: \n    fields: \n    template: ")
+      expect(selected()).toBe("new")
+   })
+
+   it("one undo removes the entry (D216)", () => {
+      click(at(17, "feeds", 2))
+      add()!.click()
+      expect(ed.text()).not.toBe(TEXT)
+      undo()
+      expect(ed.text()).toBe(TEXT)
+   })
+
+   it("disables ＋ while locked (D216)", () => {
+      click(at(17, "feeds", 2))
+      nav.lock(true)
+      expect(add()!.disabled).toBe(true)
+      add()!.click()
+      expect(ed.text()).toBe(TEXT)
+      nav.lock(false)
+      expect(add()!.disabled).toBe(false)
+      nav.lock(true)
+      click(at(17, "feeds", 2))
+      nav.lock(false)
+   })
+
+   it("does nothing while the box is read-only (D216)", () => {
+      click(at(17, "feeds", 2))
+      ed.setReadOnly(true)
+      add()!.click()
+      expect(ed.text()).toBe(TEXT)
+   })
+
+   it("works inside an opened spec (D216)", () => {
+      click(at(2, "deals", 1))
+      const spec = nav.editor()!
+      sized(spec)
+      spec.expandAll()
+      expect(adds()).toBe(0)
+      click(at(4, "fields", 1, spec), {}, spec)
+      expect(adds()).toBe(1)
+      expect(add()!.getAttribute("aria-label")).toBe("New entry in transforms › deals › fields")
+      add()!.click()
+      expect(spec.text()).toContain("  product: text\n  new:")
+      expect(selected(spec)).toBe("new")
+      expect(ed.text()).toBe(TEXT)
+   })
+})
+
 describe("what else moves the view", () => {
    it("an emptied section climbs to its parent (D215)", () => {
       click(at(18, "-"))

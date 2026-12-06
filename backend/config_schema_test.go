@@ -612,3 +612,111 @@ func TestGenTSWritesAndChecksTheSchema(t *testing.T) {
 		t.Fatalf("--check over a stale schema: %v", err)
 	}
 }
+
+// D216: a member marked Required is one the validator refuses empty in a new entry, and
+// every such member is marked. The set of marks is pinned here, each to the validator that
+// justifies it: a feed's title and url (checkFeeds), a branch's path (checkCategoryEntry) and a
+// transform spec's prompt, fields and template (aitx.Parse).
+func TestConfigSchemaRequiredMatchesValidator(t *testing.T) {
+	var got []string
+	schemaWalk(configSchema(), "", func(path string, n *schemaNode, member bool) {
+		if n.Required {
+			if !member {
+				t.Errorf("%s: required on a list's item or a map's entry", path)
+			}
+			got = append(got, path)
+		}
+	})
+	slices.Sort(got)
+	want := []string{
+		"categories.*.path", "feeds.*.title", "feeds.*.url",
+		"transforms.*.fields", "transforms.*.prompt", "transforms.*.template",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("required members = %v, want %v", got, want)
+	}
+
+	// The record entries of the document, through the end state's validation.
+	seedConfigFixture(t)
+	feed := func(title, url string) func(*configDoc) {
+		return func(d *configDoc) {
+			d.Feeds = append(d.Feeds, docFeed{feedConfig: feedConfig{Title: title, URL: url}})
+		}
+	}
+	branch := func(path string) func(*configDoc) {
+		return func(d *configDoc) { d.Categories = append(d.Categories, categoryConfig{Path: path}) }
+	}
+	for _, c := range []struct {
+		name  string
+		edit  func(*configDoc) // adds the entry with its required members filled
+		empty func(*configDoc) // the same with each required member empty in turn
+		at    string           // the member's pointer, or its entry's, which the validator names
+	}{
+		{"feed", feed("New", "https://example.com/new.xml"), nil, ""},
+		{"feed title", nil, feed("", "https://example.com/new.xml"), "/title"},
+		{"feed url", nil, feed("New", ""), "/url"},
+		{"branch", branch("Fresh"), nil, ""},
+		{"branch path", nil, branch(""), "/path"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.edit != nil {
+				if err := endState(t, false, c.edit); err != nil {
+					t.Fatalf("an entry with its required members filled = %v", err)
+				}
+				return
+			}
+			err := endState(t, false, c.empty)
+			ces := endErrors(t, err)
+			var ok bool
+			for _, e := range ces {
+				// A branch's path is judged at its entry (checkCategoryEntry), a feed's at the member.
+				ok = ok || strings.HasSuffix(e.Pointer, c.at) || strings.HasPrefix(e.Pointer, "/categories/")
+			}
+			if !ok {
+				t.Errorf("an empty required member gave no error at %s:\n%s", c.at, errorsText(ces))
+			}
+		})
+	}
+
+	// A transform's spec: aitx.Parse names each required key when it is missing.
+	full := map[string]string{"prompt": "p", "fields": "{a: text}", "template": "<p>{{.a}}</p>"}
+	spec := func(skip string) []byte {
+		var b strings.Builder
+		for _, k := range []string{"prompt", "fields", "template"} {
+			if k != skip {
+				fmt.Fprintf(&b, "%s: %s\n", k, full[k])
+			}
+		}
+		return []byte(b.String())
+	}
+	if _, err := aitx.Parse("fresh", spec("")); err != nil {
+		t.Fatalf("a spec with its required keys = %v", err)
+	}
+	for _, k := range []string{"prompt", "fields", "template"} {
+		if _, err := aitx.Parse("fresh", spec(k)); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q is required", k)) {
+			t.Errorf("a spec without %s = %v, want its required error", k, err)
+		}
+	}
+}
+
+func TestConfigSchemaEmitsRequired(t *testing.T) {
+	b, err := configSchemaTS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i := strings.Index(src, "      feeds: {")
+	if i < 0 {
+		t.Fatal("no feeds member in the generated schema")
+	}
+	j := strings.Index(src[i:], "            title: {")
+	if j < 0 || !strings.Contains(src[i+j:i+j+200], "required: true,") {
+		t.Errorf("feeds' title has no required: true:\n%s", src[i+j:i+j+200])
+	}
+	if strings.Count(src, "required: true") != 6 {
+		t.Errorf("required: true is written %d times, want 6 (one a mark)", strings.Count(src, "required: true"))
+	}
+	if strings.Contains(src, "required: false") {
+		t.Error("a false required is written")
+	}
+}

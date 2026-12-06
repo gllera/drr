@@ -1340,6 +1340,32 @@ describe("navigation (D215)", () => {
       expect(visible(path())).toBe(true)
    })
 
+   it("the lock disables ＋ New entry, during a Review and an Apply (D216)", async () => {
+      const heldPlan = pending()
+      const heldApply = pending()
+      stubFetch({
+         "POST /api/config/plan": [heldPlan.answer],
+         "POST /api/config/apply": [heldApply.answer],
+      })
+      draw()
+      f2At("feeds")
+      const add = (): HTMLButtonElement => path().querySelector<HTMLButtonElement>("button.srr-config-new")!
+      expect(add().textContent).toBe("＋ New entry")
+      expect(add().disabled).toBe(false)
+      button("Review changes").click()
+      await settle()
+      expect(add().disabled).toBe(true)
+      heldPlan.settle(json(200, PLAN))
+      await settle()
+      button("Apply").click()
+      await settle()
+      expect(add().disabled).toBe(true)
+      heldApply.settle(json(500, { error: "disk full" }))
+      await settle()
+      button("Back to editing").click()
+      expect(add().disabled).toBe(false)
+   })
+
    it("Review writes an edited open value back, then posts the text it wrote (D215)", async () => {
       const calls = stubFetch({ "POST /api/config/plan": [json(200, PLAN)] })
       draw()

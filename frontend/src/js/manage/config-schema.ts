@@ -10,7 +10,8 @@
 // document (`ref`: what the nodes marked `source` of the same kind hold, a map's keys or a text's
 // values), prose the box wraps (`prose`), a pipe or ingest step (`step`), the members that name a list's
 // item (`label`, also a `source` value's detail), or a text that holds YAML of its own (`yaml`: a
-// transform's spec), whose members the walk goes on into.
+// transform's spec), whose members the walk goes on into, and which of a record's members are `required`
+// (the validator refuses them empty in a new entry).
 //
 // A new kind of hint or of ref is a new member of these unions, so the compiler points at every place
 // that must handle it; the generated data must satisfy these types (the typecheck holds it to them).
@@ -35,6 +36,9 @@ export interface SchemaNode {
    source?: RefKind
    prose?: true // wrapped in the box, folded >- by the server
    step?: true // a pipe or ingest step (`#name args`)
+   // a record's member the validator refuses empty in a new entry (D216): ＋ New entry writes it,
+   // empty, for the operator to fill (config-template.ts)
+   required?: true
    yaml?: SchemaNode // a text holding YAML: the schema of what it holds
    label?: string[] // on a list's item: the members that name it
    item?: SchemaNode // a list's item, a map's entry value

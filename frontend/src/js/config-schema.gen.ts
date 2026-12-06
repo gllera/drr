@@ -66,15 +66,18 @@ export const CONFIG_SCHEMA: SchemaNode = {
                      kind: "text",
                      doc: "The instructions the model follows, in plain words.",
                      prose: true,
+                     required: true,
                   },
                   fields: {
                      kind: "map",
                      doc: "The answer's fields: a name, then its type (text, verbatim, code, link, image, ref or bool, with ? when optional) or {list: {…}} of such fields.",
+                     required: true,
                      item: { kind: "text" },
                   },
                   template: {
                      kind: "text",
                      doc: "The HTML the answer is rendered into, with each field as {{.name}}.",
+                     required: true,
                   },
                   title: {
                      kind: "text",
@@ -103,6 +106,7 @@ export const CONFIG_SCHEMA: SchemaNode = {
                path: {
                   kind: "text",
                   doc: "The branch's place in the tree: its parents' names and its own, joined by /.",
+                  required: true,
                },
                description: {
                   kind: "text",
@@ -166,11 +170,13 @@ export const CONFIG_SCHEMA: SchemaNode = {
                title: {
                   kind: "text",
                   doc: "The feed's name in the reader.",
+                  required: true,
                },
                url: {
                   kind: "text",
                   doc: "The address the feed's ingest fetches; a #digest feed's is digest:<tags>?lang=<language>.",
                   source: "feed",
+                  required: true,
                },
                tag: {
                   kind: "text",

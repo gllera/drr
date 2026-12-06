@@ -1444,6 +1444,29 @@ dialog.srr-mdlg {
    & .srr-config-sep {
       flex: none;
    }
+   /* ＋ New entry (D216): after the steps, at the row's end */
+   & button.srr-config-new {
+      flex: none;
+      margin-left: auto;
+      padding: 0 0.5em;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: none;
+      color: var(--fg);
+      font: inherit;
+      cursor: pointer;
+   }
+   & button.srr-config-new:hover:not(:disabled) {
+      border-color: var(--fg);
+   }
+   & button.srr-config-new:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 1px;
+   }
+   & button.srr-config-new:disabled {
+      color: var(--fg-2);
+      cursor: default;
+   }
    & .srr-config-field,
    & .srr-config-value {
       display: flex;
