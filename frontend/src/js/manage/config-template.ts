@@ -1,29 +1,33 @@
-// manage/config-template.ts — the new entry of a list or a map (D216): a DOM-free writer of
-// what the navigation's ＋ New entry (config-nav.ts) puts at the end of the section on show. It names no
-// member of the document: what an entry holds comes from the schema (config-schema.ts), and the members a
-// new entry must have are the ones the schema marks `required` (the validator refuses them empty).
+// manage/config-template.ts — the new entry of a list or a map (D216): a DOM-free
+// writer of what the navigation's ＋ New entry (config-nav.ts) puts at the end of the section on
+// show. It names no member of the document: what an entry holds comes from the schema
+// (config-schema.ts), and the members a new entry must have are the ones the schema marks
+// `required` (the validator refuses them empty).
 //
-// newEntry(syn, schema, path, text, regionEnd) is the Insert for the node at `path`, or null when the node
-// is not a list or a map, has no head line (headOf), or its head line holds a value of its own (a flow
-// `[]`, a scalar): there is no block to add to. `text` is the document's, `regionEnd(line)` the fold
-// model's (config-fold.ts: the last line of the region a line heads, -1 for none). An Insert is the text
-// to write and where: `at` the document offset (the end of the head's region's last line, trailing blank
-// lines left after the entry), `text` starting with the line break, `head` the new entry's head line
-// once written, `sel` the selection to leave, in document offsets after the write.
+// newEntry(syn, schema, path, text, regionEnd) is the Insert for the node at `path`, or null when
+// the node is not a list or a map, has no head line (headOf), or its head line holds a value of its
+// own (a flow `[]`, a scalar): there is no block to add to. `text` is the document's,
+// `regionEnd(line)` the fold model's (config-fold.ts: the last line of the region a line heads, -1
+// for none). An Insert is the text to write and where: `at` the document offset (the end of the
+// head's region's last line, trailing blank lines left after the entry), `text` starting with the
+// line break, `head` the new entry's head line once written, `sel` the selection to leave, in
+// document offsets after the write.
 //
-// The entry's indentation is its siblings': the least indentation among the region's lines that are
-// neither blank nor comments, else the head's key column plus 2. A list written compactly (its dashes at
-// its key's column) counts its dashes as the region, since no fold model gives it one.
-//   - A list of records: `- ` then the item's required members in schema order, each `name: ` with an
-//     empty value, the first on the dash's line; the caret goes after the first one's `: `. With none, `- `
-//     with the caret after it.
+// The entry's indentation is its siblings': the least indentation among the region's lines that
+// are neither blank nor comments, else the head's key column plus 2. A list written compactly (its
+// dashes at its key's column) counts its dashes as the region, since no fold model gives it one.
+//   - A list of records: `- ` then the item's required members in schema order, each `name: `
+//     with an empty value, the first on the dash's line; the caret goes after the first one's
+//     `: `. With none, `- ` with the caret after it.
 //   - A list of anything else: `- `, the caret after it.
-//   - A map: the first free key of `new`, `new-2`, `new-3`, … among the map's keys, then `:` (the key
-//     selected, so typing names the entry). A record value then has its required members one level deeper;
-//     a text holding YAML (`yaml`: a transform's spec) has ` |-` and the spec's required members one level
-//     deeper, or with none one empty indented line; any other value stays empty.
-// A template is only ever the empty required values away from one Review accepts. An indentation level is
-// 2 spaces; no tab is written.
+//   - A map: the first free key of `new`, `new-2`, `new-3`, … among the map's keys, then `:` (the
+//     key selected, so typing names the entry). A record value then has its required members one
+//     level deeper; a text holding YAML (`yaml`: a transform's spec) has ` |-` and the spec's
+//     required members one level deeper, or with none one empty indented line; any other value
+//     stays empty.
+// Filled in, a template's empty required values are all Review asks for, but for a map's
+// placeholder key that the map's own names refuse (a spec's `fields` takes no `new-2`): the key is
+// selected, to be renamed. An indentation level is 2 spaces; no tab is written.
 
 import { isDash, headOf } from "./config-doors"
 import { nodeAt, type SchemaNode } from "./config-schema"
@@ -68,7 +72,8 @@ export function newEntry(
    const head = headOf(syn, path)
    if (head < 0) return null
    const H = syn.lines[head]
-   // The head's key (after any dashes it opened): nothing but its colon and a comment may follow it.
+   // The head's key (after any dashes it opened): nothing but its colon and a comment may follow
+   // it.
    const key = H.tokens.find((t) => t.kind === "key")
    if (key === undefined) return null
    if (H.tokens.some((t) => t.from > key.to && t.kind !== "comment" && !(t.kind === "punct" && text[t.from] === ":")))

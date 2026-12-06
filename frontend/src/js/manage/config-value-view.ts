@@ -17,7 +17,7 @@
 // transform's spec) opens instead a nested folding editor (config-editor.ts) loaded with the value, its
 // box's aria-label the same, colored over that node's schema (config-paint.ts) with its documentation
 // cards (config-docs-view.ts, over the steps passed in). It has no suggestions, and no value view of its
-// own: the navigation mounts its doors.
+// own: the navigation mounts its doors, and the editing keys (config-keys.ts, D216).
 //
 // commit() is the only write. The result is "unchanged", "written" or "refused":
 //   - A value holding a carriage return (a double-quoted "\r") opens read-only, the message already under

@@ -97,9 +97,10 @@ func (n *schemaNode) field(name string) *schemaNode {
 // is wrapped by the box and folded by the server; Step is a pipe or ingest step; Required marks a
 // member the validator refuses empty in a new entry (D216: the editor's ＋ New entry
 // writes it, empty; TestConfigSchemaRequiredMatchesValidator holds each mark to the validator, a
-// spec key's to aitx.Parse); Label names the members that name a list's item. Kind is given only where the Go type cannot tell it: a spec's
-// keys, whose list or map holds text, and a member whose JSON is not its Go type's shape (a
-// time.Time, say: text, int or bool), which fails until its entry gives one.
+// spec key's to aitx.Parse); Label names the members that name a list's item. Kind is given only
+// where the Go type cannot tell it: a spec's keys, whose list or map holds text, and a member
+// whose JSON is not its Go type's shape (a time.Time, say: text, int or bool), which fails until
+// its entry gives one.
 type fieldDoc struct {
 	Kind, Doc   string
 	Values      []string

@@ -14,7 +14,9 @@
 // its box, its own section path, over the node's `yaml` schema, and its description naming its keys
 // (NESTED_KEYS). Every editor level runs the same code (mount): the doors, the hover, the keys and the
 // hooks below. The scroll of the level below is saved when a value opens over it, since a hidden box
-// loses its scroll in a browser.
+// loses its scroll in a browser. Given o.keys (config.ts: config-keys.ts's mount, D216),
+// a nested editor gets the editing keys too, with the document's Tab mode, unmounted with its
+// level, and its description names them after NESTED_KEYS (keysSentence).
 //
 // Doors. A click on an editor level's box acts when it is a plain click: detail 1 (a double click's first
 // click only), button 0, no Shift, Alt, Ctrl or Meta, the box neither composing nor read-only, its
@@ -35,7 +37,9 @@
 //
 // Keys, from a bubble-phase keydown on the level's element, with no modifier and not composing (the
 // assists claim theirs in the capture phase on the editor's element, so a popup's or a card's Escape never
-// reaches this one). Claiming is preventDefault and stopPropagation.
+// reaches this one). Claiming is preventDefault and stopPropagation. A nested editor's editing keys
+// listen on its element, inside the level's, so they hear a key first; they claim neither F2 nor
+// Escape.
 //   - F2: on an editor level, the door of the caret's line (doorOfLine: the click's door of its key or
 //     its dash area, so F2 on a value's text opens its field); nothing, unclaimed, for none or while
 //     read-only. On a raw value level it leaves the value.
@@ -93,13 +97,18 @@
 // a raw value's field's, and a nested editor's box's at its root; in a section that box's is the label
 // followed by the section's words. A draw sets a name only when it differs from the box's.
 //
-// ＋ New entry (D216). While the level on show is an editor level whose section is a list or a map
-// (nodeAt: any depth, an opened spec's too), the path row ends with button.srr-config-new, `＋ New entry`,
-// its aria-label `New entry in ` and the place in words. A click asks config-template.ts's newEntry for
-// the entry at the section's end and writes it with one replace, then enters the new entry as a door
-// enters a section (its head line has a region, or a key after its dash; a scalar entry stays in the
-// list) and selects the Insert's selection, the box focused. Nothing while locked (lock(on): config.ts
-// locks it with the fold buttons), read-only or composing.
+// ＋ New entry (D216). While the level on show is an editor level whose section is a
+// list or a map (nodeAt: any depth, an opened spec's too), the path row ends with
+// button.srr-config-new, `＋ New entry`, its aria-label `New entry in ` and the place in words. A
+// click asks config-template.ts's newEntry for the entry at the section's end and writes it with
+// one edit (whose redo selects the same), then enters the new entry as a door enters a section
+// (its head line has a region, or a key after its dash; a scalar entry stays in the list) and
+// selects the Insert's selection, the box focused. Until the next scope change, a change that takes
+// the entry ＋ entered away (its undo) drops that scope: the section ＋ was pressed in is entered
+// again when its head line, followed (track), still heads a region, the selection the change left
+// kept when the section holds it. The button is disabled while locked (lock(on): config.ts locks
+// it with the fold buttons) or while the box on show is read-only (each draw reads it), and acts on
+// nothing while composing.
 //
 // The API: editor() is the editor on show (null for a raw value); pending() whether an open value differs
 // from what it opened with; closeValues() leaves every open value, innermost first, and is false (that
@@ -113,6 +122,7 @@
 
 import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
 import type { FoldEditor } from "./config-editor"
+import { keysSentence } from "./config-keys"
 import type { Paint } from "./config-paint"
 import { nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
 import { pathAt, type Seg } from "./config-syntax"
@@ -136,7 +146,7 @@ const SEP = " › "
 // The modifier keys: one held shows no door, since a modified click is not a door's.
 const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"])
 // A nested editor's keys, after the folding's in its box's description: its doors, Escape and its cards
-// (it has no suggestions).
+// (it has no suggestions); then the editing keys' sentence, when o.keys mounts them.
 const NESTED_KEYS =
    "Click a field's name to open it; Alt+click places the cursor. F2 opens what is at the cursor and Escape " +
    "goes back up; Ctrl+Shift+Space says what the field at the cursor does."
@@ -178,7 +188,16 @@ type ValueDoor = Extract<Door, { kind: "value" }>
 
 const modified = (ev: MouseEvent | KeyboardEvent): boolean => ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
 
-export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; steps: StepDoc[]; root: string }): Nav {
+export interface NavOptions {
+   schema: SchemaNode
+   steps: StepDoc[]
+   root: string
+   // The editing keys (config-keys.ts's mount) for an opened spec's nested editor; returns their
+   // unmount.
+   keys?: (ed: FoldEditor) => () => void
+}
+
+export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    const el = h("nav", { class: "srr-config-path", "aria-label": "Configuration path" })
    const field = h("div", { class: "srr-config-field" }, ed.el)
    const rootLabel = ed.box.getAttribute("aria-label") ?? ""
@@ -193,11 +212,18 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
    // The steps drawn.
    let drawn = ""
    let disposed = false
-   // ＋ New entry (D216): the button, which draw shows for a list or a map section, and the lock.
+   // ＋ New entry (D216): the button, which draw shows for a list or a map section, and
+   // the lock.
    let locked = false
    const add = h("button", { class: "srr-config-new", type: "button", onclick: () => newEntryHere() }, "＋ New entry")
+   // The entry ＋ last entered, until the next scope change: its editor level, and the head line of
+   // the section ＋ was pressed in, followed through the edits.
+   let made: { e: Edit; head: () => number } | null = null
 
    const top = (): Level => levels[levels.length - 1]
+   // ＋ takes no click while locked, or while the box on show is read-only (a spec holding a
+   // carriage return opens so).
+   const addOff = (): boolean => locked || top().edit?.ed.box.readOnly === true
 
    // fn as one action: the moves it makes are drawn and reported once, at its end.
    function batch<T>(fn: () => T): T {
@@ -401,10 +427,12 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       let edit: Edit | null = null
       if (view.editor !== null && view.paint !== null && yaml !== undefined) {
          edit = { ed: view.editor, paint: view.paint, schema: yaml, composing: false, entered: false, hover: null }
-         edit.ed.describe(NESTED_KEYS)
+         edit.ed.describe(o.keys === undefined ? NESTED_KEYS : `${NESTED_KEYS} ${keysSentence()}`)
       }
       const scroll = { top: 0, left: 0 }
       push({ el: view.el, edit, view, path: [], at: d.path, own, full, scroll, ac: new AbortController(), off: [] })
+      // The editing keys, unmounted with the level's hooks, before its view is disposed.
+      if (edit !== null && o.keys !== undefined) top().off.push(o.keys(edit.ed))
       view.focus()
       moved()
    }
@@ -531,6 +559,13 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
 
    function changed(lv: Level, e: Edit): void {
       unhover(e)
+      // A change (an undo of ＋, a redo) that took the entry ＋ entered away drops its scope: the
+      // section ＋ was pressed in shows again, when its head line is still there.
+      if (made?.e === e && !writing && lv === top() && e.ed.scope() === null) {
+         const line = made.head()
+         made = null
+         if (line >= 0 && e.ed.regionEnd(line) >= 0) batch(() => back(e, line))
+      }
       const i = levels.indexOf(lv)
       if (!writing && i >= 0 && i < levels.length - 1) {
          // The text under the open values moved (a load): they are stale, and go unwritten. When the change
@@ -554,6 +589,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
 
    function scoped(lv: Level, e: Edit): void {
       unhover(e)
+      made = null
       const sc = e.ed.scope()
       e.entered = sc !== null
       if (sc !== null && sc.from === sc.to) {
@@ -572,24 +608,38 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       return `${o.root}: ${w.join(SEP)}`
    }
 
-   // ＋ New entry: the section on show gets an entry from the schema (config-template.ts) as one write, then
-   // the new entry is entered, as a door enters it (a scalar entry has no region: the list stays on show),
-   // and its caret or key selected.
+   // ＋ New entry: the section on show gets an entry from the schema (config-template.ts) as one
+   // write (edit: its redo selects the same), then the new entry is entered, as a door enters it (a
+   // scalar entry has no region: the list stays on show), and its caret or key selected.
    function newEntryHere(): void {
       const lv = top()
       const e = lv.edit
       if (locked || e === null || e.composing || e.ed.box.readOnly) return
       const ins = newEntry(e.paint.syntax(), e.schema, lv.path, e.ed.text(), (l) => e.ed.regionEnd(l))
       if (ins === null) return
+      const section = e.ed.scope()
       batch(() => {
-         e.ed.replace(ins.at, ins.at, ins.text)
+         const head = section === null ? null : e.ed.track(section.line)
+         e.ed.edit(ins.at, ins.at, ins.text, { sel: ins.sel })
          const syn = e.paint.syntax()
          const L = syn.lines[ins.head]
          const door = L === undefined ? null : doorOf(e, L.start + L.indent)
-         if (door?.kind === "section" || e.ed.regionEnd(ins.head) >= 0) e.ed.enter(ins.head)
+         const entered = door?.kind === "section" || e.ed.regionEnd(ins.head) >= 0
+         if (entered) e.ed.enter(ins.head)
          e.ed.select(ins.sel[0], ins.sel[1])
          e.ed.focus()
+         // Held after the enter, whose onScope clears it.
+         if (entered && head !== null) made = { e, head }
       })
+   }
+
+   // The section ＋ was pressed in, entered again after the change that took its entry away, the
+   // selection that change left kept when the section holds it.
+   function back(e: Edit, line: number): void {
+      const [a, b] = e.ed.selection()
+      e.ed.enter(line)
+      const sc = e.ed.scope()
+      if (sc !== null && sc.from <= a && b <= sc.to) e.ed.select(a, b)
    }
 
    // The editor levels' boxes named, and the path drawn when its steps changed.
@@ -615,7 +665,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       const lv = top()
       const node = lv.edit === null || lv.path.length === 0 ? null : nodeAt(lv.edit.schema, lv.path)
       const listed = node !== null && (node.kind === "list" || node.kind === "map")
-      add.disabled = locked
+      add.disabled = addOff()
       if (listed)
          add.setAttribute(
             "aria-label",
@@ -673,7 +723,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; 
       focus: focusTop,
       lock(on: boolean): void {
          locked = on
-         add.disabled = on
+         add.disabled = addOff()
       },
       onMove(fn: () => void): () => void {
          moves.add(fn)

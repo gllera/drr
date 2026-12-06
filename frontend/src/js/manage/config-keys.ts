@@ -49,15 +49,22 @@
 // navigation's (config.ts mounts it after config-nav.ts), so the suggestion list (Enter, Tab and
 // the arrows while it shows), the documentation card and the navigation (F2, Escape) claim their
 // keys first: a key already claimed (defaultPrevented) is left alone, and so is every key while the
-// box is read-only or composing. The keys: Enter (no modifier); Tab and Shift+Tab while Tab
-// indents; Ctrl+/ (Cmd+/ on macOS); Alt+Up and Alt+Down; and Ctrl+M (Ctrl+Shift+M on macOS, VS
-// Code's Toggle Tab Key Moves Focus), which switches Tab between indenting and moving the focus,
-// the browser's own (WCAG 2.1.2: Escape is the navigation's, so this is the box's way out). A key
-// it acts on is claimed (preventDefault, stopPropagation). The mode is the device's: CONFIG_TAB_KEY
-// holds "focus" while Tab moves the focus, and nothing otherwise. note is a span.srr-config-tabnote
-// holding span.srr-config-tabnote-text ("Tab moves focus (Ctrl+M)", hidden while Tab indents) and a
-// visually hidden polite live region that announces each switch. keysSentence() names the keys in
-// the box's description (config.ts), the Mac's on macOS, as the note does.
+// box is read-only or composing. mount(other) puts the same keys on another editor and returns its
+// unmount, dispose() unmounting them all: the navigation mounts them on an opened spec's nested
+// editor (config.ts passes it mount), whose element is inside the navigation's level, so there the
+// keys hear a key before the navigation, which claims none of them. The keys: Enter (no modifier);
+// Tab and Shift+Tab while Tab indents; Ctrl+/ (Cmd+/ on macOS); Alt+Up and Alt+Down (Option on
+// macOS); and Ctrl+M (Ctrl+Shift+M on macOS, VS Code's Toggle Tab Key Moves Focus), which switches
+// Tab between indenting and moving the focus, the browser's own (WCAG 2.1.2: Escape is the
+// navigation's, so this is the box's way out). A key it acts on is claimed (preventDefault,
+// stopPropagation). The mode is the device's, one for every editor mounted: CONFIG_TAB_KEY holds
+// "focus" while Tab moves the focus, and nothing otherwise. note, the one note for all of them, is
+// a span.srr-config-tabnote holding span.srr-config-tabnote-text ("Tab moves focus (Ctrl+M)",
+// hidden while Tab indents) and a visually hidden polite live region that announces each switch.
+// While Tab moves the focus, every mounted box's aria-describedby names the note's text too (by its
+// id, srr-config-tabnote-<n>), so its description says so. keysSentence() names the keys in the
+// box's description (config.ts, and the navigation's for a spec), the Mac's on macOS, as the note
+// does.
 //
 // No member of the document is named here.
 
@@ -411,17 +418,18 @@ function move(c: Ctx, dir: "up" | "down"): Edit | null {
    return { from, to, text, sel: [follow(a), follow(b)], fold }
 }
 
-// The keys that differ on macOS: the mode's switch and the comment key.
+// The keys that differ on macOS: the mode's switch, the comment key and the move keys' modifier.
 const modeKey = (mac: boolean): string => (mac ? "Ctrl+Shift+M" : "Ctrl+M")
 const commentKey = (mac: boolean): string => (mac ? "Cmd+/" : "Ctrl+/")
+const altKey = (mac: boolean): string => (mac ? "Option" : "Alt")
 
 // The editing keys' sentence in the box's description (config.ts), with this platform's keys.
 export function keysSentence(): string {
    const mac = onMac()
    return (
       `Tab and Shift+Tab indent and outdent lines; ${modeKey(mac)} switches Tab to moving the focus and ` +
-      `back. ${commentKey(mac)} comments lines out or back in, and Alt+Up and Alt+Down move an entry past ` +
-      "its neighbour."
+      `back. ${commentKey(mac)} comments lines out or back in, and ${altKey(mac)}+Up and ` +
+      `${altKey(mac)}+Down move an entry past its neighbour.`
    )
 }
 
@@ -446,48 +454,89 @@ function keyOf(e: KeyboardEvent, mac: boolean, focus: boolean): EditKey | "mode"
    return null
 }
 
-export function editingKeys(ed: FoldEditor): { note: HTMLElement; dispose(): void } {
+export interface EditingKeys {
+   note: HTMLElement // span.srr-config-tabnote: the Tab mode's note and its live region
+   // The same keys on another editor (an opened spec's), with the one Tab mode and note; returns
+   // its unmount.
+   mount(ed: FoldEditor): () => void
+   dispose(): void // unmounts every editor
+}
+
+// Each note's text takes its own id, which a box's description names while Tab moves the focus.
+let notes = 0
+
+export function editingKeys(ed: FoldEditor): EditingKeys {
    const mac = onMac()
-   const label = h("span", { class: "srr-config-tabnote-text" }, `Tab moves focus (${modeKey(mac)})`)
+   const noteId = `srr-config-tabnote-${++notes}`
+   const label = h("span", { class: "srr-config-tabnote-text", id: noteId }, `Tab moves focus (${modeKey(mac)})`)
    const said = h("span", { class: "srr-config-announce", "aria-live": "polite" })
    const note = h("span", { class: "srr-config-tabnote" }, label, said)
    let focus = lsGet(CONFIG_TAB_KEY) === "focus"
    label.hidden = !focus
-   let composing = false
-   const off = ed.onComposition((on) => (composing = on))
-   const ac = new AbortController()
-   ed.el.addEventListener(
-      "keydown",
-      (e) => {
-         if (e.defaultPrevented || e.target !== ed.box || composing || e.isComposing || ed.box.readOnly) return
-         const k = keyOf(e, mac, focus)
-         if (k === null) return
-         e.preventDefault()
-         e.stopPropagation()
-         if (k === "mode") {
-            focus = !focus
-            lsSet(CONFIG_TAB_KEY, focus ? "focus" : null)
-            label.hidden = !focus
-            said.textContent = focus ? "Tab moves the focus" : "Tab indents"
-            return
-         }
-         const sc = ed.scope()
-         const r = keyEdit(k, {
-            text: ed.text(),
-            sel: ed.selection(),
-            folded: ed.folded().map((l) => l - 1),
-            regionEnd: (l) => ed.regionEnd(l),
-            span: sc === null ? null : { from: sc.from, to: sc.to },
-         })
-         if (r !== null) ed.edit(r.from, r.to, r.text, { sel: r.sel, fold: r.fold })
-      },
-      { signal: ac.signal },
-   )
-   return {
-      note,
-      dispose(): void {
+   // The boxes mounted, and each one's unmount.
+   const mounted = new Map<HTMLTextAreaElement, () => void>()
+
+   // A box's description names the note while Tab moves the focus, and not otherwise: a hidden
+   // element a description names is still read.
+   function describe(box: HTMLTextAreaElement, on: boolean): void {
+      const ids = (box.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((t) => t !== "" && t !== noteId)
+      if (on) ids.push(noteId)
+      if (ids.length > 0) box.setAttribute("aria-describedby", ids.join(" "))
+      else box.removeAttribute("aria-describedby")
+   }
+
+   function mount(ed: FoldEditor): () => void {
+      const box = ed.box
+      mounted.get(box)?.()
+      let composing = false
+      const off = ed.onComposition((on) => (composing = on))
+      const ac = new AbortController()
+      ed.el.addEventListener(
+         "keydown",
+         (e) => {
+            if (e.defaultPrevented || e.target !== box || composing || e.isComposing || box.readOnly) return
+            const k = keyOf(e, mac, focus)
+            if (k === null) return
+            e.preventDefault()
+            e.stopPropagation()
+            if (k === "mode") {
+               focus = !focus
+               lsSet(CONFIG_TAB_KEY, focus ? "focus" : null)
+               label.hidden = !focus
+               for (const b of mounted.keys()) describe(b, focus)
+               said.textContent = focus ? "Tab moves the focus" : "Tab indents"
+               return
+            }
+            const sc = ed.scope()
+            const r = keyEdit(k, {
+               text: ed.text(),
+               sel: ed.selection(),
+               folded: ed.folded().map((l) => l - 1),
+               regionEnd: (l) => ed.regionEnd(l),
+               span: sc === null ? null : { from: sc.from, to: sc.to },
+            })
+            if (r !== null) ed.edit(r.from, r.to, r.text, { sel: r.sel, fold: r.fold })
+         },
+         { signal: ac.signal },
+      )
+      describe(box, focus)
+      const unmount = (): void => {
+         if (mounted.get(box) !== unmount) return
+         mounted.delete(box)
          ac.abort()
          off()
+         describe(box, false)
+      }
+      mounted.set(box, unmount)
+      return unmount
+   }
+
+   mount(ed)
+   return {
+      note,
+      mount,
+      dispose(): void {
+         for (const unmount of [...mounted.values()]) unmount()
       },
    }
 }

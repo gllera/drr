@@ -4,10 +4,13 @@
 // and Shift+Tab indent and outdent a two-line selection; Ctrl+/ twice gives the document back byte
 // for byte; Alt+Down on a folded feed swaps it with the next, both staying folded, and the document
 // holds them swapped; Ctrl+M makes Tab move the focus out of the box, a note saying so beside the
-// status line; and one Ctrl+Z after each key gives the text back.
+// status line; in an opened transform's spec, Enter keeps the indentation and Tab indents (the
+// final review's F1); and one Ctrl+Z after each key gives the text back.
 //
 // The document is read whole through the editor's own copy (a copy of every row carries the folded
 // lines too).
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -19,6 +22,17 @@ import { launchBrowser, waitList } from "./helpers"
 import { frames, openPage, openSettings } from "./kit"
 
 const NOTE = `${CONFIG} .srr-config-edit > .row > .srr-config-tabnote > .srr-config-tabnote-text`
+// An opened spec's nested editor's box, and the spec (a transform's YAML).
+const NESTED = `${CONFIG} .srr-config-field > .srr-config-value .srr-config-editor textarea.srr-config-text`
+const SPEC = [
+   "prompt: |",
+   "  Read the post.",
+   "fields:",
+   "  product: text",
+   "template: |",
+   "  <p>{{.product}}</p>",
+   "",
+].join("\n")
 
 // The whole document, through the editor's copy of every row.
 const readDoc = (p: Page) =>
@@ -57,6 +71,9 @@ describe("browser: the configuration editor's editing keys (D216)", () => {
       await d.drr("feed", "add", "-t", "First", "-u", `${feeds.url}/a.xml`)
       await d.drr("feed", "add", "-t", "Second", "-u", `${feeds.url}/b.xml`)
       await d.drr("fetch", "-i", "0")
+      const spec = join(d.dir, "deals.yaml")
+      writeFileSync(spec, SPEC)
+      await d.drr("transform", "set", "deals", "-f", spec)
       browser = await launchBrowser()
    })
 
@@ -192,6 +209,57 @@ describe("browser: the configuration editor's editing keys (D216)", () => {
          expect(await readDoc(page)).toBe(doc)
          expect([await arrowAt(page, row), await arrowAt(page, row + 1)]).toEqual(["▸", "▸"])
          expect(await rowOf(page, "  - id: 0")).toBe(row)
+      } finally {
+         await close()
+      }
+   })
+
+   it("in an opened transform's spec, Enter keeps the indentation and Tab indents (D216)", async () => {
+      const [page, close, doc] = await openConfig()
+      // The nested box: its value, and the caret `at` characters past the start of its first
+      // `find`.
+      const specValue = () => page.$eval(NESTED, (e) => (e as HTMLTextAreaElement).value)
+      const caretInSpec = (find: string, at: number) =>
+         page.$eval(
+            NESTED,
+            (e, f, a) => {
+               const t = e as HTMLTextAreaElement
+               const i = t.value.indexOf(f)
+               if (i < 0) throw new Error(`the spec has no "${f}"`)
+               t.focus()
+               t.setSelectionRange(i + a, i + a)
+            },
+            find,
+            at,
+         )
+      try {
+         await clickConfigButton(page, "Expand all")
+         await frames(page)
+         // F2 on the transform's line opens its spec in a nested editor.
+         await selectIn(page, "  deals: |", 3, 0)
+         await page.keyboard.press("F2")
+         await page.waitForSelector(NESTED)
+         await frames(page)
+         expect(await specValue()).toBe(SPEC)
+         const product = "  product: text"
+         await caretInSpec(product, product.length)
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("price: text")
+         expect(await specValue()).toBe(SPEC.replace(`${product}\n`, `${product}\n  price: text\n`))
+         await undo(page)
+         await undo(page)
+         expect(await specValue()).toBe(SPEC)
+         await caretInSpec(product, 0)
+         await page.keyboard.press("Tab")
+         expect(await specValue()).toBe(SPEC.replace(product, `  ${product}`))
+         expect(await page.$eval(NESTED, (e) => e === document.activeElement)).toBe(true)
+         await undo(page)
+         expect(await specValue()).toBe(SPEC)
+         // Left unchanged, the spec writes nothing.
+         await page.keyboard.press("Escape")
+         await frames(page)
+         expect(await page.$(NESTED)).toBeNull()
+         expect(await readDoc(page)).toBe(doc)
       } finally {
          await close()
       }

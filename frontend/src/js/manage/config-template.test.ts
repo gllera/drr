@@ -1,5 +1,5 @@
-// manage/config-template.test.ts — the new entry of a list or a map (D216): what ＋ New entry
-// writes from the schema, over the document of config-doors.test.ts's shape.
+// manage/config-template.test.ts — the new entry of a list or a map (D216): what ＋ New
+// entry writes from the schema, over the document of config-doors.test.ts's shape.
 import { describe, expect, it } from "vitest"
 
 import { FoldModel } from "./config-fold"

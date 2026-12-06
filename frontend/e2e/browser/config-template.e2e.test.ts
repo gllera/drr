@@ -1,8 +1,8 @@
 // ＋ New entry in the configuration editor (D216), driven through the real Settings ›
-// Configuration on Chrome's own mouse and keyboard: a click on `feeds` shows the section, a click on the
-// path row's ＋ New entry adds a feed with its required members empty and enters it, the caret after
-// `title: `; typing a title, then a URL on the next line, leaves the live check at "No errors · 1 change", and Review
-// lists the feed as added.
+// Configuration on Chrome's own mouse and keyboard: a click on `feeds` shows the section, a click
+// on the path row's ＋ New entry adds a feed with its required members empty and enters it, the
+// caret after `title: `; typing a title, then a URL on the next line, leaves the live check at "No
+// errors · 1 change", and Review lists the feed as added.
 import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 

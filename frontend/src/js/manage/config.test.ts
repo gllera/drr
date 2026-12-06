@@ -304,7 +304,7 @@ describe("drawing", () => {
          draw()
          const desc = document.getElementById(text().getAttribute("aria-describedby")!.split(" ")[0])!
          expect(desc.textContent).toMatch(
-            / Tab and Shift\+Tab indent and outdent lines; Ctrl\+Shift\+M switches Tab to moving the focus and back\. Cmd\+\/ comments lines out or back in, and Alt\+Up and Alt\+Down move an entry past its neighbour\.$/,
+            / Tab and Shift\+Tab indent and outdent lines; Ctrl\+Shift\+M switches Tab to moving the focus and back\. Cmd\+\/ comments lines out or back in, and Option\+Up and Option\+Down move an entry past its neighbour\.$/,
          )
          expect(root().querySelector(".srr-config-tabnote-text")!.textContent).toBe("Tab moves focus (Ctrl+Shift+M)")
       } finally {
@@ -1364,6 +1364,96 @@ describe("navigation (D215)", () => {
       await settle()
       button("Back to editing").click()
       expect(add().disabled).toBe(false)
+   })
+
+   // The final review's F1: a transform's spec, the YAML written most by hand, has the editing keys
+   // too, and one Tab mode with the document's box.
+   const SPEC_DOC = [
+      "transforms:",
+      "  deals: |",
+      "    prompt: |",
+      "      Read the post.",
+      "    fields:",
+      "      product: text",
+      "    template: |",
+      "      <p>{{.product}}</p>",
+      "",
+   ].join("\n")
+   const SPEC = SPEC_DOC.split("\n")
+      .slice(2)
+      .map((l) => l.slice(4))
+      .join("\n")
+   // The spec opened from the document (F2 on its line): its nested editor's box.
+   const openSpec = (): HTMLTextAreaElement => {
+      f2At("  deals")
+      const box = root().querySelector<HTMLTextAreaElement>(".srr-config-value textarea.srr-config-text")
+      expect(box).not.toBeNull()
+      expect(box!.value).toBe(SPEC)
+      return box!
+   }
+   const caretIn = (box: HTMLTextAreaElement, find: string, off: number): void => {
+      const i = box.value.indexOf(find)
+      if (i < 0) throw new Error(`the box has no "${find}"`)
+      box.focus()
+      box.setSelectionRange(i + off, i + off)
+   }
+   const ctrl = (box: HTMLTextAreaElement, k: string, code: string): boolean =>
+      key(box, { key: k, code, ctrlKey: true })
+
+   it("the editing keys act in an opened spec's box, each one undo step (D216)", () => {
+      stubFetch({})
+      draw(SPEC_DOC)
+      button("Expand all").click()
+      const box = openSpec()
+      const product = "  product: text"
+      const keys: [() => boolean, string][] = [
+         [() => (caretIn(box, product, product.length), key(box, { key: "Enter", code: "Enter" })), "\n  \ntemplate"],
+         [() => (caretIn(box, product, 0), key(box, { key: "Tab", code: "Tab" })), "\n    product: text\n"],
+         [() => (caretIn(box, product, 4), ctrl(box, "/", "Slash")), "\n  # product: text\n"],
+      ]
+      for (const [act, want] of keys) {
+         expect(act()).toBe(false) // claimed
+         expect(box.value).toContain(want)
+         expect(ctrl(box, "z", "KeyZ")).toBe(false)
+         expect(box.value).toBe(SPEC)
+      }
+      expect(doc()).toBe(SPEC_DOC)
+      // Its description names them, after the doors'.
+      const desc = box.closest(".srr-config-editor")!.querySelector(".srr-config-desc")!.textContent
+      expect(desc).toMatch(/goes back up; .* Tab and Shift\+Tab indent and outdent lines; Ctrl\+M switches Tab/)
+   })
+
+   it("Ctrl+M in an opened spec's box switches the document box's Tab too (D216)", () => {
+      localStorage.removeItem("drr-config-tab")
+      try {
+         stubFetch({})
+         draw(SPEC_DOC)
+         button("Expand all").click()
+         const note = root().querySelector<HTMLElement>(".srr-config-tabnote-text")!
+         let box = openSpec()
+         expect(note.hidden).toBe(true)
+         expect(ctrl(box, "m", "KeyM")).toBe(false)
+         expect(note.hidden).toBe(false)
+         expect(localStorage.getItem("drr-config-tab")).toBe("focus")
+         caretIn(box, "  product: text", 0)
+         expect(key(box, { key: "Tab", code: "Tab" })).toBe(true) // the browser's: the focus moves
+         expect(box.value).toBe(SPEC)
+         // Back in the document's box, Tab moves the focus there too; Ctrl+M there switches both.
+         expect(key(box, { key: "Escape", code: "Escape" })).toBe(false)
+         const t = text()
+         caretIn(t, "  deals", 0)
+         expect(key(t, { key: "Tab", code: "Tab" })).toBe(true)
+         expect(doc()).toBe(SPEC_DOC)
+         expect(ctrl(t, "m", "KeyM")).toBe(false)
+         expect(note.hidden).toBe(true)
+         expect(localStorage.getItem("drr-config-tab")).toBeNull()
+         box = openSpec()
+         caretIn(box, "  product: text", 0)
+         expect(key(box, { key: "Tab", code: "Tab" })).toBe(false)
+         expect(box.value).toContain("\n    product: text\n")
+      } finally {
+         localStorage.removeItem("drr-config-tab")
+      }
    })
 
    it("Review writes an edited open value back, then posts the text it wrote (D215)", async () => {

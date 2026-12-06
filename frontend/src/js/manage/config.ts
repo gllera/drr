@@ -77,7 +77,8 @@
 // written back as one undoable edit when it is left; Review writes it first
 // and posts nothing when it cannot be written, and an error's link closes it
 // before it moves. The editing keys (config-keys.ts, D216) work the
-// text as a code editor does: Enter keeps the indentation and continues a list,
+// text, and an opened spec's (the navigation mounts them there, one Tab mode for
+// both), as a code editor does: Enter keeps the indentation and continues a list,
 // Tab and Shift+Tab indent and outdent, Ctrl+/ comments, Alt+Up and Alt+Down
 // move an entry; Ctrl+M switches Tab to moving the focus, and a note left of
 // the check's status line says so while it does. The box's description names
@@ -194,7 +195,13 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    suggestions.onHighlight(docs.show)
    // The navigation: a section shown alone, a value opened in the box's place, the path
    // (D215).
-   const nav = navigate(ed, paint, { schema: CONFIG_SCHEMA, steps: CONFIG_STEPS, root: "Configuration" })
+   // An opened spec's nested editor gets the editing keys too, with the document's Tab mode.
+   const nav = navigate(ed, paint, {
+      schema: CONFIG_SCHEMA,
+      steps: CONFIG_STEPS,
+      root: "Configuration",
+      keys: (inner) => editKeys.mount(inner),
+   })
    // The editing keys (D216): Enter, Tab, Ctrl+/ and Alt+arrows. Mounted after the
    // navigation, so the suggestions, the cards and the navigation claim their keys first.
    const editKeys = editingKeys(ed)

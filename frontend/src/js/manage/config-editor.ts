@@ -99,7 +99,8 @@
 // there, so an arrow click never jumps to it. An error anchor unfolds down to its line, centres its
 // row and scrolls back to the line's start (scrollLeft 0, set after the focus, since a browser may
 // scroll a box it focuses to the selection's end). An undo or redo opens the folds hiding its
-// selection's ends and scrolls the caret's row into view.
+// selection's ends and scrolls the caret's row into view; an end on the end row is hidden by none,
+// so it stays there and its fold stays folded (D216).
 //
 // The hooks (D214): the assists (colors, live errors, suggestions and the documentation cards), the
 // navigation (config-nav.ts, D215) and the editing keys (config-keys.ts, D216) are views
@@ -137,17 +138,21 @@
 //     lines (D209's rule binds what the box sends, not this). Its line breaks are written "\n", as a load
 //     writes them.
 //     It goes through the model (a fold it touches opens, as an edit through a fold), as one
-//     "other" step whose undo also closes again the folds it opened (and a redo's, those the redo
-//     opened), leaving every other fold as it is then; the caret goes after the text, its fold
-//     opened if it would hide it, and is scrolled into view. Nothing while read-only or during a
-//     composition, nor for the text already there.
+//     "other" step whose undo closes again the folds the write touched, sat next to or opened
+//     (each fold before it whose run the change touched or abutted, refolded or not, and each
+//     the write or its selection opened; a redo's, those the redo did), leaving every other fold
+//     as it is then; the caret goes after the text, its fold opened if it would hide it, and is
+//     scrolled into view. Nothing while read-only or during a composition, nor for the text
+//     already there.
 //   - selection() is the selection in the document, [start, end]. edit(from, to, text, {sel,
-//     fold}) is the editing keys' write (D216): replace's step, its text as given, then
-//     the lines `fold` (numbered after it) folded again and sel selected, its folds opened if they
-//     would hide it. Its undo closes again the folds before it whose runs it touched or abutted,
-//     refolded or not, and those the selection opened, so an undo gives the folds back as they
-//     were; a redo folds the same lines again. Nothing while read-only or during a composition, nor
-//     for the text already there.
+//     fold}) is the editing keys' write (D216) and ＋ New entry's: replace's step, its
+//     text as given, then the lines `fold` (numbered after it) folded again and sel selected, its
+//     folds opened if they would hide it. Its undo closes the same folds again as replace's, and
+//     an end on the end row opens none (above), so an undo gives the folds back as they were,
+//     but for one case: an undo that drops the scope (D215) judges the end row against the whole
+//     document, so a selection that ended on a section's end row opens the section's last fold.
+//     A redo folds the same lines again and selects sel. Nothing while read-only or during a
+//     composition, nor for the text already there.
 //   - track(line) follows a line through every change: an insertion at its start keeps it on its
 //     text, a removal of its line break before it joins it to the line above; it reads -1 once a
 //     change removes all its text and a line break beside it, and after a load. The readers are
@@ -379,6 +384,15 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const s = model.scope()
       return s !== null && (pos < s.from || pos > s.to)
    }
+   // A document offset on the end row (the row under a hidden last line shown, D209): the end of
+   // the text the box shows, the span's under a scope, while a fold hides the line holding it. No
+   // fold hides the end row: its box offset is the projection's end.
+   const onEndRow = (pos: number): boolean => {
+      if (pos !== (model.scope()?.to ?? model.text.length)) return false
+      const rows = model.rows()
+      return rows[rows.length - 1] < 0
+   }
+   const toBox = (pos: number): number => (onEndRow(pos) ? model.projection().length : model.docToBox(pos))
    // sel, or, when a fold hides an end of it, the caret at the end of that fold's first line.
    const shown = (sel: Sel): Sel => {
       const lost = hidden(sel.start) ? sel.start : hidden(sel.end) ? sel.end : -1
@@ -514,12 +528,13 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    function reveal(pos: number, sideways = true): void {
       const ch = box.clientHeight
       if (ch <= 0) return
+      const end = onEndRow(pos)
       const at = model.boxToDoc(model.docToBox(pos))
-      const y = padTop + rowOfDoc(at) * lh
+      const y = padTop + (end ? model.rows().length - 1 : rowOfDoc(at)) * lh
       if (y < box.scrollTop) box.scrollTop = Math.max(0, y - padTop)
       else if (y + lh > box.scrollTop + ch) box.scrollTop = y + lh + padTop - ch
       if (!sideways || cw <= 0) return
-      const x = padLeft + columns(model.text.slice(model.lineStart(model.lineOf(at)), at)) * cw
+      const x = padLeft + (end ? 0 : columns(model.text.slice(model.lineStart(model.lineOf(at)), at)) * cw)
       if (x < box.scrollLeft) box.scrollLeft = Math.max(0, x - padLeft)
       else if (x + cw > box.scrollLeft + box.clientWidth) box.scrollLeft = x + cw + padLeft - box.clientWidth
    }
@@ -531,7 +546,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const at = keep ?? scroll()
       box.value = model.projection()
       prev = box.value
-      box.setSelectionRange(model.docToBox(sel.start), model.docToBox(sel.end), dir)
+      box.setSelectionRange(toBox(sel.start), toBox(sel.end), dir)
       box.scrollTop = at.top
       box.scrollLeft = at.left
       measure()
@@ -624,9 +639,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       edited()
    }
 
+   // Opens the folds hiding sel's ends; an end on the end row is hidden by none (an undo of Enter
+   // there leaves the last line folded).
    function unhide(sel: Sel): void {
-      model.unfoldHiding(model.lineOf(sel.start))
-      model.unfoldHiding(model.lineOf(sel.end))
+      for (const p of [sel.start, sel.end]) if (!onEndRow(p)) model.unfoldHiding(model.lineOf(p))
    }
 
    function travel(sel: Sel): void {
@@ -1131,7 +1147,8 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       },
       // The operator's explicit replacement (an opened value written back, a suggestion taken): [from,
       // to) of the document becomes text, its line breaks "\n", whatever folds it crosses, as one
-      // "other" step whose undo closes again the folds it opened; the caret after the text, shown.
+      // "other" step whose undo closes again the folds the write touched, sat next to or opened;
+      // the caret after the text, shown.
       // Nothing while read-only or during a composition, and nothing for the text already there; a
       // span outside the text throws.
       replace(from: number, to: number, text: string): void {
@@ -1146,8 +1163,9 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          const s = toDoc(boxSel())
          return [s.start, s.end]
       },
-      // The editing keys' write (config-keys.ts): replace's step, its text as given, then sel
-      // selected (offsets after it, clamped to the text) and the lines `fold` folded again.
+      // The editing keys' write (config-keys.ts) and ＋ New entry's (config-nav.ts): replace's step,
+      // its text as given, then sel selected (offsets after it, clamped to the text) and the lines
+      // `fold` folded again.
       edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): void {
          if (box.readOnly || composing) return
          inText("edit", from, to)

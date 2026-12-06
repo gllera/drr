@@ -198,6 +198,7 @@ const shown = () => [...nav.field.children].filter((c) => !(c as HTMLElement).hi
 const esc = (el: HTMLTextAreaElement) => key(el, { key: "Escape", code: "Escape" })
 const f2 = (el: HTMLTextAreaElement) => key(el, { key: "F2", code: "F2" })
 const undo = () => key(ed.box, { key: "z", code: "KeyZ", ctrlKey: true })
+const redo = () => key(ed.box, { key: "Z", code: "KeyZ", ctrlKey: true, shiftKey: true })
 const selected = (e: FoldEditor = ed) => e.box.value.slice(e.box.selectionStart, e.box.selectionEnd)
 // Nothing moved: the document whole, no value open, the root's path.
 const atRoot = (): void => {
@@ -800,6 +801,70 @@ describe("＋ New entry", () => {
       expect(spec.text()).toContain("  product: text\n  new:")
       expect(selected(spec)).toBe("new")
       expect(ed.text()).toBe(TEXT)
+   })
+
+   // The final review's F2: the undo removes the entry ＋ entered, which drops that scope; the
+   // section ＋ was pressed in shows again, as it was.
+   it("an undo of ＋ shows the section it was pressed in again, its folds as they were (D216)", () => {
+      click(at(17, "feeds", 2))
+      ed.collapseAll()
+      const folds = ed.folded()
+      const view = ed.box.value
+      expect(folds.length).toBeGreaterThan(0)
+      add()!.click()
+      expect(steps()).toEqual(["Configuration", "feeds", "new"])
+      undo()
+      expect(ed.text()).toBe(TEXT)
+      expect(steps()).toEqual(["Configuration", "feeds"])
+      expect(ed.scope()?.line).toBe(17)
+      expect(ed.folded()).toEqual(folds)
+      expect(ed.box.value).toBe(view)
+      // The redo brings the entry back in the section, the folds before it kept.
+      redo()
+      expect(ed.text()).toBe(TEXT.replace("# where\n", "# where\n  - title: \n    url: \n"))
+      expect(steps()).toEqual(["Configuration", "feeds"])
+      for (const f of folds) expect(ed.folded()).toContain(f)
+   })
+
+   // The final review's F3: ＋ writes through edit(), so its redo puts the caret where ＋ did.
+   it("a redo of ＋ puts the caret after the first required member again (D216)", () => {
+      click(at(17, "feeds", 2))
+      add()!.click()
+      const caret = TEXT.length + "  - title: ".length
+      expect(ed.selection()).toEqual([caret, caret])
+      undo()
+      redo()
+      expect(ed.selection()).toEqual([caret, caret])
+   })
+
+   // The final review's F5: a box that takes no write (a spec holding a carriage return opens
+   // read-only) shows ＋ disabled, whatever the lock says.
+   it("disables ＋ while the box on show is read-only (D216)", () => {
+      ed.load('transforms:\n  deals: "prompt: a\\rb\\nfields:\\n  product: text\\n"\n')
+      click(at(1, "deals", 1))
+      const spec = nav.editor()!
+      expect(spec).not.toBe(ed)
+      expect(spec.box.readOnly).toBe(true)
+      const fields = spec.text().split("\n").indexOf("fields:")
+      expect(fields).toBeGreaterThan(0)
+      spec.enter(fields)
+      expect(steps()).toEqual(["Configuration", "transforms", "deals", "fields"])
+      expect(add()!.disabled).toBe(true)
+      nav.lock(true)
+      nav.lock(false)
+      expect(add()!.disabled).toBe(true)
+      // The document's box, read-only (as during a Review), shows it disabled too; writable, not.
+      expect(esc(spec.box)).toBe(false)
+      expect(esc(spec.box)).toBe(false)
+      atRoot()
+      ed.load(TEXT)
+      ed.setReadOnly(true)
+      ed.enter(17)
+      expect(add()!.disabled).toBe(true)
+      ed.setReadOnly(false)
+      ed.leave()
+      ed.enter(17)
+      expect(add()!.disabled).toBe(false)
    })
 })
 

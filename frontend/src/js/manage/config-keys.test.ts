@@ -391,6 +391,13 @@ describe("editingKeys", () => {
    const ctrlZ = (): boolean => press("z", { code: "KeyZ", ctrlKey: true })
    const label = () => keys.note.querySelector<HTMLElement>(".srr-config-tabnote-text")!
    const said = () => keys.note.querySelector<HTMLElement>("[aria-live]")!
+   // A box's accessible description: the text of each element its aria-describedby names.
+   const description = (e: FoldEditor): string =>
+      (e.box.getAttribute("aria-describedby") ?? "")
+         .split(/\s+/)
+         .filter((id) => id !== "")
+         .map((id) => document.getElementById(id)?.textContent ?? "")
+         .join(" ")
 
    it("Enter, Tab, Ctrl+/ and Alt+Down act through edit, each one undo step", () => {
       mount()
@@ -529,6 +536,92 @@ describe("editingKeys", () => {
       expect(ed.text()).toBe(TEXT)
       // Nothing announced: no switch happened.
       expect(said().textContent).toBe("")
+   })
+
+   // The final review's F4: the end row (the row under a hidden last line) is no hidden line, so an
+   // undo or a redo that puts the caret back there opens no fold over it.
+   it("an undo of Enter on the end row leaves the last entry folded (D216)", () => {
+      mount()
+      const doc = "x: 1\nfeeds:\n  - id: 0\n    title: Alpha\n  - id: 1\n    title: Beta\n"
+      const endRow = (): void => ed.box.setSelectionRange(ed.box.value.length, ed.box.value.length)
+      const onEndRow = (): void => {
+         expect(ed.box.selectionStart).toBe(ed.box.value.length)
+         expect(ed.box.selectionEnd).toBe(ed.box.value.length)
+      }
+      // In feeds, its entries folded: the last one's hides the span's last line.
+      ed.load(doc)
+      ed.enter(1)
+      expect(ed.folded()).toEqual([3, 5])
+      const view = ed.box.value
+      expect(view).toBe("feeds:\n  - id: 0\n  - id: 1\n")
+      endRow()
+      expect(press("Enter", { code: "Enter" })).toBe(false)
+      expect(ed.text()).toBe(doc.replace("Beta\n", "Beta\n\n\n"))
+      expect(ed.folded()).toEqual([3, 5])
+      expect(ctrlZ()).toBe(false)
+      expect(ed.text()).toBe(doc)
+      expect(ed.folded()).toEqual([3, 5])
+      expect(ed.box.value).toBe(view)
+      onEndRow()
+      expect(press("Z", { code: "KeyZ", ctrlKey: true, shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(doc.replace("Beta\n", "Beta\n\n\n"))
+      expect(ed.folded()).toEqual([3, 5])
+      // At the root, a document whose last line a fold hides.
+      ed.load("a: 1\nb:\n  c: 1")
+      ed.collapseAll()
+      expect(ed.box.value).toBe("a: 1\nb:\n")
+      endRow()
+      expect(press("Enter", { code: "Enter" })).toBe(false)
+      expect(ctrlZ()).toBe(false)
+      expect(ed.text()).toBe("a: 1\nb:\n  c: 1")
+      expect(ed.folded()).toEqual([2])
+      onEndRow()
+   })
+
+   // The final review's F6: a screen reader hears the mode where it hears the keys.
+   it("the box's description says Tab moves the focus while it does (D216)", () => {
+      localStorage.setItem("drr-config-tab", "focus")
+      mount()
+      expect(description(ed)).toContain("Tab moves focus (Ctrl+M)")
+      expect(press("m", { code: "KeyM", ctrlKey: true })).toBe(false)
+      expect(description(ed)).not.toContain("Tab moves focus")
+      expect(press("m", { code: "KeyM", ctrlKey: true })).toBe(false)
+      expect(description(ed)).toContain("Tab moves focus (Ctrl+M)")
+   })
+
+   // The final review's F1: mount() puts the same keys on another editor (an opened spec's), with
+   // one Tab mode and one note.
+   it("mount() gives another editor the keys, one Tab mode for both (D216)", () => {
+      mount()
+      const other = foldEditor()
+      other.load("a:\n  b: 1\n")
+      dlg.append(other.el)
+      const unmount = keys.mount(other)
+      try {
+         other.box.setSelectionRange(other.box.value.length - 1, other.box.value.length - 1)
+         expect(key(other.box, { key: "Enter", code: "Enter" })).toBe(false)
+         expect(other.text()).toBe("a:\n  b: 1\n  \n")
+         // Ctrl+M in the other box switches both, and the one note says so.
+         expect(key(other.box, { key: "m", code: "KeyM", ctrlKey: true })).toBe(false)
+         expect(label().hidden).toBe(false)
+         expect(said().textContent).toBe("Tab moves the focus")
+         expect(description(other)).toContain("Tab moves focus (Ctrl+M)")
+         expect(description(ed)).toContain("Tab moves focus (Ctrl+M)")
+         caretAt("  - id: 1", 0)
+         expect(press("Tab", { code: "Tab" })).toBe(true)
+         expect(ed.text()).toBe(TEXT)
+         // And back from the document's box: the other box indents again.
+         expect(press("m", { code: "KeyM", ctrlKey: true })).toBe(false)
+         expect(description(other)).not.toContain("Tab moves focus")
+         other.box.setSelectionRange(0, 0)
+         expect(key(other.box, { key: "Tab", code: "Tab" })).toBe(false)
+         expect(other.text()).toBe("  a:\n  b: 1\n  \n")
+      } finally {
+         unmount()
+      }
+      // Unmounted, the other box has no keys.
+      expect(key(other.box, { key: "Tab", code: "Tab" })).toBe(true)
+      other.dispose()
    })
 
    it("macOS keys", () => {
