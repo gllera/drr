@@ -128,6 +128,7 @@ describe("hover", () => {
       expect(part("kind")).toBe(kindLabel(tier))
       expect(part("doc")).toBe(tier.doc)
       expect(part("values")).toBe("Values: skip, maybe, read, must, none")
+      expect(card()!.querySelector(".srr-config-card-values .srr-config-card-label")?.textContent).toBe("Values:")
 
       // Another key: its own card, with no values line where the member has none.
       rest(over(13, "expire_days"))
@@ -135,6 +136,61 @@ describe("hover", () => {
       expect(part("kind")).toBe("whole number")
       expect(part("doc")).toBe(feedField("expire_days").doc)
       expect(part("values")).toBeNull()
+   })
+
+   it("a member's labelled lines, in order, each its label and value (D218)", () => {
+      rest(over(13, "expire_days"))
+      expect([...card()!.children].map((c) => c.className.replace("srr-config-card-", ""))).toEqual([
+         "head",
+         "doc",
+         "default",
+         "limits",
+      ])
+      expect(part("default")).toBe("Default: 0, kept forever")
+      expect(part("limits")).toBe("Limits: 0–36500 days")
+      expect(part("doc")).toBe("Days an article is kept. Lowering it deletes older ones.")
+   })
+
+   it("a step's Params and Example; Example in code (D218)", () => {
+      rest(over(16, "#strip", 2))
+      expect(part("params")).toBe("Params: select=<CSS selectors>, block=/regex/, max=25")
+      expect(card()!.querySelector(".srr-config-card-example code")?.textContent).toBe("'#strip max=30'")
+      expect(card()!.querySelector(".srr-config-card-example code")?.className).toBe("srr-config-card-code")
+   })
+
+   it("required shows beside the kind (D218)", () => {
+      rest(over(11, "title"))
+      expect(part("kind")).toBe("text, required")
+      rest(over(8, "tier"))
+      expect(part("kind")).toBe("text")
+   })
+
+   it("a card with no lines is today's (D218)", () => {
+      rest(over(0, "version"))
+      expect([...card()!.children].map((c) => c.className)).toEqual(["srr-config-card-head", "srr-config-card-doc"])
+   })
+
+   it("where it fits nowhere, the last lines go first (D218)", () => {
+      ed.load("feeds:\n  - id: 0\n    expire_days: 30\n")
+      ed.expandAll()
+      const size = (h: number): void => {
+         Object.defineProperty(ed.overlay, "clientWidth", { configurable: true, get: () => 300 })
+         Object.defineProperty(ed.overlay, "clientHeight", { configurable: true, get: () => h })
+         card()!.getBoundingClientRect = () => ({ width: 200, height: 20 * card()!.children.length }) as DOMRect
+      }
+      // Row 2 is at y 44: over it, nothing fits; under it, from y 64, 80 px need H 144, 60 px need 124.
+      size(130)
+      rest([6 + 4.5 * 8, 4 + 2 * 20 + 10])
+      expect(shown()).toBe(true)
+      expect(part("default")).not.toBeNull()
+      expect(part("limits")).toBeNull()
+      // Even head and doc (40 px) need 104.
+      size(100)
+      rest([6 + 4.5 * 8, 4 + 2 * 20 + 10], 0)
+      move([6 + 4.5 * 8, 4 + 1 * 20 + 10])
+      rest([6 + 4.5 * 8, 4 + 2 * 20 + 10])
+      expect(shown()).toBe(false)
+      expect(ed.box.getAttribute("aria-describedby") ?? "").not.toContain(card()!.id)
    })
 
    it("on a step, the step's doc", () => {
@@ -280,7 +336,7 @@ describe("Ctrl+Shift+Space", () => {
       expect(chord()).toBe(false)
       expect(part("name")).toBe("prompt")
       expect(part("doc")).toBe(nodeAt(SCHEMA, ["transforms", "deals", "prompt"])!.doc)
-      expect(part("kind")).toBe("text")
+      expect(part("kind")).toBe("text, required")
       // The prompt's own text is not a key.
       const inText = spec.slice(0, 4).join("\n").length + 1 + "      Re".length
       ed.box.setSelectionRange(inText, inText)

@@ -86,3 +86,10 @@ const LABELS: Record<NodeKind, string> = {
 export function kindLabel(n: SchemaNode): string {
    return n.kind === "list" && n.item?.kind === "text" ? "list of text" : LABELS[n.kind]
 }
+
+// A doc's first sentence: up to and including the first period followed by whitespace, or the doc whole
+// (D218).
+export function firstSentence(doc: string): string {
+   const m = /\.\s/.exec(doc)
+   return m === null ? doc : doc.slice(0, m.index + 1)
+}

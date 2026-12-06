@@ -190,6 +190,13 @@ describe("rows (D217)", () => {
       expect(labels()).toEqual(["https://a.example.com/rss"])
       expect(parts(options()[0])).toEqual({ detail: "0 · Alpha", doc: null })
    })
+
+   it("a row reads the doc's first sentence only (D218)", () => {
+      endOf("    tag: english")
+      typeText(ed.box, "\n    expire_d")
+      expect(labels()).toEqual(["expire_days"])
+      expect(parts(options()[0]).doc).toBe("Days an article is kept.")
+   })
 })
 
 describe("keys", () => {

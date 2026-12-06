@@ -1,13 +1,15 @@
 // manage/config-docs-view.ts — the configuration editor's documentation card (D214): what a
 // field or a step does, as VS Code's hover and its suggestions' details show it, over the folding editor's
 // hooks (config-editor.ts), the paint's scan of the text (config-paint.ts's syntax()) and the schema
-// (config-schema.ts). A member's card is its name, its kind (kindLabel), its one-line doc and its fixed
-// values; a step's is its name and its doc. A member with no doc (a map's own key: its name is the
+// (config-schema.ts). A member's card is its name, its kind (kindLabel, ", required" after it where the
+// schema says so), its one-line doc and its labelled lines (Values, Default, Limits, Example, in that
+// order, each where the schema has it); a step's is its name, its doc and its Params and Example. A member with no doc (a map's own key: its name is the
 // operator's) and a key the schema does not have show none.
 //
 // The DOM: div.srr-config-card#srr-config-card-<n>[role=tooltip] on the editor's overlay, hidden while no
 // card shows: p.srr-config-card-head > span.srr-config-card-name, span.srr-config-card-kind;
-// p.srr-config-card-doc; p.srr-config-card-values ("Values: a, b"), where the member has fixed values.
+// p.srr-config-card-doc; then each labelled line, p.srr-config-card-<values|default|limits|params|example>
+// > span.srr-config-card-label ("Values:"), a space and its value (the Example's in code.srr-config-card-code).
 // While it shows, its id is in the box's aria-describedby after the ids there (the editor's note on its
 // folds); it leaves with it, and nothing else there is touched. It never takes the pointer, and never sets
 // or clears aria-hidden: while the popup shows it lifts the overlay's and hides the overlay's other
@@ -41,7 +43,8 @@
 // above the caret's row (never over its word); a keyboard card under the caret's row at the caret's x,
 // else above it; the popup's right of the list at the highlighted row's top, else left of it, as wide as
 // the room on that side (--room, from MIN_CH characters of the box's font), moved up to fit the overlay or
-// off the caret's row. Its x is moved left to keep it inside. Nowhere fits: no card. With no layout (no
+// off the caret's row. Its x is moved left to keep it inside. Nowhere fits: the lines are dropped from the
+// end, one at a time (the head and the doc stay), until some place fits (D218); none fits: no card. With no layout (no
 // overlay size: jsdom), it shows at its first place.
 //
 // Nothing here names a member of the document: the card says what the schema and the steps passed in say.
@@ -71,7 +74,7 @@ interface Card {
    name: string
    kind: string
    doc: string
-   values?: string[]
+   lines: { label: string; text: string; code?: true }[]
 }
 
 // A key or step token that has a card: [from, to) in the document.
@@ -117,9 +120,39 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    let disposed = false
    let timer: ReturnType<typeof setTimeout> | null = null
 
+   // The labelled lines, in order, where there is a text for them.
+   const linesOf = (
+      rows: [label: string, text: string | undefined, code?: true][],
+   ): { label: string; text: string; code?: true }[] =>
+      rows.flatMap(([label, text, code]) =>
+         text === undefined || text === "" ? [] : [code ? { label, text, code } : { label, text }],
+      )
    const member = (name: string, n: SchemaNode | null): Card | null =>
-      n?.doc ? { name, kind: kindLabel(n), doc: n.doc, values: n.values } : null
-   const step = (d: StepDoc | undefined): Card | null => (d ? { name: d.name, kind: "step", doc: d.doc } : null)
+      n?.doc
+         ? {
+              name,
+              kind: n.required ? `${kindLabel(n)}, required` : kindLabel(n),
+              doc: n.doc,
+              lines: linesOf([
+                 ["Values", n.values?.join(", ")],
+                 ["Default", n.default],
+                 ["Limits", n.limits],
+                 ["Example", n.example, true],
+              ]),
+           }
+         : null
+   const step = (d: StepDoc | undefined): Card | null =>
+      d
+         ? {
+              name: d.name,
+              kind: "step",
+              doc: d.doc,
+              lines: linesOf([
+                 ["Params", d.params],
+                 ["Example", d.example, true],
+              ]),
+           }
+         : null
 
    // The key or step token at pos with a card: the one holding the character at pos (strict), or also the
    // one ending at pos (the caret's).
@@ -151,9 +184,8 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       else box.removeAttribute("aria-describedby")
    }
 
-   // Shows c at the first place of the first try that fits inside the overlay clear of every band; with no
-   // layout, at the first place. False (and no card) when none fits.
-   function open(c: Card, tries: Try[], avoid: Band[]): boolean {
+   // The card's paragraphs: the head, the doc and the first k lines.
+   function render(c: Card, k: number): void {
       card.replaceChildren(
          h(
             "p",
@@ -163,12 +195,37 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
             h("span", { class: "srr-config-card-kind" }, c.kind),
          ),
          h("p", { class: "srr-config-card-doc" }, c.doc),
-         c.values ? h("p", { class: "srr-config-card-values" }, `Values: ${c.values.join(", ")}`) : "",
+         ...c.lines
+            .slice(0, k)
+            .map((l) =>
+               h(
+                  "p",
+                  { class: `srr-config-card-${l.label.toLowerCase()}` },
+                  h("span", { class: "srr-config-card-label" }, `${l.label}:`),
+                  " ",
+                  l.code ? h("code", { class: "srr-config-card-code" }, l.text) : l.text,
+               ),
+            ),
       )
+   }
+
+   // Shows c at the first place of the first try that fits inside the overlay clear of every band, with all
+   // its lines, else with the last one fewer, down to none; with no layout, at the first place. False (and
+   // no card) when none fits.
+   function open(c: Card, tries: Try[], avoid: Band[]): boolean {
       card.hidden = false
       const W = overlay.clientWidth
       const H = overlay.clientHeight
       const s = card.style
+      for (let k = c.lines.length; k >= 0; k--) {
+         render(c, k)
+         if (place(tries, avoid, W, H, s)) return true
+      }
+      hide()
+      return false
+   }
+
+   function place(tries: Try[], avoid: Band[], W: number, H: number, s: CSSStyleDeclaration): boolean {
       for (const t of tries) {
          if (t.room === null) s.removeProperty("--room")
          else s.setProperty("--room", `${t.room}px`)
@@ -193,7 +250,6 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
             }
          }
       }
-      hide()
       return false
    }
 

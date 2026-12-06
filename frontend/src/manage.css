@@ -1283,9 +1283,11 @@ dialog.srr-mdlg {
       what a field or a step does, on the overlay under or over its word, or
       beside the highlighted suggestion (the script places it inside the
       overlay and off the caret's row, CSSOM only). It never takes the
-      pointer. The name in the box's font, its kind and values in the
-      secondary ink, the doc in the reading font, wrapping; as wide as the
-      room the script gives it beside the list (--room), up to 28rem. */
+      pointer. The name in the box's font, its kind in the secondary ink,
+      the doc in the reading font, wrapping, then the labelled lines (Values,
+      Default, Limits, Params, Example; D218), each label in the
+      secondary ink and an Example in the box's font; as wide as the room
+      the script gives it beside the list (--room), up to 28rem. */
    & .srr-config-card {
       position: absolute;
       box-sizing: border-box;
@@ -1313,9 +1315,15 @@ dialog.srr-mdlg {
       font-family: var(--font-mono);
       font-weight: 600;
    }
-   & .srr-config-card-kind,
-   & .srr-config-card-values {
+   & .srr-config-card-kind {
       color: var(--fg-2);
+   }
+   & .srr-config-card-label {
+      color: var(--fg-2);
+   }
+   & .srr-config-card-code {
+      font-family: var(--font-mono);
+      overflow-wrap: anywhere;
    }
    /* The live check's status line (manage/config-check.ts, D214):
       the edit row's first item but the Tab note, pushed left of Review, in the

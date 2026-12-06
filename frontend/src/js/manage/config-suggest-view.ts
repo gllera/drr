@@ -5,7 +5,7 @@
 // The DOM: ul.srr-config-suggest#srr-config-suggest-<n>[role=listbox] on the editor's overlay (hidden
 // while closed), li[role=option]#…-<i>[aria-selected] > span.srr-config-suggest-label, then
 // span.srr-config-suggest-detail for a value's detail (it names the value's item: a feed's id and title)
-// or span.srr-config-suggest-doc for a key's or a step's (its doc: manage.css hides it from view, as the
+// or span.srr-config-suggest-doc for a key's or a step's (its doc's first sentence, D218: manage.css hides it from view, as the
 // card beside the list shows it whole, and keeps it in the option's name for a screen reader, from which
 // the card is hidden while the list shows; D217). It sits below the caret's row at the caret's x (caretBox, taken from
 // .srr-config-main's pixels to the overlay's), above the row when there is no room below and more
@@ -54,7 +54,7 @@
 
 import type { FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
-import type { SchemaNode, StepDoc } from "./config-schema"
+import { firstSentence, type SchemaNode, type StepDoc } from "./config-schema"
 import { filter, suggest, type Ask, type Offer } from "./config-suggest"
 import { h } from "./kit"
 
@@ -140,7 +140,11 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
                h("span", { class: "srr-config-suggest-label" }, o.label),
                o.detail === ""
                   ? ""
-                  : h("span", { class: o.byDetail ? "srr-config-suggest-detail" : "srr-config-suggest-doc" }, o.detail),
+                  : h(
+                       "span",
+                       { class: o.byDetail ? "srr-config-suggest-detail" : "srr-config-suggest-doc" },
+                       o.byDetail ? o.detail : firstSentence(o.detail),
+                    ),
             ),
          ),
       )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { kindLabel, nodeAt, type SchemaNode } from "./config-schema"
+import { firstSentence, kindLabel, nodeAt, type SchemaNode } from "./config-schema"
 import { SCHEMA } from "../testkit/config-schema"
 
 // D214: the walk over the configuration document's schema.
@@ -85,5 +85,19 @@ describe("kindLabel", () => {
       expect(kindLabel(nodeAt(SCHEMA, ["feeds", 0, "pipe"])!)).toBe("list of text")
       expect(kindLabel(nodeAt(SCHEMA, ["feeds"])!)).toBe("list")
       expect(kindLabel(nodeAt(SCHEMA, ["categories", 0, "closed"])!)).toBe("yes/no")
+   })
+})
+
+describe("firstSentence (D218)", () => {
+   it("stops at the first period followed by whitespace, or keeps the doc whole", () => {
+      expect(firstSentence("One. Two.")).toBe("One.")
+      expect(firstSentence("No period")).toBe("No period")
+      expect(firstSentence("Ends.")).toBe("Ends.")
+      expect(firstSentence("Each field is {{.name}} here. More.")).toBe("Each field is {{.name}} here.")
+      expect(firstSentence("A ref gives .title, .feed and .href. More.")).toBe("A ref gives .title, .feed and .href.")
+      expect(firstSentence("Without categorize-key-file in drr.yaml. Next.")).toBe(
+         "Without categorize-key-file in drr.yaml.",
+      )
+      expect(firstSentence("Titled Digest — <date> here. Next.")).toBe("Titled Digest — <date> here.")
    })
 })

@@ -29,6 +29,9 @@ const spec: SchemaNode = {
       fields: {
          kind: "map",
          doc: "The answer's fields: a name, then its type.",
+         default: "none",
+         limits: "1–20 fields",
+         example: "title: text",
          required: true,
          item: { kind: "text" },
       },
@@ -71,7 +74,12 @@ const feed: SchemaNode = {
       pipe: steps,
       secrets,
       no_title: { kind: "bool", doc: "Articles show no title." },
-      expire_days: { kind: "int", doc: "Days an article is kept; 0 keeps it forever." },
+      expire_days: {
+         kind: "int",
+         doc: "Days an article is kept. Lowering it deletes older ones.",
+         default: "0, kept forever",
+         limits: "0–36500 days",
+      },
       dedup_days: { kind: "int", doc: "Days a seen article is remembered; 0 inherits, -1 never." },
       dedup_title: { kind: "bool", doc: "Dedup by title too." },
       check_minutes: { kind: "int", doc: "The least gap between two checks; 0 lets drr decide." },
@@ -114,5 +122,11 @@ export const STEPS: StepDoc[] = [
    { name: "#embed", doc: "Embeds the media an article links to.", ingest: false },
    { name: "#feed", doc: "Reads an RSS or Atom feed.", ingest: true },
    { name: "#readability", doc: "Reads the article's web page.", ingest: false },
-   { name: "#strip", doc: "Removes boilerplate from the content.", ingest: false },
+   {
+      name: "#strip",
+      doc: "Removes boilerplate from the content.",
+      ingest: false,
+      params: "select=<CSS selectors>, block=/regex/, max=25",
+      example: "'#strip max=30'",
+   },
 ]
