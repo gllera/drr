@@ -3,8 +3,11 @@
 // and the paint's scan of the text (config-paint.ts's syntax(), one per change).
 //
 // The DOM: ul.srr-config-suggest#srr-config-suggest-<n>[role=listbox] on the editor's overlay (hidden
-// while closed), li[role=option]#…-<i>[aria-selected] > span.srr-config-suggest-label,
-// span.srr-config-suggest-detail. It sits below the caret's row at the caret's x (caretBox, taken from
+// while closed), li[role=option]#…-<i>[aria-selected] > span.srr-config-suggest-label, then
+// span.srr-config-suggest-detail for a value's detail (it names the value's item: a feed's id and title)
+// or span.srr-config-suggest-doc for a key's or a step's (its doc: manage.css hides it from view, as the
+// card beside the list shows it whole, and keeps it in the option's name for a screen reader, from which
+// the card is hidden while the list shows; D217). It sits below the caret's row at the caret's x (caretBox, taken from
 // .srr-config-main's pixels to the overlay's), above the row when there is no room below and more
 // above, and moved left to stay inside; manage.css shows at most 8 rows and the list scrolls the active
 // one into view. It follows the box's scroll (onPlace) and closes when the caret's row leaves the view.
@@ -135,7 +138,9 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
                "li",
                { id: `${id}-${i}`, role: "option", "aria-selected": "false", "data-index": i },
                h("span", { class: "srr-config-suggest-label" }, o.label),
-               o.detail === "" ? "" : h("span", { class: "srr-config-suggest-detail" }, o.detail),
+               o.detail === ""
+                  ? ""
+                  : h("span", { class: o.byDetail ? "srr-config-suggest-detail" : "srr-config-suggest-doc" }, o.detail),
             ),
          ),
       )

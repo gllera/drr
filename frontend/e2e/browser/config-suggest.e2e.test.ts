@@ -8,6 +8,7 @@
 // Escape on the open popup closes it alone; typing a new tag where the document's tags match opens it
 // with no active option, so Enter is still a line break until ↓ picks one; a feed offer's long URL is cut
 // with an ellipsis and its id · title stays visible beside it, and typing part of a title finds the feed;
+// a key's doc is the card's, unseen in its row but in the option's accessible name (D217);
 // and its text reads at >=4.5:1 in light, dark and both high-contrast themes (emulated: the design
 // harness has no Configuration state).
 //
@@ -318,7 +319,7 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
       }
    })
 
-   it("a feed offer's id · title stays visible beside a long URL, and typing part of a title finds it", async () => {
+   it("a feed offer's id · title stays visible beside a long URL, a title finds it, and a key's doc is unseen", async () => {
       // A channel feed's URL runs past the list's width.
       const long = "https://videos.example.com/feeds/videos.xml?channel_id=UC0123456789abcdefghijkl"
       const doc = [
@@ -382,35 +383,61 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          expect(g.detail.cut).toBe(false)
          await page.keyboard.press("Enter")
          expect(await caretLine(page)).toBe(`      - ${long}‸`)
-         // A key's doc still takes the room its short name leaves, past its 16ch least.
+         // A key's doc is the card's, beside the list: its row draws the name alone, no detail, and
+         // keeps the doc, unseen, in the option's accessible name (D217).
          await endOf(page, "    title: Hacker News")
          await page.keyboard.press("Enter")
          await page.keyboard.type("exp")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          const key = await page.$eval(LIST, (l) => {
-            const d = l.querySelector<HTMLElement>('[role="option"] .srr-config-suggest-detail')!
-            const label = l.querySelector<HTMLElement>('[role="option"] .srr-config-suggest-label')!
+            const o = l.querySelector<HTMLElement>('[role="option"]')!
+            const label = o.querySelector<HTMLElement>(".srr-config-suggest-label")!
+            const doc = o.querySelector<HTMLElement>(".srr-config-suggest-doc")!
+            const b = doc.getBoundingClientRect()
             return {
-               width: d.getBoundingClientRect().width,
-               least: parseFloat(getComputedStyle(d).minWidth),
+               detail: o.querySelector(".srr-config-suggest-detail") !== null,
+               doc: doc.textContent!,
+               seen: b.width > 1 || b.height > 1 || getComputedStyle(doc).clipPath === "none",
                labelCut: label.scrollWidth > label.clientWidth + 1,
             }
          })
+         expect(key.detail).toBe(false)
+         expect(key.doc.length).toBeGreaterThan(0)
+         expect(key.seen).toBe(false)
          expect(key.labelCut).toBe(false)
-         expect(key.width).toBeGreaterThan(key.least * 1.5)
+         const option = (await page.$(`${LIST} [role="option"]`))!
+         const ax = await page.accessibility.snapshot({ root: option, interestingOnly: false })
+         expect(ax?.name).toBe(`expire_days ${key.doc}`)
       } finally {
          await close()
       }
    })
 
    it("its text reads at >=4.5:1 in light, dark and high contrast", async () => {
-      const [page, close] = await openConfig()
+      const [page, close] = await openConfig(
+         [
+            "version: 1",
+            "categories:",
+            "  - path: Tech",
+            "    feeds:",
+            "      - https://a.example.com/rss",
+            "feeds:",
+            "  - id: 0",
+            "    title: Alpha",
+            "    url: https://a.example.com/rss",
+            "  - id: 7",
+            "    title: Beta",
+            "    url: https://b.example.com/rss",
+            "",
+         ].join("\n"),
+      )
       try {
-         // Key offers, each with its doc as detail.
-         await endOf(page, "    tag: english")
+         // Feed offers, each with its id and title as detail (a key's doc is not drawn: D217).
+         await endOf(page, "      - https://a.example.com/rss")
          await page.keyboard.press("Enter")
-         await page.keyboard.type("e")
+         await page.keyboard.type("https")
          await page.waitForSelector(`${LIST}:not([hidden])`)
+         expect(await labels(page)).toHaveLength(2)
          const colors = () =>
             page.evaluate((l) => {
                const c = document.createElement("canvas").getContext("2d")!

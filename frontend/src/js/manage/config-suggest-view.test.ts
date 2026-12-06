@@ -162,6 +162,36 @@ describe("opens", () => {
    })
 })
 
+describe("rows (D217)", () => {
+   // A row's parts: the visible detail and the doc kept for a screen reader, null where it has none.
+   const parts = (o: HTMLElement) => ({
+      detail: o.querySelector(".srr-config-suggest-detail")?.textContent ?? null,
+      doc: o.querySelector(".srr-config-suggest-doc")?.textContent ?? null,
+   })
+
+   it("a key's or a step's doc is the card's, kept in the row for a screen reader; a value's detail shows", () => {
+      endOf("    tag: english")
+      typeText(ed.box, "\n    reci")
+      expect(labels()).toEqual(["recipe"])
+      expect(parts(options()[0])).toEqual({ detail: null, doc: "The recipe the feed uses." })
+      // The option's text, a screen reader's name for it, still holds the doc.
+      expect(options()[0].textContent).toContain("The recipe the feed uses.")
+      press("Escape")
+
+      endOf("      - '#strip'")
+      typeText(ed.box, "\n      - #st")
+      const strip = STEPS.find((s) => s.name === "#strip")!
+      expect(parts(options()[labels().indexOf("#strip")])).toEqual({ detail: null, doc: strip.doc })
+      press("Escape")
+
+      // A category's feed, by URL: its detail names the feed, and shows.
+      endOf("      Articles about AI.")
+      typeText(ed.box, "\n    feeds:\n      - http")
+      expect(labels()).toEqual(["https://a.example.com/rss"])
+      expect(parts(options()[0])).toEqual({ detail: "0 · Alpha", doc: null })
+   })
+})
+
 describe("keys", () => {
    // The popup open on a pipe's `- #`: the four steps.
    const openSteps = (): void => {
