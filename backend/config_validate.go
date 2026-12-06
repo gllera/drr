@@ -447,7 +447,7 @@ func (c *endCheck) checkFeeds() {
 	for i, f := range feeds {
 		entry, ptr := feedEntry(f), fmt.Sprintf("/feeds/%d", i)
 		self := c.feedKeys[i]
-		if f.Title == "" {
+		if strings.TrimSpace(f.Title) == "" { // D218 B6: spaces are no title
 			c.add(ptr+"/title", entry, errors.New("title is required"))
 		}
 		switch j, dup := seen[f.URL]; {

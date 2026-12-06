@@ -362,7 +362,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	seen := map[string]bool{}
 	for i := range doc.Feeds {
 		f := &doc.Feeds[i].feedConfig
-		if f.Title == "" {
+		if strings.TrimSpace(f.Title) == "" { // D218 B6
 			return fmt.Errorf("feed %d: title is required", i)
 		}
 		if !validFeedURL(f.URL) {

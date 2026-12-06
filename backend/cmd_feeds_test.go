@@ -1437,3 +1437,13 @@ func TestFeedSetSummarizeNegatable(t *testing.T) {
 		t.Errorf("--summarize parsed to %v (%v), want true", cli.Feed.Upd.Summarize, err)
 	}
 }
+
+// A partial update refuses a title of only spaces, like an empty one
+// (D218 B6).
+func TestUpdFeedRefusesBlankTitle(t *testing.T) {
+	setupFeedsTestDB(t)
+	wantErr(t, (&UpdCmd{ID: 0, Title: new("   ")}).Run(), "title cannot be empty")
+	if got := reopenDB(t).Feeds()[0].Title; got != "Test" {
+		t.Errorf("Title = %q, want %q (should not have committed)", got, "Test")
+	}
+}

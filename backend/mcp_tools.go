@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -448,7 +449,8 @@ func mcpUpdateFeed(ctx context.Context, _ *mcp.CallToolRequest, in updateFeedIn)
 // with neither title= nor text=. Refusing that too would refuse every other
 // edit of such a feed, so both save with requireTitle false.
 func (in updateFeedIn) titleErr() error {
-	if in.Title != nil && *in.Title == "" {
+	// D218 B6: a title of only spaces is empty too.
+	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return errors.New("title cannot be empty")
 	}
 	return nil

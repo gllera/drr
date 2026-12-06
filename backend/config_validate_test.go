@@ -803,3 +803,12 @@ func TestValidateEndStateRefusesSummaryWithAnotherUse(t *testing.T) {
 		t.Fatalf("no error at /transforms/summary in:\n%s", errorsText(ces))
 	}
 }
+
+// A title of only spaces is no title (D218 B6).
+func TestValidateEndStateRefusesBlankTitle(t *testing.T) {
+	seedConfigFixture(t)
+	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Feeds[0].Title = "   " }))
+	if !hasError(ces, "/feeds/0/title", "title is required") {
+		t.Fatalf("no title error in:\n%s", errorsText(ces))
+	}
+}

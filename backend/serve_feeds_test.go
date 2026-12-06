@@ -655,3 +655,13 @@ func TestServeFeedSaveSummarize(t *testing.T) {
 		t.Errorf("a body without summarize must reset it: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A title of only spaces is no title either (D218 B6).
+func TestCreateFeedRefusesBlankTitle(t *testing.T) {
+	setupTestDB(t)
+	stubPassthroughResolve()
+	rec := doReq(t, newMux(), "POST", "/api/feeds", `{"title":"  ","url":"https://x.example/feed"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "title required") {
+		t.Fatalf("status = %d, body = %s, want 400 with 'title required'", rec.Code, rec.Body)
+	}
+}

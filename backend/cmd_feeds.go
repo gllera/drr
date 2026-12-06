@@ -254,7 +254,7 @@ type AddCmd struct {
 }
 
 func (o *AddCmd) Run() error {
-	if o.Title == "" {
+	if strings.TrimSpace(o.Title) == "" { // D218 B6
 		return fmt.Errorf("title is required")
 	}
 	if o.URL == "" {
@@ -639,7 +639,7 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 		if v == nil {
 			return fmt.Errorf("feed #%d: null entry", i)
 		}
-		if v.Title == "" {
+		if strings.TrimSpace(v.Title) == "" { // D218 B6
 			return fmt.Errorf("feed #%d: title required", i)
 		}
 		if v.URL == "" {
