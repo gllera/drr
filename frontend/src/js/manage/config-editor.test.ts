@@ -928,6 +928,159 @@ describe("layout", () => {
       inv()
    })
 
+   // Parked follow-up of D209: an input at a collapsed caret that opens a fold and edits nothing (a
+   // refused input, a Backspace or Delete beside a fold cancelled) keeps the caret's row where it
+   // was on screen, from the scroll the input began at: the lines opened above it move the view.
+   // With DOC's entries folded, feed 0's "  - id: 0" is row 16 and hides 4 lines, and the next
+   // line, "  # conflict", is row 17: 133 px down a view scrolled to 211 px.
+   describe("an input that opens a fold keeps the caret's row on screen", () => {
+      const caretY = (): number => {
+         const row = ed.box.value.slice(0, ed.box.selectionEnd).split("\n").length - 1
+         return 4 + row * 20 - ed.box.scrollTop
+      }
+      beforeEach(() => {
+         sized(200)
+         ed.load(DOC)
+         scrollTo(211)
+      })
+
+      for (const cancelable of [true, false]) {
+         it(`a word deletion refused across a fold (cancelable ${cancelable})`, () => {
+            const back = rowStart(17) + 2
+            caret(back)
+            expect(caretY()).toBe(133)
+            expect(input(ed.box, rowEnd(16) - 1, back, "", "deleteWordBackward", { cancelable })).toBe(true)
+            expect(ed.text()).toBe(DOC)
+            expect(ed.folded()).not.toContain(31)
+            expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35) + 2)
+            expect(ed.box.scrollTop).toBe(211 + 4 * 20)
+            expect(caretY()).toBe(133)
+            inv()
+         })
+      }
+
+      it("a Backspace cancelled at the start of the line after a fold; a Delete at the folded line's end", () => {
+         caret(rowStart(17))
+         expect(backspace(ed.box)).toBe(false)
+         expect(ed.folded()).not.toContain(31)
+         expect(toDoc(ed.box.selectionStart)).toBe(lineStart(35))
+         expect(ed.box.scrollTop).toBe(211 + 4 * 20)
+         expect(caretY()).toBe(133)
+         inv()
+         // The fold opens below a caret on its first line: nothing moves.
+         ed.load(DOC)
+         scrollTo(211)
+         caret(rowEnd(16))
+         expect(caretY()).toBe(113)
+         expect(del(ed.box)).toBe(false)
+         expect(ed.folded()).not.toContain(31)
+         expect(ed.box.scrollTop).toBe(211)
+         expect(caretY()).toBe(113)
+         inv()
+      })
+
+      // Not openAt's: a Backspace beside a fold that cannot be cancelled (an Android keyboard's), or
+      // an IME's, is an edit. Only the folded line's line break goes: the folded line takes its first
+      // hidden line, and the caret goes up to the join, on the folded line's row (16, 113 px down),
+      // which stays where it was; the fold opens below it.
+      it("a Backspace that cannot be cancelled, or an IME's, joins the folded line, whose row stays", () => {
+         const nl = lineStart(31) - 1
+         caret(rowStart(17))
+         expect(caretY()).toBe(133)
+         expect(backspace(ed.box, { cancelable: false })).toBe(true)
+         expect(ed.text()).toBe(DOC.slice(0, nl) + DOC.slice(nl + 1))
+         expect(ed.folded()).not.toContain(31)
+         expect(ed.box.value.slice(rowStart(16), ed.box.selectionStart)).toBe("  - id: 0")
+         expect(ed.box.scrollTop).toBe(211)
+         expect(caretY()).toBe(113)
+         inv()
+         ed.load(DOC)
+         scrollTo(211)
+         caret(rowStart(17))
+         const init = { inputType: "insertCompositionText", data: "한", bubbles: true }
+         ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))
+         ed.box.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: false }))
+         ed.box.setRangeText("한", rowStart(17) - 1, rowStart(17), "end")
+         ed.box.dispatchEvent(new InputEvent("input", { ...init, isComposing: true }))
+         ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }))
+         expect(ed.text()).toBe(DOC.slice(0, nl) + "한" + DOC.slice(nl + 1))
+         expect(ed.box.value.slice(rowStart(16), ed.box.selectionStart)).toBe("  - id: 0한")
+         expect(ed.box.scrollTop).toBe(211)
+         expect(caretY()).toBe(113)
+         inv()
+      })
+
+      it("a composition refused across a fold, from the scroll at its start", () => {
+         const back = rowStart(17) + 2
+         caret(back)
+         const init = { inputType: "insertCompositionText", data: "한", bubbles: true }
+         ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))
+         ed.box.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: false }))
+         ed.box.setRangeText("한", rowEnd(16) - 1, back, "end")
+         ed.box.dispatchEvent(new InputEvent("input", { ...init, isComposing: true }))
+         ed.box.scrollTop = 230 // the composition scrolled the box
+         ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "한" }))
+         expect(ed.text()).toBe(DOC)
+         expect(ed.folded()).not.toContain(31)
+         expect(ed.box.scrollTop).toBe(211 + 4 * 20)
+         expect(caretY()).toBe(133)
+         inv()
+      })
+
+      it("a caret out of view is scrolled into view", () => {
+         scrollTo(0)
+         caret(rowStart(17))
+         expect(caretY()).toBeGreaterThan(200)
+         expect(backspace(ed.box)).toBe(false)
+         expect(ed.folded()).not.toContain(31)
+         expect(caretY()).toBeGreaterThanOrEqual(0)
+         expect(caretY() + 20).toBeLessThanOrEqual(200)
+         inv()
+      })
+
+      // A fold hiding the document's last line (no final newline) leaves an empty end row under it,
+      // a row of its own though its document offset (the text's end) lies on the fold's row.
+      for (const how of ["a Backspace cancelled", "a transpose refused"] as const) {
+         it(`from the end row under a hidden last line: ${how}`, () => {
+            const head = Array.from({ length: 30 }, (_, i) => `k${i}: 1\n`).join("")
+            const doc = head + "a:\n" + Array.from({ length: 5 }, (_, i) => `  b${i}: 1`).join("\n")
+            ed.load(doc)
+            ed.collapseAll()
+            expect(ed.box.value).toBe(head + "a:\n")
+            scrollTo(500)
+            const end = ed.box.value.length
+            caret(end)
+            // The end row is row 31: 124 px down the view.
+            expect(caretY()).toBe(4 + 31 * 20 - 500)
+            if (how === "a Backspace cancelled") expect(backspace(ed.box)).toBe(false)
+            // macOS's Ctrl+T at the text's end swaps the folded line's ":" and its line break.
+            else expect(input(ed.box, end - 2, end, "\n:", "insertTranspose")).toBe(true)
+            expect(ed.text()).toBe(doc)
+            expect(ed.folded()).toEqual([])
+            expect(ed.box.selectionStart).toBe(doc.length)
+            // The caret is on "  b4: 1", row 35: four rows down, and the view four rows down too.
+            expect(ed.box.scrollTop).toBe(500 + 4 * 20)
+            expect(caretY()).toBe(124)
+            inv()
+         })
+      }
+
+      it("keeps the sideways scroll: the caret's column is not estimated from code points", () => {
+         // A folded line of 60 wide glyphs, about 790 px in a browser: a caret at its end is in a view
+         // scrolled 600 px sideways, where 62 code points × 8 px would put it left of the view.
+         const wide = "k" + "漢".repeat(60) + ":"
+         ed.load(`${wide}\n  a: 1\n  b: 2\n`)
+         ed.collapseAll()
+         ed.box.scrollLeft = 600
+         caret(wide.length)
+         expect(del(ed.box)).toBe(false)
+         expect(ed.folded()).toEqual([])
+         expect(ed.box.selectionStart).toBe(wide.length)
+         expect(ed.box.scrollLeft).toBe(600)
+         inv()
+      })
+   })
+
    it("a fold key on a region whose first line is above the view brings the caret into view", () => {
       // A block scalar of 100 lines under "  p: |" (line 1, row 1).
       ed.load("t:\n  p: |\n" + Array.from({ length: 100 }, (_, i) => `    line ${i}\n`).join(""))

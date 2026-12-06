@@ -324,6 +324,13 @@ export class FoldModel {
       return lo
    }
 
+   // The row holding box offset p: the end row for an offset on it, where the document offset it maps
+   // to (the text's end) lies on the hidden last line, whose row is its fold's.
+   rowAt(p: number): number {
+      const v = this.#build()
+      return this.#rowAt(v, Math.max(0, Math.min(p, v.projection.length)))
+   }
+
    boxToDoc(p: number, bias: Bias = "after"): number {
       const v = this.#build()
       p = Math.max(0, Math.min(p, v.projection.length))

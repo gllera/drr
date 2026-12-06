@@ -37,19 +37,26 @@
 // composition: from compositionstart to compositionend no input, fold or render touches the box.
 //
 // The events (spec §4–§5). `prev` is the box value last seen or written; `pending` what the last
-// beforeinput saw (the box selection, the inputType, and `safe`).
+// beforeinput saw (the box selection, the inputType, `safe`, and the scroll).
 //   - beforeinput (ignored while read-only): historyUndo/historyRedo are cancelled and run by the
 //     editor (when they cannot be cancelled, the browser's step is an ordinary input). A
 //     delete…Backward from a collapsed caret at a run's box position, or a delete…Forward from one
-//     at a folded line's end, is cancelled and opens that fold; when it cannot be cancelled it is
-//     marked safe instead. Anything else is recorded.
+//     at a folded line's end, is cancelled and opens that fold, the caret's row kept where it is on
+//     screen (openAt: the lines opened above the caret move the view, not the caret); when it
+//     cannot be cancelled it is marked safe instead. Anything else is recorded.
 //   - input: the change is diffText(prev, box) bounded by the pending selection. A drop's and a
 //     browser history step's selection is not where their change is, so those are diffed
 //     unbounded: a misplaced selection would stretch the change over every fold up to it. It is
 //     mapped by boxChange with the end bias "before" when safe, or when no beforeinput came and a
 //     delete… removed just the line break beside a fold; else "after". It is applied and pushed to
 //     the history ("type", "delBack", "delFwd" or "other"), and the box re-rendered when the
-//     projection moved (a fold opened).
+//     projection moved (a fold opened), at the scroll it has, the caret's row and column scrolled
+//     into view. That is an edit's render, not openAt's: a safe deletion (a Backspace or Delete
+//     beside a fold that could not be cancelled, as an Android keyboard's) and an IME's Backspace at
+//     a run position (compositionend, below) remove only the folded line's line break, so the
+//     folded line takes its first hidden line, the fold opens below it, and the caret goes to the
+//     join, on the folded line's row, which stays where it was on screen. From a Backspace the
+//     caret goes up a row, as when a Backspace joins two lines; the line it left moves down.
 //   - Rule added by the controller (D209, extending spec §4's anti-goal): an input from
 //     a collapsed caret never removes a hidden run, whatever its inputType (a word or line
 //     deletion, a transpose, a replacement from a stale caret); a browser history step is the
@@ -57,14 +64,15 @@
 //     inside, or at its end (which the end bias "after" would take; the safe deletion at a folded
 //     line's end maps "before" instead and removes only the line break), nothing is applied or
 //     recorded: the box is rendered back from the unchanged model, with the caret where it was,
-//     and every fold so crossed opens. A textarea's getTargetRanges() is empty, so beforeinput
-//     cannot see that range coming.
-//   - compositionstart records the selection; compositionend applies the composed change as one
-//     "other" step. From a collapsed selection (or none known: a load() during the composition
-//     dropped it) the same rule holds, kinder to the composed text: a removal ending at a run
-//     position (an IME's Backspace taking the line break before the caret) maps its end "before",
-//     so only that line break goes and the fold opens; a removal with a run inside is not applied,
-//     its composed text lost, the box rendered back and the fold opened.
+//     its row where it was on screen when the input began (openAt), and every fold so crossed
+//     opens. A textarea's getTargetRanges() is empty, so beforeinput cannot see that range coming.
+//   - compositionstart records the selection and the scroll; compositionend applies the composed
+//     change as one "other" step. From a collapsed selection (or none known: a load() during the
+//     composition dropped it) the same rule holds, kinder to the composed text: a removal ending at
+//     a run position (an IME's Backspace taking the line break before the caret) maps its end
+//     "before", so only that line break goes and the fold opens; a removal with a run inside is not
+//     applied, its composed text lost, the box rendered back (the caret's row where it was on screen
+//     at compositionstart) and the fold opened.
 //   - keydown: Ctrl/Cmd+Z undo, with Shift redo, and Ctrl+Y redo off macOS, where it is the text
 //     system's yank and left to it (nothing while read-only); BracketLeft with Ctrl+Shift or
 //     Cmd+Alt folds the innermost open region at the caret's line, BracketRight unfolds the fold on
@@ -125,6 +133,7 @@ interface Pending {
    sel: Sel
    inputType: string
    safe: boolean
+   at: Scroll
 }
 interface Scroll {
    top: number
@@ -160,6 +169,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    let pending: Pending | null = null
    let composing = false
    let compSel: Sel | null = null
+   let compAt: Scroll | null = null
    // The metrics (measured at each redraw) and the rows drawn.
    let lh = 16
    let padTop = 0
@@ -293,23 +303,25 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       if (a < drawn[0] || b > drawn[1]) draw()
    }
 
-   // Scroll the row (and the column) of a document position into view.
-   function reveal(pos: number): void {
+   // Scroll the row (and, sideways, the column: code points × the character width) of a document
+   // position into view.
+   function reveal(pos: number, sideways = true): void {
       const ch = box.clientHeight
       if (ch <= 0) return
       const at = model.boxToDoc(model.docToBox(pos))
       const y = padTop + rowOfDoc(at) * lh
       if (y < box.scrollTop) box.scrollTop = Math.max(0, y - padTop)
       else if (y + lh > box.scrollTop + ch) box.scrollTop = y + lh + padTop - ch
-      if (cw <= 0) return
+      if (!sideways || cw <= 0) return
       const x = padLeft + columns(model.text.slice(model.lineStart(model.lineOf(at)), at)) * cw
       if (x < box.scrollLeft) box.scrollLeft = Math.max(0, x - padLeft)
       else if (x + cw > box.scrollLeft + box.clientWidth) box.scrollLeft = x + cw + padLeft - box.clientWidth
    }
 
    // render: the box shows the projection with sel (document offsets) selected, at the kept
-   // scroll, or with the caret's row scrolled into view (show; by default when no scroll is kept).
-   function render(sel: Sel, keep: Scroll | null, dir: Dir = "none", show = keep === null): void {
+   // scroll, or with the caret's row and column scrolled into view (show; by default when no scroll
+   // is kept), or its row alone (show "row").
+   function render(sel: Sel, keep: Scroll | null, dir: Dir = "none", show: boolean | "row" = keep === null): void {
       const at = keep ?? scroll()
       box.value = model.projection()
       prev = box.value
@@ -317,7 +329,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       box.scrollTop = at.top
       box.scrollLeft = at.left
       measure()
-      if (show) reveal(dir === "backward" ? sel.start : sel.end)
+      if (show !== false) reveal(dir === "backward" ? sel.start : sel.end, show === true)
       draw()
    }
 
@@ -394,13 +406,27 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       return out
    }
 
+   // openAt opens folds for an input at a collapsed caret that edits nothing (a refused input, a
+   // Backspace or Delete beside a fold cancelled): the caret at caret (a box offset of prev), its row
+   // kept where it was on screen at the scroll at, the box's when the input began. The lines that
+   // open above the caret move the view, not the caret; a caret then out of view has its row
+   // scrolled in. The rows counted are the box's, before and after: the end row (under a hidden last
+   // line) is a row of its own, though its document offset lies on its fold's row. The sideways
+   // scroll stays at.left: the caret keeps its line and its column, and a column's position is not
+   // estimated from code points (wide glyphs would put it off).
+   function openAt(op: () => void, caret: number, at: Scroll): void {
+      const was = model.rowAt(caret)
+      const c = model.boxToDoc(caret)
+      op()
+      const top = at.top + (model.rowAt(model.docToBox(c)) - was) * lh
+      render({ start: c, end: c }, { top, left: at.left }, "none", "row")
+   }
+
    // refuse leaves an input that would remove a hidden run unapplied and unrecorded: the box is
-   // rendered back from the model, with the caret at caret (a box offset of prev), and the folds
-   // crossed open.
-   function refuse(crossed: number[], caret: number): void {
-      const at = model.boxToDoc(caret)
-      for (const f of crossed) model.unfold(f)
-      render({ start: at, end: at }, scroll())
+   // rendered back from the model, with the caret at caret (a box offset of prev) where it was on
+   // screen at at, and the folds crossed open.
+   function refuse(crossed: number[], caret: number, at: Scroll): void {
+      openAt(() => crossed.forEach((f) => model.unfold(f)), caret, at)
    }
 
    box.addEventListener("beforeinput", (e) => {
@@ -422,10 +448,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       if (f >= 0 && e.cancelable) {
          e.preventDefault()
          pending = null
-         refold(() => model.unfold(f))
+         openAt(() => model.unfold(f), sel.start, scroll())
          return
       }
-      pending = { sel, inputType: t, safe: f >= 0 }
+      pending = { sel, inputType: t, safe: f >= 0, at: scroll() }
    })
 
    box.addEventListener("input", (e) => {
@@ -443,7 +469,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          // inside its removal, nor one at its end, which the end bias "after" would take; the safe
          // deletion, from the folded line's end, maps its end before the run instead.
          const crossed = runsInside(d.from, d.to, !p.safe)
-         if (crossed.length > 0) return refuse(crossed, p.sel.start)
+         if (crossed.length > 0) return refuse(crossed, p.sel.start, p.at)
       }
       let bias: Bias = "after"
       if (p?.safe) bias = "before"
@@ -472,6 +498,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    box.addEventListener("compositionstart", () => {
       composing = true
       compSel = boxSel()
+      compAt = scroll()
       pending = null
    })
 
@@ -479,7 +506,9 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       if (!composing) return
       composing = false
       const sel = compSel
+      const at = compAt ?? scroll()
       compSel = null
+      compAt = null
       pending = null
       const d = diffText(prev, box.value, sel ?? undefined)
       if (d.from === d.to && d.text === "") return
@@ -489,7 +518,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          // run either (D209): one inside its removal leaves it unapplied, its text lost;
          // one at its end stays, the removal's end mapped before it, as an uncancellable Backspace's.
          const crossed = runsInside(d.from, d.to, false)
-         if (crossed.length > 0) return refuse(crossed, sel === null ? d.from : sel.start)
+         if (crossed.length > 0) return refuse(crossed, sel === null ? d.from : sel.start, at)
          if (d.to > d.from && model.runBefore(d.to) >= 0) bias = "before"
       }
       const c = model.boxChange(d.from, d.to, d.text, bias)
@@ -596,6 +625,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          pending = null
          // A composition in flight ends against the new text: unbounded, its diff is the minimal one.
          compSel = null
+         compAt = null
          render({ start: 0, end: 0 }, { top: 0, left: 0 })
       },
       setReadOnly(on: boolean): void {

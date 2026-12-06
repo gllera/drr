@@ -145,6 +145,18 @@ describe("the projection", () => {
       expect(x.boxToDoc(3)).toBe(10)
       expect(x.boxToDoc(3, "before")).toBe(3)
       expect(x.runBefore(3)).toBe(0)
+      // The end row is a row of its own, though its offset maps to the hidden last line.
+      expect([0, 2, 3, 9].map((p) => x.rowAt(p))).toEqual([0, 0, 1, 1])
+   })
+   it("gives the row of a box offset", () => {
+      const x = m()
+      x.foldEntries()
+      const rs = (r: number) => rowStart(x, r)
+      expect(x.rowAt(0)).toBe(0)
+      expect(x.rowAt(rs(16))).toBe(16)
+      expect(x.rowAt(rs(17) - 1)).toBe(16)
+      expect(x.rowAt(rs(17))).toBe(17)
+      expect(x.rowAt(x.projection().length + 5)).toBe(x.rows().length - 1)
    })
 })
 

@@ -795,6 +795,102 @@ describe("browser: the management dialogs", () => {
       }
    })
 
+   // D209: an input at the caret that opens a fold and edits nothing keeps
+   // the caret's line where it was on screen: the lines opened above it move
+   // the view, not the caret. A Backspace at the start of the line after a
+   // fold (cancelled, on the real keyboard), and a word deletion across the
+   // fold, refused: Chrome on Linux ends a word deletion at the line's start,
+   // so it is the input macOS's Option+Backspace makes, sent as events.
+   it("folding: a fold an input opens above the caret leaves the caret's line where it was on screen", async () => {
+      const [page, close] = await open()
+      // The top of the margin's row for document line `line` (1-based).
+      const rowTop = (line: number) =>
+         page.$eval(`${CONFIG} .srr-config-row[data-line="${line}"]`, (e) => e.getBoundingClientRect().top)
+      // The caret at column `col` of the box's line `text`, its row scrolled to mid-view.
+      const caretMid = (text: string, col: number) =>
+         page.$eval(
+            BOX,
+            (e, t, c) => {
+               const box = e as HTMLTextAreaElement
+               const i = box.value.indexOf(`\n${t}\n`) + 1
+               if (i === 0) throw new Error(`the box has no line "${t}"`)
+               box.focus()
+               box.setSelectionRange(i + c, i + c)
+               const lh = parseFloat(getComputedStyle(box).lineHeight)
+               box.scrollTop = box.value.slice(0, i).split("\n").length * lh - box.clientHeight / 2
+            },
+            text,
+            col,
+         )
+      const caretLine = () =>
+         page.$eval(BOX, (e) => {
+            const t = e as HTMLTextAreaElement
+            const s = t.value.lastIndexOf("\n", t.selectionStart - 1) + 1
+            return { text: t.value.slice(s, t.value.indexOf("\n", s)), col: t.selectionStart - s }
+         })
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await marginDrawn(page)
+         // A section at the document's end whose block "  y:" holds 40 lines,
+         // then "  z: 1", with comment lines under it so it can sit mid-view.
+         const body = Array.from({ length: 40 }, (_, i) => `    a${i}: 1\n`).join("")
+         await page.$eval(
+            BOX,
+            (e, b) => {
+               const t = e as HTMLTextAreaElement
+               t.value += `x:\n  y:\n${b}  z: 1\n` + "#\n".repeat(60)
+               t.dispatchEvent(new Event("input", { bubbles: true }))
+            },
+            body,
+         )
+         const unfolded = await $value(page, BOX)
+         // Folded on the real keyboard, the caret inside the block.
+         await selectIn(page, "\n    a0: 1\n", 1, 0)
+         await chord(page, ["Control", "Shift"], "BracketLeft")
+         expect(await $value(page, BOX)).not.toContain("    a0: 1")
+         const zRow = await rowOf(page, "  z: 1")
+         await caretMid("  z: 1", 0)
+         await frames(page)
+         const zLine = await page.$eval(`${CONFIG} .srr-config-row[data-row="${zRow}"]`, (e) =>
+            Number(e.getAttribute("data-line")),
+         )
+         const before = await rowTop(zLine)
+
+         // Backspace at the line's start: cancelled, the fold opens above.
+         await page.keyboard.press("Backspace")
+         await frames(page)
+         expect(await $value(page, BOX)).toBe(unfolded)
+         expect(await caretLine()).toEqual({ text: "  z: 1", col: 0 })
+         expect(Math.abs((await rowTop(zLine)) - before)).toBeLessThanOrEqual(1)
+
+         // Folded again; a word deletion from "  |z" back over the fold's
+         // line break is refused, and the fold opens above.
+         await selectIn(page, "\n    a0: 1\n", 1, 0)
+         await chord(page, ["Control", "Shift"], "BracketLeft")
+         expect(await $value(page, BOX)).not.toContain("    a0: 1")
+         await caretMid("  z: 1", 2)
+         await frames(page)
+         const again = await rowTop(zLine)
+         await page.$eval(BOX, (e) => {
+            const t = e as HTMLTextAreaElement
+            const caret = t.selectionStart
+            const from = t.value.lastIndexOf("  y:\n", caret) + "  y".length
+            const init = { inputType: "deleteWordBackward", bubbles: true }
+            if (t.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }))) {
+               t.setRangeText("", from, caret, "end")
+               t.dispatchEvent(new InputEvent("input", init))
+            }
+         })
+         await frames(page)
+         expect(await $value(page, BOX)).toBe(unfolded)
+         expect(await caretLine()).toEqual({ text: "  z: 1", col: 2 })
+         expect(Math.abs((await rowTop(zLine)) - again)).toBeLessThanOrEqual(1)
+      } finally {
+         await close()
+      }
+   })
+
    // D209: a fold's hint starts one character after its folded line's real
    // end, wherever the line's glyphs put that end. It follows a hidden copy of
    // the line's text in the box's font; a count of code points times the
