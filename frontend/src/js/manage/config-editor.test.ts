@@ -815,19 +815,19 @@ describe("read-only, load", () => {
    })
 })
 
-describe("layout", () => {
-   // jsdom has no layout: give the box a size, a line height, a padding and a character width.
-   function sized(h: number): void {
-      Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => h })
-      Object.defineProperty(ed.box, "clientWidth", { configurable: true, get: () => 300 })
-      ed.box.style.lineHeight = "20px"
-      ed.box.style.paddingTop = "4px"
-      ed.box.style.paddingLeft = "6px"
-      const probe = ed.el.querySelector<HTMLElement>(".srr-config-probe")!
-      expect(probe.textContent!.length).toBe(64)
-      probe.getBoundingClientRect = () => ({ width: 64 * 8 }) as DOMRect
-   }
+// jsdom has no layout: give the box a size, a line height, a padding and a character width.
+function sized(h: number): void {
+   Object.defineProperty(ed.box, "clientHeight", { configurable: true, get: () => h })
+   Object.defineProperty(ed.box, "clientWidth", { configurable: true, get: () => 300 })
+   ed.box.style.lineHeight = "20px"
+   ed.box.style.paddingTop = "4px"
+   ed.box.style.paddingLeft = "6px"
+   const probe = ed.el.querySelector<HTMLElement>(".srr-config-probe")!
+   expect(probe.textContent!.length).toBe(64)
+   probe.getBoundingClientRect = () => ({ width: 64 * 8 }) as DOMRect
+}
 
+describe("layout", () => {
    it("places rows and hints on the box's lines, and moves them with its scroll", () => {
       sized(200)
       ed.expandAll()
@@ -1164,5 +1164,395 @@ describe("layout", () => {
       expect(ed.folded()).not.toContain(706)
       expect(ed.box.scrollTop).toBe(106 * 20 - 100)
       expect(ed.box.value.slice(ed.box.selectionStart)).toMatch(/^ {4}title: Feed 100\n/)
+   })
+})
+
+// D214: the hooks the editor's assists (colors, live errors, the value box,
+// suggestions, the documentation cards) are views over, so none of them edits the editor itself.
+// D209's invariants hold through them: only replace, the operator's explicit action, replaces a span
+// holding hidden lines, as one undo step.
+describe("the hooks (D214)", () => {
+   it("exposes the main, the overlay and the margin", () => {
+      expect(ed.main.matches(".srr-config-editor > div.srr-config-main")).toBe(true)
+      expect(ed.main.contains(ed.box)).toBe(true)
+      expect(ed.overlay.matches(".srr-config-main > div.srr-config-overlay")).toBe(true)
+      expect(ed.margin.matches(".srr-config-editor > div.srr-config-margin")).toBe(true)
+   })
+
+   it("replace through a fold: one step, whose undo restores the document byte for byte and the folds it opened", () => {
+      arrow(10).click() // "transforms:" folded over "  deals:", itself folded
+      const folds = ed.folded()
+      expect(folds).toContain(10)
+      expect(folds).toContain(11)
+      let changes = 0
+      ed.onChange(() => changes++)
+      // deals' block (lines 11–17, hidden) replaced by a literal block.
+      const from = lineStart(10) + "  deals:".length
+      const to = lineStart(17) + lines[17].length
+      const block = " |\n    prompt: |\n      # Output\n      - two\n    template: |\n      <p>{{title}}</p>"
+      const want = DOC.slice(0, from) + block + DOC.slice(to)
+      ed.replace(from, to, block)
+      expect(ed.text()).toBe(want)
+      expect(changes).toBe(1)
+      // The caret after the inserted text, shown.
+      expect(ed.box.selectionStart).toBe(ed.box.selectionEnd)
+      expect(toDoc(ed.box.selectionStart)).toBe(from + block.length)
+      expect(ed.caret()).toBe(from + block.length)
+      // It opened the two folds it crossed; the folds below it moved up two lines.
+      expect(ed.folded()).toEqual(folds.filter((l) => l < 10).concat(folds.filter((l) => l > 11).map((l) => l - 2)))
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual(folds)
+      expect(changes).toBe(2)
+      inv()
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(want)
+      expect(changes).toBe(3)
+      inv()
+      // A fold change since the replace (Expand all) stays: the undo closes only the two it opened.
+      ed.expandAll()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual([10, 11])
+      expect(changes).toBe(4)
+      inv()
+      // A redo records what it opens itself: with "transforms:" open, only "  deals:".
+      arrow(10).click()
+      expect(ed.folded()).toEqual([11])
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(want)
+      expect(ed.folded()).toEqual([])
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual([11])
+      inv()
+      // One step: one undo takes it all back, and there is nothing before it.
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(changes).toBe(6)
+   })
+
+   it("replace writes its line breaks as \\n, so a text that differs from the span only by them is no change", () => {
+      let changes = 0
+      ed.onChange(() => changes++)
+      const v = lineStart(3)
+      // "version: 1\n" is lines[3] and its break.
+      ed.replace(v, lineStart(4), "version: 1\r\n")
+      expect(ed.text()).toBe(DOC)
+      expect(changes).toBe(0)
+      ed.replace(v, lineStart(4), "version: 2\r\nlabel: a\rnote: b\n")
+      expect(ed.text()).toBe(DOC.replace("version: 1\n", "version: 2\nlabel: a\nnote: b\n"))
+      expect(ed.text()).not.toContain("\r")
+      expect(ed.caret()).toBe(v + "version: 2\nlabel: a\nnote: b\n".length)
+      expect(changes).toBe(1)
+      inv()
+   })
+
+   it("replace is refused while read-only and during a composition, and writes nothing for the same text", () => {
+      let changes = 0
+      ed.onChange(() => changes++)
+      const v = lineStart(3) + "version: ".length
+      ed.setReadOnly(true)
+      ed.replace(v, v + 1, "2")
+      expect(ed.text()).toBe(DOC)
+      ed.setReadOnly(false)
+      ed.replace(v, v + 1, "1")
+      expect(ed.text()).toBe(DOC)
+      ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))
+      const during = ed.box.value
+      ed.replace(v, v + 1, "2")
+      expect(ed.box.value).toBe(during)
+      ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }))
+      expect(ed.text()).toBe(DOC)
+      expect(changes).toBe(0)
+      // Nothing recorded either.
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      expect(ctrl("z")).toBe(false)
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   it("track follows a line through edits, undo and redo; -1 once deleted, and after a load", () => {
+      const at = ed.track(35) // "  # conflict: the store removed this entry", after feed 0's fold
+      const version = ed.track(3)
+      expect(at()).toBe(35)
+      // Two lines pasted above it, at its start (after the fold's run).
+      caret(rowStart(17))
+      expect(paste(ed.box, "a\nb\n")).toBe(true)
+      expect(ed.text().split("\n")[37]).toBe(lines[35])
+      expect(at()).toBe(37)
+      expect(version()).toBe(3)
+      expect(ctrl("z")).toBe(false)
+      expect(at()).toBe(35)
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(at()).toBe(37)
+      // The line deleted with its line break: its row selected whole, then Backspace.
+      const r = ed.box.value.split("\n").indexOf(lines[35])
+      ed.box.setSelectionRange(rowStart(r), rowStart(r + 1))
+      expect(backspace(ed.box)).toBe(true)
+      expect(ed.text()).not.toContain(lines[35])
+      expect(at()).toBe(-1)
+      // Undone, the line is back; a deleted line stays deleted.
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toContain(lines[35])
+      expect(at()).toBe(-1)
+      expect(version()).toBe(3)
+      ed.load(DOC)
+      expect(version()).toBe(-1)
+   })
+
+   it("track: a line joined to the one above follows its text; a line emptied stays", () => {
+      const url = ed.track(32) // "    url: https://a.example.com/feed", hidden in feed 0's fold
+      const title = ed.track(31)
+      // Its line break before it removed (through replace, the folded lines included): it joins line 31.
+      ed.replace(lineStart(32) - 1, lineStart(32), " ")
+      expect(url()).toBe(31)
+      expect(title()).toBe(31)
+      ed.load(DOC)
+      const t = ed.track(31)
+      // Its text removed, its line breaks kept: the line is still there.
+      ed.replace(lineStart(31), lineStart(32) - 1, "")
+      expect(t()).toBe(31)
+      // A replace over a block deletes the lines inside it, not the line it starts on.
+      ed.load(DOC)
+      const deals = ed.track(10)
+      const prompt = ed.track(11)
+      const tail = ed.track(18)
+      ed.replace(lineStart(10) + "  deals:".length, lineStart(17) + lines[17].length, " x")
+      expect([deals(), prompt(), tail()]).toEqual([10, -1, 11])
+   })
+
+   it("caret and rowLine: the caret's document offset, and the line each box row shows", () => {
+      ed.expandAll()
+      arrow(5).click() // "recipes:" (line 4) folded: lines 5–8 hidden
+      expect(ed.folded()).toEqual([5])
+      const p = ed.box.value.indexOf(lines[12]) + 3
+      caret(p)
+      expect(ed.caret()).toBe(lineStart(12) + 3)
+      const row = ed.box.value.slice(0, p).split("\n").length - 1
+      expect(row).toBe(8)
+      expect(ed.rowLine(row)).toBe(12)
+      expect(ed.rowLine(4)).toBe(4)
+      expect(ed.rowLine(5)).toBe(9)
+      // The selection's end, whatever its direction.
+      ed.box.setSelectionRange(0, p, "backward")
+      expect(ed.caret()).toBe(lineStart(12) + 3)
+      // The end row under a hidden last line shows no line, nor does a row past the box's.
+      ed.load("a:\n  b")
+      ed.collapseAll()
+      expect([ed.rowLine(0), ed.rowLine(1), ed.rowLine(2), ed.rowLine(-1)]).toEqual([0, -1, -1, -1])
+   })
+
+   it("onDraw and onPlace fire on load, on scroll and on a resize; each returns its unsubscribe", () => {
+      const draws: [number, number][] = []
+      const places: [number, number][] = []
+      ed.onDraw(() => draws.push(ed.drawnRows()))
+      const off = ed.onPlace((top, left) => places.push([top, left]))
+      // With no size and no ResizeObserver (jsdom) every row is drawn.
+      ed.load(bigDoc(200))
+      ed.expandAll()
+      expect(draws.at(-1)).toEqual([0, 5 + 200 * 7])
+      expect(places.at(-1)).toEqual([0, 0])
+      sized(200)
+      ed.expandAll() // drawn at its size: rows 0–59
+      draws.length = 0
+      places.length = 0
+      // A scroll out of the rows drawn draws them anew; one inside them only places them.
+      ed.box.scrollTop = 20 * 500
+      ed.box.scrollLeft = 7
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(draws).toEqual([[449, 559]])
+      expect(places).toEqual([[10000, 7]])
+      ed.box.scrollTop = 20 * 501
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(draws.length).toBe(1)
+      expect(places).toEqual([
+         [10000, 7],
+         [10020, 7],
+      ])
+      off()
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(places.length).toBe(2)
+      // On a resize: the ResizeObserver's redraw.
+      let resized = (): void => {}
+      vi.stubGlobal(
+         "ResizeObserver",
+         class {
+            constructor(cb: () => void) {
+               resized = cb
+            }
+            observe(): void {}
+            disconnect(): void {}
+         },
+      )
+      const e = foldEditor()
+      document.body.append(e.el)
+      try {
+         const seen: string[] = []
+         e.onDraw(() => seen.push(`draw ${e.drawnRows().join("-")}`))
+         e.onPlace((top) => seen.push(`place ${top}`))
+         e.load(bigDoc(200))
+         e.expandAll()
+         expect(seen).toEqual([]) // no height: nothing drawn
+         Object.defineProperty(e.box, "clientHeight", { configurable: true, get: () => 200 })
+         e.box.style.lineHeight = "20px"
+         resized()
+         expect(seen).toEqual(["place 0", "draw 0-59"])
+      } finally {
+         vi.unstubAllGlobals()
+         e.dispose()
+         e.el.remove()
+      }
+   })
+
+   it("hintOf: the drawn ⋯ hint of the fold hiding a line, its outermost; null for a line shown or a hint not drawn", () => {
+      ed.expandAll()
+      arrow(5).click() // lines 5–8 hidden by the fold of line 4
+      expect(ed.hintOf(6)).toBe(hint(5))
+      expect(ed.hintOf(8)).toBe(hint(5))
+      expect(ed.hintOf(4)).toBeNull() // the folded line itself shows
+      expect(ed.hintOf(2)).toBeNull()
+      expect(ed.hintOf(-1)).toBeNull()
+      expect(ed.hintOf(999)).toBeNull()
+      // Folds inside folds: the outermost's hint, the one drawn.
+      ed.load(DOC)
+      expect(ed.hintOf(32)).toBe(hint(31))
+      arrow(30).click() // "feeds:" folded over feed 0's fold
+      expect(ed.hintOf(32)).toBe(hint(30))
+      // A hint redrawn is the new element.
+      const was = ed.hintOf(32)
+      ed.box.scrollTop = 0
+      ed.expandAll()
+      ed.collapseAll()
+      expect(ed.hintOf(32)).not.toBe(was)
+      expect(ed.hintOf(32)).toBe(hint(30))
+      // Only the rows in view and 50 around them are drawn: feed i is row 5 + i, its line 5 + 7i.
+      sized(200)
+      ed.load(bigDoc(200))
+      const feed = (i: number): number => 5 + 7 * i
+      expect(ed.hintOf(feed(1) + 1)).toBe(hint(feed(1) + 1))
+      expect(hint(feed(150) + 1)).toBeNull()
+      expect(ed.hintOf(feed(150) + 1)).toBeNull()
+   })
+
+   it("geometry, caretBox and posAt by the geometry where nothing is laid out (jsdom)", () => {
+      sized(400)
+      ed.expandAll()
+      expect(ed.geometry()).toEqual({ lh: 20, padTop: 4, padLeft: 6, cw: 8 })
+      // The caret at column 6 of line 12 ("      # Output"), row 12 with nothing folded.
+      caret(rowStart(12) + 6)
+      ed.box.scrollTop = 30
+      ed.box.scrollLeft = 5
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(ed.caretBox()).toEqual({ x: 6 + 6 * 8 - 5, y: 4 + 12 * 20 - 30, h: 20 })
+      // A client point: the box's client area is at 0, 0 in jsdom.
+      const at = (row: number, col: number): [number, number] => [6 + col * 8 - 5, 4 + row * 20 + 10 - 30]
+      expect(ed.posAt(...at(12, 8.5))).toBe(lineStart(12) + 8)
+      expect(ed.posAt(...at(12, 0.2))).toBe(lineStart(12))
+      // Line 3 is "version: 1": right of its end by less than half a character, its end; more, null.
+      expect(ed.posAt(...at(3, 10.4))).toBe(lineStart(3) + 10)
+      expect(ed.posAt(...at(3, 10.6))).toBeNull()
+      // Left of the box (the margin) and above or below its client area.
+      expect(ed.posAt(-3, 50)).toBeNull()
+      expect(ed.posAt(50, -3)).toBeNull()
+      expect(ed.posAt(50, 400)).toBeNull()
+      // Below the last line.
+      ed.load("a: 1\nb: 2")
+      expect(ed.posAt(6 + 8 * 0.5, 4 + 20 * 1.5)).toBe(lineStart(1, "a: 1\nb: 2"))
+      expect(ed.posAt(6 + 8 * 0.5, 4 + 20 * 2.5)).toBeNull()
+      // Through folds: the row's line.
+      ed.load(DOC)
+      const r = ENTRY_ROWS.indexOf(35)
+      expect(ed.posAt(6 + 8 * 4.5, 4 + 20 * r + 10)).toBe(lineStart(35) + 4)
+   })
+
+   it("onChange after each document change, onCaret after the selection may have moved, onComposition around one", () => {
+      const log: string[] = []
+      ed.onChange(() => log.push("change"))
+      ed.onCaret(() => log.push("caret"))
+      ed.onComposition((on) => log.push(on ? "composing" : "composed"))
+      const take = (): string[] => log.splice(0)
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      expect(take()).toEqual(["change", "caret"])
+      ctrl("z")
+      expect(take()).toEqual(["change", "caret"])
+      ctrl("z", { shiftKey: true })
+      expect(take()).toEqual(["change", "caret"])
+      compose(ed.box, "漢字")
+      expect(take()).toEqual(["composing", "change", "caret", "composed"])
+      // The selection moved by a key, a pointer or a selection: a caret event, no change.
+      ed.box.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowLeft" }))
+      ed.box.dispatchEvent(new Event("pointerup", { bubbles: true }))
+      ed.box.dispatchEvent(new Event("select", { bubbles: true }))
+      expect(take()).toEqual(["caret", "caret", "caret"])
+      // A fold moves the selection's box offsets.
+      arrow(31).click()
+      expect(take()).toEqual(["caret"])
+      // A refused input changes nothing.
+      ed.load(DOC)
+      take()
+      const back = rowStart(17) + 2
+      caret(back)
+      input(ed.box, rowEnd(16) - 1, back, "", "deleteWordBackward")
+      expect(take()).toEqual(["caret"])
+      expect(ed.text()).toBe(DOC)
+      // A replace and a load: each draws (onPlace, then onDraw) before its onChange.
+      ed.onDraw(() => log.push("draw"))
+      ed.onPlace(() => log.push("place"))
+      ed.replace(0, 1, "%")
+      expect(take()).toEqual(["place", "draw", "change", "caret"])
+      ed.load(DOC)
+      expect(take()).toEqual(["place", "draw", "change", "caret"])
+   })
+
+   it("an unsubscribe drops its listener, dispose every one; a listener that throws stops neither the editor nor the others", () => {
+      const log: string[] = []
+      const offs = [
+         ed.onChange(() => log.push("change")),
+         ed.onCaret(() => log.push("caret")),
+         ed.onDraw(() => log.push("draw")),
+         ed.onPlace(() => log.push("place")),
+         ed.onComposition(() => log.push("composition")),
+      ]
+      offs.forEach((off) => off())
+      caret(rowEnd(3))
+      typeText(ed.box, "x")
+      compose(ed.box, "k")
+      ed.box.dispatchEvent(new Event("scroll"))
+      expect(log).toEqual([])
+      // A listener's error is reported (reportError), not thrown through the editor.
+      const errors: unknown[] = []
+      const report = (e: ErrorEvent): void => {
+         e.preventDefault()
+         errors.push(e.error)
+      }
+      window.addEventListener("error", report)
+      try {
+         ed.onChange(() => {
+            throw new Error("boom")
+         })
+         ed.onChange(() => log.push("change"))
+         typeText(ed.box, "y")
+         expect(ed.text()).toBe(DOC.replace("version: 1", "version: 1xky"))
+         expect(log).toEqual(["change"])
+         inv()
+         expect(errors.map((e) => (e as Error).message)).toEqual(["boom"])
+      } finally {
+         window.removeEventListener("error", report)
+      }
+      // Disposed: no listener is called any more, and no line is followed.
+      ed.onCaret(() => log.push("caret"))
+      const at = ed.track(4)
+      ed.dispose()
+      expect(at()).toBe(-1)
+      log.length = 0
+      typeText(ed.box, "z")
+      expect(at()).toBe(-1)
+      ed.load(DOC)
+      expect(log).toEqual([])
    })
 })

@@ -15,12 +15,26 @@
 // all runs over what is left, and the Configuration section renames feed 0
 // twice more: in the whole text, then in the folding editor (a third,
 // discarded edit, and a fourth, undone after its error link, rename nothing).
-import type { Browser, KeyInput, Page } from "puppeteer"
+import type { Browser, Page } from "puppeteer"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, pubDate, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
+import {
+   BOX,
+   CONFIG,
+   arrowAt,
+   chord,
+   clickArrow,
+   clickConfigButton,
+   hintAt,
+   marginDrawn,
+   mountEditor,
+   rowOf,
+   selectIn,
+   type EditorWindow,
+} from "./config-kit"
 import { launchBrowser, waitList, withPage } from "./helpers"
 import { api, frames, mark, openLaneSheet, openPage, openSettings, quiet, since, sleep, waitLogged } from "./kit"
 
@@ -167,71 +181,6 @@ const cardReadouts = (p: Page) =>
          ),
    )
 
-// Settings › Configuration: the section's host, which carries the old
-// dialog's class `config`.
-const CONFIG = `${PAGE} section.srr-settings-section.config`
-// Click the button labelled `label` in the Configuration section.
-const clickConfigButton = (p: Page, label: string) =>
-   p.evaluate(
-      (s, l) => {
-         const btn = [...document.querySelectorAll<HTMLButtonElement>(`${s} button`)].find((b) => b.textContent === l)
-         if (!btn) throw new Error(`the Configuration section has no "${l}" button`)
-         btn.click()
-      },
-      CONFIG,
-      label,
-   )
-// The folding editor (D209): its one box, which shows the document
-// minus its folded lines; the box row whose line is `text` (-1 when none);
-// box row `row`'s margin arrow ("▸" folded, "▾" open, "" none) and its fold
-// hint ("⋯ <title>"), null when the row draws none.
-const BOX = `${CONFIG} textarea.srr-config-text`
-const rowOf = (p: Page, text: string) =>
-   p.$eval(BOX, (e, t) => (e as HTMLTextAreaElement).value.split("\n").indexOf(t), text)
-const arrowAt = (p: Page, row: number) =>
-   p.evaluate(
-      (s, r) => document.querySelector(`${s} .srr-config-row[data-row="${r}"] .srr-config-arrow`)?.textContent ?? null,
-      CONFIG,
-      row,
-   )
-const hintAt = (p: Page, row: number) =>
-   p.evaluate(
-      (s, r) => document.querySelector(`${s} .srr-config-fold-hint[data-row="${r}"]`)?.textContent ?? null,
-      CONFIG,
-      row,
-   )
-// The margin's rows drawn: the editor draws them once its box has a size (its
-// ResizeObserver; a box with no height draws none), in the rendering step
-// before the first paint, so a case that reads the margin first waits for them.
-const marginDrawn = (p: Page) => p.waitForSelector(`${CONFIG} .srr-config-editor .srr-config-row`)
-// The focus in the box, and `len` characters selected from `from` past the
-// start of the box's first `find`.
-const selectIn = (p: Page, find: string, from: number, len: number) =>
-   p.$eval(
-      BOX,
-      (e, f, a, n) => {
-         const t = e as HTMLTextAreaElement
-         const i = t.value.indexOf(f)
-         if (i < 0) throw new Error(`the box has no "${f}"`)
-         t.focus()
-         t.setSelectionRange(i + a, i + a + n)
-      },
-      find,
-      from,
-      len,
-   )
-// A mouse click on box row `row`'s arrow. The editor draws its rows anew on
-// every redraw (its first ResizeObserver callback included, just after it
-// mounts), so the click goes to where the arrow is once the frames settle,
-// not to an element handle a redraw may have replaced.
-const clickArrow = async (p: Page, row: number) => {
-   await frames(p)
-   const at = await p.$eval(`${CONFIG} .srr-config-row[data-row="${row}"] .srr-config-arrow`, (e) => {
-      const r = e.getBoundingClientRect()
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-   })
-   await p.mouse.click(at.x, at.y)
-}
 // The height of the box's lines (its scrollHeight less its padding, measured
 // with the box shorter than its text: a box taller than its text has its own
 // height as its scrollHeight), its rows, and its computed line height.
@@ -245,12 +194,6 @@ const linesHeight = (p: Page) =>
       t.style.height = was
       return { tall, rows: t.value.split("\n").length, lh: parseFloat(cs.lineHeight) }
    })
-// `key` pressed on the real keyboard with `mods` held.
-const chord = async (p: Page, mods: KeyInput[], key: KeyInput) => {
-   for (const m of mods) await p.keyboard.down(m)
-   await p.keyboard.press(key)
-   for (const m of [...mods].reverse()) await p.keyboard.up(m)
-}
 // The editor fills the section, and the section the page's main below its
 // heading, to its padding (D206): as wide as the main (no 60rem
 // cap), down to its foot, the main not scrolling, Review changes on screen.
@@ -1138,6 +1081,154 @@ describe("browser: the management dialogs", () => {
          expect(ends.rows).toBeGreaterThan(1500)
          expect(ends.row).not.toBeNull()
          expect(Math.abs(ends.row! - ends.line)).toBeLessThanOrEqual(1.5)
+      } finally {
+         await close()
+      }
+   })
+
+   // D214: the editor's posAt gives the character under a
+   // viewport point where the layout puts it, not where a count of code points
+   // would: on an ASCII line and on a line of CJK glyphs and emoji (fallback
+   // fonts), on rows past a folded block, the box scrolled down and sideways.
+   // Each character's place is measured apart in the box's font (as the hint
+   // case does), and checked against the box's own layout: a real click left of
+   // a character's middle puts the caret before it. caretBox there is that
+   // caret's place, in .srr-config-main's pixels.
+   it("the editor's posAt finds the character under a point, wide glyphs and emoji included", async () => {
+      const [page, close] = await open()
+      const ascii = "ascii: plain text here"
+      const wide = "wide: 🔥日本🔥 x 日本語 end"
+      const lines = [
+         ...Array.from({ length: 20 }, (_, i) => `k${i}: 1`),
+         "a:",
+         "  b: 1",
+         "  c: 2",
+         ascii,
+         wide,
+         "long: " + "x".repeat(300),
+         ...Array.from({ length: 40 }, (_, i) => `z${i}: 1`),
+      ]
+      const text = lines.join("\n") + "\n"
+      const lineStart = (l: number) => lines.slice(0, l).join("\n").length + (l > 0 ? 1 : 0)
+      // Each character of box row `row` (its text `t`): its offset, its left
+      // edge and width in viewport pixels, and the row's middle.
+      const chars = (row: number, t: string) =>
+         page.evaluate(
+            (s, row, t) => {
+               const box = document.querySelector<HTMLTextAreaElement>(`${s} textarea.srr-config-text`)!
+               const ed = (window as unknown as EditorWindow).configEditor
+               const cs = getComputedStyle(box)
+               const probe = document.createElement("span")
+               probe.style.fontFamily = cs.fontFamily
+               probe.style.fontSize = cs.fontSize
+               probe.style.fontWeight = cs.fontWeight
+               probe.style.fontStyle = cs.fontStyle
+               probe.style.letterSpacing = cs.letterSpacing
+               probe.style.whiteSpace = "pre"
+               probe.style.position = "absolute"
+               document.body.append(probe)
+               const width = (x: string) => {
+                  probe.textContent = x
+                  return probe.getBoundingClientRect().width
+               }
+               const b = box.getBoundingClientRect()
+               const left = b.left + box.clientLeft + parseFloat(cs.paddingLeft) - box.scrollLeft
+               const { lh } = ed.geometry()
+               const y = b.top + box.clientTop + parseFloat(cs.paddingTop) + (row + 0.5) * lh - box.scrollTop
+               const out: { o: number; x: number; w: number; y: number }[] = []
+               let o = 0
+               for (const ch of t) {
+                  out.push({ o, x: left + width(t.slice(0, o)), w: width(ch), y })
+                  o += ch.length
+               }
+               const end = left + width(t)
+               probe.remove()
+               const view = { from: b.left + box.clientLeft, to: b.left + box.clientLeft + box.clientWidth }
+               return { out, end, view, margin: b.left - 4 }
+            },
+            CONFIG,
+            row,
+            t,
+         )
+      const posAt = (x: number, y: number) =>
+         page.evaluate((x, y) => (window as unknown as EditorWindow).configEditor.posAt(x, y), x, y)
+      try {
+         await openSettings(page, "config")
+         await page.waitForSelector(`${CONFIG} .srr-config-editor`)
+         await mountEditor(page, text)
+         // "a:" folded: its two lines hidden, so the box row of line l past it is l − 2.
+         const geo = await page.evaluate(() => {
+            const ed = (window as unknown as EditorWindow).configEditor
+            ed.collapseAll()
+            ed.box.scrollTop = 18 * ed.geometry().lh
+            ed.box.scrollLeft = 2.5 * ed.geometry().cw
+            return { ...ed.geometry(), top: ed.box.scrollTop, left: ed.box.scrollLeft }
+         })
+         expect(geo.top).toBeGreaterThan(0)
+         expect(geo.left).toBeGreaterThan(0)
+         await frames(page)
+         for (const [line, t] of [
+            [23, ascii],
+            [24, wide],
+         ] as const) {
+            const row = line - 2
+            const m = await chars(row, t)
+            const shown = m.out.filter((c) => c.x + c.w / 2 >= m.view.from && c.x + c.w / 2 < m.view.to)
+            expect(shown.length, t).toBeGreaterThan(10)
+            for (const c of shown) {
+               const what = `${t}: ${[...t.slice(c.o)][0]} at ${c.o}`
+               expect(await posAt(c.x + c.w / 2, c.y), what).toBe(lineStart(line) + c.o)
+               // The box's own layout agrees: a click left of the middle puts the caret before it.
+               await page.mouse.click(c.x + c.w / 4, c.y)
+               const at = await page.$eval(BOX, (e) => {
+                  const box = e as HTMLTextAreaElement
+                  return { sel: box.selectionStart, row: box.value.slice(0, box.selectionStart).split("\n").length - 1 }
+               })
+               expect(at.row, what).toBe(row)
+               expect(
+                  at.sel -
+                     (await page.$eval(
+                        BOX,
+                        (e, r) => (e as HTMLTextAreaElement).value.split("\n").slice(0, r).join("\n").length + 1,
+                        row,
+                     )),
+                  what,
+               ).toBe(c.o)
+               // caretBox is that caret's place in .srr-config-main's pixels.
+               const cb = await page.evaluate((s) => {
+                  const main = document.querySelector(`${s} .srr-config-main`)!
+                  const r = main.getBoundingClientRect()
+                  const box = (window as unknown as EditorWindow).configEditor.caretBox()
+                  return { x: box.x + r.left + main.clientLeft, y: box.y + r.top + main.clientTop, h: box.h }
+               }, CONFIG)
+               expect(Math.abs(cb.x - c.x), what).toBeLessThanOrEqual(1)
+               expect(Math.abs(cb.y + cb.h / 2 - c.y), what).toBeLessThanOrEqual(1)
+            }
+            // Right of the line's end: within half a character its end, further null.
+            const y = m.out[0].y
+            expect(await posAt(m.end + geo.cw * 0.3, y)).toBe(lineStart(line) + t.length)
+            expect(await posAt(m.end + geo.cw * 0.8, y)).toBeNull()
+            // In the margin: null.
+            expect(await posAt(m.margin, y)).toBeNull()
+         }
+         // The wide row scrolled more than half out at the top: its middle is off the box, and
+         // the point's own height is what finds the character.
+         const half = await page.evaluate(() => {
+            const ed = (window as unknown as EditorWindow).configEditor
+            const { lh, padTop } = ed.geometry()
+            ed.box.scrollTop = Math.round(padTop + 22.7 * lh)
+            return { lh, top: padTop + 22 * lh - ed.box.scrollTop }
+         })
+         expect(half.top).toBeLessThan(-half.lh / 2)
+         await frames(page)
+         const m = await chars(22, wide)
+         const shown = m.out.filter((c) => c.x + c.w / 2 >= m.view.from && c.x + c.w / 2 < m.view.to)
+         expect(shown.length).toBeGreaterThan(10)
+         for (const c of shown) {
+            // The middle of the row's part on screen.
+            const y = c.y - half.top / 2
+            expect(await posAt(c.x + c.w / 2, y), `${[...wide.slice(c.o)][0]} at ${c.o}`).toBe(lineStart(24) + c.o)
+         }
       } finally {
          await close()
       }
