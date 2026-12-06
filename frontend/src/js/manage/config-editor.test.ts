@@ -1613,16 +1613,16 @@ describe("the scope", () => {
       expect(log.splice(0)).toEqual(["scope", "caret"])
       expect(ed.text()).toBe(DOC)
       sinv()
-      const t = ed.box.value.indexOf("Alpha")
+      const t = ed.box.value.indexOf("id: 0")
       ed.box.setSelectionRange(t, t + 5)
       const at = toDoc(t)
       ed.leave()
       expect(ed.scope()).toBeNull()
       expect(log.splice(0)).toEqual(["scope", "caret"])
-      expect(selected()).toBe("Alpha")
+      expect(selected()).toBe("id: 0")
       expect(toDoc(ed.box.selectionStart)).toBe(at)
-      // The entered line stays unfolded; every other fold is as it was.
-      expect(ed.folded()).toEqual(ENTRY_FOLDS.filter((l) => l !== 30).map((l) => l + 1))
+      // The entered line, which its entry unfolded, folds again: every fold is as it was.
+      expect(ed.folded()).toEqual(ENTRY_FOLDS.map((l) => l + 1))
       inv()
       // Nothing to leave, a line out of range: nothing happens.
       ed.leave()
@@ -1634,12 +1634,12 @@ describe("the scope", () => {
    it("leave keeps the selection, collapsing an end a fold hides, and puts the head on top", () => {
       sized(200)
       ed.enter(36)
-      let t = ed.box.value.indexOf("b.example.com")
-      ed.box.setSelectionRange(t, t + 13)
+      let t = ed.box.value.indexOf("id: 12")
+      ed.box.setSelectionRange(t, t + 6)
       ed.box.scrollLeft = 9
       ed.leave()
       inv()
-      expect(selected()).toBe("b.example.com")
+      expect(selected()).toBe("id: 12")
       // The head's row (18 with the entries folded) on top of the view; the sideways scroll kept.
       expect(ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="37"]')!.dataset.row).toBe("18")
       expect(ed.box.scrollTop).toBe(4 + 18 * 20)
@@ -1657,6 +1657,31 @@ describe("the scope", () => {
       expect(toDoc(ed.box.selectionStart)).toBe(lineStart(29) + "feeds:".length)
       expect(ed.el.querySelector<HTMLElement>('.srr-config-row[data-line="30"]')!.dataset.row).toBe("9")
       expect(ed.box.scrollTop).toBe(4 + 9 * 20)
+   })
+
+   // Leaving folds again the head line its entry unfolded (D215): the view returns as it
+   // was, and a selection end the fold hides collapses as folding does.
+   it("enter then leave gives the root back as it was, the entered entry folded again", () => {
+      const root = ed.box.value
+      ed.enter(30)
+      ed.leave()
+      expect(ed.box.value).toBe(root)
+      // Through a parent entered from the entry, as Escape climbs: the entry folds again when its
+      // scope goes, the parent (open at the root) stays open.
+      ed.enter(30)
+      ed.enter(29)
+      expect(ed.box.value).toBe(["feeds:", "  - id: 0", lines[35], "  - id: 12", "  - title: Gamma", ""].join("\n"))
+      ed.leave()
+      expect(ed.box.value).toBe(root)
+      // A selection inside the entry collapses to the end of its first line.
+      ed.enter(30)
+      const t = ed.box.value.indexOf("Alpha")
+      ed.box.setSelectionRange(t, t + 5)
+      ed.leave()
+      expect(ed.box.value).toBe(root)
+      expect(selected()).toBe("")
+      expect(toDoc(ed.box.selectionStart)).toBe(lineStart(30) + lines[30].length)
+      inv()
    })
 
    it("Enter at a section's last line keeps the new line in view", () => {

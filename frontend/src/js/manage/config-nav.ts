@@ -1,0 +1,572 @@
+// manage/config-nav.ts — the configuration editor's navigation (D215): the folding editor
+// (config-editor.ts, D209) moves through the YAML document like a directory. A click on a field's name, or
+// on a list entry's dash, shows that section alone (the editor's scope) or opens that value raw in the
+// editor's place (config-value-view.ts); a path above names the place and climbs back; F2 and Escape
+// drive it from the keyboard. What a position opens is config-doors.ts's; this module acts on it.
+//
+// The DOM: nav.srr-config-path[aria-label="Configuration path"] holds the steps (below), and
+// div.srr-config-field the levels' elements, the document editor's first; only the top level's shows, the
+// ones below it stay mounted, hidden, so a value's way back finds its editor as it left it.
+//
+// The levels, a stack. Level 0 is the document's editor, with a section path ([] at its root). Opening a
+// value pushes a level: a ValueView over the level below, which it writes into when it is left. A view of
+// a `yaml` node (a transform's spec) holds a nested editor, which is an editor level of its own: doors on
+// its box, its own section path, over the node's `yaml` schema, and its description naming its keys
+// (NESTED_KEYS). Every editor level runs the same code (mount): the doors, the hover, the keys and the
+// hooks below. The scroll of the level below is saved when a value opens over it, since a hidden box
+// loses its scroll in a browser.
+//
+// Doors. A click on an editor level's box acts when it is a plain click: detail 1 (a double click's first
+// click only), button 0, no Shift, Alt, Ctrl or Meta, the box neither composing nor read-only, its
+// selection collapsed, and the preceding mousedown's posAt the same offset as the click's (a drag, or a
+// press and release on two characters, is not one). That offset goes through doorAt: a section door
+// enters its line (the editor's enter), a value door opens a value level, a select door selects its
+// scalar (select(sc.from, sc.to)), so typing replaces it. The browser's own caret placement on the press
+// is left alone, so a drag, Shift+click and Alt+click are the browser's, and a click off a door only
+// places the caret.
+//
+// Hover. A pointermove over an editor level's box with no button and no modifier (Shift, Alt, Ctrl, Meta)
+// held, not composing and not read-only puts the door under posAt on the paint (setDoor: its underline)
+// and the class srr-config-on-door on the editor's element (the pointer cursor, manage.css). Both clear
+// when no door is under the pointer, on pointerleave, on every change, every scope move and every
+// placement (onPlace: a scroll, a redraw, which move the text from under a pointer at rest) of that
+// editor, on a composition, and on a modifier's keydown anywhere in the document (a modified click is
+// not a door's: Alt+click is the caret's).
+//
+// Keys, from a bubble-phase keydown on the level's element, with no modifier and not composing (the
+// assists claim theirs in the capture phase on the editor's element, so a popup's or a card's Escape never
+// reaches this one). Claiming is preventDefault and stopPropagation.
+//   - F2: on an editor level, the door of the caret's line (doorOfLine: the click's door of its key or
+//     its dash area, so F2 on a value's text opens its field); nothing, unclaimed, for none or while
+//     read-only. On a raw value level it leaves the value.
+//   - Escape: a raw value leaves. An editor level in a section climbs to the parent path, the section's
+//     path less its last segment: headOf's line for it entered, or for [] (or no line) the root (leave).
+//     A nested editor at its root leaves its value (the spec). Level 0 at its root does not claim it:
+//     the page's Escape.
+//
+// Leaving a value (Escape, F2 in a raw value, a path step, closeValues) runs its commit() when it is
+// pending (an unchanged value has nothing to write, and one holding a carriage return opens read-only and
+// would refuse for good). "refused" stays, the view's message under the field, and the move stops there.
+// Otherwise the view is disposed and the level popped: the level below shows again, its box focused when
+// the focus was in the value, then its saved scroll put back (after the focus, which may scroll a box to
+// its selection), and the caret where the write left it (replace's: after the written value) or where it
+// was.
+//
+// The path. Its steps are o.root, then the words (config-doors.ts's words: a key as itself, a list item
+// by its label members, else its 1-based index) of level 0's shown path, then, for each value level, of
+// the path shown inside it. Each step is a pair: a level, and a path prefix in that level's document;
+// the value itself is its own level's []. A level's shown path is its section path, or, while a value is
+// open over it, the value's full path in its document (whose earlier segments are this level's places,
+// its last the value's own step). Every step but the last is a button.srr-config-step[type=button]; the
+// last a span.srr-config-step[aria-current=location]; between two, span.srr-config-sep[aria-hidden]
+// holding ›. A value's words are read when it opens (the document under it does not change while it is
+// open); a section's on every draw, so an edited label shows. The steps are drawn again only when they
+// change. Clicking a step closes the value levels above its level, innermost first, stopping at a refusal
+// (the refused view keeps the focus); then, at its level, the place already on show (the one a value was
+// opened from) shows again as Escape leaves it, its box focused, then its saved scroll put back and its
+// caret where it was; any other is entered (headOf(prefix)), or left for [], and that box focused.
+//
+// The hooks of each editor level. onChange: the hover clears; when the change is not a value's own write
+// (commit) and values are open over this level, the text under them moved (a load, a merged text, Apply's
+// redraw) and they are disposed unwritten (their commit would write nothing: config-value-view.ts), a
+// move: when the change drops this level's scope too (every load does), the onScope the editor emits next
+// reports it, so one load is one move; an emptied scope (from === to: Select all, then Delete) climbs as
+// Escape does; otherwise the section path is read again from the head line (pathAt at its own dash,
+// isDash, or else its key) and the path redrawn. onScope: an emptied scope climbs; otherwise the section
+// path is read again ([] once the scope is gone: a load, an undo or a redo outside the span, an error
+// link outside it, leave), and that is a move. onPlace: the hover clears.
+//
+// The box's accessible name. Level 0's is the editor's own (Configuration document (YAML)) at the root,
+// and `<root>: ` followed by its section path in words, joined by ` › `, in a section. A value's label
+// is its full path in words (the outer values' and its own, the root's step left out), joined by ` › `:
+// a raw value's field's, and a nested editor's box's at its root; in a section that box's is the label
+// followed by the section's words. A draw sets a name only when it differs from the box's.
+//
+// The API: editor() is the editor on show (null for a raw value); pending() whether an open value differs
+// from what it opened with; closeValues() leaves every open value, innermost first, and is false (that
+// value staying open) at a refusal; onMove(fn) runs fn synchronously after every move (a section entered
+// or left, a value opened or closed), once per action however many levels it crossed; dispose() disposes
+// every value level unwritten, shows the whole document again (leave) with its box's own name, and stops
+// listening.
+//
+// No member of the document is named here: what a place is comes from the schema passed in.
+
+import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
+import type { FoldEditor } from "./config-editor"
+import type { Paint } from "./config-paint"
+import type { SchemaNode, StepDoc } from "./config-schema"
+import { pathAt, type Seg } from "./config-syntax"
+import { valueView, type Commit, type ValueView } from "./config-value-view"
+import { h } from "./kit"
+
+export interface Nav {
+   el: HTMLElement // nav.srr-config-path[aria-label="Configuration path"]
+   field: HTMLElement // div.srr-config-field: the document editor's el, an opened value's el in its place
+   editor(): FoldEditor | null // the editor on show (the document's, or an opened spec's); null for a raw value
+   pending(): boolean // an open value differs from what it opened with
+   closeValues(): boolean // commit and close every open value, innermost first; false, and stays, at a refusal
+   onMove(fn: () => void): () => void // after every move: a section entered or left, a value opened or closed
+   dispose(): void
+}
+
+const SEP = " › "
+// The modifier keys: one held shows no door, since a modified click is not a door's.
+const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"])
+// A nested editor's keys, after the folding's in its box's description: its doors, Escape and its cards
+// (it has no suggestions).
+const NESTED_KEYS =
+   "Click a field's name to open it; Alt+click places the cursor. F2 opens what is at the cursor and Escape " +
+   "goes back up; Ctrl+Shift+Space says what the field at the cursor does."
+
+// An editor level's editor, its paint, its document's schema, whether it is composing, whether its editor
+// last reported a scope (onScope: a change that drops it reports that next), and the door the hover
+// underlines.
+interface Edit {
+   ed: FoldEditor
+   paint: Paint
+   schema: SchemaNode
+   composing: boolean
+   entered: boolean
+   hover: { from: number; to: number } | null
+}
+
+// One level of the stack: level 0 the document's editor, each one above a value opened from the one below.
+interface Level {
+   el: HTMLElement // what shows in the field
+   edit: Edit | null // null for a raw value
+   view: ValueView | null // null for level 0
+   path: Seg[] // an editor level's section path, [] at its root
+   at: Seg[] // a value level: its path in the level below's document
+   own: string[] // that path in words
+   full: string[] // its full path in words, the outer values' first ([] for level 0)
+   scroll: { top: number; left: number } // its box's, saved when a value opens over it
+   ac: AbortController // its listeners
+   off: (() => void)[] // its hooks
+}
+
+// A step of the path: a place (a path prefix) in one level's document, and its words.
+interface Step {
+   level: number
+   prefix: Seg[]
+   text: string
+}
+
+type ValueDoor = Extract<Door, { kind: "value" }>
+
+const modified = (ev: MouseEvent | KeyboardEvent): boolean => ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
+
+export function navigate(ed: FoldEditor, paint: Paint, o: { schema: SchemaNode; steps: StepDoc[]; root: string }): Nav {
+   const el = h("nav", { class: "srr-config-path", "aria-label": "Configuration path" })
+   const field = h("div", { class: "srr-config-field" }, ed.el)
+   const rootLabel = ed.box.getAttribute("aria-label") ?? ""
+   const levels: Level[] = []
+   const moves = new Set<() => void>()
+   const ac = new AbortController()
+   // A value's commit in flight: the change it writes below is the navigation's own.
+   let writing = false
+   // The actions in flight (batch), and a move one of them owes its end.
+   let depth = 0
+   let owed = false
+   // The steps drawn.
+   let drawn = ""
+   let disposed = false
+
+   const top = (): Level => levels[levels.length - 1]
+
+   // fn as one action: the moves it makes are drawn and reported once, at its end.
+   function batch<T>(fn: () => T): T {
+      depth++
+      try {
+         return fn()
+      } finally {
+         depth--
+         if (depth === 0 && owed) {
+            owed = false
+            draw()
+            emit()
+         }
+      }
+   }
+   function moved(): void {
+      if (depth > 0) owed = true
+      else {
+         draw()
+         emit()
+      }
+   }
+   function emit(): void {
+      for (const fn of [...moves]) {
+         try {
+            fn()
+         } catch (e) {
+            reportError(e)
+         }
+      }
+   }
+
+   function unhover(e: Edit): void {
+      if (e.hover === null) return
+      e.hover = null
+      e.paint.setDoor(null)
+      e.ed.el.classList.remove("srr-config-on-door")
+   }
+
+   // An editor level's section path: [] at its root, else read at its head line's own dash, or its key.
+   function sectionPath(e: Edit): Seg[] {
+      const sc = e.ed.scope()
+      if (sc === null) return []
+      const syn = e.paint.syntax()
+      const L = syn.lines[sc.line]
+      const k = L.tokens.find((t) => t.kind === "key" || isDash(syn.text, t))
+      return k === undefined ? L.path : pathAt(syn, k.from)
+   }
+
+   const doorOf = (e: Edit, pos: number): Door | null =>
+      doorAt(e.paint.syntax(), e.schema, pos, (l) => e.ed.regionEnd(l))
+
+   function push(lv: Level): void {
+      levels.push(lv)
+      lv.el.addEventListener("keydown", (ev) => onKey(lv, ev), { signal: lv.ac.signal })
+      if (lv.edit !== null) mount(lv, lv.edit)
+   }
+
+   // An editor level's doors, hover and hooks.
+   function mount(lv: Level, e: Edit): void {
+      const box = e.ed.box
+      const signal = lv.ac.signal
+      // The offset the last primary press landed on, for the click that ends it.
+      let down: number | null = null
+      box.addEventListener(
+         "mousedown",
+         (ev) => {
+            down = ev.button === 0 ? e.ed.posAt(ev.clientX, ev.clientY) : null
+         },
+         { signal },
+      )
+      box.addEventListener(
+         "click",
+         (ev) => {
+            const at = down
+            down = null
+            if (ev.detail !== 1 || ev.button !== 0 || modified(ev)) return
+            if (lv !== top() || e.composing || box.readOnly || box.selectionStart !== box.selectionEnd) return
+            const pos = e.ed.posAt(ev.clientX, ev.clientY)
+            if (pos === null || pos !== at) return
+            const d = doorOf(e, pos)
+            if (d !== null) batch(() => go(lv, e, d))
+         },
+         { signal },
+      )
+      box.addEventListener(
+         "pointermove",
+         (ev) => {
+            const pos =
+               ev.buttons !== 0 || modified(ev) || e.composing || box.readOnly
+                  ? null
+                  : e.ed.posAt(ev.clientX, ev.clientY)
+            const d = pos === null ? null : doorOf(e, pos)
+            if (d === null) unhover(e)
+            else if (e.hover === null || e.hover.from !== d.from || e.hover.to !== d.to) {
+               e.hover = { from: d.from, to: d.to }
+               e.paint.setDoor(e.hover)
+               e.ed.el.classList.add("srr-config-on-door")
+            }
+         },
+         { signal },
+      )
+      box.addEventListener("pointerleave", () => unhover(e), { signal })
+      lv.off.push(
+         e.ed.onChange(() => changed(lv, e)),
+         e.ed.onScope(() => scoped(lv, e)),
+         // A placement (a scroll, a redraw) moves the text from under a pointer at rest.
+         e.ed.onPlace(() => unhover(e)),
+         e.ed.onComposition((on) => {
+            e.composing = on
+            if (on) unhover(e)
+         }),
+      )
+   }
+
+   function onKey(lv: Level, ev: KeyboardEvent): void {
+      if (ev.defaultPrevented || ev.isComposing || modified(ev)) return
+      if (lv !== top() || lv.edit?.composing === true) return
+      const claimed = ev.key === "Escape" ? batch(() => escape(lv)) : ev.key === "F2" ? batch(() => f2(lv)) : false
+      if (!claimed) return
+      ev.preventDefault()
+      ev.stopPropagation()
+   }
+
+   // Escape: a section climbs; a value (a raw one, a spec at its root) is left; the document's root is the
+   // page's.
+   function escape(lv: Level): boolean {
+      const e = lv.edit
+      if (e !== null && e.ed.scope() !== null) {
+         climb(lv, e)
+         return true
+      }
+      if (lv.view === null) return false
+      leaveTop()
+      return true
+   }
+
+   // F2: a raw value is left; an editor level acts on its caret line's door.
+   function f2(lv: Level): boolean {
+      const e = lv.edit
+      if (e === null) {
+         leaveTop()
+         return true
+      }
+      if (e.ed.box.readOnly) return false
+      const d = doorOfLine(e.paint.syntax(), e.schema, e.ed.caret(), (l) => e.ed.regionEnd(l))
+      if (d === null) return false
+      go(lv, e, d)
+      return true
+   }
+
+   function go(lv: Level, e: Edit, d: Door): void {
+      if (d.kind === "section") e.ed.enter(d.line)
+      else if (d.kind === "select") e.ed.select(d.sc.from, d.sc.to)
+      else open(lv, e, d)
+   }
+
+   // Climbs a section to its parent path in the document: the parent's head line entered, or the root.
+   function climb(lv: Level, e: Edit): void {
+      // Held before entering, so a parent whose scope comes out empty climbs on from it.
+      lv.path = lv.path.slice(0, -1)
+      const line = lv.path.length === 0 ? -1 : headOf(e.paint.syntax(), lv.path)
+      if (line < 0) e.ed.leave()
+      else e.ed.enter(line)
+   }
+
+   // Opens the value a door names, over the level it is on.
+   function open(lv: Level, e: Edit, d: ValueDoor): void {
+      const own = words(e.paint.syntax(), e.schema, d.path)
+      const full = [...lv.full, ...own]
+      const view = valueView(
+         e.ed,
+         { text: e.ed.text(), sc: d.sc, node: d.node },
+         { label: full.join(SEP), steps: o.steps },
+      )
+      lv.scroll = { top: e.ed.box.scrollTop, left: e.ed.box.scrollLeft }
+      unhover(e)
+      lv.el.hidden = true
+      field.append(view.el)
+      const yaml = d.node?.yaml
+      let edit: Edit | null = null
+      if (view.editor !== null && view.paint !== null && yaml !== undefined) {
+         edit = { ed: view.editor, paint: view.paint, schema: yaml, composing: false, entered: false, hover: null }
+         edit.ed.describe(NESTED_KEYS)
+      }
+      const scroll = { top: 0, left: 0 }
+      push({ el: view.el, edit, view, path: [], at: d.path, own, full, scroll, ac: new AbortController(), off: [] })
+      view.focus()
+      moved()
+   }
+
+   // Leaves the top value: commit() writes it back, or nothing. At a refusal it stays (its message shown)
+   // and the answer is false. Else it goes, and the level below shows again (reshow), its box focused when
+   // the value had the focus. An unchanged value has nothing to write and skips commit(), which refuses
+   // one holding a carriage return (read-only, so never changed) and would keep it open for good.
+   function leaveTop(): boolean {
+      const lv = top()
+      if (lv.view === null) return true
+      let r: Commit = "unchanged"
+      if (lv.view.pending()) {
+         writing = true
+         try {
+            r = lv.view.commit()
+         } finally {
+            writing = false
+         }
+      }
+      if (r === "refused") return false
+      const focused = lv.el.contains(document.activeElement)
+      drop(lv)
+      const below = top()
+      below.el.hidden = false
+      reshow(below, focused)
+      moved()
+      return true
+   }
+
+   // An editor level's box as a value found it: focused when asked, then its saved scroll put back (after
+   // the focus, which may scroll a box to its selection).
+   function reshow(lv: Level, focus: boolean): void {
+      const box = lv.edit?.ed.box
+      if (box === undefined) return
+      if (focus) box.focus()
+      box.scrollTop = lv.scroll.top
+      box.scrollLeft = lv.scroll.left
+   }
+
+   // Takes the top level away, unwritten: its listeners, its hover, its view and its element.
+   function drop(lv: Level): void {
+      levels.pop()
+      lv.ac.abort()
+      for (const f of lv.off) f()
+      if (lv.edit !== null) unhover(lv.edit)
+      lv.view?.dispose()
+      lv.el.remove()
+   }
+
+   function focusTop(): void {
+      const lv = top()
+      if (lv.view !== null) lv.view.focus()
+      else lv.edit?.ed.focus()
+   }
+
+   function toStep(s: Step): void {
+      batch(() => {
+         while (levels.length - 1 > s.level) {
+            if (leaveTop()) continue
+            focusTop()
+            return
+         }
+         // A button's level is an editor's: a raw value's own step is always the last, never a button.
+         const lv = levels[s.level]
+         const e = lv.edit
+         if (e === null) return
+         if (samePath(s.prefix, lv.path)) {
+            // The place on show, the one a value was opened from: back to it as Escape goes, scroll and caret kept.
+            reshow(lv, true)
+            return
+         }
+         const line = s.prefix.length === 0 ? -1 : headOf(e.paint.syntax(), s.prefix)
+         if (line < 0) e.ed.leave()
+         else e.ed.enter(line)
+         e.ed.focus()
+      })
+   }
+
+   function changed(lv: Level, e: Edit): void {
+      unhover(e)
+      const i = levels.indexOf(lv)
+      if (!writing && i >= 0 && i < levels.length - 1) {
+         // The text under the open values moved (a load): they are stale, and go unwritten. When the change
+         // drops this level's scope too (every load does), the onScope that follows reports the move, so
+         // one load is one move.
+         while (levels.length > i + 1) drop(top())
+         lv.el.hidden = false
+         lv.path = sectionPath(e)
+         if (e.entered && e.ed.scope() === null) draw()
+         else moved()
+         return
+      }
+      const sc = e.ed.scope()
+      if (sc !== null && sc.from === sc.to) {
+         climb(lv, e)
+         return
+      }
+      lv.path = sectionPath(e)
+      draw()
+   }
+
+   function scoped(lv: Level, e: Edit): void {
+      unhover(e)
+      const sc = e.ed.scope()
+      e.entered = sc !== null
+      if (sc !== null && sc.from === sc.to) {
+         climb(lv, e)
+         return
+      }
+      lv.path = sectionPath(e)
+      moved()
+   }
+
+   // Level i's box's accessible name, w its section path in words: the document's own name at level 0's
+   // root, else the place in words.
+   function nameOf(lv: Level, i: number, w: string[]): string {
+      if (i > 0) return [...lv.full, ...w].join(SEP)
+      if (lv.path.length === 0) return rootLabel
+      return `${o.root}: ${w.join(SEP)}`
+   }
+
+   // The editor levels' boxes named, and the path drawn when its steps changed.
+   function draw(): void {
+      if (disposed) return
+      const all: Step[] = [{ level: 0, prefix: [], text: o.root }]
+      levels.forEach((lv, i) => {
+         const e = lv.edit
+         const above = levels[i + 1]
+         const w = e === null ? [] : words(e.paint.syntax(), e.schema, lv.path)
+         if (e !== null) {
+            const name = nameOf(lv, i, w)
+            if (e.ed.box.getAttribute("aria-label") !== name) e.ed.box.setAttribute("aria-label", name)
+         }
+         if (above !== undefined) {
+            // The value open over this level: its earlier segments are places here, its last the value.
+            const n = above.at.length
+            for (let k = 0; k + 1 < n; k++) all.push({ level: i, prefix: above.at.slice(0, k + 1), text: above.own[k] })
+            all.push({ level: i + 1, prefix: [], text: above.own[n - 1] ?? "" })
+         } else
+            for (let k = 0; k < lv.path.length; k++) all.push({ level: i, prefix: lv.path.slice(0, k + 1), text: w[k] })
+      })
+      const key = JSON.stringify(all)
+      if (key === drawn) return
+      drawn = key
+      el.replaceChildren(
+         ...all.flatMap((s, i) => {
+            const step =
+               i === all.length - 1
+                  ? h("span", { class: "srr-config-step", "aria-current": "location" }, s.text)
+                  : h("button", { class: "srr-config-step", type: "button", onclick: () => toStep(s) }, s.text)
+            return i === 0 ? [step] : [h("span", { class: "srr-config-sep", "aria-hidden": "true" }, "›"), step]
+         }),
+      )
+   }
+
+   push({
+      el: ed.el,
+      edit: { ed, paint, schema: o.schema, composing: false, entered: ed.scope() !== null, hover: null },
+      view: null,
+      path: [],
+      at: [],
+      own: [],
+      full: [],
+      scroll: { top: 0, left: 0 },
+      ac: new AbortController(),
+      off: [],
+   })
+   levels[0].path = sectionPath(levels[0].edit!)
+   // A modifier pressed hides the door: a modified click is not a door's (Alt+click is the caret's).
+   document.addEventListener(
+      "keydown",
+      (ev) => {
+         if (!MODIFIERS.has(ev.key) && !modified(ev)) return
+         for (const lv of levels) if (lv.edit !== null) unhover(lv.edit)
+      },
+      { capture: true, signal: ac.signal },
+   )
+   draw()
+
+   return {
+      el,
+      field,
+      editor: () => top().edit?.ed ?? null,
+      pending: () => levels.some((lv) => lv.view?.pending() === true),
+      closeValues: () =>
+         batch(() => {
+            while (levels.length > 1) if (!leaveTop()) return false
+            return true
+         }),
+      onMove(fn: () => void): () => void {
+         moves.add(fn)
+         return () => void moves.delete(fn)
+      },
+      dispose(): void {
+         if (disposed) return
+         disposed = true
+         while (levels.length > 1) drop(top())
+         const lv = levels[0]
+         lv.el.hidden = false
+         lv.ac.abort()
+         for (const f of lv.off) f()
+         unhover(lv.edit!)
+         ed.leave()
+         ed.box.setAttribute("aria-label", rootLabel)
+         ac.abort()
+         moves.clear()
+         el.replaceChildren()
+      },
+   }
+}

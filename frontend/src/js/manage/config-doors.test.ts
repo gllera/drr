@@ -3,7 +3,7 @@
 // a comment line, a `tags: []` key, a tag item and a bool and a fixed choice added.
 import { describe, expect, it } from "vitest"
 
-import { doorAt, doorOfLine, headOf, words, type Door } from "./config-doors"
+import { doorAt, doorOfLine, headOf, isDash, samePath, words, type Door } from "./config-doors"
 import { FoldModel } from "./config-fold"
 import type { SchemaNode } from "./config-schema"
 import { scan } from "./config-syntax"
@@ -161,6 +161,35 @@ describe("words (D215)", () => {
       expect(words(syn, SCHEMA, ["feeds", 1])).toEqual(["feeds", "12 Foo"])
       expect(words(syn, SCHEMA, ["feeds", 2, "title"])).toEqual(["feeds", "new Gamma", "title"])
       expect(words(syn, SCHEMA, ["feeds", 0, "pipe", 1])).toEqual(["feeds", "0 Alpha", "pipe", "2"])
+   })
+})
+
+describe("isDash and samePath (D215)", () => {
+   it("a dash is a one-character `-` punctuation token: not a number, a text, an error or a marker", () => {
+      const t = "a: -5\nb:\n  - x\n  - -y\n  - - z\n  -\n---\nc: -\nd: [-]\nf: '-'\n"
+      const s = scan(t, SCHEMA)
+      expect(s.lines.map((L) => L.tokens.map((k) => isDash(t, k)))).toEqual([
+         [false, false, false],
+         [false, false],
+         [true, false],
+         [true, false],
+         [true, true, false],
+         [true],
+         [false],
+         [false, false, false], // `-` an error token
+         [false, false, false, false, false], // `-` a text in a flow list
+         [false, false, false, false, false], // a quoted `-`
+         [],
+      ])
+   })
+
+   it("two paths are the same when every segment is", () => {
+      expect(samePath([], [])).toBe(true)
+      expect(samePath(["feeds", 0], ["feeds", 0])).toBe(true)
+      expect(samePath(["feeds", 0], ["feeds"])).toBe(false)
+      expect(samePath(["feeds"], ["feeds", 0])).toBe(false)
+      expect(samePath(["feeds", 0], ["feeds", 1])).toBe(false)
+      expect(samePath(["feeds", 0], ["feeds", "0"])).toBe(false)
    })
 })
 

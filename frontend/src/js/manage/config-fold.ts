@@ -17,17 +17,21 @@
 //
 // The scope (D215): the box may show one section alone, a span [from, to) of whole lines.
 // setScope(line) sets it from the line's start to the end of the text of its last line,
-// max(line, regionEnd(line)), that region read before any scope, and unfolds the line (the head);
-// clearScope() and load() drop it. Under a scope the model is, to the box, a document that is the
-// span: the projection is the span's text minus the lines that folds of the span's lines hide. The
-// regions of the span's lines are read as if the text ended at its last line, so none passes it and
-// a line whose clipped region would hold no line after it starts none. The lines outside keep their
-// regions, and their folds hide nothing while the scope lasts and stay folded for when it goes,
-// unless an edit touches their run: one that holds the span opens on an edit inside it (apply's
-// rule below), so the edited lines show once the scope goes. A fold whose region a scope's coming
-// or going moves opens, as apply opens one whose run moved.
-// foldAll() folds every region of the span's lines but the head's, unfoldAll() unfolds the span's
-// lines alone, and innermostUnfolded looks no higher than the head.
+// max(line, regionEnd(line)), that region read before any scope, and unfolds the line (the head),
+// keeping whether it was folded. clearScope() and load() drop it. When the scope goes, by
+// clearScope() or a setScope() of another line (the same line again keeps what was kept), the head
+// (the line holding the span's start) folds again if setScope unfolded it and, the scope gone, it
+// still starts a region, so leaving a section gives the view back as it was; a scope a change drops
+// (an edit, an undo, a redo, a replace or a load not inside the span) folds nothing again, so the
+// change shows. Under a scope the model is, to the box, a document that is the span: the projection
+// is the span's text minus the lines that folds of the span's lines hide. The regions of the span's
+// lines are read as if the text ended at its last line, so none passes it and a line whose clipped
+// region would hold no line after it starts none. The lines outside keep their regions, and their
+// folds hide nothing while the scope lasts and stay folded for when it goes, unless an edit touches
+// their run: one that holds the span opens on an edit inside it (apply's rule below), so the edited
+// lines show once the scope goes. A fold whose region a scope's coming or going moves opens, as
+// apply opens one whose run moved. foldAll() folds every region of the span's lines but the head's,
+// unfoldAll() unfolds the span's lines alone, and innermostUnfolded looks no higher than the head.
 //
 // Positions: a "box offset" is an offset into projection(), a "document offset" one into the text.
 // A folded run sits at one box position, the start of the visible line after it. That position
@@ -149,6 +153,8 @@ export class FoldModel {
    #view: View | null = null
    #anchors: Anchor[] = []
    #scope: Span | null = null
+   // Whether setScope unfolded the scope's head line, which folds again when the scope goes.
+   #headUnfolded = false
 
    constructor(text = "") {
       this.load(text)
@@ -163,6 +169,7 @@ export class FoldModel {
       for (const a of this.#anchors) a.live = false
       this.#anchors = []
       this.#scope = null
+      this.#headUnfolded = false
       this.#setText(text)
    }
 
@@ -227,19 +234,35 @@ export class FoldModel {
       this.#view = null
    }
 
+   // The scope goes (clearScope, or setScope of another line): its head, the line holding the
+   // span's start, folds again when setScope unfolded it and, the scope gone, it still starts a
+   // region.
+   #endScope(): void {
+      const s = this.#scope
+      if (s === null) return
+      const refold = this.#headUnfolded
+      this.#headUnfolded = false
+      this.#rescope(null)
+      if (refold) this.fold(this.lineOf(s.from))
+   }
+
    // The box shows line and its region alone: the span from the line's start to the end of the text
-   // of the region's last line, the region read over the whole text. The line unfolds. A line out
-   // of range changes nothing.
+   // of the region's last line, the region read over the whole text. The line unfolds, and whether
+   // it was folded is kept for when the scope goes; the same line again keeps what was kept. A line
+   // out of range changes nothing.
    setScope(line: number): void {
       if (!(Number.isInteger(line) && line >= 0 && line < this.lineCount())) return
-      if (this.#scope !== null) this.#rescope(null)
+      const same = this.#scope !== null && this.lineOf(this.#scope.from) === line
+      if (same) this.#rescope(null)
+      else this.#endScope()
       const last = Math.max(line, this.#end[line])
+      if (!same) this.#headUnfolded = this.#folded.has(line)
       this.#rescope({ from: this.#starts[line], to: this.#starts[last] + this.lineText(last).length })
       this.unfold(line)
    }
 
    clearScope(): void {
-      if (this.#scope !== null) this.#rescope(null)
+      this.#endScope()
    }
 
    scope(): Span | null {
@@ -535,7 +558,11 @@ export class FoldModel {
       // as with no scope: a run's end is read over the whole text, never at the span's end.
       const s = this.#scope
       const inside = s !== null && s.from <= from && to <= s.to
-      if (s !== null && !inside) this.#rescope(null)
+      if (s !== null && !inside) {
+         // Dropped by a change, the scope folds nothing again: the change must show.
+         this.#headUnfolded = false
+         this.#rescope(null)
+      }
       const kept: [number, number][] = []
       for (const f of this.#folded) {
          const s1 = this.#starts[f + 1] - 1

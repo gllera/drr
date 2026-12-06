@@ -539,6 +539,70 @@ describe("the paint (D214)", () => {
       }
    })
 
+   it("setDoor puts one range on its painted row in the door's highlight, put back on every draw (D215)", () => {
+      const start = (l: number) => DOC.split("\n").slice(0, l).join("\n").length + 1
+      // The door's highlight's ranges: [the row's data-line, the text it covers] each.
+      const doorRuns = () =>
+         [...(registry.get("srr-config-door") ?? [])].map((r) => {
+            const range = document.createRange()
+            range.setStart(r.startContainer, r.startOffset)
+            range.setEnd(r.endContainer, r.endOffset)
+            return [
+               r.startContainer.parentElement!.closest<HTMLElement>(".srr-config-paint-row")!.dataset.line,
+               range.toString(),
+            ]
+         })
+      // A dash door, [line start, dash + 1): across the indentation's span and the row's text node.
+      expect(paintRow(30)!.textContent).toBe("  - id: 0")
+      paint.setDoor({ from: start(30), to: start(30) + 3 })
+      expect(doorRuns()).toEqual([["31", "  -"]])
+      // Another door replaces it: one range at a time, above the kinds as the marks' is.
+      paint.setDoor({ from: start(5) + 2, to: start(5) + 9 })
+      expect(doorRuns()).toEqual([["6", "default"]])
+      const door = registry.get("srr-config-door")!
+      for (const [name, hl] of kindHighlights()) expect(door.priority, name).toBeGreaterThan(hl.priority)
+      // Every draw puts it back, on the row drawn now.
+      const before = [...door][0]
+      ed.expandAll()
+      expect(doorRuns()).toEqual([["6", "default"]])
+      expect([...door][0]).not.toBe(before)
+      expect([...door][0].startContainer.isConnected).toBe(true)
+      // A line not drawn (folded away) has none, until a draw shows it.
+      ed.collapseAll()
+      expect(paintRow(31)).toBeNull()
+      paint.setDoor({ from: start(31) + 4, to: start(31) + 9 })
+      expect(doorRuns()).toEqual([])
+      ed.expandAll()
+      expect(doorRuns()).toEqual([["32", "title"]])
+      // The highlight is the document's: a second paint's door goes in the same one, each its own.
+      const other = foldEditor()
+      other.load("a: 1\n")
+      document.body.append(other.el)
+      const second = paintLayer(other, SCHEMA)
+      try {
+         second.setDoor({ from: 0, to: 1 })
+         expect(doorRuns()).toEqual([
+            ["32", "title"],
+            ["1", "a"],
+         ])
+         second.dispose()
+         expect(doorRuns()).toEqual([["32", "title"]])
+      } finally {
+         second.dispose()
+         other.dispose()
+         other.el.remove()
+      }
+      // null takes it away, and so does dispose.
+      paint.setDoor(null)
+      expect(doorRuns()).toEqual([])
+      ed.expandAll()
+      expect(doorRuns()).toEqual([])
+      paint.setDoor({ from: start(5) + 2, to: start(5) + 9 })
+      paint.dispose()
+      expect(doorRuns()).toEqual([])
+      paint = paintLayer(ed, SCHEMA)
+   })
+
    it("dispose takes the paint, its marks and its classes away, and stops following the editor", () => {
       ed.expandAll()
       paint.setMarks([{ line: 3, message: "bad" }])

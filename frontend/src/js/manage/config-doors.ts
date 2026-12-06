@@ -36,6 +36,10 @@
 // for [] or when no line does). isText, words, memberValue and samePath come from config-value-box.ts
 // unchanged: a path in words names a key as itself and a list item by the values of its node's `label`
 // members (`new` in place of the first when the item has none), else by its 1-based index.
+//
+// isDash(text, tok) is whether a token is a dash: a one-character `-` punctuation token (a list item's, not
+// a number's sign or a document marker); samePath(a, b) whether two paths are segment for segment the same.
+// The navigation (config-nav.ts) reads a section's head and its steps with them.
 
 import { readScalar, type Scalar } from "./config-scalar"
 import { nodeAt, type SchemaNode } from "./config-schema"
@@ -73,7 +77,13 @@ export function isText(syn: Syntax, sc: Scalar, node: SchemaNode | null): boolea
    return k === "string" || k === "step"
 }
 
-const samePath = (a: Seg[], b: Seg[]): boolean => a.length === b.length && a.every((s, i) => s === b[i])
+// Whether two paths are segment for segment the same.
+export const samePath = (a: Seg[], b: Seg[]): boolean => a.length === b.length && a.every((s, i) => s === b[i])
+
+// Whether token k of text is a dash: one `-` alone as punctuation.
+export function isDash(text: string, k: Tok): boolean {
+   return k.kind === "punct" && k.to === k.from + 1 && text.charCodeAt(k.from) === DASH
+}
 
 // The value of the member at `path` (a list item's member), read on the first line with that path (its
 // key's line), or null when the item has none.
@@ -121,7 +131,7 @@ function shape(syn: Syntax, l: number): Shape | null {
    let dashes = 0
    for (const k of L.tokens) {
       const c = t.charCodeAt(k.from)
-      if (k.kind === "punct" && c === DASH && k.to === k.from + 1) {
+      if (isDash(t, k)) {
          if (dash === null) {
             const next = t.charCodeAt(k.to)
             if (k.to < t.length && !blank(next) && next !== 10) return { l, start: L.start, dash: null, key: null, sc }

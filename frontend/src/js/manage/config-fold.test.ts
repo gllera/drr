@@ -557,9 +557,10 @@ describe("the scope", () => {
       expect(x.boxToDoc(0)).toBe(s.from)
       expect(x.boxToDoc(x.projection().length)).toBe(s.to)
       expect(x.rowAt(x.projection().length)).toBe(2)
-      // A section: its head line and every line of its region.
+      // A section: its head line and every line of its region (the item, which its own entry
+      // unfolded, folded again as its scope went).
       x.setScope(1)
-      expect(x.projection()).toBe(lines.slice(1, 8).join("\n"))
+      expect(x.projection()).toBe([lines[1], lines[2], ...lines.slice(5, 8)].join("\n"))
       // A line with no region is a section of one line.
       x.setScope(3)
       expect(x.projection()).toBe(lines[3])
@@ -743,6 +744,59 @@ describe("the scope", () => {
       expect(x.foldedLines()).toEqual([9])
       x.clearScope()
       expect(x.projection()).toContain("    xtitle: One\n")
+   })
+
+   // Leaving a section folds again the head line its own entry unfolded, so the view returns as it
+   // was (D215).
+   it("the scope's going folds again the head its setScope unfolded", () => {
+      const x = m(SCOPED)
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      expect(x.folded(ITEM)).toBe(false)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([ITEM])
+      // Another section set directly ends this one: the parent entered from the item folds it.
+      x.setScope(ITEM)
+      x.setScope(1)
+      expect(x.scope()).toEqual({ from: x.lineStart(1), to: x.lineStart(7) + lines[7].length })
+      expect(x.foldedLines()).toEqual([ITEM])
+      // The parent was open before its entry: it stays open.
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([ITEM])
+      // The same line again keeps the record: the head still folds when the scope goes.
+      x.setScope(ITEM)
+      x.setScope(ITEM)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([ITEM])
+   })
+
+   it("a head the operator had open stays open, and one that no longer starts a region stays unfolded", () => {
+      const x = m(SCOPED)
+      x.setScope(ITEM)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([])
+      // Its region emptied inside the scope: nothing to fold.
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      x.apply({ from: x.lineStart(3) - 1, to: x.scope()!.to, text: "" })
+      expect(x.regionEnd(ITEM)).toBe(-1)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([])
+   })
+
+   it("a scope dropped by a change refolds nothing: the change shows", () => {
+      const x = m(SCOPED)
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      x.apply({ from: 0, to: 0, text: "x" })
+      expect(x.scope()).toBeNull()
+      expect(x.foldedLines()).toEqual([])
+      // Nor does a load, nor a later clearScope with no scope.
+      x.fold(ITEM)
+      x.setScope(ITEM)
+      x.load(SCOPED)
+      x.clearScope()
+      expect(x.foldedLines()).toEqual([])
    })
 
    it("innermostUnfolded looks no higher than the span's head", () => {

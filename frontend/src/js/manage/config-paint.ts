@@ -71,6 +71,14 @@
 // row is drawn again. Every draw replaces the margin's rows and the hints, so the marks are put back
 // on every draw; a line not drawn, or past the text, marks nothing until it is.
 //
+// The door (setDoor, fed by the navigation's hover, config-nav.ts; D215): one span [from, to)
+// of document offsets on one line, a field's name or a list entry's dash area, put as one range on that
+// line's paint row (across the indentation's span and the row's text node as it falls) in the highlight
+// srr-config-door, its underline (manage.css): a highlight of its own, shared document-wide and above the
+// kinds' as the marks' is, each paint keeping its own range there. Every draw replaces the rows, so the
+// range is put back on every draw; a line not drawn (folded away, outside a section, out of the rows
+// drawn) has none until it is. null takes it away.
+//
 // The paint never writes to the box (its value, its selection, its scroll) and names no member of the
 // document: the kinds come from the reader, which reads the schema passed in.
 
@@ -87,6 +95,7 @@ export interface Mark {
 export interface Paint {
    syntax(): Syntax
    setMarks(marks: Mark[]): void
+   setDoor(span: { from: number; to: number } | null): void // the door under the pointer, underlined
    dispose(): void
 }
 
@@ -121,6 +130,8 @@ function highlightOf(reg: HighlightRegistry, name: string, priority = 0): Highli
 // The marks' highlight: only a decoration, above the kinds (a highlight that sets a color paints the
 // decorations of the text in its ranges in that color, a row's own underline included).
 const MARKED = "srr-config-marked"
+// The door's highlight: its underline, above the kinds as the marks' is (D215).
+const DOOR = "srr-config-door"
 
 // A marked row's range for the marks' highlight: from its first token to its end, the indentation
 // (the lead's text) left out; null for a row with nothing after it.
@@ -178,23 +189,26 @@ function rowContent(s: Syntax, line: number, into: HTMLElement): Run[] {
    return runs
 }
 
-// The viewport x of the caret at offset col of a painted row's text, or null without a layout.
-function caretX(row: HTMLElement, col: number): number | null {
-   let node: Text | null = null
+// The text node of a painted row holding offset col of its text, and the offset in it; null past its end.
+function pointIn(row: HTMLElement, col: number): [Text, number] | null {
+   if (col < 0) return null
    let off = 0
    const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
    for (let tn = walk.nextNode() as Text | null; tn !== null; tn = walk.nextNode() as Text | null) {
-      if (col <= off + tn.length) {
-         node = tn
-         off = col - off
-         break
-      }
+      if (col <= off + tn.length) return [tn, col - off]
       off += tn.length
    }
-   if (node === null) {
+   return null
+}
+
+// The viewport x of the caret at offset col of a painted row's text, or null without a layout.
+function caretX(row: HTMLElement, col: number): number | null {
+   const p = pointIn(row, col)
+   if (p === null) {
       const r = row.getBoundingClientRect()
       return col === 0 && r.height > 0 ? r.left : null
    }
+   const [node, off] = p
    const r = document.createRange()
    r.setStart(node, off)
    r.setEnd(node, off)
@@ -288,6 +302,27 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
       }
    }
 
+   // The door (setDoor), and this paint's range for it in the door's highlight.
+   let door: { from: number; to: number } | null = null
+   let doorRange: StaticRange | null = null
+   // The door's range put on the drawn row that shows its line, the last one taken back first; none
+   // while that line is not drawn.
+   function applyDoor(): void {
+      const hl = registry === null ? null : highlightOf(registry, DOOR, 1)
+      if (doorRange !== null) hl?.delete(doorRange)
+      doorRange = null
+      if (door === null || hl === null) return
+      const s = fresh()
+      const line = lineAt(s, door.from)
+      const row = rowsEl.querySelector<HTMLElement>(`.srr-config-paint-row[data-line="${line + 1}"]`)
+      if (row === null) return
+      const a = pointIn(row, door.from - s.lines[line].start)
+      const b = pointIn(row, door.to - s.lines[line].start)
+      if (a === null || b === null) return
+      doorRange = new StaticRange({ startContainer: a[0], startOffset: a[1], endContainer: b[0], endOffset: b[1] })
+      hl.add(doorRange)
+   }
+
    function draw(): void {
       const s = fresh()
       const { lh, padTop, padLeft } = ed.geometry()
@@ -306,6 +341,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
       rowsEl.replaceChildren(frag)
       highlight(runs)
       applyMarks()
+      applyDoor()
       const box = ed.box
       el.style.left = `${box.offsetLeft + box.clientLeft}px`
       el.style.top = `${box.offsetTop + box.clientTop}px`
@@ -408,12 +444,18 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
          marks = new Map([...marks].sort((p, q) => p[0] - q[0]))
          applyMarks()
       },
+      setDoor(span: { from: number; to: number } | null): void {
+         door = span === null ? null : { from: span.from, to: span.to }
+         applyDoor()
+      },
       dispose(): void {
          disposed = true
          for (const f of offs) f()
          ro?.disconnect()
          marks = new Map()
          applyMarks()
+         door = null
+         applyDoor()
          highlight([])
          el.remove()
          ed.el.classList.remove("srr-config-plain", "srr-config-composing")

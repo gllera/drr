@@ -1407,11 +1407,105 @@ dialog.srr-mdlg {
    }
    /* Expand all and Collapse all: the title row, while the editor is on show. */
    & .srr-config-fold {
+      flex: none;
       display: flex;
       gap: 0.4em;
    }
    & .srr-config-fold[hidden] {
       display: none;
+   }
+   /* The navigation (manage/config-nav.ts, D215). The door under
+      the pointer (a field's name, a list entry's dash and the blanks before
+      it) is underlined through the door's highlight (the script's range on
+      the painted row, the indentation's span included) and gives the box
+      the pointer cursor; Alt shows neither, Alt+click being the caret's. The
+      path, in the title row before the fold buttons: one row that never
+      wraps, its steps text links in the secondary ink and the current one in
+      the body ink, each cut short with an ellipsis; its basis is nothing, so
+      it takes the room the buttons leave and shrinks before they do. The
+      field holds the level on show alone (the levels below stay mounted,
+      hidden). An opened value's textarea fills the edit pane at the editor's
+      height, in its monospace font and unwrapped; prose wraps in the body
+      font. */
+   & .srr-config-paint-row::highlight(srr-config-door),
+   & .srr-config-paint-row > span::highlight(srr-config-door) {
+      text-decoration: underline;
+   }
+   & .srr-config-editor.srr-config-on-door textarea {
+      cursor: pointer;
+   }
+   & .srr-config-path {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      gap: 0.4em;
+      overflow: hidden;
+      white-space: nowrap;
+      color: var(--fg-2);
+   }
+   & .srr-config-path[hidden] {
+      display: none;
+   }
+   & .srr-config-step {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+   }
+   & button.srr-config-step {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+   }
+   & button.srr-config-step:hover {
+      color: var(--fg);
+   }
+   & button.srr-config-step:focus-visible {
+      outline: 2px solid var(--signal);
+      outline-offset: 1px;
+   }
+   & .srr-config-step[aria-current] {
+      color: var(--fg);
+   }
+   & .srr-config-sep {
+      flex: none;
+   }
+   & .srr-config-field,
+   & .srr-config-value {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+   }
+   & .srr-config-field > [hidden] {
+      display: none;
+   }
+   & .srr-config-value textarea.srr-config-value-text {
+      display: block;
+      box-sizing: border-box;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+      white-space: pre;
+      overflow: auto;
+      resize: none;
+      tab-size: 2;
+      font-variant-ligatures: none;
+   }
+   & .srr-config-value textarea.srr-config-value-prose {
+      font-family: inherit;
+      font-size: inherit;
+      white-space: pre-wrap;
+   }
+   & .srr-config-value-err {
+      flex: none;
    }
    & .srr-config-edit,
    & .srr-config-review {
