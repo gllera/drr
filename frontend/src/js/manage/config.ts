@@ -61,7 +61,9 @@
 // drawn in color by token kind (config-paint.ts, over the generated schema;
 // D214), a layer under the box that edits nothing, and typing
 // (or Ctrl+Space) offers the keys, values and steps the place takes in a
-// popup at the caret (config-suggest-view.ts).
+// popup at the caret (config-suggest-view.ts). A field's or a step's card
+// says what it does, on hover, on Ctrl+Shift+Space and beside the popup's
+// highlighted offer (config-docs-view.ts).
 //
 // An error's `line N` is counted in the text the Review posted. Its link
 // unfolds down to that line and selects it (the editor's anchor(line), taken
@@ -75,6 +77,7 @@
 import { ApiError } from "../api"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
+import { docsView } from "./config-docs-view"
 import { foldEditor } from "./config-editor"
 import { paintLayer } from "./config-paint"
 import { suggestView } from "./config-suggest-view"
@@ -143,6 +146,10 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    const paint = paintLayer(ed, CONFIG_SCHEMA)
    // Suggestions at the caret: keys, values and steps (D214).
    const suggestions = suggestView(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
+   // What a field or a step does: on hover, on Ctrl+Shift+Space, and beside
+   // the highlighted suggestion (D214).
+   const docs = docsView(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
+   suggestions.onHighlight(docs.show)
    // The editor's text after its first load: GET's, its line breaks normalized.
    const loaded = ed.text()
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
@@ -206,6 +213,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          disposed = true
          keys.abort()
          suggestions.dispose()
+         docs.dispose()
          paint.dispose()
          ed.dispose()
          if (asked !== null) answer(false)

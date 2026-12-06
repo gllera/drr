@@ -1271,6 +1271,44 @@ dialog.srr-mdlg {
       text-overflow: ellipsis;
       color: var(--fg-2);
    }
+   /* The documentation card (manage/config-docs-view.ts, D214):
+      what a field or a step does, on the overlay under or over its word, or
+      beside the highlighted suggestion (the script places it inside the
+      overlay and off the caret's row, CSSOM only). It never takes the
+      pointer. The name in the box's font, its kind and values in the
+      secondary ink, the doc in the reading font, wrapping; as wide as the
+      room the script gives it beside the list (--room), up to 28rem. */
+   & .srr-config-card {
+      position: absolute;
+      box-sizing: border-box;
+      max-width: min(28rem, var(--room, 100%));
+      margin: 0;
+      padding: 0.4em 0.7em;
+      pointer-events: none;
+      font-family: var(--font-sans);
+      line-height: 1.4;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      color: var(--fg);
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+   }
+   & .srr-config-card > p {
+      margin: 0;
+   }
+   & .srr-config-card > p + p {
+      margin-top: 0.3em;
+   }
+   & .srr-config-card-name {
+      font-family: var(--font-mono);
+      font-weight: 600;
+   }
+   & .srr-config-card-kind,
+   & .srr-config-card-values {
+      color: var(--fg-2);
+   }
    /* The box's description (aria-describedby): the folding and its keys, for
       a screen reader, which the aria-hidden margin and overlay tell nothing.
       Visually hidden, still in the accessibility tree. */
