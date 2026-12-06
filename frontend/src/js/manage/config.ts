@@ -76,8 +76,13 @@
 // spec's), and are disabled while a raw value shows. An opened value is
 // written back as one undoable edit when it is left; Review writes it first
 // and posts nothing when it cannot be written, and an error's link closes it
-// before it moves. The box's description names the doors and the keys (F2,
-// Escape, Ctrl+Space, Ctrl+Shift+Space) after the fold keys. While it is edited the text is checked
+// before it moves. The editing keys (config-keys.ts, D216) work the
+// text as a code editor does: Enter keeps the indentation and continues a list,
+// Tab and Shift+Tab indent and outdent, Ctrl+/ comments, Alt+Up and Alt+Down
+// move an entry; Ctrl+M switches Tab to moving the focus, and a note left of
+// the check's status line says so while it does. The box's description names
+// the doors and the keys (F2, Escape, Ctrl+Space, Ctrl+Shift+Space, then the
+// editing keys) after the fold keys. While it is edited the text is checked
 // too (config-check.ts): 800 ms after a change it is posted to the review
 // route as Review posts it, the errors' lines are marked, and a status line
 // left of Review says what the server found; the check is held while a Review
@@ -99,6 +104,7 @@ import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
 import { liveCheck } from "./config-check"
 import { docsView } from "./config-docs-view"
 import { foldEditor } from "./config-editor"
+import { editingKeys, keysSentence } from "./config-keys"
 import { navigate } from "./config-nav"
 import { paintLayer } from "./config-paint"
 import { suggestView } from "./config-suggest-view"
@@ -114,9 +120,10 @@ import type {
 } from "./types"
 
 const MOVED = "The configuration changed while you were editing. Review the changes again."
-// The doors and the assists' keys, after the folding's in the box's description (D214, D215):
-// a door is a click on the text, the cards are aria-hidden, and the popup opens on typing, so a
-// keyboard learns them here.
+// The doors and the assists' keys, after the folding's in the box's description, then the editing
+// keys' (config-keys.ts's keysSentence, this platform's keys) (D214, D215, D216): a door
+// is a click on the text, the cards are aria-hidden, the popup opens on typing, and nothing on
+// screen names the editing keys, so a keyboard learns them here.
 const ASSIST_KEYS =
    "Click a field's name, or the dash of a list entry, to open it: a section shows alone, a value opens as " +
    "plain text. Alt+click places the cursor instead. F2 opens what is at the cursor, and Escape goes back " +
@@ -188,8 +195,11 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    // The navigation: a section shown alone, a value opened in the box's place, the path
    // (D215).
    const nav = navigate(ed, paint, { schema: CONFIG_SCHEMA, steps: CONFIG_STEPS, root: "Configuration" })
+   // The editing keys (D216): Enter, Tab, Ctrl+/ and Alt+arrows. Mounted after the
+   // navigation, so the suggestions, the cards and the navigation claim their keys first.
+   const editKeys = editingKeys(ed)
    // The doors and the keys, which nothing on screen names, in the box's description.
-   ed.describe(ASSIST_KEYS)
+   ed.describe(`${ASSIST_KEYS} ${keysSentence()}`)
    // The text checked while it is edited, its status line left of Review (D214).
    const check = liveCheck({
       ed,
@@ -200,7 +210,8 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       listErrors: showErrors,
    })
    const reviewBtn = h("button", { class: "btn primary" }, "Review changes")
-   const editRow = h("div", { class: "row" }, check.el, reviewBtn)
+   // The Tab note (Ctrl+M: Tab moves the focus) beside the check's status line.
+   const editRow = h("div", { class: "row" }, editKeys.note, check.el, reviewBtn)
    const editPane = h("div", { class: "srr-config-edit" }, errList, nav.field, editRow)
    const reviewPane = h("div", { class: "srr-config-review", hidden: true })
    // Above both panes: the deletions an apply ran before the store moved,
@@ -265,6 +276,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          suggestions.dispose()
          docs.dispose()
          nav.dispose()
+         editKeys.dispose()
          check.dispose()
          paint.dispose()
          ed.dispose()

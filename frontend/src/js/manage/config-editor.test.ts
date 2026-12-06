@@ -1287,6 +1287,117 @@ describe("the hooks (D214)", () => {
       inv()
    })
 
+   // D216: the editing keys' primitives.
+   it("selection reads document offsets", () => {
+      // Feed 0 (line 30, folded over 31–34) on row 16, the conflict note (35) on row 17.
+      const sel = (a: number, b: number): [number, number] => {
+         ed.box.setSelectionRange(a, b)
+         return ed.selection()
+      }
+      expect(sel(rowStart(17) + 2, rowEnd(19))).toEqual([toDoc(rowStart(17) + 2), toDoc(rowEnd(19))])
+      expect(sel(rowStart(17) + 2, rowEnd(19))).toEqual([lineStart(35) + 2, lineStart(39) + lines[39].length])
+      // A selection ending at the start of the row after a fold holds the folded lines.
+      expect(sel(rowStart(16), rowStart(17))).toEqual([lineStart(30), lineStart(35)])
+      // A caret at a folded line's end is at the end of its text.
+      expect(sel(rowEnd(16), rowEnd(16))).toEqual([lineStart(30) + lines[30].length, lineStart(30) + lines[30].length])
+   })
+
+   it("edit sets the selection and re-folds as one step", () => {
+      let changes = 0
+      ed.onChange(() => changes++)
+      const folds = ed.folded()
+      expect(folds).toContain(31) // feed 0, 0-based line 30
+      // The caret at feed 0's folded line's end; a line written after its hidden lines, the line
+      // folded again (fold is 0-based, as the hooks' lines are; folded() is 1-based).
+      caret(rowEnd(16))
+      const before = ed.selection()
+      const at = lineStart(34) + lines[34].length
+      const want = DOC.slice(0, at) + "\n  - " + DOC.slice(at)
+      ed.edit(at, at, "\n  - ", { sel: [at + 5, at + 5], fold: [30] })
+      expect(ed.text()).toBe(want)
+      expect(changes).toBe(1)
+      expect(ed.folded()).toContain(31)
+      expect(ed.selection()).toEqual([at + 5, at + 5])
+      // The new line shows right under the folded entry, the caret at its end.
+      expect(ed.box.value.split("\n")[17]).toBe("  - ")
+      inv()
+      // One undo: the text, the folds and the selection before.
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual(folds)
+      expect(ed.selection()).toEqual(before)
+      inv()
+      // A redo: the text, the fold and the selection after.
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(want)
+      expect(ed.folded()).toContain(31)
+      expect(ed.selection()).toEqual([at + 5, at + 5])
+      inv()
+      expect(changes).toBe(3)
+
+      // Two folded entries swapped (feed 12, 36–38, and Gamma, 39–40) stay folded where they went,
+      // and the undo folds them where they were.
+      ed.load(DOC)
+      const folds2 = ed.folded()
+      const [from, to] = [lineStart(36), lineStart(40) + lines[40].length]
+      const swapped = [...lines.slice(39, 41), ...lines.slice(36, 39)].join("\n")
+      ed.edit(from, to, swapped, { sel: [from, from], fold: [36, 38] })
+      expect(ed.text()).toBe(DOC.slice(0, from) + swapped + DOC.slice(to))
+      expect(ed.folded()).toEqual(folds2.filter((l) => l < 37).concat([37, 39]))
+      inv()
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      expect(ed.folded()).toEqual(folds2)
+      inv()
+   })
+
+   it("edit does nothing while read-only", () => {
+      let changes = 0
+      ed.onChange(() => changes++)
+      const v = lineStart(3) + "version: ".length
+      caret(rowStart(3))
+      ed.setReadOnly(true)
+      ed.edit(v, v + 1, "2", { sel: [v, v + 1] })
+      expect(ed.text()).toBe(DOC)
+      expect(ed.selection()).toEqual([lineStart(3), lineStart(3)])
+      ed.setReadOnly(false)
+      // Nor during a composition.
+      ed.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }))
+      const during = ed.box.value
+      ed.edit(v, v + 1, "2", { sel: [v, v + 1] })
+      expect(ed.box.value).toBe(during)
+      ed.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }))
+      expect(ed.text()).toBe(DOC)
+      expect(changes).toBe(0)
+      // Nothing recorded either.
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(DOC)
+      inv()
+   })
+
+   // Review I2 (D216): apply also opens a fold whose region no longer ends where its run
+   // did, here Tab pulling the line after a blank into it; the undo closes it again.
+   it("edit's undo closes a fold the change opened past its run", () => {
+      const t = "a:\n  x: 1\n\nb: 2\n"
+      ed.load(t)
+      ed.expandAll()
+      caret(0)
+      expect(fold()).toBe(false)
+      expect(ed.folded()).toEqual([1])
+      const b = lineStart(3, t)
+      ed.edit(b, b, "  ", { sel: [b + 2, b + 2] })
+      const pulled = "a:\n  x: 1\n\n  b: 2\n"
+      expect(ed.text()).toBe(pulled)
+      expect(ed.folded()).toEqual([])
+      expect(ctrl("z")).toBe(false)
+      expect(ed.text()).toBe(t)
+      expect(ed.folded()).toEqual([1])
+      inv()
+      expect(ctrl("z", { shiftKey: true })).toBe(false)
+      expect(ed.text()).toBe(pulled)
+      inv()
+   })
+
    it("track follows a line through edits, undo and redo; -1 once deleted, and after a load", () => {
       const at = ed.track(35) // "  # conflict: the store removed this entry", after feed 0's fold
       const version = ed.track(3)

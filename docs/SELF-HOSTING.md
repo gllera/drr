@@ -525,6 +525,10 @@ there. An opened value is written back when you leave it, quoted as it needs, as
 afterwards takes it back. A value that cannot be written where it stands as typed stays open and says
 so. A transform's spec opens as YAML with its colors and cards, and its own fields open the same way.
 Review changes writes an open value first.
+In the text, **Enter** keeps the line's indentation and continues a list, **Tab** and **Shift+Tab**
+indent and outdent the selected lines (**Ctrl+M**, or **Ctrl+Shift+M** on a Mac, switches Tab to
+moving the focus and back), **Ctrl+/** (**Cmd+/** on a Mac) comments lines out or back in, and
+**Alt+Up** and **Alt+Down** move an entry past its neighbour.
 
 Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has

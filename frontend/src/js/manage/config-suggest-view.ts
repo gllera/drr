@@ -32,9 +32,10 @@
 // while it shows, ↑/↓ move the active option (wrapping; from none, ↓ the first and ↑ the last), Enter
 // and Tab accept it, Escape closes it; each is claimed (preventDefault, stopPropagation), so none
 // reaches the editor or the page's dialog. Any other key, Enter and Tab with no active option, and
-// every key while it is closed, go on as without it: Enter is a line break, Tab moves the focus, Escape
-// is the page's. Ctrl+Space (no other modifier) asks explicitly, open or not. Nothing
-// during a composition. A press on the list keeps the focus in the box; a click on a row accepts it.
+// every key while it is closed, go on as without it: Enter and Tab are the editing keys'
+// (config-keys.ts, which skips a key claimed before it), Escape is the page's. Ctrl+Space (no other
+// modifier) asks explicitly, open or not. Nothing during a composition. A press on the list keeps
+// the focus in the box; a click on a row accepts it.
 //
 // Accepting is one replace (the editor's one undo step, refused while read-only or composing): the word
 // [from, to) becomes the offer's insert, then the caret goes to the offer's caret offset in it. The

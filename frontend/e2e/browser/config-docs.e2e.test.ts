@@ -310,7 +310,9 @@ describe("browser: the configuration editor's documentation card (D214)", () => 
       const [page, close] = await openConfig()
       try {
          await caretIn(page, 7, "Alpha", 5)
-         await page.keyboard.type("\n    e")
+         // Enter keeps the line's indentation (D216).
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("e")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          const at = () =>
             page.evaluate((l) => {

@@ -39,3 +39,6 @@ export const READING_KEY = "srr-reading"
 // (state.ts), which lets boot send the landing list beside the state.
 export const OUTBOX_KEY = "drr-outbox"
 export const INSTANCE_KEY = "drr-instance"
+// The configuration editor's Tab (manage/config-keys.ts, D216): "focus" while Tab moves
+// the focus out of the box (Ctrl+M switches it); absent while Tab indents.
+export const CONFIG_TAB_KEY = "drr-config-tab"

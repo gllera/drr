@@ -2,8 +2,9 @@
 // Configuration, where config.ts mounts the popup over its folding editor with the generated schema and
 // steps, on Chrome's own keyboard: typing `- #st` in a pipe offers #strip, and Enter writes it quoted with
 // the caret before the closing quote, one undo step; the list sits below the caret's row (above it at
-// the box's bottom edge) and shows at most 8 rows; with the popup closed, Enter is a line break, Tab
-// moves the focus and Escape is the page's (it asks "Discard your changes?" for edited text), while
+// the box's bottom edge) and shows at most 8 rows; with the popup closed, Enter and Tab are the
+// editing keys' (config-keys.ts, D216: a line break at the line's indentation, an
+// indentation) and Escape is the page's (it asks "Discard your changes?" for edited text), while
 // Escape on the open popup closes it alone; typing a new tag where the document's tags match opens it
 // with no active option, so Enter is still a line break until ↓ picks one; a feed offer's long URL is cut
 // with an ellipsis and its id · title stays visible beside it, and typing part of a title finds the feed;
@@ -125,7 +126,9 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
       const [page, close] = await openConfig()
       try {
          await endOf(page, "    - '#strip'")
-         await page.keyboard.type("\n    - ")
+         // Enter continues the list (D216).
+         await page.keyboard.press("Enter")
+         expect(await caretLine(page)).toBe("    - ‸")
          expect(await shown(page)).toBe(false)
          await page.keyboard.type("#st")
          await page.waitForSelector(`${LIST}:not([hidden])`)
@@ -165,7 +168,8 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
       try {
          // Near the top: below the caret's row.
          await endOf(page, "      - '#strip'")
-         await page.keyboard.type("\n      - #")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("#")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          const geo = () =>
             page.evaluate(
@@ -209,7 +213,8 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
 
          // At the bottom edge: above the caret's row, inside the box.
          await endOf(page, "    - '#strip'")
-         await page.keyboard.type("\n    - #")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("#")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          g = await geo()
          expect(g.caret.bottom).toBeGreaterThan(g.box.bottom - 3 * g.rowH)
@@ -220,21 +225,22 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
       }
    })
 
-   it("closed popup leaves Enter Tab Escape alone", async () => {
+   it("closed popup leaves Enter Tab Escape to the editor and the page", async () => {
       const [page, close] = await openConfig()
       try {
          // A title takes any text: typing offers nothing.
          await endOf(page, "    title: Alpha")
          await page.keyboard.type("x")
          expect(await shown(page)).toBe(false)
-         // Enter is a line break.
+         // Enter is a line break, at the line's indentation (D216).
          await page.keyboard.press("Enter")
          expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain(
-            "    title: Alphax\n\n    url: ",
+            "    title: Alphax\n    \n    url: ",
          )
-         // Tab moves the focus out of the box.
+         // Tab indents, the focus kept in the box.
          await page.keyboard.press("Tab")
-         expect(await page.evaluate((b) => document.activeElement !== document.querySelector(b), BOX)).toBe(true)
+         expect(await caretLine(page)).toBe("      ‸")
+         expect(await page.evaluate((b) => document.activeElement === document.querySelector(b), BOX)).toBe(true)
          // Escape is the page's: the text is edited, so it asks first.
          await endOf(page, "    title: Alphax")
          await page.keyboard.press("Escape")
@@ -244,7 +250,8 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
 
          // Escape on the open popup closes it alone: no question, the page stays.
          await endOf(page, "    tag: english")
-         await page.keyboard.type("\n    re")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("re")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          expect(await labels(page)).toContain("recipe")
          await page.keyboard.press("Escape")
@@ -263,7 +270,7 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          await page.keyboard.type("x")
          expect(await shown(page)).toBe(false)
          await page.keyboard.press("Enter")
-         expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    recipe: x\n\n")
+         expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    recipe: x\n    \n")
       } finally {
          await close()
       }
@@ -295,9 +302,10 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          expect(await page.$eval(BOX, (e) => e.hasAttribute("aria-activedescendant"))).toBe(false)
          await page.keyboard.press("Enter")
          expect(await shown(page)).toBe(false)
-         expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    tag: ai\n\n")
-         // ↓ picks the first, and Enter takes it then.
-         await page.keyboard.press("Backspace")
+         expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain("    tag: ai\n    \n")
+         // ↓ picks the first, and Enter takes it then: the line break undone first, one step.
+         await chord(page, ["Control"], "KeyZ")
+         expect(await caretLine(page)).toBe("    tag: ai‸")
          await page.keyboard.type("/")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          expect(await labels(page)).toEqual(["ai/agents"])
@@ -351,8 +359,9 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          })
       try {
          await endOf(page, "      - https://a.example.com/rss")
+         // Enter continues the list (D216).
          await page.keyboard.press("Enter")
-         await page.keyboard.type("      - https://vid")
+         await page.keyboard.type("https://vid")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          let g = await row()
          expect(g.n).toBe(1)
@@ -375,7 +384,8 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
          expect(await caretLine(page)).toBe(`      - ${long}‸`)
          // A key's doc still takes the room its short name leaves, past its 16ch least.
          await endOf(page, "    title: Hacker News")
-         await page.keyboard.type("\n    exp")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("exp")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          const key = await page.$eval(LIST, (l) => {
             const d = l.querySelector<HTMLElement>('[role="option"] .srr-config-suggest-detail')!
@@ -398,7 +408,8 @@ describe("browser: the configuration editor's suggestions (D214)", () => {
       try {
          // Key offers, each with its doc as detail.
          await endOf(page, "    tag: english")
-         await page.keyboard.type("\n    e")
+         await page.keyboard.press("Enter")
+         await page.keyboard.type("e")
          await page.waitForSelector(`${LIST}:not([hidden])`)
          const colors = () =>
             page.evaluate((l) => {

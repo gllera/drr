@@ -265,8 +265,52 @@ describe("drawing", () => {
             "Click a field's name, or the dash of a list entry, to open it: a section shows alone, a value opens " +
             "as plain text. Alt+click places the cursor instead. F2 opens what is at the cursor, and Escape goes " +
             "back up a level; Ctrl+Space suggests what goes there; Ctrl+Shift+Space says what the field at the " +
-            "cursor does.",
+            "cursor does. Tab and Shift+Tab indent and outdent lines; Ctrl+M switches Tab to moving the focus and " +
+            "back. Ctrl+/ comments lines out or back in, and Alt+Up and Alt+Down move an entry past its neighbour.",
       )
+   })
+
+   it("the description names the editing keys (D216)", () => {
+      stubFetch({})
+      draw()
+      const desc = document.getElementById(text().getAttribute("aria-describedby")!.split(" ")[0])!
+      expect(desc.textContent).toMatch(
+         / Tab and Shift\+Tab indent and outdent lines; Ctrl\+M switches Tab to moving the focus and back\. Ctrl\+\/ comments lines out or back in, and Alt\+Up and Alt\+Down move an entry past its neighbour\.$/,
+      )
+      // The Tab note sits in the edit row, left of the check's status line, hidden while Tab
+      // indents.
+      const row = root().querySelector(".srr-config-edit > .row")!
+      expect([...row.children].map((c) => c.className)).toEqual([
+         "srr-config-tabnote",
+         "srr-config-status",
+         "btn primary",
+      ])
+      expect(row.querySelector<HTMLElement>(".srr-config-tabnote-text")!.hidden).toBe(true)
+      // Enter keeps the indentation: the keys are mounted on the document's editor.
+      button("Expand all").click()
+      const t = text()
+      const at = t.value.indexOf("    title: Foo") + "    title: Foo".length
+      t.setSelectionRange(at, at)
+      expect(key(t, { key: "Enter", code: "Enter" })).toBe(false)
+      expect(doc()).toBe(OPENED.replace("    title: Foo\n", "    title: Foo\n    \n"))
+   })
+
+   // On macOS the description names the Mac's keys, as the Tab note does (config-editor.ts's
+   // onMac).
+   it("on macOS the description names the Mac's editing keys (D216)", () => {
+      Object.defineProperty(navigator, "platform", { configurable: true, get: () => "MacIntel" })
+      try {
+         stubFetch({})
+         draw()
+         const desc = document.getElementById(text().getAttribute("aria-describedby")!.split(" ")[0])!
+         expect(desc.textContent).toMatch(
+            / Tab and Shift\+Tab indent and outdent lines; Ctrl\+Shift\+M switches Tab to moving the focus and back\. Cmd\+\/ comments lines out or back in, and Alt\+Up and Alt\+Down move an entry past its neighbour\.$/,
+         )
+         expect(root().querySelector(".srr-config-tabnote-text")!.textContent).toBe("Tab moves focus (Ctrl+Shift+M)")
+      } finally {
+         delete (navigator as { platform?: string }).platform
+      }
+      expect(navigator.platform).not.toBe("MacIntel")
    })
 
    it("an error's link unfolds down to its line and selects it", async () => {

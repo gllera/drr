@@ -376,17 +376,18 @@ describe("browser: the configuration editor's navigation (D215)", () => {
          expect(await boxValue(page)).toBe(lines.slice(entry, entry + 3).join("\n"))
 
          await chord(page, ["Control"], "End")
+         // Enter keeps the line's indentation (D216).
          await page.keyboard.press("Enter")
          await page.keyboard.type("x")
          await frames(page)
-         expect(await boxValue(page)).toBe([...lines.slice(entry, entry + 3), "x"].join("\n"))
+         expect(await boxValue(page)).toBe([...lines.slice(entry, entry + 3), "    x"].join("\n"))
          expect(await pathText(page)).toBe("Configuration › feeds › 0 Ofertas 🔥")
          // In view: its painted row lies within the box's client area.
-         expect(await rowInView(page, entry + 3)).toEqual({ text: "x", inView: true })
+         expect(await rowInView(page, entry + 3)).toEqual({ text: "    x", inView: true })
 
          await clickStep(page, "Configuration")
          await frames(page)
-         expect(await readDoc(page)).toBe(doc.replace(`${last}\n`, `${last}\nx\n`))
+         expect(await readDoc(page)).toBe(doc.replace(`${last}\n`, `${last}\n    x\n`))
       } finally {
          await close()
       }

@@ -1316,9 +1316,9 @@ dialog.srr-mdlg {
       color: var(--fg-2);
    }
    /* The live check's status line (manage/config-check.ts, D214):
-      the edit row's first item, pushed left of Review, in the secondary ink;
-      its errors a button in the error colour, underlined as a link, that lists
-      them above the text. */
+      the edit row's first item but the Tab note, pushed left of Review, in the
+      secondary ink; its errors a button in the error colour, underlined as a
+      link, that lists them above the text. */
    & .srr-config-status {
       align-self: center;
       margin-right: auto;
@@ -1326,6 +1326,20 @@ dialog.srr-mdlg {
       color: var(--fg-2);
       font-size: 0.85em;
       overflow-wrap: anywhere;
+   }
+   /* The Tab note (manage/config-keys.ts, D216): "Tab moves
+      focus (Ctrl+M)" left of the status line while Tab moves the focus, as the
+      status line is drawn. The note's own box takes no room (display:
+      contents), so while its text is hidden the row has no item, and no gap,
+      for it; its live region is visually hidden (.srr-config-announce). */
+   & .srr-config-tabnote {
+      display: contents;
+   }
+   & .srr-config-tabnote-text {
+      align-self: center;
+      min-width: 0;
+      color: var(--fg-2);
+      font-size: 0.85em;
    }
    & button.srr-config-status-errors {
       padding: 0;
@@ -1338,8 +1352,9 @@ dialog.srr-mdlg {
    }
    /* The box's description (aria-describedby): the folding and its keys, for
       a screen reader, which the aria-hidden margin and overlay tell nothing;
-      and the live check's error count (config-check.ts, D214),
-      the one live region of the editor. Visually hidden, still in the
+      the live check's error count (config-check.ts, D214), the editor's live
+      region, and the Tab note's, which says each switch of Tab's mode
+      (config-keys.ts, D216). Visually hidden, still in the
       accessibility tree. */
    & .srr-config-desc,
    & .srr-config-announce {

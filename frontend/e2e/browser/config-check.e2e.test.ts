@@ -86,8 +86,9 @@ describe("browser: the configuration editor's live check (D214)", () => {
          await clickArrow(page, id0)
          await selectIn(page, "    title: Alpha\n", "    title: Alpha".length, 0)
          await page.keyboard.type(" Checked")
+         // Enter keeps the line's indentation (D216).
          await page.keyboard.press("Enter")
-         await page.keyboard.type("    recipe: nope")
+         await page.keyboard.type("recipe: nope")
          expect(await page.$eval(BOX, (e) => (e as HTMLTextAreaElement).value)).toContain(
             "  - id: 0\n    title: Alpha Checked\n    recipe: nope\n    url: ",
          )
