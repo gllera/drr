@@ -54,7 +54,7 @@ beforeEach(() => {
       ed,
       paint,
       base: () => BASE,
-      opened: () => DOC,
+      opened: DOC,
       post: (req) => new Promise<ConfigPlanView>((resolve, reject) => posts.push({ req, resolve, reject })),
       listErrors: (lines, posted) => void listed.push({ lines, posted }),
    })
@@ -87,7 +87,13 @@ const status = (): string => check.el.textContent ?? ""
 const marked = (): [number, string][] => (marks.at(-1) ?? []).map((m) => [m.line + 1, m.message])
 
 const plan = (changes: number, conflicts = 0): ConfigPlanView => ({
-   changes: Array.from({ length: changes }, (_, i) => ({ op: "~", kind: "feed", key: String(i), label: "F" })),
+   changes: Array.from({ length: changes }, (_, i) => ({
+      op: "~",
+      kind: "feed",
+      key: String(i),
+      label: "F",
+      text: { subject: `feed ${i} "F"` },
+   })),
    conflicts: Array.from({ length: conflicts }, () => ({
       kind: "feed",
       key: "0",
@@ -95,6 +101,7 @@ const plan = (changes: number, conflicts = 0): ConfigPlanView => ({
       field: "title",
       mine: '"a"',
       store: '"b"',
+      text: 'feed 0 "F"  title: yours a, the store now b: edit to resolve',
    })),
    base: BASE,
    plan: "fp",

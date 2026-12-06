@@ -76,6 +76,7 @@ const PLAN: ConfigPlanView = {
          key: "12",
          label: "Foo Two",
          fields: [{ name: "title", before: '"Foo"', after: '"Foo Two"' }],
+         text: { subject: 'feed 12 "Foo Two"', fields: ["title: Foo → Foo Two"] },
       },
    ],
    base: OPENED,

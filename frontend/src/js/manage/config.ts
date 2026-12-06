@@ -5,9 +5,10 @@
 // the relevance profile, the category tree, feeds and the tree's sources) as
 // the one YAML document `drr store edit` opens, in a folding text box
 // (below), desktop-first. Review changes posts {base, yaml} to
-// POST /api/config/plan and shows the full change list in the same host,
-// worded as the terminal's (backend config_plan.go renderPlan), so both
-// surfaces say the same: every field before → after, a long text's line diff
+// POST /api/config/plan and shows the full change list in the same host, in
+// the words the server sends with it, the terminal's (backend config_plan.go
+// listChange and conflictText, which renderPlan writes), so both surfaces say
+// the same: every field before → after, a long text's line diff
 // in a <pre>, each deletion with its cost in .srr-config-del (deleting means
 // deleting), the side effects (a paid re-sort, a watch rule that matches only
 // from now on, a URL change that keeps its seen history) as notes. Apply posts
@@ -102,7 +103,7 @@
 import { ApiError } from "../api"
 import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { CONFIG_SCHEMA, CONFIG_STEPS } from "../config-schema.gen"
-import { liveCheck } from "./config-check"
+import { counted, errorBody, errorLines, isErrorsView, isRecord, liveCheck } from "./config-check"
 import { docsView } from "./config-docs-view"
 import { foldEditor } from "./config-editor"
 import { editingKeys, keysSentence } from "./config-keys"
@@ -111,14 +112,7 @@ import { paintLayer } from "./config-paint"
 import { suggestView } from "./config-suggest-view"
 import { h, notice, settle } from "./kit"
 import { mutated } from "./overview"
-import type {
-   ConfigAppliedView,
-   ConfigChangeView,
-   ConfigConflict,
-   ConfigErrorsView,
-   ConfigFieldChange,
-   ConfigPlanView,
-} from "./types"
+import type { ConfigAppliedView, ConfigChangeView, ConfigConflict, ConfigError, ConfigPlanView } from "./types"
 
 const MOVED = "The configuration changed while you were editing. Review the changes again."
 // The doors and the assists' keys, after the folding's in the box's description, then the editing
@@ -212,7 +206,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       ed,
       paint,
       base: () => base,
-      opened: () => loaded,
+      opened: loaded,
       post: (req) => mapi<ConfigPlanView>("POST", "/api/config/plan", req),
       listErrors: showErrors,
    })
@@ -276,7 +270,9 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
 
    return {
       leaveCheck,
-      focus: focusText,
+      // The editor on show, or the raw value open in its place (one the leave
+      // check could not write back stays open), its selection as it was.
+      focus: () => nav.focus(),
       dispose: () => {
          disposed = true
          keys.abort()
@@ -290,16 +286,6 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
          if (asked !== null) answer(false)
          release()
       },
-   }
-
-   // The document: what Review posts.
-   function current(): string {
-      return ed.text()
-   }
-
-   // replaceText puts a text in place of the one being edited.
-   function replaceText(t: string): void {
-      ed.load(t)
    }
 
    // showView hides the path, Expand all and Collapse all while the list shows.
@@ -320,19 +306,11 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       expandBtn.disabled = collapseBtn.disabled = locked || nav.editor() === null
    }
 
-   // focusText gives the focus back to the editor (Keep editing, Back to
-   // editing, the owner's focus()), its selection as it was: the editor on
-   // show, or the raw value open in its place (one the leave check could not
-   // write back stays open).
-   function focusText(): void {
-      nav.focus()
-   }
-
    // Whether going now would lose text: the document differs from what the
    // editor first loaded (a merged text loaded after a conflict holds the operator's
    // changes, so it counts).
    function edited(): boolean {
-      return current() !== loaded
+      return ed.text() !== loaded
    }
 
    // An open value that differs from what it opened with is text too.
@@ -375,7 +353,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
 
    function keepEditing(): void {
       answer(false)
-      if (reviewPane.hidden) focusText()
+      if (reviewPane.hidden) nav.focus()
       else reviewPane.querySelector<HTMLButtonElement>(".row .btn")?.focus()
    }
 
@@ -402,7 +380,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
 
    // showErrors lists the errors of posted, the text a Review or an Apply
    // sent, which is the document as they arrive.
-   function showErrors(lines: ErrLine[], posted = ""): void {
+   function showErrors(lines: ConfigError[], posted = ""): void {
       errList.replaceChildren(
          ...lines.map((l) => {
             if (l.line <= 0) return h("li", {}, l.message)
@@ -427,14 +405,14 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       editPane.hidden = false
       showView()
       check.pause(false)
-      focusText()
+      nav.focus()
    }
 
    async function review(): Promise<void> {
       // An open value is written back first; one that cannot be stays open with
       // its message, and nothing is posted.
       if (!nav.closeValues()) return
-      const req = { base, yaml: current() }
+      const req = { base, yaml: ed.text() }
       reviewBtn.disabled = true
       ed.setReadOnly(true) // the list shown is this text's
       check.pause(true) // until the list goes, or the errors come back to the text
@@ -478,7 +456,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
       back.addEventListener("click", () => {
          // The merged text pairs with the plan's base: the two move together.
          if (conflicts.length > 0 && p.merged !== undefined) {
-            replaceText(p.merged)
+            ed.load(p.merged)
             base = p.base
             ed.openNotes((t) => CONFLICT_NOTE.test(t))
          }
@@ -620,55 +598,26 @@ function outcomeUnknown(e: unknown): boolean {
 
 // ── The list, as the terminal writes it (backend config_plan.go) ─────────────
 
-// The list kinds and the field that names an entry (docKinds' label): the
-// subject names it, so an addition does not list it again.
-const LABEL_FIELD = new Map([
-   ["feed", "title"],
-   ["category", "path"],
-])
-// The kinds whose one field is the item (docKinds' shapeValue).
-const VALUE_KINDS = new Set(["dedup_days", "relevance_profile"])
-// A field's value the store keeps as none (docKinds' defaults), shown for an
-// absent one.
-const DEFAULTS = new Map([
-   ["category.closed", "false"],
-   ["category.tier", '"none"'],
-   ["relevance_profile.relevance_profile", '""'],
-])
-const EFFECTS = new Map([
-   ["resort", "⟳ re-sorts the last 7 days of articles (paid)"],
-   ["watch-restart", "matches only from now on"],
-   ["seen-kept", "(seen history kept)"],
-])
-
-// changeItem is one change: its line (the op, the subject, each field's
-// values, the name of each long text it changes, a removal's cost, then the
-// side effects), and under it each long text's line diff.
+// changeItem is one change, in the server's words (backend listChange, the
+// terminal's): its line (the op, the subject, the fields, a removal's cost,
+// then the side effects), and under it each long text's line diff.
 function changeItem(c: ConfigChangeView): HTMLLIElement {
-   const values: HTMLElement[] = []
-   const texts: HTMLElement[] = []
-   const diffs: HTMLElement[] = []
-   for (const f of c.fields ?? []) {
-      if (c.op === "+" && f.name === LABEL_FIELD.get(c.kind)) continue
-      if (f.diff !== undefined) {
-         texts.push(span("field", f.name + ":"))
-         diffs.push(diffPre(f.diff))
-      } else values.push(span("field", `${f.name}: ${fieldValues(c.kind, f, c.op)}`))
-   }
-   const line = h("div", { class: "line" }, span("op", c.op))
-   let parts = [...values, ...texts]
-   if (VALUE_KINDS.has(c.kind)) {
-      line.append(" ")
+   const t = c.text
+   const line = h("div", { class: "line" }, span("op", c.op), " ")
+   let parts = (t.fields ?? []).map((f) => span("field", f))
+   if (t.subject === undefined) {
+      // The one field is the item: the fields lead the line.
       joinInto(line, parts, "  ")
       parts = []
-   } else line.append(" ", span("subject", subject(c.kind, c.key, c.label)))
-   if (c.cost !== undefined) parts.push(span("cost", costText(c)))
+   } else line.append(span("subject", t.subject))
+   if (t.cost !== undefined) parts.push(span("cost", t.cost))
    for (const p of parts) line.append("  ", p)
-   const notes = (c.effects ?? []).map((e) => span("note", EFFECTS.get(e) ?? e))
+   const notes = (t.effects ?? []).map((e) => span("note", e))
    if (notes.length > 0) {
       line.append("   ")
       joinInto(line, notes, "  ")
    }
+   const diffs = (c.fields ?? []).flatMap((f) => (f.diff === undefined ? [] : [diffPre(f.diff)]))
    return h(
       "li",
       { class: "srr-config-change" + (c.op === "-" ? " srr-config-del" : ""), "data-op": c.op },
@@ -677,23 +626,12 @@ function changeItem(c: ConfigChangeView): HTMLLIElement {
    )
 }
 
-// conflictItem is one conflict: the field's two values, or for a whole item
-// (removed on one side and changed on the other, or added on both) that the
-// two differ.
+// conflictItem is one conflict, in the server's words (backend conflictText).
 function conflictItem(c: ConfigConflict): HTMLLIElement {
-   const subj = subject(c.kind, c.key, c.label)
-   let rest: string
-   if (c.field === "") rest = `${subj}: yours and the store's differ: edit to resolve`
-   else {
-      const values = `yours ${planValue(c.kind, c.field, c.mine)}, the store now ${planValue(c.kind, c.field, c.store)}`
-      rest = VALUE_KINDS.has(c.kind)
-         ? `${c.field}: ${values}: edit to resolve`
-         : `${subj}  ${c.field}: ${values}: edit to resolve`
-   }
    return h(
       "li",
       { class: "srr-config-conflict", "data-op": "!" },
-      h("div", { class: "line" }, span("op", "!"), " " + rest),
+      h("div", { class: "line" }, span("op", "!"), " " + c.text),
    )
 }
 
@@ -724,130 +662,21 @@ function countText(changes: number, conflicts: number): string {
    return parts.length > 0 ? parts.join(", ") : "No changes"
 }
 
-// subject names an item: a feed or a branch by its id and its title or path
-// (a new one by the latter alone), another item by its name, a single item by
-// its kind.
-function subject(kind: string, key: string, label: string): string {
-   if (LABEL_FIELD.has(kind))
-      return key.startsWith("new:") ? `${kind} ${quote(label)}` : `${kind} ${key} ${quote(label)}`
-   return key === "" ? kind : `${kind} ${displayText(key, false)}`
-}
-
-// fieldValues is a field's values in a change: after alone for an addition,
-// else before → after.
-function fieldValues(kind: string, f: ConfigFieldChange, op: string): string {
-   if (op === "+") return planValue(kind, f.name, f.after)
-   return `${planValue(kind, f.name, f.before)} → ${planValue(kind, f.name, f.after)}`
-}
-
-// planValue is a field's value, compact JSON or "" when absent, as the list
-// shows it: a text as it is, a list of texts joined by commas, anything else
-// as JSON. An absent value is the kind's default where it has one (closed:
-// false), else (none).
-function planValue(kind: string, name: string, v: string): string {
-   if (v === "") {
-      const d = DEFAULTS.get(`${kind}.${name}`)
-      if (d === undefined) return "(none)"
-      v = d
-   }
-   let x: unknown
-   try {
-      x = JSON.parse(v)
-   } catch {
-      return visible(v)
-   }
-   if (typeof x === "string") return displayText(x, false)
-   if (Array.isArray(x) && x.every((s) => typeof s === "string"))
-      return x.map((s: string) => displayText(s, true)).join(", ")
-   // An object or a mixed list: minimal escapes (a "<" as itself).
-   if (typeof x === "object" && x !== null) return visible(JSON.stringify(x))
-   return v
-}
-
-// costText is what a removal loses.
-function costText(c: ConfigChangeView): string {
-   const k = c.cost!
-   if (c.kind === "category")
-      return `${counted(k.branches, "sub-branch", "sub-branches")}, ${counted(k.filed, "article", "articles")} filed (the articles stay)`
-   return `${counted(k.articles, "article", "articles")}, ${groupDigits(k.saved)} saved: deleted for good`
-}
-
-// counted is n with digit groups, then one or many.
-function counted(n: number, one: string, many: string): string {
-   return n === 1 ? `1 ${one}` : `${groupDigits(n)} ${many}`
-}
-
-function groupDigits(n: number): string {
-   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
-}
-
-// A character that, shown as it is, can move or hide text: a control or
-// format character (U+202E reverses what follows) or a line or paragraph
-// separator (backend hidesText). The list is what the operator confirms, so
-// the operator's text must not rearrange a line of it.
-const HIDES = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
-const HIDES_ALL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
-
-// visible writes each such character as its \u escape.
-function visible(s: string): string {
-   return s.replace(HIDES_ALL, (m) =>
-      Array.from({ length: m.length }, (_, i) => "\\u" + m.charCodeAt(i).toString(16).padStart(4, "0")).join(""),
-   )
-}
-
-function quote(s: string): string {
-   return visible(JSON.stringify(s))
-}
-
-// displayText is a text as the list shows it: as it is, or quoted when bare
-// it would read as something else (empty, edged with spaces, (none), in a
-// list holding a comma) or when it holds a character that hides text.
-function displayText(s: string, inList: boolean): string {
-   if (s === "" || s === "(none)" || s.trim() !== s || HIDES.test(s) || (inList && s.includes(","))) return quote(s)
-   return s
-}
-
 // ── The answers' shapes ──────────────────────────────────────────────────────
 
 // deletedText is the labels of the feeds and branches an apply deleted
-// before it stopped, as the list writes texts.
+// before it stopped, each written by the server as the list writes a text.
 function deletedText(labels: string[]): string {
-   return labels.map((l) => displayText(l, true)).join(", ")
-}
-
-// One error: its line (0: none) and message.
-interface ErrLine {
-   line: number
-   message: string
-}
-
-// errorLines is a failed plan's or apply's errors, each with its line (a
-// message alone at line 0), or the failure's one sentence.
-function errorLines(e: unknown): ErrLine[] {
-   const body = errorBody(e)
-   if (isErrorsView(body) && body.errors.length > 0)
-      return body.errors.map((x) => ({ line: x.line, message: x.message }))
-   return [{ line: 0, message: errText(e) }]
+   return labels.join(", ")
 }
 
 // errorText is an error as one sentence: `line N: message`, or the message.
-function errorText(l: ErrLine): string {
+// (errorLines, errorBody and the record tests are config-check.ts's: the
+// check reads a 400 as Review does.)
+function errorText(l: ConfigError): string {
    return l.line > 0 ? `line ${l.line}: ${l.message}` : l.message
-}
-
-// A non-2xx answer's JSON body (api.ts keeps it on the error), else undefined.
-function errorBody(e: unknown): unknown {
-   return e instanceof ApiError && e.kind === "http" ? e.body : undefined
-}
-
-function isRecord(b: unknown): b is Record<string, unknown> {
-   return typeof b === "object" && b !== null && !Array.isArray(b)
 }
 
 function isPlanView(b: unknown): b is ConfigPlanView {
    return isRecord(b) && Array.isArray(b.changes) && typeof b.plan === "string" && typeof b.base === "string"
-}
-
-function isErrorsView(b: unknown): b is ConfigErrorsView {
-   return isRecord(b) && Array.isArray(b.errors)
 }

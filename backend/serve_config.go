@@ -57,21 +57,34 @@ type configApplyRequest struct {
 }
 
 // configChangeView is one change of the list: configChange on the wire, its
-// op as a one-character string ("+", "~" or "-").
+// op as a one-character string ("+", "~" or "-"), and Text, the change as
+// the terminal's list words it.
 type configChangeView struct {
-	Op      string            `json:"op"`
-	Kind    string            `json:"kind"`
-	Key     string            `json:"key"`
-	Label   string            `json:"label"`
-	Fields  []configFieldView `json:"fields,omitempty"`
-	Cost    *configCostView   `json:"cost,omitzero"`
-	Effects []string          `json:"effects,omitempty"`
+	Op      string               `json:"op"`
+	Kind    string               `json:"kind"`
+	Key     string               `json:"key"`
+	Label   string               `json:"label"`
+	Fields  []configFieldView    `json:"fields,omitempty"`
+	Cost    *configCostView      `json:"cost,omitzero"`
+	Effects []string             `json:"effects,omitempty"`
+	Text    configChangeTextView `json:"text"`
+}
+
+// configChangeTextView is a change as the terminal's list words it
+// (listedChange): the subject, absent for a kind whose one field is the item
+// (its fields then lead the line), the fields shown on the line, a removal's
+// cost and the side effects.
+type configChangeTextView struct {
+	Subject string   `json:"subject,omitempty"`
+	Fields  []string `json:"fields,omitempty"`
+	Cost    string   `json:"cost,omitempty"`
+	Effects []string `json:"effects,omitempty"`
 }
 
 // configFieldView is one field of a change (fieldChange): the compact JSON of
 // each value, "" when absent, and for a long text (a transform's spec, the
 // profile, a description) its line diff, the text the terminal's list shows
-// under the change (textChange), without its indent.
+// under the change (textChange).
 type configFieldView struct {
 	Name   string `json:"name"`
 	Before string `json:"before"`
@@ -89,8 +102,9 @@ type configCostView struct {
 }
 
 // configConflictView is one conflict (configConflict): Mine and Store are
-// the compact JSON of each side's value, "" when absent, and Field "" is the
-// whole item.
+// the compact JSON of each side's value, "" when absent, Field "" is the
+// whole item, and Text is the conflict as the terminal's list words it
+// after its "!" (conflictText).
 type configConflictView struct {
 	Kind  string `json:"kind"`
 	Key   string `json:"key"`
@@ -98,6 +112,7 @@ type configConflictView struct {
 	Field string `json:"field"`
 	Mine  string `json:"mine"`
 	Store string `json:"store"`
+	Text  string `json:"text"`
 }
 
 // configPlanView is a plan: the changes in apply order (none while a
@@ -124,7 +139,7 @@ type configPlanView struct {
 // configMovedView is the apply's 409: the edit planned again against the
 // store as it is now, with the error every non-2xx answer carries, and the
 // labels of the feeds and branches deleted before the store moved, which
-// stand.
+// stand (deletedLabels).
 type configMovedView struct {
 	configPlanView
 	Error   string   `json:"error"`
@@ -262,7 +277,7 @@ func postConfigApply(w http.ResponseWriter, r *http.Request) {
 // well, and a branch deletion the failure cut partway adds to the error,
 // and to the WARN line, how to finish it (cutHint).
 func writeApplyErr(w http.ResponseWriter, r *http.Request, res *configApplied, err error, mineYAML []byte, mine *configDoc) {
-	deleted := changeLabels(res.Deleted)
+	deleted := deletedLabels(res.Deleted)
 	if v, ok := editErrorsView(err, mineYAML, mine, res.Plan); ok {
 		v.Deleted = deleted
 		writeJSON(w, http.StatusBadRequest, v)
@@ -392,7 +407,9 @@ func planView(p *configPlan) (configPlanView, error) {
 		v.Changes = append(v.Changes, changeView(&p.Changes[i]))
 	}
 	for _, c := range p.Conflicts {
-		v.Conflicts = append(v.Conflicts, configConflictView(c))
+		v.Conflicts = append(v.Conflicts, configConflictView{
+			Kind: c.Kind, Key: c.Key, Label: c.Label, Field: c.Field, Mine: c.Mine, Store: c.Store, Text: conflictText(c),
+		})
 	}
 	if len(p.Conflicts) > 0 {
 		merged, err := mergedYAML(p)
@@ -404,23 +421,14 @@ func planView(p *configPlan) (configPlanView, error) {
 	return v, nil
 }
 
-// changeView is c on the wire. A long text's field carries the line diff
-// renderPlan writes under the change (writeChange, textChange), less the
-// six-space indent that places it there, so the dialog shows the terminal's
-// text.
+// changeView is c on the wire, with the words renderPlan writes for it
+// (listChange): its line's, and a long text's line diff, which renderPlan
+// writes under the line, so the dialog shows the terminal's text.
 func changeView(c *configChange) configChangeView {
-	v := configChangeView{Op: string(c.Op), Kind: c.Kind, Key: c.Key, Label: c.Label, Effects: c.Effects}
-	k := kindNamed(c.Kind)
-	for _, f := range c.Fields {
-		fv := configFieldView{Name: f.Name, Before: f.Before, After: f.After}
-		if blockFields[f.Name] && (c.Op != '+' || f.Name != k.label) {
-			var b strings.Builder
-			for line := range strings.Lines(textChange(k, f)) {
-				b.WriteString(strings.TrimPrefix(line, "      "))
-			}
-			fv.Diff = b.String()
-		}
-		v.Fields = append(v.Fields, fv)
+	text, diffs := listChange(c)
+	v := configChangeView{Op: string(c.Op), Kind: c.Kind, Key: c.Key, Label: c.Label, Effects: c.Effects, Text: configChangeTextView(text)}
+	for i, f := range c.Fields {
+		v.Fields = append(v.Fields, configFieldView{Name: f.Name, Before: f.Before, After: f.After, Diff: diffs[i]})
 	}
 	if c.Cost != nil {
 		v.Cost = new(configCostView(*c.Cost))
@@ -428,12 +436,12 @@ func changeView(c *configChange) configChangeView {
 	return v
 }
 
-// changeLabels is each change's label (a feed's title, a branch's path), nil
-// for none.
-func changeLabels(cs []configChange) []string {
+// deletedLabels is each change's label (a feed's title, a branch's path) as
+// the list writes a text in a list (displayText), nil for none.
+func deletedLabels(cs []configChange) []string {
 	var out []string
 	for _, c := range cs {
-		out = append(out, c.Label)
+		out = append(out, displayText(c.Label, true))
 	}
 	return out
 }

@@ -43,28 +43,25 @@
 // differs from the one it said last; never `Checking…`, the change count or a check that failed.
 //
 // The module names no member of the document: what an error says is the server's.
+//
+// errorLines(e) reads a refused plan's or apply's errors for Review and Apply (config.ts) as for the
+// check: a 400's list, each at its 1-based line (0: none), or the failure's one sentence at line 0. The
+// status line's counts and the change list's are worded by the same counted().
 
 import { ApiError } from "../api"
 import { errText } from "./api"
 import type { FoldEditor } from "./config-editor"
 import type { Mark, Paint } from "./config-paint"
 import { h } from "./kit"
-import type { ConfigPlanView } from "./types"
-
-// One error of an answer, as listErrors lists it: its 1-based line (0: none) and its message.
-export interface CheckError {
-   line: number
-   message: string
-}
+import type { ConfigError, ConfigErrorsView, ConfigPlanView } from "./types"
 
 export interface CheckOpts {
    ed: FoldEditor
    paint: Paint
    base: () => string // the document the text was edited from, as Review posts it
-   opened: () => string // the text the editor opened: never checked
+   opened: string // the text the editor opened: never checked
    post: (req: { base: string; yaml: string }) => Promise<ConfigPlanView>
-   listErrors: (lines: CheckError[], posted: string) => void // config.ts's showErrors
-   delay?: number // 800
+   listErrors: (lines: ConfigError[], posted: string) => void // config.ts's showErrors
 }
 
 export interface LiveCheck {
@@ -92,8 +89,7 @@ interface Flight {
 }
 
 export function liveCheck(o: CheckOpts): LiveCheck {
-   const { ed, paint } = o
-   const delay = o.delay ?? DELAY_MS
+   const { ed, paint, opened } = o
    const btn = h("button", { class: "srr-config-status-errors", type: "button" })
    const el = h("div", { class: "srr-config-status" })
    // The error count, for a screen reader: visually hidden, beside the editor's own description.
@@ -122,7 +118,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
 
    btn.addEventListener("click", () => {
       listing = true
-      o.listErrors(errorLines(), posted)
+      o.listErrors(shownErrors(), posted)
    })
    const off = ed.onChange(changed)
 
@@ -190,7 +186,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
 
    // The errors of the answer shown, as listErrors lists them: each at its 1-based line now, 0 for
    // one with no line or whose line was deleted.
-   function errorLines(): CheckError[] {
+   function shownErrors(): ConfigError[] {
       return found.map((f) => ({ line: (f.at?.() ?? -1) + 1, message: f.message }))
    }
 
@@ -199,7 +195,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
       unlist()
       remark()
       stopTimer()
-      if (ed.text() === o.opened()) {
+      if (ed.text() === opened) {
          // Nothing to check: the store's own document.
          answered = ["", ""]
          checkedText = null
@@ -217,15 +213,15 @@ export function liveCheck(o: CheckOpts): LiveCheck {
       stopTimer()
       if (held || disposed) return
       const t = ed.text()
-      if (t === o.opened() || t === checkedText) return
-      timer = setTimeout(due, delay)
+      if (t === opened || t === checkedText) return
+      timer = setTimeout(due, DELAY_MS)
    }
 
    function due(): void {
       timer = null
       if (held || disposed || !ed.el.isConnected) return
       const t = ed.text()
-      if (t === o.opened() || t === checkedText || t === flight?.text) return
+      if (t === opened || t === checkedText || t === flight?.text) return
       if (flight !== null) {
          waiting = true
          return
@@ -279,7 +275,7 @@ export function liveCheck(o: CheckOpts): LiveCheck {
 
    // An answer for f's text: its status, and its errors marked at their lines now (a line past the
    // text's last: the last line).
-   function answer(f: Flight, status: [State, string], errs: CheckError[]): void {
+   function answer(f: Flight, status: [State, string], errs: ConfigError[]): void {
       answered = status
       checkedText = posted = f.text
       const last = f.lines.length
@@ -306,18 +302,34 @@ export function liveCheck(o: CheckOpts): LiveCheck {
    }
 }
 
-// The errors of a refused check, or null when it is no answer on the text: a 400's list, or its
-// message alone as one error with no line (as Review lists them).
-function invalid(e: unknown): CheckError[] | null {
-   if (!(e instanceof ApiError) || e.kind !== "http" || e.status !== 400) return null
-   const b = e.body
-   const list = typeof b === "object" && b !== null ? (b as { errors?: unknown }).errors : undefined
-   if (Array.isArray(list) && list.length > 0)
-      return list.map((x: { line?: unknown; message?: unknown }) => ({
+// The errors of a refused check, or null when it is no answer on the text: a 400's, as Review lists them.
+function invalid(e: unknown): ConfigError[] | null {
+   return e instanceof ApiError && e.kind === "http" && e.status === 400 ? errorLines(e) : null
+}
+
+// A failed plan's or apply's errors, each with its line (a message alone at line 0), or the failure's one
+// sentence. The body is the server's JSON, read as such: a line that is no number is 0.
+export function errorLines(e: unknown): ConfigError[] {
+   const body = errorBody(e)
+   if (isErrorsView(body) && body.errors.length > 0)
+      return body.errors.map((x: { line?: unknown; message?: unknown }) => ({
          line: typeof x.line === "number" ? x.line : 0,
          message: String(x.message ?? ""),
       }))
    return [{ line: 0, message: errText(e) }]
+}
+
+// A non-2xx answer's JSON body (api.ts keeps it on the error), else undefined.
+export function errorBody(e: unknown): unknown {
+   return e instanceof ApiError && e.kind === "http" ? e.body : undefined
+}
+
+export function isRecord(b: unknown): b is Record<string, unknown> {
+   return typeof b === "object" && b !== null && !Array.isArray(b)
+}
+
+export function isErrorsView(b: unknown): b is ConfigErrorsView {
+   return isRecord(b) && Array.isArray(b.errors)
 }
 
 // Why a check got no answer on the text.
@@ -332,6 +344,11 @@ function reason(e: unknown): string {
 }
 
 // n with digit groups, then one or many.
-function counted(n: number, one: string, many: string): string {
-   return n === 1 ? `1 ${one}` : `${n.toLocaleString("en-US")} ${many}`
+export function counted(n: number, one: string, many: string): string {
+   return n === 1 ? `1 ${one}` : `${groupDigits(n)} ${many}`
+}
+
+// n with its digits in groups of three: 1,234.
+export function groupDigits(n: number): string {
+   return n.toLocaleString("en-US")
 }

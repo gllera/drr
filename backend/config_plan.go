@@ -397,63 +397,94 @@ func renderPlan(w io.Writer, p *configPlan) {
 	fmt.Fprint(w, b.String())
 }
 
-// writeChange writes one change: its line (the subject, the fields' values,
-// the name of each long text it changes, the cost, then the side effects),
-// and under it each long text's line diff, indented six spaces.
-func writeChange(b *strings.Builder, c *configChange) {
+// listedChange is a change as the list words it, the one wording of the
+// terminal's list (writeChange) and the dialog's (changeView), so the two
+// say the same (D204).
+type listedChange struct {
+	Subject string   // the item (changeSubject); "" for a kind whose one field is the item (shapeValue): its fields lead the line
+	Fields  []string // each field's values (fieldValues), an addition's naming field left to the subject, then each long text's name
+	Cost    string   // a removal's cost (costText), "" for none
+	Effects []string // the side effects (effectText)
+}
+
+// listChange is c as the list words it, and the line diff (textChange) of
+// each of c.Fields that the list shows as one, by index ("" for any other).
+func listChange(c *configChange) (listedChange, []string) {
 	k := kindNamed(c.Kind)
-	var values, texts, diffs []string
-	for _, f := range c.Fields {
+	var t listedChange
+	var texts []string
+	diffs := make([]string, len(c.Fields))
+	for i, f := range c.Fields {
 		switch {
 		case c.Op == '+' && f.Name == k.label: // the subject names it
 		case blockFields[f.Name]:
 			texts = append(texts, f.Name+":")
-			diffs = append(diffs, textChange(k, f))
+			diffs[i] = textChange(k, f)
 		default:
-			values = append(values, f.Name+": "+fieldValues(k, f, c.Op))
+			t.Fields = append(t.Fields, f.Name+": "+fieldValues(k, f, c.Op))
 		}
 	}
-	parts := slices.Concat(values, texts)
+	t.Fields = append(t.Fields, texts...)
+	if k.shape != shapeValue {
+		t.Subject = changeSubject(c.Kind, c.Key, c.Label)
+	}
+	if c.Cost != nil {
+		t.Cost = costText(c)
+	}
+	for _, e := range c.Effects {
+		t.Effects = append(t.Effects, effectText(e))
+	}
+	return t, diffs
+}
+
+// writeChange writes one change: its line (the subject, the fields' values,
+// the name of each long text it changes, the cost, then the side effects),
+// and under it each long text's line diff, indented six spaces.
+func writeChange(b *strings.Builder, c *configChange) {
+	t, diffs := listChange(c)
+	parts := t.Fields
 	head := string(c.Op)
-	if k.shape == shapeValue { // the one field is the item
+	if t.Subject == "" { // the one field is the item
 		head += " " + strings.Join(parts, "  ")
 		parts = nil
 	} else {
-		head += " " + changeSubject(c.Kind, c.Key, c.Label)
+		head += " " + t.Subject
 	}
-	if c.Cost != nil {
-		parts = append(parts, costText(c))
+	if t.Cost != "" {
+		parts = append(parts, t.Cost)
 	}
 	line := "  " + strings.Join(slices.Concat([]string{head}, parts), "  ")
-	if len(c.Effects) > 0 {
-		effects := make([]string, len(c.Effects))
-		for i, e := range c.Effects {
-			effects[i] = effectText(e)
-		}
-		line += "   " + strings.Join(effects, "  ")
+	if len(t.Effects) > 0 {
+		line += "   " + strings.Join(t.Effects, "  ")
 	}
 	b.WriteString(line + "\n")
 	for _, d := range diffs {
-		b.WriteString(d)
+		for l := range strings.Lines(d) {
+			b.WriteString("      " + l)
+		}
 	}
 }
 
-// writeConflict writes one conflict: the field's two values, or for a whole
+// writeConflict writes one conflict, its line as conflictText words it.
+func writeConflict(b *strings.Builder, c configConflict) {
+	b.WriteString("  ! " + conflictText(c) + "\n")
+}
+
+// conflictText is a conflict as the list words it after its "!", in the
+// terminal's list and the dialog's: the field's two values, or for a whole
 // item (removed on one side and changed on the other, or added on both)
 // that the two differ.
-func writeConflict(b *strings.Builder, c configConflict) {
+func conflictText(c configConflict) string {
 	k := kindNamed(c.Kind)
 	subject := changeSubject(c.Kind, c.Key, c.Label)
 	if c.Field == "" {
-		fmt.Fprintf(b, "  ! %s: yours and the store's differ: edit to resolve\n", subject)
-		return
+		return subject + ": yours and the store's differ: edit to resolve"
 	}
-	values := fmt.Sprintf("yours %s, the store now %s", planValue(k, c.Field, c.Mine), planValue(k, c.Field, c.Store))
+	values := "yours " + planValue(k, c.Field, c.Mine) + ", the store now " + planValue(k, c.Field, c.Store)
 	if k.shape == shapeValue { // the one field is the item
-		fmt.Fprintf(b, "  ! %s: %s: edit to resolve\n", c.Field, values)
-		return
+		return c.Field + ": " + values + ": edit to resolve"
 	}
-	fmt.Fprintf(b, "  ! %s  %s: %s: edit to resolve\n", subject, c.Field, values)
+	return subject + "  " + c.Field + ": " + values + ": edit to resolve"
 }
 
 // kindNamed is the docKinds entry named name.
@@ -579,20 +610,20 @@ func readableJSON(v string) string {
 	return b.String()
 }
 
-// textChange is the line diff of a long text's change, its hunks indented
-// six spaces under the change's line, each line visible (visibleLine).
+// textChange is the line diff of a long text's change, its hunks with each
+// line visible (visibleLine); writeChange indents it under the change's line.
 func textChange(k docKind, f fieldChange) string {
 	d := lineDiff("", "", planText(k, f.Name, f.Before), planText(k, f.Name, f.After))
 	if d == "" {
 		// lineDiff reads a final line break as no line.
-		return "      (only the final line break differs)\n"
+		return "(only the final line break differs)\n"
 	}
 	// The first two lines name the sides; the hunks follow.
 	_, d, _ = strings.Cut(d, "\n")
 	_, d, _ = strings.Cut(d, "\n")
 	var b strings.Builder
 	for line := range strings.Lines(d) {
-		b.WriteString("      " + visibleLine(strings.TrimSuffix(line, "\n")) + "\n")
+		b.WriteString(visibleLine(strings.TrimSuffix(line, "\n")) + "\n")
 	}
 	return b.String()
 }

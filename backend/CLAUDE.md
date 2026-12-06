@@ -174,7 +174,9 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   `yamlLineOf`), `config_merge.go` (`mergeDocs`, the three-way merge by item and field, and
   `diffDocs`), `config_validate.go` (`validateEndState`: every error of the end state as
   `configErrors`), `config_plan.go` (`planConfigEdit`, each removal's cost, the side effects and the
-  fingerprint, `renderPlan`, `mergedYAML`, `decodeEditDoc`, `lineOfError`), `config_apply.go`
+  fingerprint, `renderPlan` and the list's words it writes (`listChange`, `conflictText`, which the
+  plan route sends with each change and conflict for the dialog to show), `mergedYAML`,
+  `decodeEditDoc`, `lineOfError`), `config_apply.go`
   (`applyConfigPlan`: the check, the batched feed and branch deletions, one write session,
   `errPlanMoved`) and `cmd_store_edit.go` (`drr store edit`: the editor loop, the error block, the
   prompt, a kept file and its `.base`, `--resume`; `stdinIsTerminal` and `editAnswers` are its

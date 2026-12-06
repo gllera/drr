@@ -182,8 +182,9 @@ export interface ImportDryRun {
 
 // The configuration editor's routes (D204; backend serve_config.go,
 // the config editor design's "Part 2"). The values a change or a conflict
-// carries are the compact JSON of each side, "" when absent; manage/config.ts
-// writes them as the terminal's list does.
+// carries are the compact JSON of each side, "" when absent; each also
+// carries its text, the words the terminal's list writes for it (backend
+// config_plan.go listChange, conflictText), which manage/config.ts shows.
 
 // GET /api/config: the store's configuration as the editor's YAML document,
 // which the dialog keeps as its base (backend configDocView).
@@ -215,7 +216,8 @@ export interface ConfigCost {
 // "recipe", "watch", "relevance_profile", "category", "feed",
 // "category_sources"); key the name, a feed's or branch's id as text,
 // new:<index> for a new entry, or "" for a single item; effects any of
-// "resort", "watch-restart", "seen-kept".
+// "resort", "watch-restart", "seen-kept"; text the change as the terminal's
+// list words it.
 export interface ConfigChangeView {
    op: "+" | "~" | "-"
    kind: string
@@ -224,10 +226,24 @@ export interface ConfigChangeView {
    fields?: ConfigFieldChange[]
    cost?: ConfigCost
    effects?: string[]
+   text: ConfigChangeText
+}
+
+// A change as the terminal's list words it (backend configChangeTextView):
+// the subject, absent for a kind whose one field is the item (its fields then
+// lead the line); the fields shown on the line (each value's
+// "name: before → after", then each long text's "name:", its line diff in
+// fields); a removal's cost; the side effects.
+export interface ConfigChangeText {
+   subject?: string
+   fields?: string[]
+   cost?: string
+   effects?: string[]
 }
 
 // A field, or with field "" the whole item, that the operator and the store
-// both changed differently (backend configConflictView).
+// both changed differently (backend configConflictView); text is the
+// conflict as the terminal's list words it after its "!".
 export interface ConfigConflict {
    kind: string
    key: string
@@ -235,6 +251,7 @@ export interface ConfigConflict {
    field: string
    mine: string
    store: string
+   text: string
 }
 
 // POST /api/config/plan's 200, and the apply's 409 (backend configPlanView,
@@ -242,7 +259,8 @@ export interface ConfigConflict {
 // conflicts, the merged text to edit again with them, the store's document as
 // the plan read it (the base the merged text pairs with), the list's
 // fingerprint, which the apply takes as plan. A 409 adds its error and the
-// labels of the feeds and branches deleted before the store moved, which stand.
+// labels of the feeds and branches deleted before the store moved, which stand,
+// each written as the list writes a text (quoted when it must be).
 export interface ConfigPlanView {
    changes: ConfigChangeView[]
    conflicts?: ConfigConflict[]

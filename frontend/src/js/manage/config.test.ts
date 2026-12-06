@@ -26,15 +26,15 @@ import { backspace, clip, key, paste, selectAll, typeText } from "../testkit/tex
 import type { ConfigChangeView, ConfigPlanView, OverviewView } from "./types"
 
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
-// The live check is the real one, but it reads opened() while it is built: drawConfig must give it
-// the opened text by then (D214).
+// The live check is the real one, recording the opened text it is built with: drawConfig must give it
+// the opened text (D214).
 const atMount = vi.hoisted(() => ({ opened: [] as string[] }))
 vi.mock("./config-check", async (importOriginal) => {
    const real = await importOriginal<typeof import("./config-check")>()
    return {
       ...real,
       liveCheck: (o: Parameters<typeof real.liveCheck>[0]) => {
-         atMount.opened.push(o.opened())
+         atMount.opened.push(o.opened)
          return real.liveCheck(o)
       },
    }
@@ -86,6 +86,7 @@ const TAG_CHANGE: ConfigChangeView = {
    key: "12",
    label: "Foo",
    fields: [{ name: "tags", before: '["english"]', after: '["english","ai"]' }],
+   text: { subject: 'feed 12 "Foo"', fields: ["tags: english → english, ai"] },
 }
 const FEED_DELETE: ConfigChangeView = {
    op: "-",
@@ -93,6 +94,7 @@ const FEED_DELETE: ConfigChangeView = {
    key: "40",
    label: "Old blog",
    cost: { articles: 3, saved: 1, branches: 0, filed: 0 },
+   text: { subject: 'feed 40 "Old blog"', cost: "3 articles, 1 saved: deleted for good" },
 }
 const PLAN: ConfigPlanView = { changes: [TAG_CHANGE, FEED_DELETE], base: OPENED, plan: "fp-1" }
 
@@ -454,7 +456,17 @@ describe("the leave check (R26)", () => {
    it("the merged text after a conflict counts as edited", async () => {
       const merged: ConfigPlanView = {
          changes: [],
-         conflicts: [{ kind: "dedup_days", key: "", label: "", field: "dedup_days", mine: "14", store: "60" }],
+         conflicts: [
+            {
+               kind: "dedup_days",
+               key: "",
+               label: "",
+               field: "dedup_days",
+               mine: "14",
+               store: "60",
+               text: "dedup_days: yours 14, the store now 60: edit to resolve",
+            },
+         ],
          merged: OPENED + "# merged\ndedup_days: 14\n",
          base: OPENED,
          plan: "fp-c",
@@ -705,6 +717,7 @@ describe("Review changes", () => {
                key: "deals",
                label: "deals",
                fields: [{ name: "spec", before: '"a"', after: '"b"', diff }],
+               text: { subject: "transform deals", fields: ["spec:"] },
             },
             {
                op: "~",
@@ -713,6 +726,11 @@ describe("Review changes", () => {
                label: "AI",
                fields: [{ name: "description", before: '"x"', after: '"y"', diff: "@@ -1 +1 @@\n-x\n+y\n" }],
                effects: ["resort"],
+               text: {
+                  subject: 'category 7 "AI"',
+                  fields: ["description:"],
+                  effects: ["⟳ re-sorts the last 7 days of articles (paid)"],
+               },
             },
             {
                op: "~",
@@ -721,6 +739,11 @@ describe("Review changes", () => {
                label: "Bar",
                fields: [{ name: "url", before: '"https://a.example.com/rss"', after: '"https://b.example.com/rss"' }],
                effects: ["seen-kept"],
+               text: {
+                  subject: 'feed 31 "Bar"',
+                  fields: ["url: https://a.example.com/rss → https://b.example.com/rss"],
+                  effects: ["(seen history kept)"],
+               },
             },
             {
                op: "~",
@@ -729,6 +752,7 @@ describe("Review changes", () => {
                label: "deals",
                fields: [{ name: "spec", before: '"a"', after: '"b"', diff: "@@ -1 +1 @@\n-a\n+b\n" }],
                effects: ["watch-restart"],
+               text: { subject: "watch deals", fields: ["spec:"], effects: ["matches only from now on"] },
             },
             {
                op: "~",
@@ -736,6 +760,7 @@ describe("Review changes", () => {
                key: "",
                label: "",
                fields: [{ name: "dedup_days", before: "30", after: "14" }],
+               text: { fields: ["dedup_days: 30 → 14"] },
             },
             {
                op: "+",
@@ -746,6 +771,7 @@ describe("Review changes", () => {
                   { name: "title", before: "", after: '"Example News"' },
                   { name: "url", before: "", after: '"https://example.com/feed.xml"' },
                ],
+               text: { subject: 'feed "Example News"', fields: ["url: https://example.com/feed.xml"] },
             },
             {
                op: "-",
@@ -753,6 +779,10 @@ describe("Review changes", () => {
                key: "9",
                label: "Old/Topic",
                cost: { articles: 0, saved: 0, branches: 1, filed: 1234 },
+               text: {
+                  subject: 'category 9 "Old/Topic"',
+                  cost: "1 sub-branch, 1,234 articles filed (the articles stay)",
+               },
             },
             {
                op: "-",
@@ -760,6 +790,7 @@ describe("Review changes", () => {
                key: "0",
                label: "Zero",
                cost: { articles: 1, saved: 1234, branches: 0, filed: 0 },
+               text: { subject: 'feed 0 "Zero"', cost: "1 article, 1,234 saved: deleted for good" },
             },
          ],
          base: OPENED,
@@ -805,6 +836,10 @@ describe("Review changes", () => {
                key: "5",
                label: "<img src=x onerror=alert(1)>",
                cost: { articles: 0, saved: 0, branches: 0, filed: 0 },
+               text: {
+                  subject: 'feed 5 "<img src=x onerror=alert(1)>"',
+                  cost: "0 articles, 0 saved: deleted for good",
+               },
             },
          ],
          base: OPENED,
@@ -1027,9 +1062,26 @@ describe("conflicts", () => {
             field: "url",
             mine: '"https://b.example.com/rss"',
             store: '"https://c.example.com/rss"',
+            text: 'feed 31 "Bar"  url: yours https://b.example.com/rss, the store now https://c.example.com/rss: edit to resolve',
          },
-         { kind: "feed", key: "40", label: "Old blog", field: "", mine: "", store: '{"title":"Old blog"}' },
-         { kind: "dedup_days", key: "", label: "", field: "dedup_days", mine: "14", store: "60" },
+         {
+            kind: "feed",
+            key: "40",
+            label: "Old blog",
+            field: "",
+            mine: "",
+            store: '{"title":"Old blog"}',
+            text: 'feed 40 "Old blog": yours and the store\'s differ: edit to resolve',
+         },
+         {
+            kind: "dedup_days",
+            key: "",
+            label: "",
+            field: "dedup_days",
+            mine: "14",
+            store: "60",
+            text: "dedup_days: yours 14, the store now 60: edit to resolve",
+         },
       ],
       merged: MERGED,
       base: STORE,
@@ -1216,7 +1268,17 @@ describe("folding (D209)", () => {
          "POST /api/config/plan": [
             json(200, {
                changes: [],
-               conflicts: [{ kind: "feed", key: "12", label: "Foo", field: "url", mine: '"a"', store: '"b"' }],
+               conflicts: [
+                  {
+                     kind: "feed",
+                     key: "12",
+                     label: "Foo",
+                     field: "url",
+                     mine: '"a"',
+                     store: '"b"',
+                     text: 'feed 12 "Foo"  url: yours a, the store now b: edit to resolve',
+                  },
+               ],
                merged: MERGED,
                base: "store",
                plan: "fp-c",

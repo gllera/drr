@@ -52,6 +52,15 @@ type wireChange struct {
 	Fields  []wireField `json:"fields"`
 	Cost    *wireCost   `json:"cost"`
 	Effects []string    `json:"effects"`
+	Text    wireText    `json:"text"`
+}
+
+// wireText is a change as the terminal's list words it.
+type wireText struct {
+	Subject string   `json:"subject"`
+	Fields  []string `json:"fields"`
+	Cost    string   `json:"cost"`
+	Effects []string `json:"effects"`
 }
 
 type wireConflict struct {
@@ -61,6 +70,7 @@ type wireConflict struct {
 	Field string `json:"field"`
 	Mine  string `json:"mine"`
 	Store string `json:"store"`
+	Text  string `json:"text"`
 }
 
 // wirePlan is a plan's answer (200) and a moved apply's (409), which adds
@@ -208,14 +218,20 @@ func TestConfigRoutesRoundTrip(t *testing.T) {
 	})
 	rec = routePlan(t, y, edited)
 	p = wireOf[wirePlan](t, rec, http.StatusOK)
+	// Each change carries the words the terminal's list writes for it: no
+	// subject for the profile, whose one field leads its line.
 	want := []wireChange{
-		{Op: "-", Kind: "feed", Key: "1", Label: "Beta", Cost: &wireCost{Articles: 3, Saved: 1}},
+		{Op: "-", Kind: "feed", Key: "1", Label: "Beta", Cost: &wireCost{Articles: 3, Saved: 1},
+			Text: wireText{Subject: `feed 1 "Beta"`, Cost: "3 articles, 1 saved: deleted for good"}},
 		{Op: "~", Kind: "relevance_profile", Fields: []wireField{{
 			Name: "relevance_profile", Before: `"Go and security"`, After: `"Go and security\nRust too"`,
 			Diff: "@@ -1 +1,2 @@\n Go and security\n+Rust too\n",
-		}}, Effects: []string{"resort"}},
-		{Op: "~", Kind: "category", Key: "1", Label: "AI/Agents", Fields: []wireField{{Name: "feeds", Before: `["https://b.example.com/feed"]`}}},
-		{Op: "~", Kind: "feed", Key: "0", Label: "Alpha & Co", Fields: []wireField{{Name: "tag", Before: `"news"`, After: `"world"`}}},
+		}}, Effects: []string{"resort"},
+			Text: wireText{Fields: []string{"relevance_profile:"}, Effects: []string{"⟳ re-sorts the last 7 days of articles (paid)"}}},
+		{Op: "~", Kind: "category", Key: "1", Label: "AI/Agents", Fields: []wireField{{Name: "feeds", Before: `["https://b.example.com/feed"]`}},
+			Text: wireText{Subject: `category 1 "AI/Agents"`, Fields: []string{"feeds: https://b.example.com/feed → (none)"}}},
+		{Op: "~", Kind: "feed", Key: "0", Label: "Alpha & Co", Fields: []wireField{{Name: "tag", Before: `"news"`, After: `"world"`}},
+			Text: wireText{Subject: `feed 0 "Alpha & Co"`, Fields: []string{"tag: news → world"}}},
 	}
 	if !reflect.DeepEqual(p.Changes, want) {
 		t.Fatalf("changes %+v\nwant %+v", p.Changes, want)
@@ -266,7 +282,10 @@ func TestConfigRoutesConflict(t *testing.T) {
 
 	rec := routePlan(t, base, mine)
 	p := wireOf[wirePlan](t, rec, http.StatusOK)
-	if want := []wireConflict{{Kind: "feed", Key: "0", Label: "Alpha & Co", Field: "tag", Mine: `"world"`, Store: `"sports"`}}; !slices.Equal(p.Conflicts, want) {
+	if want := []wireConflict{{
+		Kind: "feed", Key: "0", Label: "Alpha & Co", Field: "tag", Mine: `"world"`, Store: `"sports"`,
+		Text: `feed 0 "Alpha & Co"  tag: yours world, the store now sports: edit to resolve`,
+	}}; !slices.Equal(p.Conflicts, want) {
 		t.Fatalf("conflicts %+v, want %+v", p.Conflicts, want)
 	}
 	if !strings.Contains(rec.Body.String(), `"changes":[]`) || p.Plan != changesFingerprint(nil) {
@@ -288,7 +307,10 @@ func TestConfigRoutesConflict(t *testing.T) {
 	}
 
 	resolved := wireOf[wirePlan](t, routePlan(t, p.Base, p.Merged), http.StatusOK)
-	want := []wireChange{{Op: "~", Kind: "feed", Key: "0", Label: "Alpha & Co", Fields: []wireField{{Name: "tag", Before: `"sports"`, After: `"world"`}}}}
+	want := []wireChange{{
+		Op: "~", Kind: "feed", Key: "0", Label: "Alpha & Co", Fields: []wireField{{Name: "tag", Before: `"sports"`, After: `"world"`}},
+		Text: wireText{Subject: `feed 0 "Alpha & Co"`, Fields: []string{"tag: sports → world"}},
+	}}
 	if !reflect.DeepEqual(resolved.Changes, want) || len(resolved.Conflicts) != 0 {
 		t.Fatalf("the merged text plans %+v, want %+v", resolved, want)
 	}
@@ -317,7 +339,10 @@ func TestConfigRoutesApplyMoved(t *testing.T) {
 
 		rec := routeApply(t, base, mine, p.Plan)
 		moved := wireOf[wirePlan](t, rec, http.StatusConflict)
-		want := []wireChange{{Op: "~", Kind: "feed", Key: "0", Label: "Alpha", Fields: []wireField{{Name: "tag", Before: `"news"`, After: `"world"`}}}}
+		want := []wireChange{{
+			Op: "~", Kind: "feed", Key: "0", Label: "Alpha", Fields: []wireField{{Name: "tag", Before: `"news"`, After: `"world"`}},
+			Text: wireText{Subject: `feed 0 "Alpha"`, Fields: []string{"tag: news → world"}},
+		}}
 		if !reflect.DeepEqual(moved.Changes, want) || moved.Plan == p.Plan || len(moved.Plan) != 64 {
 			t.Fatalf("409 = %s, want the new list %+v and its fingerprint", rec.Body, want)
 		}
@@ -357,7 +382,10 @@ func TestConfigRoutesApplyMoved(t *testing.T) {
 		if !slices.Equal(moved.Deleted, []string{"Alpha & Co"}) {
 			t.Errorf("deleted %q, want feed 0's", moved.Deleted)
 		}
-		want := []wireChange{{Op: "~", Kind: "feed", Key: "1", Label: "Beta 2", Fields: []wireField{{Name: "title", Before: `"Beta"`, After: `"Beta 2"`}}}}
+		want := []wireChange{{
+			Op: "~", Kind: "feed", Key: "1", Label: "Beta 2", Fields: []wireField{{Name: "title", Before: `"Beta"`, After: `"Beta 2"`}},
+			Text: wireText{Subject: `feed 1 "Beta 2"`, Fields: []string{"title: Beta → Beta 2"}},
+		}}
 		if !reflect.DeepEqual(moved.Changes, want) {
 			t.Fatalf("the new list %+v, want %+v", moved.Changes, want)
 		}
@@ -525,6 +553,20 @@ func TestConfigRoutesApplyStoppedKeepsDeleted(t *testing.T) {
 	after := storeDoc(t)
 	if docFeedOf(&after, 0) != nil || docFeedOf(&after, 1) == nil || mapHas(after.Watch, "go") {
 		t.Errorf("the store after the stop:\n%s\nwant feed 0 gone, feed 1 kept and no watch rule go", docJSON(t, &after))
+	}
+}
+
+// The labels of the deletions that stand are written as the change list
+// writes a text in a list (displayText), so the dialog shows them as the
+// terminal's list would: quoted where bare they would read as something else
+// or hide text.
+func TestDeletedLabels(t *testing.T) {
+	got := deletedLabels([]configChange{{Label: "Alpha & Co"}, {Label: "News, daily"}, {Label: "evil\u202Etxt"}})
+	if want := []string{"Alpha & Co", `"News, daily"`, `"evil\u202etxt"`}; !slices.Equal(got, want) {
+		t.Errorf("deletedLabels = %q, want %q", got, want)
+	}
+	if got := deletedLabels(nil); got != nil {
+		t.Errorf("deletedLabels(nil) = %q, want nil", got)
 	}
 }
 

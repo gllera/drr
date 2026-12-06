@@ -516,7 +516,7 @@ func TestPlanDisplayText(t *testing.T) {
 	}
 	k := kindNamed("category")
 	got := textChange(k, fieldChange{Name: "description", Before: `"plain"`, After: `"evil\u202etxt\rback"`})
-	if want := "      @@ -1 +1 @@\n      -plain\n      +evil\\u202etxt\\rback\n"; got != want {
+	if want := "@@ -1 +1 @@\n-plain\n+evil\\u202etxt\\rback\n"; got != want {
 		t.Errorf("textChange = %q, want %q", got, want)
 	}
 	if got, want := readableJSON("{\"t\":\"a\u202Eb\u2028c<d\"}"), `{"t":"a\u202eb\u2028c<d"}`; got != want {
