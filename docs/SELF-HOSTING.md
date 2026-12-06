@@ -502,6 +502,22 @@ question resumes the same way. `store edit` needs a terminal: with stdin from a 
 
 The reader edits the same document. Its **Settings…** menu item opens the full-page Settings view, and
 Settings › Configuration (`#settings/config`) opens the document there in one text box, with its line numbers beside it. The box folds the document as a code editor folds YAML: an arrow beside a line that opens a block (a section, an entry, a long text) hides or shows the lines under it, and **Ctrl+Shift+[** and **Ctrl+Shift+]** (**Cmd+Alt+[** and **Cmd+Alt+]** on a Mac) fold and unfold the block at the cursor. The document opens with every entry folded, a feed or branch on one line followed by `⋯` and its title or path; **Expand all** and **Collapse all** open or fold every block. Folding only hides lines: a selection over a folded line takes its block with it (copy, cut, paste, delete), Backspace or Delete beside a fold opens it rather than deleting across it, undo, Ctrl+Z (Cmd+Z on a Mac), and redo, Ctrl+Shift+Z (Cmd+Shift+Z on a Mac), reach across folds, and Review sends the whole document. The browser's find (Ctrl+F) sees only the lines on show. **Review changes** lists every change in the same words, deletions with their cost and the paid re-sorts as notes, and **Apply** applies exactly that list. Errors show above the text, each with its line as a link that unfolds down to that line and selects it (once you have edited the text, it puts the cursor at the line's start instead). A conflict hides Apply, and **Back to editing** opens the merged document with its `# conflict:` comments, every fold hiding one opened. If the store changes before Apply so that the list would differ, the dialog shows the new list for you to confirm again.
+
+The editor helps as you type, and every help is optional: ignore them all and the text edits as
+before. The text is drawn in color by kind (keys, values, numbers, steps, comments). About a second
+after you stop typing it is checked as Review checks it, writing nothing: a status line left of
+**Review changes** says `No errors` with the number of changes, or `2 errors`, a button that lists
+them above the text with their line links, and each error's line is marked. Typing a key, a value
+after `key: ` or a step's `#` opens a list of what fits there: the keys the entry does not have yet,
+a field's choices, the recipes, transforms, tags and feeds the document holds, the built-in steps.
+**Ctrl+Space** opens it anywhere; ↑ and ↓ move in it, **Enter** or **Tab** takes the highlighted
+entry, **Escape** closes it. Resting the pointer on a key or a step, or **Ctrl+Shift+Space** with the
+cursor on it, shows a card saying what it does; Escape hides the card. **F2**, or the ✎ at the end
+of the cursor's line, opens the text value on that line in a box as plain text, with no quotes or
+escapes; **Done** (**Ctrl+Enter**, **Cmd+Enter** on a Mac) writes it back quoted as it needs, as one
+undo step, and Cancel or Escape changes nothing. A transform's spec opens in a second editor of its
+own, with its colors and cards, where F2 opens a box for its prompt or template.
+
 Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
 started runs to its end on the server either way. Over HTTP the edit cannot add a

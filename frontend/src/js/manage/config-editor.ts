@@ -15,7 +15,8 @@
 //       span.srr-config-fold-line.srr-config-ruler, hidden and empty but while the hooks use it)
 //     p.srr-config-desc#srr-config-desc-<n>: the box's description, visually hidden (n counts the
 //       editors): that list entries are folded, Expand all, and the fold keys, which nothing a
-//       screen reader reads says otherwise (the margin and the overlay are aria-hidden)
+//       screen reader reads says otherwise (the margin and the overlay are aria-hidden), then the
+//       owner's sentence (describe)
 // data-line is the 1-based document line, data-row the 0-based box row; the end row (the empty row
 // under a hidden last line) has no number, arrow or hint. Rows sit at padTop + row × lineHeight, and
 // a hint's line at padLeft: there the layout ends the hidden copy of the text where the box ends
@@ -143,6 +144,9 @@
 //   - hintOf(line) is the drawn ⋯ hint of the (outermost) fold hiding a line; null when the line
 //     shows or that hint is not drawn. A draw replaces every hint, so a mark on one is put back on
 //     every onDraw.
+//   - describe(extra) puts its owner's sentence after the box's description (the keys of the
+//     assists it mounted, which this module does not name), in place of the one put there before;
+//     "" leaves the folding's alone.
 
 import { FoldModel, columns, diffText, type Anchor, type Bias } from "./config-fold"
 import { History, type Change, type Sel, type StepKind } from "./config-history"
@@ -179,6 +183,7 @@ export interface FoldEditor {
    replace(from: number, to: number, text: string): void // one "other" step, hidden lines included
    track(line: number): () => number // the line now; -1 once deleted
    hintOf(line: number): HTMLElement | null // the drawn ⋯ hint of the fold hiding a line
+   describe(extra: string): void // the owner's sentence after the description's, in place of the last
 }
 
 const AROUND = 50
@@ -1035,6 +1040,9 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          const s = model.lineStart(line)
          if (!hidden(s)) return null
          return hintsEl.querySelector<HTMLElement>(`.srr-config-fold-hint[data-row="${rowOfDoc(s)}"]`)
+      },
+      describe(extra: string): void {
+         desc.textContent = extra === "" ? DESCRIPTION : `${DESCRIPTION} ${extra}`
       },
    }
 }

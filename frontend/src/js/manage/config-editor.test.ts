@@ -126,6 +126,18 @@ describe("the view", () => {
       other.dispose()
    })
 
+   // D214: the assists' keys are their owner's to name, after the folding's.
+   it("describe(extra) adds its owner's sentence after the folding's, in place of the one before", () => {
+      const desc = ed.el.querySelector(".srr-config-desc")!
+      const folding = desc.textContent
+      ed.describe("F2 edits the value at the cursor in a box.")
+      expect(desc.textContent).toBe(`${folding} F2 edits the value at the cursor in a box.`)
+      ed.describe("Another.")
+      expect(desc.textContent).toBe(`${folding} Another.`)
+      ed.describe("")
+      expect(desc.textContent).toBe(folding)
+   })
+
    it("the end row has no number, no arrow and no hint", () => {
       ed.load("a:\n  b")
       ed.collapseAll()

@@ -65,7 +65,8 @@
 // says what it does, on hover, on Ctrl+Shift+Space and beside the popup's
 // highlighted offer (config-docs-view.ts). A text value opens raw in a box
 // (F2, or the ✎ at the end of the caret's line; config-value-box.ts), which
-// writes it back as one undoable edit. While it is edited the text is checked
+// writes it back as one undoable edit. The box's description names those
+// keys (F2, Ctrl+Space, Ctrl+Shift+Space) after the fold keys. While it is edited the text is checked
 // too (config-check.ts): 800 ms after a change it is posted to the review
 // route as Review posts it, the errors' lines are marked, and a status line
 // left of Review says what the server found; the check is held while a Review
@@ -102,6 +103,11 @@ import type {
 } from "./types"
 
 const MOVED = "The configuration changed while you were editing. Review the changes again."
+// The assists' keys, after the folding's in the box's description (D214): the ✎ and
+// the cards are aria-hidden, and the popup opens on typing, so a keyboard learns them here.
+const ASSIST_KEYS =
+   "F2 edits the value at the cursor in a box; Ctrl+Space suggests what goes there; " +
+   "Ctrl+Shift+Space says what the field at the cursor does."
 // A conflict note in a merged text: the comment line the backend writes above
 // what conflicts, or in the header (config_plan.go conflictNote), indented as
 // the line under it.
@@ -164,6 +170,8 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    suggestions.onHighlight(docs.show)
    // A text value edited raw in a box, F2 or the ✎ (D214).
    const valueBoxes = valueBox(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
+   // Their keys, which nothing on screen names, in the box's description.
+   ed.describe(ASSIST_KEYS)
    // The text checked while it is edited, its status line left of Review (D214).
    const check = liveCheck({
       ed,

@@ -21,9 +21,10 @@
 // node's schema, and its own value box, mounted here again with the path so far as its title's prefix:
 // F2 there opens a box for an inner value (a prompt, a template) over this one, whose Done writes into
 // the nested editor, as one step of its history, and the nested editor's Done writes the whole spec into
-// the document. It has no suggestions. Done (the button, Ctrl/Cmd+Enter) writes the value back and
-// closes; Cancel and Escape (dialog.ts's dismiss) close and write nothing, but an Escape that dismisses a
-// card in the nested editor is the card's alone. Focus goes back to the editor's box (dialog.ts).
+// the document. It has no suggestions; its box's description names F2 and Ctrl+Shift+Space. Done (the
+// button, Ctrl/Cmd+Enter) writes the value back and closes; Cancel and Escape (dialog.ts's dismiss) close
+// and write nothing, but an Escape that dismisses a card in the nested editor is the card's alone. Focus
+// goes back to the editor's box (dialog.ts).
 //
 // Write-back: placeScalar (config-scalar.ts) gives the text for the scalar's span, in the style the
 // value needs (prose folded within 100 columns, as the server folds it), the comment of its line kept,
@@ -61,6 +62,9 @@ import { h } from "./kit"
 const SEP = " › "
 // Done's message when the value would not read back as typed where it stands.
 const DECLINED = "This value cannot be written here as typed. Edit it in the text instead."
+// The nested editor's keys, after the folding's in its box's description: its own boxes and its cards.
+const NESTED_KEYS =
+   "F2 edits the value at the cursor in a box; Ctrl+Shift+Space says what the field at the cursor does."
 
 // The text value at the caret: its scalar in the text it was read from, its node and its path.
 interface Target {
@@ -159,6 +163,7 @@ function mount(
          const inner = foldEditor()
          inner.load(t.sc.value)
          inner.box.setAttribute("aria-label", label)
+         inner.describe(NESTED_KEYS)
          const innerPaint = paintLayer(inner, yaml)
          const innerDocs = docsView(inner, innerPaint, yaml, steps)
          const innerBox = mount(inner, innerPaint, yaml, steps, title)

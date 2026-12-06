@@ -428,6 +428,18 @@ describe("a value holding YAML", () => {
       expect(ed.text()).toBe(TEXT)
    })
 
+   it("the nested editor's description names its keys: F2 and Ctrl+Shift+Space, no suggestions", () => {
+      caretAt(2, 4)
+      f2()
+      const ta = nestedEd()
+      const desc = document.getElementById(ta.getAttribute("aria-describedby")!.split(" ")[0])!
+      expect(desc.classList.contains("srr-config-desc")).toBe(true)
+      expect(desc.textContent).toMatch(
+         /folds it\. F2 edits the value at the cursor in a box; Ctrl\+Shift\+Space says what the field at the cursor does\.$/,
+      )
+      expect(desc.textContent).not.toContain("Ctrl+Space")
+   })
+
    it("the nested editor shows a spec key's card; Escape on the card hides it alone, the box kept", () => {
       caretAt(2, 4)
       f2()

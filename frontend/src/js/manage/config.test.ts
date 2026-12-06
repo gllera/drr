@@ -251,6 +251,19 @@ describe("drawing", () => {
       expect(errors()).toEqual([])
    })
 
+   it("the box's description names the assists' keys after the folding's (D214)", () => {
+      stubFetch({})
+      draw()
+      const desc = document.getElementById(text().getAttribute("aria-describedby")!.split(" ")[0])!
+      expect(desc.classList.contains("srr-config-desc")).toBe(true)
+      expect(desc.textContent).toBe(
+         "List entries are folded. Expand all shows every line. " +
+            "Ctrl+Shift+] unfolds the block at the cursor, Ctrl+Shift+[ folds it. " +
+            "F2 edits the value at the cursor in a box; Ctrl+Space suggests what goes there; " +
+            "Ctrl+Shift+Space says what the field at the cursor does.",
+      )
+   })
+
    it("an error's link unfolds down to its line and selects it", async () => {
       await review(
          json(400, {
