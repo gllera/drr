@@ -48,7 +48,7 @@
 //     region is entered (placeAbove: a head with no region, a hand-written compact list's key, would show
 //     its line alone, so it is passed over), or for none the root (leave). The caret then goes back to
 //     the start of the section it left, the line the operator came from, scrolled into view (the editor's
-//     select, which keeps the scope and opens no fold over that line), when the place entered holds it. A
+//     enter selects it, opening no fold over that line), when the place entered holds it. A
 //     nested editor at its root leaves its value (the spec). Level 0 at its root does not claim it: the
 //     page's Escape.
 //
@@ -121,7 +121,7 @@
 // No member of the document is named here: what a place is comes from the schema passed in.
 
 import { doorAt, doorOfLine, hasPrefix, headOf, samePath, words, type Door } from "./config-doors"
-import type { FoldEditor } from "./config-editor"
+import { Listeners, modified, type FoldEditor } from "./config-editor"
 import { keysSentence } from "./config-keys"
 import type { Paint } from "./config-paint"
 import { nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
@@ -151,14 +151,12 @@ const NESTED_KEYS =
    "Click a field's name to open it; Alt+click places the cursor. F2 opens what is at the cursor and Escape " +
    "goes back up; Ctrl+Shift+Space says what the field at the cursor does."
 
-// An editor level's editor, its paint, its document's schema, whether it is composing, whether its editor
-// last reported a scope (onScope: a change that drops it reports that next), and the door the hover
-// underlines.
+// An editor level's editor, its paint, its document's schema, whether its editor last reported a scope
+// (onScope: a change that drops it reports that next), and the door the hover underlines.
 interface Edit {
    ed: FoldEditor
    paint: Paint
    schema: SchemaNode
-   composing: boolean
    entered: boolean
    hover: { from: number; to: number } | null
 }
@@ -186,8 +184,6 @@ interface Step {
 
 type ValueDoor = Extract<Door, { kind: "value" }>
 
-const modified = (ev: MouseEvent | KeyboardEvent): boolean => ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey
-
 export interface NavOptions {
    schema: SchemaNode
    steps: StepDoc[]
@@ -202,7 +198,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    const field = h("div", { class: "srr-config-field" }, ed.el)
    const rootLabel = ed.box.getAttribute("aria-label") ?? ""
    const levels: Level[] = []
-   const moves = new Set<() => void>()
+   const moves = new Listeners<[]>()
    const ac = new AbortController()
    // A value's commit in flight: the change it writes below is the navigation's own.
    let writing = false
@@ -235,7 +231,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          if (depth === 0 && owed) {
             owed = false
             draw()
-            emit()
+            moves.emit()
          }
       }
    }
@@ -243,16 +239,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       if (depth > 0) owed = true
       else {
          draw()
-         emit()
-      }
-   }
-   function emit(): void {
-      for (const fn of [...moves]) {
-         try {
-            fn()
-         } catch (e) {
-            reportError(e)
-         }
+         moves.emit()
       }
    }
 
@@ -301,7 +288,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
             const at = down
             down = null
             if (ev.detail !== 1 || ev.button !== 0 || modified(ev)) return
-            if (lv !== top() || e.composing || box.readOnly || box.selectionStart !== box.selectionEnd) return
+            if (lv !== top() || e.ed.composing() || box.readOnly || box.selectionStart !== box.selectionEnd) return
             const pos = e.ed.posAt(ev.clientX, ev.clientY)
             if (pos === null || pos !== at) return
             const d = doorOf(e, pos)
@@ -313,7 +300,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          "pointermove",
          (ev) => {
             const pos =
-               ev.buttons !== 0 || modified(ev) || e.composing || box.readOnly
+               ev.buttons !== 0 || modified(ev) || e.ed.composing() || box.readOnly
                   ? null
                   : e.ed.posAt(ev.clientX, ev.clientY)
             const d = pos === null ? null : doorOf(e, pos)
@@ -333,7 +320,6 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          // A placement (a scroll, a redraw) moves the text from under a pointer at rest.
          e.ed.onPlace(() => unhover(e)),
          e.ed.onComposition((on) => {
-            e.composing = on
             if (on) unhover(e)
          }),
       )
@@ -341,7 +327,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
 
    function onKey(lv: Level, ev: KeyboardEvent): void {
       if (ev.defaultPrevented || ev.isComposing || modified(ev)) return
-      if (lv !== top() || lv.edit?.composing === true) return
+      if (lv !== top() || lv.edit?.ed.composing() === true) return
       const claimed = ev.key === "Escape" ? batch(() => escape(lv)) : ev.key === "F2" ? batch(() => f2(lv)) : false
       if (!claimed) return
       ev.preventDefault()
@@ -394,8 +380,8 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
 
    // Climbs a section to its parent path in the document: the nearest place above that heads a region
    // entered (placeAbove), or the root. The caret goes back to where the section started, the line the
-   // operator came from, scrolled into view, when the place entered holds it (select keeps the scope
-   // and opens no fold over that line: the heads passed over have none).
+   // operator came from, scrolled into view, when the place entered holds it (enter selects it, and opens
+   // no fold over that line: the heads passed over have none).
    function climb(lv: Level, e: Edit): void {
       const from = e.ed.scope()?.from ?? -1
       const up = placeAbove(e, lv.path.slice(0, -1))
@@ -405,9 +391,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          e.ed.leave()
          return
       }
-      e.ed.enter(up.line)
-      const sc = e.ed.scope()
-      if (from >= 0 && sc !== null && sc.from <= from && from <= sc.to) e.ed.select(from, from)
+      e.ed.enter(up.line, from >= 0 ? [from, from] : undefined)
    }
 
    // Opens the value a door names, over the level it is on.
@@ -422,7 +406,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
       const n = view.nested
       let edit: Edit | null = null
       if (n !== null) {
-         edit = { ed: n.editor, paint: n.paint, schema: n.schema, composing: false, entered: false, hover: null }
+         edit = { ed: n.editor, paint: n.paint, schema: n.schema, entered: false, hover: null }
          edit.ed.describe(o.keys === undefined ? NESTED_KEYS : `${NESTED_KEYS} ${keysSentence()}`)
       }
       const scroll = { top: 0, left: 0 }
@@ -525,31 +509,29 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
             const was = lv.path
             const up = placeAbove(e, s.prefix)
             if (up.line < 0) e.ed.leave()
-            else {
-               e.ed.enter(up.line)
-               if (was.length > up.path.length && hasPrefix(was, up.path)) onWay(e, up.path, was)
-            }
+            else
+               e.ed.enter(
+                  up.line,
+                  was.length > up.path.length && hasPrefix(was, up.path) ? onWay(e, up.path, was) : undefined,
+               )
          }
          e.ed.focus()
       })
    }
 
-   // After a step up more than one level, from the section at `was` to the place at `to`: the caret on
+   // For a step up more than one level, from the section at `was` to the place at `to`: the caret on
    // the head line of the entry on the way, the shortest place on `was` below `to` that heads a region
-   // (else `was` itself), where repeated Escapes would leave it, scrolled into view. Every entry stays
-   // folded: select opens no fold over that line (`to`'s head is open, and the heads passed over have no
-   // region).
-   function onWay(e: Edit, to: Seg[], was: Seg[]): void {
+   // (else `was` itself), where repeated Escapes would leave it, for enter to select and scroll into view
+   // when `to`'s section holds it. Every entry stays folded: the selection opens no fold over that line
+   // (`to`'s head is open, and the heads passed over have no region). Read before entering: a region
+   // inside a section reads the same with the section on show or not.
+   function onWay(e: Edit, to: Seg[], was: Seg[]): [number, number] | undefined {
       const syn = e.paint.syntax()
-      let line = -1
-      for (let k = to.length + 1; k <= was.length && line < 0; k++) {
+      for (let k = to.length + 1; k <= was.length; k++) {
          const l = headOf(syn, was.slice(0, k))
-         if (l >= 0 && (k === was.length || e.ed.regionEnd(l) >= 0)) line = l
+         if (l >= 0 && (k === was.length || e.ed.regionEnd(l) >= 0)) return [syn.lines[l].start, syn.lines[l].start]
       }
-      const sc = e.ed.scope()
-      if (line < 0 || sc === null) return
-      const at = syn.lines[line].start
-      if (sc.from <= at && at <= sc.to) e.ed.select(at, at)
+      return undefined
    }
 
    function changed(lv: Level, e: Edit): void {
@@ -609,19 +591,20 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    function newEntryHere(): void {
       const lv = top()
       const e = lv.edit
-      if (locked || e === null || e.composing || e.ed.box.readOnly) return
+      if (locked || e === null) return
       const ins = newEntry(e.paint.syntax(), e.schema, lv.path, e.ed.text(), (l) => e.ed.regionEnd(l))
       if (ins === null) return
       const section = e.ed.scope()
       batch(() => {
          const head = section === null ? null : e.ed.track(section.line)
-         e.ed.edit(ins.at, ins.at, ins.text, { sel: ins.sel })
+         // Nothing written (read-only, composing): nothing entered.
+         if (!e.ed.edit(ins.at, ins.at, ins.text, { sel: ins.sel })) return
          const syn = e.paint.syntax()
          const L = syn.lines[ins.head]
          const door = L === undefined ? null : doorOf(e, L.start + L.indent)
          const entered = door?.kind === "section" || e.ed.regionEnd(ins.head) >= 0
-         if (entered) e.ed.enter(ins.head)
-         e.ed.select(ins.sel[0], ins.sel[1])
+         if (entered) e.ed.enter(ins.head, ins.sel)
+         else e.ed.select(ins.sel[0], ins.sel[1])
          e.ed.focus()
          // Held after the enter, whose onScope clears it.
          if (entered && head !== null) made = { e, head }
@@ -631,10 +614,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
    // The section ＋ was pressed in, entered again after the change that took its entry away, the
    // selection that change left kept when the section holds it.
    function back(e: Edit, line: number): void {
-      const [a, b] = e.ed.selection()
-      e.ed.enter(line)
-      const sc = e.ed.scope()
-      if (sc !== null && sc.from <= a && b <= sc.to) e.ed.select(a, b)
+      e.ed.enter(line, e.ed.selection())
    }
 
    // The editor levels' boxes named, and the path drawn when its steps changed.
@@ -682,7 +662,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
 
    push({
       el: ed.el,
-      edit: { ed, paint, schema: o.schema, composing: false, entered: ed.scope() !== null, hover: null },
+      edit: { ed, paint, schema: o.schema, entered: ed.scope() !== null, hover: null },
       view: null,
       path: [],
       at: [],
@@ -719,10 +699,7 @@ export function navigate(ed: FoldEditor, paint: Paint, o: NavOptions): Nav {
          locked = on
          add.disabled = addOff()
       },
-      onMove(fn: () => void): () => void {
-         moves.add(fn)
-         return () => void moves.delete(fn)
-      },
+      onMove: (fn) => moves.add(fn),
       dispose(): void {
          if (disposed) return
          disposed = true

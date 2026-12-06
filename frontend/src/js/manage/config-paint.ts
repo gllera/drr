@@ -239,8 +239,6 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    // The marks' messages by line.
    let marks = new Map<number, string[]>()
    let disposed = false
-   // A composition in flight: the box holds text the document has not (the self-check waits).
-   let composing = false
 
    // The scan of the text now, read again when the text moved on.
    function fresh(): Syntax {
@@ -359,7 +357,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
    // it cannot tell. Two probes, each true, false or null: the caret's place, and a column.
    const rangeRects = typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect === "function"
    function off(): boolean | null {
-      if (!rangeRects || composing || ed.box.clientHeight <= 0) return null
+      if (!rangeRects || ed.composing() || ed.box.clientHeight <= 0) return null
       const at = caretOff()
       const col = columnOff()
       return at === null && col === null ? null : at === true || col === true
@@ -417,10 +415,7 @@ export function paintLayer(ed: FoldEditor, schema: SchemaNode): Paint {
       ed.onChange(() => {
          if (syn.text !== ed.text()) draw()
       }),
-      ed.onComposition((on) => {
-         composing = on
-         ed.el.classList.toggle("srr-config-composing", on)
-      }),
+      ed.onComposition((on) => ed.el.classList.toggle("srr-config-composing", on)),
    ]
    // Created after the editor's own observer, so its callback comes after the editor's redraw.
    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check)

@@ -34,8 +34,8 @@
 //     "refused" and the message says so.
 //   - Else the parent's replace writes it as one undoable step, through its fold model (D209: only this
 //     explicit action may replace hidden lines), and the result is "written". The view is then spent: the
-//     navigation disposes it, and a second commit() writes nothing. A replace that left the parent's text
-//     as it was (the parent read-only, as during a Review, or composing) wrote nothing: the result is
+//     navigation disposes it, and a second commit() writes nothing. A replace that wrote nothing (the
+//     parent read-only, as during a Review, or composing) leaves the parent's text as it was: the result is
 //     "refused", the view stays open with the message that it could not be written now, and a later
 //     commit() tries again.
 // The message clears on the next input in the field. pending() is whether the field holds now what it
@@ -152,9 +152,8 @@ export function valueView(into: FoldEditor, t: ValueTarget, o: { label: string; 
             err.textContent = DECLINED
             return "refused"
          }
-         into.replace(e.from, e.to, e.text)
          // replace writes nothing while the parent is read-only or composing: the value stays.
-         if (into.text() === opened) {
+         if (!into.replace(e.from, e.to, e.text)) {
             err.textContent = NOT_NOW
             return "refused"
          }

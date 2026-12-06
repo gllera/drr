@@ -69,7 +69,7 @@
 // No member of the document is named here.
 
 import { columns } from "./config-fold"
-import { onMac, type FoldEditor } from "./config-editor"
+import { letterOf, modified, onMac, type FoldEditor } from "./config-editor"
 import { h } from "./kit"
 import { CONFIG_TAB_KEY } from "../keys"
 import { lsGet, lsSet } from "../storage"
@@ -438,17 +438,15 @@ function keyOf(e: KeyboardEvent, mac: boolean, focus: boolean): EditKey | "mode"
    const { ctrlKey: ctrl, shiftKey: shift, altKey: alt, metaKey: meta } = e
    switch (e.key) {
       case "Enter":
-         return ctrl || shift || alt || meta ? null : "enter"
+         return modified(e) ? null : "enter"
       case "Tab":
          return ctrl || alt || meta || focus ? null : shift ? "outdent" : "indent"
       case "ArrowUp":
       case "ArrowDown":
          return alt && !ctrl && !meta && !shift ? (e.key === "ArrowUp" ? "up" : "down") : null
    }
-   // A letter as typed, or by its key's place where the layout types none (as config-editor.ts
-   // reads Z).
-   const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code === "KeyM" ? "m" : ""
-   if (letter === "m" && ctrl && !alt && !meta && shift === mac) return "mode"
+   // A letter as typed, or by its key's place where the layout types none.
+   if (letterOf(e) === "m" && ctrl && !alt && !meta && shift === mac) return "mode"
    const cmd = mac ? meta && !ctrl : ctrl && !meta
    if (cmd && !alt && (e.key === "/" || (e.code === "Slash" && !shift))) return "comment"
    return null
@@ -473,28 +471,18 @@ export function editingKeys(ed: FoldEditor): EditingKeys {
    const note = h("span", { class: "srr-config-tabnote" }, label, said)
    let focus = lsGet(CONFIG_TAB_KEY) === "focus"
    label.hidden = !focus
-   // The boxes mounted, and each one's unmount.
-   const mounted = new Map<HTMLTextAreaElement, () => void>()
-
-   // A box's description names the note while Tab moves the focus, and not otherwise: a hidden
-   // element a description names is still read.
-   function describe(box: HTMLTextAreaElement, on: boolean): void {
-      const ids = (box.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((t) => t !== "" && t !== noteId)
-      if (on) ids.push(noteId)
-      if (ids.length > 0) box.setAttribute("aria-describedby", ids.join(" "))
-      else box.removeAttribute("aria-describedby")
-   }
+   // The editors mounted, and each one's unmount. A box's description names the note while Tab
+   // moves the focus, and not otherwise: a hidden element a description names is still read.
+   const mounted = new Map<FoldEditor, () => void>()
 
    function mount(ed: FoldEditor): () => void {
       const box = ed.box
-      mounted.get(box)?.()
-      let composing = false
-      const off = ed.onComposition((on) => (composing = on))
+      mounted.get(ed)?.()
       const ac = new AbortController()
       ed.el.addEventListener(
          "keydown",
          (e) => {
-            if (e.defaultPrevented || e.target !== box || composing || e.isComposing || box.readOnly) return
+            if (e.defaultPrevented || e.target !== box || ed.composing() || e.isComposing || box.readOnly) return
             const k = keyOf(e, mac, focus)
             if (k === null) return
             e.preventDefault()
@@ -503,7 +491,7 @@ export function editingKeys(ed: FoldEditor): EditingKeys {
                focus = !focus
                lsSet(CONFIG_TAB_KEY, focus ? "focus" : null)
                label.hidden = !focus
-               for (const b of mounted.keys()) describe(b, focus)
+               for (const m of mounted.keys()) m.describedBy(noteId, focus)
                said.textContent = focus ? "Tab moves the focus" : "Tab indents"
                return
             }
@@ -519,15 +507,14 @@ export function editingKeys(ed: FoldEditor): EditingKeys {
          },
          { signal: ac.signal },
       )
-      describe(box, focus)
+      ed.describedBy(noteId, focus)
       const unmount = (): void => {
-         if (mounted.get(box) !== unmount) return
-         mounted.delete(box)
+         if (mounted.get(ed) !== unmount) return
+         mounted.delete(ed)
          ac.abort()
-         off()
-         describe(box, false)
+         ed.describedBy(noteId, false)
       }
-      mounted.set(box, unmount)
+      mounted.set(ed, unmount)
       return unmount
    }
 

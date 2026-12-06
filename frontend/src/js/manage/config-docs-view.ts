@@ -49,7 +49,7 @@
 //
 // Nothing here names a member of the document: the card says what the schema and the steps passed in say.
 
-import type { FoldEditor } from "./config-editor"
+import { isSpace, modified, type FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
 import { kindLabel, nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
 import { lineAt, pathAt, type Syntax } from "./config-syntax"
@@ -104,7 +104,6 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    let mode: "hover" | "key" | "popup" | null = null // what shows the card; null while none shows
    let word: Word | null = null // a hover or keyboard card's word
    let popup = false // the popup shows
-   let composing = false
    let disposed = false
    let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -164,13 +163,6 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
 
    // x moved left (not past 0) so a card w wide ends inside the overlay.
    const inside = (x: number, w: number): number => Math.max(0, Math.min(x, overlay.clientWidth - w))
-
-   function describe(on: boolean): void {
-      const ids = (box.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((t) => t !== "" && t !== id)
-      if (on) ids.push(id)
-      if (ids.length > 0) box.setAttribute("aria-describedby", ids.join(" "))
-      else box.removeAttribute("aria-describedby")
-   }
 
    // The card's paragraphs: the head, the doc and the first k lines.
    function render(c: Card, k: number): void {
@@ -233,7 +225,7 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
             if (fits) {
                s.left = `${x}px`
                s.top = `${y}px`
-               describe(true)
+               ed.describedBy(id, true)
                return true
             }
          }
@@ -247,7 +239,7 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
       if (card.hidden) return
       card.hidden = true
       card.replaceChildren()
-      describe(false)
+      ed.describedBy(id, false)
    }
 
    function cancel(): void {
@@ -339,7 +331,7 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    box.addEventListener(
       "pointermove",
       (e) => {
-         if (popup || composing || e.pointerType === "touch" || e.buttons !== 0) return cancel()
+         if (popup || ed.composing() || e.pointerType === "touch" || e.buttons !== 0) return cancel()
          if (mode === "hover" && word !== null) {
             const w = under(e.clientX, e.clientY)
             if (w !== null && w.from === word.from && w.to === word.to) return
@@ -366,9 +358,9 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
    ed.el.addEventListener(
       "keydown",
       (e) => {
-         if (composing || e.isComposing || e.target !== box) return
-         const plain = !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey
-         if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.code === "Space" || e.key === " ")) {
+         if (ed.composing() || e.isComposing || e.target !== box) return
+         const plain = !modified(e)
+         if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && isSpace(e)) {
             e.preventDefault()
             e.stopPropagation()
             atCaret()
@@ -390,7 +382,6 @@ export function docsView(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps
          if (p < word.from || p > word.to) hide()
       }),
       ed.onComposition((on) => {
-         composing = on
          if (on) drop()
       }),
    ]

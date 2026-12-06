@@ -5,11 +5,15 @@
 // changes in the order they were applied and their inverses in the same order (an undo applies the
 // inverses in reverse). Offsets are document offsets.
 //
+// A step may carry its owner's record (meta: the editor's fold record of a write), given to push and
+// read back from the step undo or redo returns; the owner may replace it there.
+//
 // Grouping, as a browser's does it. A push merges into the top step only when all of these hold:
 //   - the top step was pushed, never undone or redone (a push after undo() or redo() starts a new
 //     step);
 //   - its kind equals the push's, and the kind is not "other" (a paste, a cut, a drop, a Backspace
 //     that crossed a selection and an IME commit are "other": a step each);
+//   - neither the top step nor the push carries a record (meta);
 //   - at most GROUP_MS passed since the top's last push;
 //   - the change continues the top step: "type" is a pure insertion at the step's caret holding no
 //     newline (a step that holds a newline takes nothing more); "delBack" a deletion ending at the
@@ -28,30 +32,33 @@ export interface Sel {
    end: number
 } // document offsets, start <= end
 export type StepKind = "type" | "delBack" | "delFwd" | "other"
-export interface Step {
+export interface Step<M = undefined> {
    changes: Change[]
    inverses: Change[]
    before: Sel
    after: Sel
+   meta?: M
 }
 
 export const GROUP_MS = 1000
 export const HISTORY_MAX = 1000
 
-export class History {
-   private undos: Step[] = []
-   private redos: Step[] = []
+export class History<M = undefined> {
+   private undos: Step<M>[] = []
+   private redos: Step<M>[] = []
    // Whether the top of undos was made by push and not moved through undo or redo since, its kind
    // and the time of its last push.
    private fresh = false
    private kind: StepKind = "other"
    private last = 0
 
-   push(change: Change, inverse: Change, kind: StepKind, before: Sel, after: Sel, now: number): void {
+   push(change: Change, inverse: Change, kind: StepKind, before: Sel, after: Sel, now: number, meta?: M): void {
       this.redos = []
       const top = this.undos[this.undos.length - 1]
       if (
          top !== undefined &&
+         meta === undefined &&
+         top.meta === undefined &&
          this.fresh &&
          kind !== "other" &&
          kind === this.kind &&
@@ -64,7 +71,7 @@ export class History {
          this.last = now
          return
       }
-      this.undos.push({ changes: [change], inverses: [inverse], before, after })
+      this.undos.push({ changes: [change], inverses: [inverse], before, after, meta })
       if (this.undos.length > HISTORY_MAX) this.undos.shift()
       // A newline closes its step: what is typed after it is a step of its own.
       this.fresh = !change.text.includes("\n")
@@ -73,7 +80,7 @@ export class History {
    }
 
    // undo returns the step to revert (apply its inverses in reverse order, then select `before`).
-   undo(): Step | null {
+   undo(): Step<M> | null {
       const s = this.undos.pop()
       if (s === undefined) return null
       this.redos.push(s)
@@ -82,7 +89,7 @@ export class History {
    }
 
    // redo returns the step to redo (apply its changes in order, then select `after`).
-   redo(): Step | null {
+   redo(): Step<M> | null {
       const s = this.redos.pop()
       if (s === undefined) return null
       this.undos.push(s)
@@ -97,7 +104,7 @@ export class History {
    }
 }
 
-function continues(top: Step, c: Change, kind: StepKind): boolean {
+function continues<M>(top: Step<M>, c: Change, kind: StepKind): boolean {
    switch (kind) {
       case "type":
          return c.from === c.to && c.from === top.after.end && !c.text.includes("\n")

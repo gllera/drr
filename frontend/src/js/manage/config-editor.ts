@@ -119,7 +119,8 @@
 //     a refused input or a fold; onCaret after the selection may have moved (those, a fold, an
 //     error anchor, a select, a keyup, a pointerup, a scope set or cleared); onScope after a scope
 //     is set or cleared (below); onComposition(true) at compositionstart and (false) once
-//     compositionend is handled. Each comes once the box is the model's projection again. The
+//     compositionend is handled, composing() true between the two, so a view reads it instead of
+//     keeping its own copy. Each comes once the box is the model's projection again. The
 //     orders: within a draw, onPlace comes before onDraw; after an edit, onDraw (inside its render)
 //     comes before onChange, then onCaret, so a view that reads the text redraws on onChange too.
 //   - caret() is the selection's end, in the document; caretBox() its row's top, its x where the
@@ -143,16 +144,16 @@
 //     the write or its selection opened; a redo's, those the redo did), leaving every other fold
 //     as it is then; the caret goes after the text, its fold opened if it would hide it, and is
 //     scrolled into view. Nothing while read-only or during a composition, nor for the text
-//     already there.
+//     already there: it answers whether it wrote.
 //   - selection() is the selection in the document, [start, end]. edit(from, to, text, {sel,
-//     fold}) is the editing keys' write (D216) and ＋ New entry's: replace's step, its
+//     fold}) is the editing keys' write (D216) and ＋ New entry's, and replace's step: its
 //     text as given, then the lines `fold` (numbered after it) folded again and sel selected, its
 //     folds opened if they would hide it. Its undo closes the same folds again as replace's, and
 //     an end on the end row opens none (above), so an undo gives the folds back as they were,
 //     but for one case: an undo that drops the scope (D215) judges the end row against the whole
 //     document, so a selection that ended on a section's end row opens the section's last fold.
 //     A redo folds the same lines again and selects sel. Nothing while read-only or during a
-//     composition, nor for the text already there.
+//     composition, nor for the text already there: it answers whether it wrote.
 //   - track(line) follows a line through every change: an insertion at its start keeps it on its
 //     text, a removal of its line break before it joins it to the line above; it reads -1 once a
 //     change removes all its text and a line break beside it, and after a load. The readers are
@@ -162,11 +163,15 @@
 //     every onDraw.
 //   - describe(extra) puts its owner's sentence after the box's description (the keys of the
 //     assists it mounted, which this module does not name), in place of the one put there before;
-//     "" leaves the folding's alone.
+//     "" leaves the folding's alone. describedBy(id, on) is how a view names an element in the box's
+//     aria-describedby: its id put after the ids there (moved last when it is there already), or
+//     taken out, the others left alone; the attribute goes when it is empty.
 //   - The scope (D215; the model's rules are config-fold.ts's): the box shows one section
-//     alone, the span of a head line and its region. enter(line) scopes the model (a line out of
+//     alone, the span of a head line and its region. enter(line, sel) scopes the model (a line out of
 //     range: nothing), puts the caret at the span's start with the box scrolled to the top and the
-//     left, and emits onScope, then onCaret, never onChange: no text changed. leave() shows the
+//     left, or, given a selection sel the span holds, selects sel as select() does (from there: the
+//     folds hiding its ends opened, its end scrolled into view) in the same render, and emits
+//     onScope, then one onCaret, never onChange: no text changed. leave() shows the
 //     whole document again, the head folded again when its entry unfolded it and nothing inside the
 //     span changed since, an undo or a redo there included (config-fold.ts's rule, as for an
 //     enter() of another line): the selection kept (an end a fold hides collapsed, as folding does,
@@ -212,18 +217,21 @@ export interface FoldEditor {
    onChange(fn: () => void): () => void // after an edit, an undo, a redo, a load, a replace
    onCaret(fn: () => void): () => void // after the selection may have moved
    onComposition(fn: (on: boolean) => void): () => void
+   composing(): boolean // from compositionstart until onComposition(false)
    caret(): number // the selection's end
    caretBox(): { x: number; y: number; h: number } // in .srr-config-main's pixels, as on screen
    posAt(clientX: number, clientY: number): number | null // the character under a viewport point
-   replace(from: number, to: number, text: string): void // one "other" step, hidden lines included
+   replace(from: number, to: number, text: string): boolean // edit's step, the caret after the text; false: nothing written
    selection(): [number, number] // the selection, start <= end
-   // replace's step, then o.sel selected (offsets after it) and the lines o.fold folded again
-   edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): void
+   // one "other" step, hidden lines included, then o.sel selected (offsets after it) and the lines
+   // o.fold folded again; false when nothing was written (read-only, composing, the text already there)
+   edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): boolean
    track(line: number): () => number // the line now; -1 once deleted
    hintOf(line: number): HTMLElement | null // the drawn ⋯ hint of the fold hiding a line
    describe(extra: string): void // the owner's sentence after the description's, in place of the last
+   describedBy(id: string, on: boolean): void // an element's id put in the box's aria-describedby, or taken out
    // The scope (D215): the box shows one section alone.
-   enter(line: number): void // show line and its region alone
+   enter(line: number, sel?: [number, number]): void // show line and its region alone, sel selected if inside
    leave(): void // show the whole document again
    scope(): { from: number; to: number; line: number } | null // the span shown, and its head line
    onScope(fn: () => void): () => void // after the scope is set, cleared or dropped
@@ -246,6 +254,17 @@ export function onMac(): boolean {
    return /mac|iphone|ipad|ipod/i.test(n.userAgentData?.platform || n.platform || "")
 }
 
+// The keyboard tests the views share, so each reads a key as the others do: a key or a press with
+// any modifier held (Shift too); the letter a key types, else, where the layout types none, the
+// letter of its place (KeyZ: z); and Space by its place or its character.
+export const modified = (e: MouseEvent | KeyboardEvent): boolean => e.altKey || e.ctrlKey || e.metaKey || e.shiftKey
+export function letterOf(e: KeyboardEvent): string {
+   if (/^[a-z]$/i.test(e.key)) return e.key.toLowerCase()
+   const m = /^Key([A-Z])$/.exec(e.code)
+   return m === null ? "" : m[1].toLowerCase()
+}
+export const isSpace = (e: KeyboardEvent): boolean => e.code === "Space" || e.key === " "
+
 interface Pending {
    sel: Sel
    inputType: string
@@ -257,8 +276,8 @@ interface Scroll {
    left: number
 }
 type Dir = "forward" | "backward" | "none"
-// A write's record (replace's, edit's): the lines it folds again after its change, and the lines
-// before it whose folds its undo closes again.
+// A write's record (replace's, edit's), its history step's meta: the lines it folds again after its
+// change, and the lines before it whose folds its undo closes again.
 interface Written {
    fold: number[]
    close: number[]
@@ -274,8 +293,8 @@ type Hit = Document & {
 }
 
 // The listeners of one hook: a listener that throws is reported, and neither the editor nor the
-// other listeners stop.
-class Listeners<A extends unknown[]> {
+// other listeners stop. add returns the listener's unsubscribe. The views' own hooks use it too.
+export class Listeners<A extends unknown[]> {
    #fns = new Set<(...a: A) => void>()
    add(fn: (...a: A) => void): () => void {
       this.#fns.add(fn)
@@ -303,7 +322,7 @@ const cpAt = (s: string, o: number): number => ((s.codePointAt(o) ?? 0) > 0xffff
 export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    const now = o.now ?? (() => performance.now())
    const model = new FoldModel()
-   const history = new History()
+   const history = new History<Written>()
 
    const descId = `srr-config-desc-${++editors}`
    const desc = h("p", { class: "srr-config-desc", id: descId }, DESCRIPTION)
@@ -330,6 +349,10 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    let prev = ""
    let pending: Pending | null = null
    let composing = false
+   // The composition as the views see it (composing()): raised with composing, lowered only once
+   // compositionend is handled, with onComposition(false), so the composed change's own hooks still
+   // see it.
+   let composition = false
    let compSel: Sel | null = null
    let compAt: Scroll | null = null
    // The metrics (measured at each redraw) and the rows drawn.
@@ -340,9 +363,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    let drawn: [number, number] = [0, -1]
    // It redraws the rows when the box's size changes (one with no height draws none, see draw).
    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => redraw())
-   // The hooks' listeners, the lines tracked (weakly: a reader dropped costs the edits nothing),
-   // and each write's record (replace's, edit's), by its change: the lines it folds again and the
-   // folds before it that its undo puts back.
+   // The hooks' listeners, and the lines tracked (weakly: a reader dropped costs the edits nothing).
    const hooks = {
       draw: new Listeners<[]>(),
       place: new Listeners<[number, number]>(),
@@ -360,7 +381,6 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       }
       tracked.clear()
    }
-   const written = new WeakMap<Change, Written>()
    // Whether a scope was last reported (onScope): a change that drops it reports it after its
    // onChange.
    let scoped = false
@@ -663,7 +683,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    // into it; one the selection opened). A fold still folded after, outside the text written, has
    // its first line's end before the change, where it stays, or at or past its end, where it
    // moves by the length the change adds; so it maps back to the one it was.
-   function applyWrite(c: Change, fold: readonly number[], sel: Sel): Change {
+   function applyWrite(c: Change, fold: readonly number[], sel: Sel): [Change, Written] {
       const was = new Map<number, number>()
       const close: number[] = []
       for (const l of model.foldedLines()) {
@@ -685,17 +705,16 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          was.delete(e < c.from ? e : e - delta)
       }
       for (const b of was.values()) if (!close.includes(b)) close.push(b)
-      written.set(c, { fold: [...fold], close })
-      return inverse
+      return [inverse, { fold: [...fold], close }]
    }
 
    // write is replace's and edit's step: the change through applyWrite, one "other" step from the
    // box's selection to sel, the box rendered with sel selected and its end scrolled into view.
    function write(c: Change, sel: Sel, fold: readonly number[]): void {
       const before = toDoc(boxSel())
-      const inverse = applyWrite(c, fold, sel)
+      const [inverse, w] = applyWrite(c, fold, sel)
       pending = null
-      history.push(c, inverse, "other", before, sel, now())
+      history.push(c, inverse, "other", before, sel, now(), w)
       render(sel, null)
       edited()
    }
@@ -706,8 +725,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       const s = history.undo()
       if (s === null) return
       for (let i = s.inverses.length - 1; i >= 0; i--) apply(s.inverses[i])
-      const w = s.changes.length === 1 ? written.get(s.changes[0]) : undefined
-      if (w !== undefined) for (const l of w.close) model.fold(l)
+      if (s.meta !== undefined) for (const l of s.meta.close) model.fold(l)
       travel(s.before)
       edited()
    }
@@ -717,8 +735,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
    function redo(): void {
       const s = history.redo()
       if (s === null) return
-      const w = s.changes.length === 1 ? written.get(s.changes[0]) : undefined
-      if (w !== undefined) applyWrite(s.changes[0], w.fold, s.after)
+      if (s.meta !== undefined) s.meta = applyWrite(s.changes[0], s.meta.fold, s.after)[1]
       else for (const c of s.changes) apply(c)
       travel(s.after)
       edited()
@@ -828,6 +845,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
 
    box.addEventListener("compositionstart", () => {
       composing = true
+      composition = true
       compSel = boxSel()
       compAt = scroll()
       pending = null
@@ -840,6 +858,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       try {
          composed()
       } finally {
+         composition = false
          hooks.composition.emit(false)
       }
    })
@@ -867,13 +886,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
 
    box.addEventListener("keydown", (e) => {
       if (composing || e.isComposing) return
-      const letter = /^[a-z]$/i.test(e.key)
-         ? e.key.toLowerCase()
-         : e.code === "KeyZ"
-           ? "z"
-           : e.code === "KeyY"
-             ? "y"
-             : ""
+      const letter = letterOf(e)
       const redoY = letter === "y" && e.ctrlKey && !e.shiftKey && !onMac()
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (letter === "z" || redoY)) {
          e.preventDefault()
@@ -1057,6 +1070,22 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       return c - at <= 0.5 ? text.length : null
    }
 
+   // The editing keys' write (config-keys.ts), ＋ New entry's (config-nav.ts) and replace's: [from, to)
+   // of the document becomes text, whatever folds it crosses, as one "other" step whose undo closes
+   // again the folds the write touched, sat next to or opened; then sel selected (offsets after it,
+   // clamped to the text) and the lines `fold` folded again. Nothing, and false, while read-only or
+   // during a composition, and for the text already there; a span outside the text throws.
+   function edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): boolean {
+      if (box.readOnly || composing) return false
+      inText("edit", from, to)
+      if (model.text.slice(from, to) === text) return false
+      const n = model.text.length + text.length - (to - from)
+      const clamp = (p: number): number => Math.max(0, Math.min(p, n))
+      const sel = { start: clamp(Math.min(...o.sel)), end: clamp(Math.max(...o.sel)) }
+      write({ from, to, text }, sel, o.fold ?? [])
+      return true
+   }
+
    return {
       el,
       box,
@@ -1119,6 +1148,7 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       onChange: (fn) => hooks.change.add(fn),
       onCaret: (fn) => hooks.caret.add(fn),
       onComposition: (fn) => hooks.composition.add(fn),
+      composing: () => composition,
       caret: () => model.boxToDoc(box.selectionEnd),
       caretBox(): { x: number; y: number; h: number } {
          const p = box.selectionEnd
@@ -1145,36 +1175,18 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
          const col = colAt(model.lineText(line), row, x + box.scrollLeft - padLeft, clientX, clientY)
          return col === null ? null : model.lineStart(line) + col
       },
-      // The operator's explicit replacement (an opened value written back, a suggestion taken): [from,
-      // to) of the document becomes text, its line breaks "\n", whatever folds it crosses, as one
-      // "other" step whose undo closes again the folds the write touched, sat next to or opened;
-      // the caret after the text, shown.
-      // Nothing while read-only or during a composition, and nothing for the text already there; a
-      // span outside the text throws.
-      replace(from: number, to: number, text: string): void {
-         if (box.readOnly || composing) return
-         inText("replace", from, to)
-         text = text.replace(/\r\n?/g, "\n")
-         if (model.text.slice(from, to) === text) return
-         const at = from + text.length
-         write({ from, to, text }, { start: at, end: at }, [])
+      // The operator's explicit replacement (an opened value written back, a suggestion taken): edit's
+      // step, its line breaks written "\n", the caret after the text.
+      replace(from: number, to: number, text: string): boolean {
+         const t = text.replace(/\r\n?/g, "\n")
+         const at = from + t.length
+         return edit(from, to, t, { sel: [at, at] })
       },
       selection(): [number, number] {
          const s = toDoc(boxSel())
          return [s.start, s.end]
       },
-      // The editing keys' write (config-keys.ts) and ＋ New entry's (config-nav.ts): replace's step,
-      // its text as given, then sel selected (offsets after it, clamped to the text) and the lines
-      // `fold` folded again.
-      edit(from: number, to: number, text: string, o: { sel: [number, number]; fold?: number[] }): void {
-         if (box.readOnly || composing) return
-         inText("edit", from, to)
-         if (model.text.slice(from, to) === text) return
-         const n = model.text.length + text.length - (to - from)
-         const clamp = (p: number): number => Math.max(0, Math.min(p, n))
-         const sel = { start: clamp(Math.min(...o.sel)), end: clamp(Math.max(...o.sel)) }
-         write({ from, to, text }, sel, o.fold ?? [])
-      },
+      edit,
       track(line: number): () => number {
          const t: Tracked = { pos: line >= 0 && line < model.lineCount() ? model.lineStart(line) : -1 }
          if (t.pos >= 0) tracked.add(new WeakRef(t))
@@ -1189,13 +1201,24 @@ export function foldEditor(o: { now?: () => number } = {}): FoldEditor {
       describe(extra: string): void {
          desc.textContent = extra === "" ? DESCRIPTION : `${DESCRIPTION} ${extra}`
       },
+      describedBy(id: string, on: boolean): void {
+         const ids = (box.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((t) => t !== "" && t !== id)
+         if (on) ids.push(id)
+         if (ids.length > 0) box.setAttribute("aria-describedby", ids.join(" "))
+         else box.removeAttribute("aria-describedby")
+      },
 
-      enter(line: number): void {
+      enter(line: number, sel?: [number, number]): void {
          if (composing || !(Number.isInteger(line) && line >= 0 && line < model.lineCount())) return
          model.setScope(line)
          pending = null
-         const at = model.lineStart(line)
-         render({ start: at, end: at }, { top: 0, left: 0 })
+         const span = model.scope()!
+         const s = sel === undefined ? null : { start: Math.min(...sel), end: Math.max(...sel) }
+         if (s !== null && span.from <= s.start && s.end <= span.to) {
+            // Selected as select() selects it, from the box at the top and the left.
+            unhide(s)
+            render(s, { top: 0, left: 0 }, "none", true)
+         } else render({ start: span.from, end: span.from }, { top: 0, left: 0 })
          scoped = true
          hooks.scope.emit()
          hooks.caret.emit()

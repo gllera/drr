@@ -45,21 +45,23 @@
 // Accepting is one replace (the editor's one undo step, refused while read-only or composing): the word
 // [from, to) becomes the offer's insert, then the caret goes to the offer's caret offset in it. The
 // insert is one line, so that offset is on the caret's row: the box's caret is moved by the difference.
+// A replace that wrote nothing moves no caret.
 //
 // onHighlight(fn): fn gets the active offer and its row's viewport box each time the list is drawn or
 // placed while it shows (null and the list's box while no offer is active), and (null, null) once when
-// it closes (the documentation card).
+// it closes (the documentation card). It returns its unsubscribe; a listener that throws is reported and
+// stops neither the list nor the others (the editor's Listeners).
 //
 // Nothing here names a member of the document: suggest() reads the schema passed in.
 
-import type { FoldEditor } from "./config-editor"
+import { isSpace, Listeners, modified, type FoldEditor } from "./config-editor"
 import type { Paint } from "./config-paint"
 import { firstSentence, type SchemaNode, type StepDoc } from "./config-schema"
 import { filter, suggest, type Ask, type Offer } from "./config-suggest"
 import { h } from "./kit"
 
 export interface SuggestView {
-   onHighlight(fn: (o: Offer | null, at: DOMRect | null) => void): void
+   onHighlight(fn: (o: Offer | null, at: DOMRect | null) => void): () => void
    dispose(): void
 }
 
@@ -82,11 +84,10 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
    let shown: Offer[] = []
    let active = 0 // the active offer's index; -1: none (a free place opened by typing, until ↑ or ↓)
    let explicit = false // opened by Ctrl+Space: it asks so until it closes
-   let composing = false
    let typing = "" // the inputType of the input the editor is handling
    let seen: { text: string; pos: number } | null = null // what the last ask read
    const hidden: Element[] = [] // the overlay's children hidden while the list shows
-   const highlights = new Set<(o: Offer | null, at: DOMRect | null) => void>()
+   const highlights = new Listeners<[o: Offer | null, at: DOMRect | null]>()
 
    function close(): void {
       if (ask === null) return
@@ -100,7 +101,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       box.removeAttribute("aria-activedescendant")
       ed.overlay.setAttribute("aria-hidden", "true")
       for (const e of hidden.splice(0)) e.removeAttribute("aria-hidden")
-      for (const fn of highlights) fn(null, null)
+      highlights.emit(null, null)
    }
 
    // Asks at the caret (explicitly or as typing asks) and shows what is left to offer, or closes.
@@ -175,7 +176,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       const row = active < 0 ? list : list.children[active]
       if (row === undefined) return
       const at = row.getBoundingClientRect()
-      for (const fn of highlights) fn(active < 0 ? null : shown[active], at)
+      highlights.emit(active < 0 ? null : shown[active], at)
    }
 
    // Below the caret's row (above it when only above has room), inside the overlay; closed when the
@@ -210,7 +211,7 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
       const a = ask
       if (a === null) return
       close()
-      ed.replace(a.from, a.to, o.insert)
+      if (!ed.replace(a.from, a.to, o.insert)) return
       // The insert is one line: its caret offset is on the caret's row, the difference away.
       const b = box.selectionEnd + (a.from + o.caret - ed.caret())
       box.setSelectionRange(b, b)
@@ -223,9 +224,9 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
    ed.el.addEventListener(
       "keydown",
       (e) => {
-         if (composing || e.isComposing || e.target !== box) return
-         const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
-         if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === "Space" || e.key === " ")) {
+         if (ed.composing() || e.isComposing || e.target !== box) return
+         const plain = !modified(e)
+         if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && isSpace(e)) {
             e.preventDefault()
             e.stopPropagation()
             refresh(true)
@@ -257,12 +258,12 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
    const unsubscribe = [
       ed.onChange(() => {
          const t = typing
-         if (composing) return
+         if (ed.composing()) return
          if (t === "insertText" || (ask !== null && REFILTER.test(t))) refresh(ask === null ? false : explicit)
          else close()
       }),
       ed.onCaret(() => {
-         if (ask === null || composing) return
+         if (ask === null || ed.composing()) return
          // A caret off the word the list stands for closes it: it never follows the caret to a new word.
          const pos = ed.caret()
          if (pos < ask.from || pos > ask.to) return close()
@@ -272,16 +273,13 @@ export function suggestView(ed: FoldEditor, paint: Paint, schema: SchemaNode, st
          refresh(explicit)
       }),
       ed.onComposition((on) => {
-         composing = on
          if (on) close()
       }),
       ed.onPlace(place),
    ]
 
    return {
-      onHighlight(fn): void {
-         highlights.add(fn)
-      },
+      onHighlight: (fn) => highlights.add(fn),
       dispose(): void {
          close()
          ac.abort()
