@@ -219,7 +219,7 @@ func Builtins() []string { return slices.Sorted(maps.Keys(registry)) }
 const Builtin = "#feed"
 
 // IsBuiltin reports whether name is a registered built-in ingest strategy
-// (currently only Builtin, "#feed"). Callers validate a "#"-prefixed ingest
+// (Builtin, "#feed", and Digest, "#digest"). Callers validate a "#"-prefixed ingest
 // override against this so a typo fails at config time (recipe set / feed add),
 // not at fetch time where it would silently run as a shell command.
 func IsBuiltin(name string) bool {

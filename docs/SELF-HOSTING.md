@@ -924,16 +924,19 @@ it. The tree itself is never closed.
 situation that makes a story matter to you in practice, and set it in Settings › Categories'
 Profile box, with `drr category profile set 'text'` (or `set --file PATH`; `drr category profile`
 prints it and `--clear` removes it) or with `drr_set_relevance_profile`. From then on the same call
-that files an article also gives it a tier: `must` (squarely your topic and it affects you), `read`
+that files an article also gives it a tier (an article placed without a call, in a leaf branch or
+under closed sub-branches, gets no model tier): `must` (squarely your topic and it affects you), `read`
 (one of the two), `maybe` (loosely related) or `skip` (neither). It rides the same
 `--categorize-key-file` and the same 7-day window as the sorting, and an empty profile turns the
 model's scoring off: no call asks for a tier, and the reader hides its controls.
 
 A branch may carry a **fixed tier** (the branch editor's Tier select, `drr category add|set
 --tier`, `drr_set_category` with `tier`) that every article filed in it takes instead of the
-model's, and its sub-branches inherit it; a branch with no tier of its own and no ancestor's leaves
-the model's judgment. Fixed tiers need no profile: they are written whenever an article is filed in
-such a branch, while the model's tiers need one.
+model's, and its sub-branches inherit it; an article filed in several branches takes the highest fixed tier among them, and a branch
+with no tier of its own and no ancestor's leaves the model's judgment only when none of the
+others has one. Fixed tiers need no profile: they are written whenever an article is filed in
+such a branch, while the model's tiers need one. The reader, though, acts on tiers only while a
+profile is set: without one it shows every article and hides its tier controls.
 
 In the reader, the lane sheet shows a button right of the Show read eye (and `t` steps it too) that
 sets a **per-device threshold**, strictest first: all, must, read and above, maybe and above, then
@@ -944,8 +947,8 @@ as `must` so it always shows. A profile set while `drr serve` runs without `--ca
 turns the reader's controls on but scores nothing, so a threshold above all shows empty lanes (the
 digest's editions aside) until the key is configured.
 
-An article is scored only when a source claims its feed or tag, as for sorting, so claim a feed
-that stays unscored. Setting or changing the profile, or changing a branch's tier, re-scores the last
+An article is scored only when a source claims its feed or tag, as for sorting, and only when a call
+sorts it (one placed without a call has no model tier), so claim a feed that stays unscored. Setting or changing the profile, or changing a branch's tier, re-scores the last
 7 days, which costs about as much as a tree edit (the sorting section above); clearing the profile
 costs nothing and leaves the scored tiers as they are (the model's scoring just stops for new articles); older articles are scored with
 `drr category sort --again --since …`. The sorter's system block is cached for an hour, so a round
@@ -962,7 +965,8 @@ it makes the recent articles candidates again, so adding a source re-sorts every
 the last 7 days, not only the new source's; keep the list stable, or expect one pass over the
 window per edit. Changing a feed's tag is not a tree edit. A tag change that leaves the feed
 claimed nowhere releases its articles on the next round; one that brings a feed into a claim sorts
-its articles only after the next tree edit or `drr category sort --again`.
+its not yet sorted articles on the next round, and those already sorted under the current tree
+only after the next tree edit or `drr category sort --again`.
 
 The tree and its sources travel in `drr store export` and `store import` (the tree's own are the top-level `category_sources`; feed sources
 are feed URLs there; in an import document an absent `tags` or `feeds` leaves the branch's list alone and `"tags": []` clears it, and an export omits empty lists; a closed branch exports `"closed": true`, an open one nothing, and in an import an absent `closed` leaves the branch as it is while `false` opens it); the article-to-branch sorting is derived state and is not exported.

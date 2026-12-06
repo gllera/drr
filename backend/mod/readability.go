@@ -46,7 +46,7 @@ import (
 // Held, notes it NoteHeld and the pipe stops there, for the next fetch to
 // try again. source=content fetches nothing and never holds.
 //
-// Four parameters tune the fetch per pipeline position (defaults below apply
+// Four parameters tune the fetch (a fifth, "source", is described below) per pipeline position (defaults below apply
 // when omitted): "timeout" (Go duration, e.g. "30s"), "maxbody" (byte size,
 // e.g. "16MiB"), "ua" (the request User-Agent — quote it, real UAs have
 // spaces; the escape hatch for origins that block even the keyword-free

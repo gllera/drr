@@ -10,7 +10,7 @@ import (
 )
 
 // discoverFeedLink scans htmlData for a <link rel="alternate"> element whose
-// type is a recognised feed MIME type (RSS, Atom, or JSON Feed). It returns
+// type is a recognised feed MIME type (RSS or Atom; JSON Feed is refused on purpose, see isFeedType). It returns
 // the first match's href resolved to an absolute URL against baseURL, and
 // true on success. Returns ("", false) when no qualifying link is found.
 //
