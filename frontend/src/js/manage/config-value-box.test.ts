@@ -3,17 +3,19 @@
 // item by its schema node's `label` members); Done writes the value back through the scalar codec as one
 // undo step, Cancel and Escape write nothing, nor does an unchanged value; a prose node wraps and is
 // written folded; a node holding YAML (a transform's spec) opens a nested folding editor, colored over
-// that YAML's schema, with its own box. jsdom lays nothing out: the ✎'s place on screen and the box over
-// a folded block in the real Settings page are config-box.e2e.test.ts's.
+// that YAML's schema, with its own documentation cards (an Escape on one is the card's alone) and its own
+// box. jsdom lays nothing out: the ✎'s place on screen and the box over a folded block in the real
+// Settings page are config-box.e2e.test.ts's.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { closeDialog } from "../dialog"
 import { foldEditor, type FoldEditor } from "./config-editor"
 import { paintLayer, type Paint } from "./config-paint"
 import { readScalar } from "./config-scalar"
+import { nodeAt } from "./config-schema"
 import { valueBox } from "./config-value-box"
 import { shimDialog } from "../testkit/dialog"
-import { SCHEMA } from "../testkit/config-schema"
+import { SCHEMA, STEPS } from "../testkit/config-schema"
 
 const TEXT = [
    "version: 1", // 0
@@ -68,7 +70,7 @@ beforeEach(() => {
    ed.load(TEXT)
    document.body.append(ed.el)
    paint = paintLayer(ed, SCHEMA)
-   box = valueBox(ed, paint, SCHEMA)
+   box = valueBox(ed, paint, SCHEMA, STEPS)
    ed.expandAll()
    changes = 0
    ed.onChange(() => changes++)
@@ -423,6 +425,34 @@ describe("a value holding YAML", () => {
       expect(key(nestedEd(), { key: "Enter", code: "Enter", ctrlKey: true })).toBe(false)
       expect(boxes()).toEqual([])
       expect(changes).toBe(0)
+      expect(ed.text()).toBe(TEXT)
+   })
+
+   it("the nested editor shows a spec key's card; Escape on the card hides it alone, the box kept", () => {
+      caretAt(2, 4)
+      f2()
+      const outer = top()
+      const card = () => outer.querySelector<HTMLElement>(".srr-config-editor .srr-config-card")
+      expect(card()).not.toBeNull()
+      expect(card()!.hidden).toBe(true)
+      // Ctrl+Shift+Space on the spec's prompt key: its card, from the spec's schema.
+      const ta = nestedCaret(1, 3)
+      expect(key(ta, { key: " ", code: "Space", ctrlKey: true, shiftKey: true })).toBe(false)
+      expect(card()!.hidden).toBe(false)
+      expect(card()!.querySelector(".srr-config-card-name")!.textContent).toBe("prompt")
+      expect(card()!.querySelector(".srr-config-card-doc")!.textContent).toBe(
+         nodeAt(SCHEMA, ["transforms", "deals", "prompt"])!.doc,
+      )
+      expect(ta.getAttribute("aria-describedby")!.split(" ")).toContain(card()!.id)
+      // Escape dismisses the card and only the card: the box stays open, nothing written.
+      expect(key(ta, { key: "Escape", code: "Escape" })).toBe(false)
+      expect(card()!.hidden).toBe(true)
+      expect(boxes()).toEqual([outer])
+      expect(outer.open).toBe(true)
+      // With no card, Escape is the box's Cancel, and the card goes with the nested editor.
+      key(ta, { key: "Escape", code: "Escape" })
+      expect(boxes()).toEqual([])
+      expect(document.querySelector(".srr-config-card")).toBeNull()
       expect(ed.text()).toBe(TEXT)
    })
 

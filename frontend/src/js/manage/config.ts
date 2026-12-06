@@ -160,7 +160,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    const docs = docsView(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
    suggestions.onHighlight(docs.show)
    // A text value edited raw in a box, F2 or the ✎ (D214).
-   const valueBoxes = valueBox(ed, paint, CONFIG_SCHEMA)
+   const valueBoxes = valueBox(ed, paint, CONFIG_SCHEMA, CONFIG_STEPS)
    // The text checked while it is edited, its status line left of Review (D214).
    const check = liveCheck({
       ed,

@@ -36,8 +36,10 @@
 //   - single-quoted, when every character is one YAML writes as itself;
 //   - double-quoted with JSON's escapes (and \uXXXX for the rest), else.
 // A block's lines start at ctx.indent, which is two columns right of the scalar's key or dash (STEP, the
-// document's indent), so the indentation indicator, when one is needed, is STEP. The text never ends with
-// a line break: the document's own line break after the scalar ends its last line.
+// document's indent), so the indentation indicator, when one is needed, is STEP. The document's own line
+// break after the scalar ends the text's last line, so the text ends with a line break only under keep
+// chomping, whose trailing empty lines it keeps (at indent 2, "a\n\n" is written `|+\n  a\n`, its last
+// line empty).
 //
 // placeScalar(text, sc, value, prose) is the edit that writes a value over sc in the document: the
 // writer's text at the scalar's indentation, the comment beside the scalar kept with it (a block's header

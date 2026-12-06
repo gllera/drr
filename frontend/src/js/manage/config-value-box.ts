@@ -17,12 +17,13 @@
 // Inside: a textarea holding the raw value (no quotes, no escapes, no indentation). A node with `prose`
 // wraps; any other does not (wrap=off), in the editor's monospace font. A node holding YAML (`yaml`: a
 // transform's spec) opens instead in a second folding editor (config-editor.ts) with its own colors
-// (config-paint.ts) over that node's schema and its own value box, mounted here again with the path so
-// far as its title's prefix: F2 there opens a box for an inner value (a prompt, a template) over this
-// one, whose Done writes into the nested editor, as one step of its history, and the nested editor's
-// Done writes the whole spec into the document. Done (the button, Ctrl/Cmd+Enter) writes the value back
-// and closes; Cancel and Escape (dialog.ts's dismiss) close and write nothing. Focus goes back to the
-// editor's box (dialog.ts).
+// (config-paint.ts) and documentation cards (config-docs-view.ts, over the steps passed in) over that
+// node's schema, and its own value box, mounted here again with the path so far as its title's prefix:
+// F2 there opens a box for an inner value (a prompt, a template) over this one, whose Done writes into
+// the nested editor, as one step of its history, and the nested editor's Done writes the whole spec into
+// the document. It has no suggestions. Done (the button, Ctrl/Cmd+Enter) writes the value back and
+// closes; Cancel and Escape (dialog.ts's dismiss) close and write nothing, but an Escape that dismisses a
+// card in the nested editor is the card's alone. Focus goes back to the editor's box (dialog.ts).
 //
 // Write-back: placeScalar (config-scalar.ts) gives the text for the scalar's span, in the style the
 // value needs (prose folded within 100 columns, as the server folds it), the comment of its line kept,
@@ -49,10 +50,11 @@
 // comes from the schema passed in.
 
 import { closeDialog, openDialog } from "../dialog"
+import { docsView } from "./config-docs-view"
 import { foldEditor, type FoldEditor } from "./config-editor"
 import { paintLayer, type Paint } from "./config-paint"
 import { placeScalar, readScalar, type Scalar } from "./config-scalar"
-import { nodeAt, type SchemaNode } from "./config-schema"
+import { nodeAt, type SchemaNode, type StepDoc } from "./config-schema"
 import { pathAt, tokenAt, type Seg, type Syntax } from "./config-syntax"
 import { h } from "./kit"
 
@@ -68,8 +70,8 @@ interface Target {
    path: Seg[]
 }
 
-export function valueBox(ed: FoldEditor, paint: Paint, schema: SchemaNode): { dispose(): void } {
-   return mount(ed, paint, schema, [])
+export function valueBox(ed: FoldEditor, paint: Paint, schema: SchemaNode, steps: StepDoc[]): { dispose(): void } {
+   return mount(ed, paint, schema, steps, [])
 }
 
 // Whether a scalar is text: its node's kind, or with no node, how YAML reads it.
@@ -117,7 +119,13 @@ function words(syn: Syntax, schema: SchemaNode, path: Seg[]): string[] {
    return out
 }
 
-function mount(ed: FoldEditor, paint: Paint, schema: SchemaNode, prefix: string[]): { dispose(): void } {
+function mount(
+   ed: FoldEditor,
+   paint: Paint,
+   schema: SchemaNode,
+   steps: StepDoc[],
+   prefix: string[],
+): { dispose(): void } {
    let open: HTMLDialogElement | null = null
    let composing = false
    let disposed = false
@@ -152,12 +160,14 @@ function mount(ed: FoldEditor, paint: Paint, schema: SchemaNode, prefix: string[
          inner.load(t.sc.value)
          inner.box.setAttribute("aria-label", label)
          const innerPaint = paintLayer(inner, yaml)
-         const innerBox = mount(inner, innerPaint, yaml, title)
+         const innerDocs = docsView(inner, innerPaint, yaml, steps)
+         const innerBox = mount(inner, innerPaint, yaml, steps, title)
          read = () => inner.text()
          shown = inner.text()
          field = inner.el
          teardown = () => {
             innerBox.dispose()
+            innerDocs.dispose()
             innerPaint.dispose()
             inner.dispose()
          }

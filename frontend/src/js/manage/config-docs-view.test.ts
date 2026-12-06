@@ -262,6 +262,33 @@ describe("Ctrl+Shift+Space", () => {
       expect(shown()).toBe(false)
    })
 
+   it("a list item's first key, after its dash, and a key inside a transform's spec (D214)", () => {
+      // The item's first key, on its dash's line.
+      caretAt(10, 5) // in "  - id: 0"
+      chord()
+      expect(part("name")).toBe("id")
+      expect(part("doc")).toBe(feedField("id").doc)
+      rest(over(10, "id", 1))
+      expect(part("name")).toBe("id")
+      // A transform's spec, read as YAML inside its block: its keys have the spec's cards.
+      const spec = ["transforms:", "  deals: |", "    use: rewrite", "    prompt: |", "      Read the post.", ""]
+      ed.load(spec.join("\n"))
+      ed.expandAll()
+      const at = spec.slice(0, 3).join("\n").length + 1 + "    pro".length
+      ed.box.setSelectionRange(at, at)
+      ed.box.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowRight" }))
+      expect(chord()).toBe(false)
+      expect(part("name")).toBe("prompt")
+      expect(part("doc")).toBe(nodeAt(SCHEMA, ["transforms", "deals", "prompt"])!.doc)
+      expect(part("kind")).toBe("text")
+      // The prompt's own text is not a key.
+      const inText = spec.slice(0, 4).join("\n").length + 1 + "      Re".length
+      ed.box.setSelectionRange(inText, inText)
+      ed.box.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowRight" }))
+      chord()
+      expect(shown()).toBe(false)
+   })
+
    it("shows nothing on a value, an unknown key or a blank", () => {
       caretAt(13, 18) // in 30
       expect(chord()).toBe(false)
