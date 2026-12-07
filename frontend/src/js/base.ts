@@ -9,7 +9,7 @@
 // and no neutral owner, which is why it lives here.
 export const PACK_BASE = new URL("/", window.location.href)
 
-// The build's version label (the settings-menu status footer + anything else that wants to
+// The build's version label (Store & data's About panel + anything else that wants to
 // name the running build): transformer-define.js inlines DRR_VERSION from the
 // $VERSION env — `make build-fe`'s git describe, the tag in release.yml's build
 // jobs — else "dev". Exported

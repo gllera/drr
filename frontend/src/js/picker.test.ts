@@ -1522,27 +1522,33 @@ describe("renderStatus (the settings menu's footer)", () => {
    }
    const flagText = () => [...box.querySelectorAll(".srr-status-flag")].map((f) => f.textContent)
 
-   it("shows the freshness line relative-only when healthy (no flag, no absolute date)", async () => {
+   it("is empty when healthy: no last-fetch age, no build version (D220)", async () => {
       data.lastFetchedAt.mockReturnValue(100)
       await render()
-      // Relative time only — the absolute date would crowd a menu footer.
-      expect(box.querySelector(".srr-status-fresh")!.textContent).toBe("Updated ago100")
-      expect(box.textContent).not.toContain("D100")
-      expect(flagText()).toHaveLength(0)
+      expect(box.childElementCount).toBe(0)
+      expect(box.textContent).toBe("")
+   })
+
+   it("is empty before anything is fetched", async () => {
+      data.lastFetchedAt.mockReturnValue(0)
+      await render()
+      expect(box.childElementCount).toBe(0)
    })
 
    it("flags a stale fetch in user-facing terms (no 'backend')", async () => {
       data.lastFetchedAt.mockReturnValue(100)
       ;(isStale as ReturnType<typeof vi.fn>).mockReturnValue(true)
       await render()
-      expect(flagText()).toContain("Feed updates may have paused")
+      expect(flagText()).toEqual(["Feed updates may have paused"])
       expect(box.textContent).not.toContain("backend")
    })
 
    it("has none of the static engine's rows: no search-index, optimizing or sync line (spec §5.2)", async () => {
       data.lastFetchedAt.mockReturnValue(100)
+      ;(isStale as ReturnType<typeof vi.fn>).mockReturnValue(true)
+      refresh.lastRefreshError.mockReturnValue("HTTP 500")
       await render()
-      expect([...box.children].map((c) => c.className)).toEqual(["srr-status-fresh", "srr-status-version"])
+      expect([...box.children].map((c) => c.className)).toEqual(["srr-status-flag", "srr-status-flag"])
       for (const gone of ["Search unavailable", "Optimizing", "Sync"]) expect(box.textContent).not.toContain(gone)
    })
 
@@ -1550,16 +1556,16 @@ describe("renderStatus (the settings menu's footer)", () => {
       data.lastFetchedAt.mockReturnValue(100)
       refresh.lastRefreshError.mockReturnValue("HTTP 500")
       await render()
-      expect(flagText()).toContain("Refresh failed — HTTP 500")
+      expect(flagText()).toEqual(["Refresh failed — HTTP 500"])
    })
 
-   it("always shows the build version, under drr's name, even before anything is fetched", async () => {
-      // DRR_VERSION is a build-time define; vitest.shared.ts pins it to "test".
-      data.lastFetchedAt.mockReturnValue(0)
-      await render()
-      expect(box.querySelector(".srr-status-version")!.textContent).toBe("drr test")
-      // …and it is the ONLY status content on an empty store.
-      expect(box.textContent).toBe("drr test")
+   it("a refill clears the flags once the trouble is over", async () => {
+      refresh.lastRefreshError.mockReturnValue("HTTP 500")
+      const picker = await render()
+      expect(flagText()).toHaveLength(1)
+      refresh.lastRefreshError.mockReturnValue("")
+      picker.renderStatus(box)
+      expect(box.childElementCount).toBe(0)
    })
 })
 

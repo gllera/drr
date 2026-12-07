@@ -51,11 +51,10 @@
 //
 // RDR9 ("picker ergonomics at scale") adds a type-to-filter row search in the
 // strip, local to this module.
-import { VERSION } from "./base"
 import * as data from "./data"
 import { bindBackdropDismiss } from "./dialog"
 import { wrapTabFocus } from "./dropdown"
-import { countBadge, el, isStale, timeAgoProse } from "./fmt"
+import { countBadge, el, isStale } from "./fmt"
 import { feedGrade, type Grade } from "./manage/feed-health"
 import { mediaMatches } from "./motion"
 import * as nav from "./nav"
@@ -853,31 +852,20 @@ function statusFlag(text: string): HTMLElement {
    return row
 }
 
-// The freshness block — the settings menu's footer (app.ts builds the node
-// and hands it to showContextMenu). The neutral "Updated …" fact reads muted and
-// stays relative-only (the absolute date would crowd a menu footer); anything
-// wrong is broken out as its own amber flag row rather than tinting the whole
-// line. Rebuilt unconditionally — the footer is built per menu open, and
-// menus.ts re-fills the same node in place after a refresh.
+// The status block — the settings menu's footer (app.ts builds the node and
+// hands it to showContextMenu) and the Settings page header's readout. It
+// holds only what is wrong, each as its own amber flag row: a healthy reader
+// shows nothing here, neither the last fetch's age nor the build's version
+// (D220; the version is Store & data's About panel's), and the
+// menu hides the empty footer. Rebuilt unconditionally — the footer is built
+// per menu open, and menus.ts re-fills the same node in place after a refresh.
 export function renderStatus(box: HTMLElement): void {
    const fetchedAt = data.lastFetchedAt()
    const refreshErr = refresh.lastRefreshError()
 
    box.replaceChildren()
-   if (fetchedAt > 0) {
-      const fresh = el("div", "srr-status-fresh")
-      fresh.textContent = `Updated ${timeAgoProse(fetchedAt)}`
-      box.append(fresh)
-      if (isStale(fetchedAt)) box.append(statusFlag("Feed updates may have paused"))
-   }
+   if (isStale(fetchedAt)) box.append(statusFlag("Feed updates may have paused"))
    // The last background content-refresh failure — this row is the only place
    // it reaches the user (a page reload is the manual recovery gesture).
    if (refreshErr) box.append(statusFlag(`Refresh failed — ${refreshErr}`))
-   // The build's version label, always last and always present (even on an
-   // empty store — it's exactly what a bug report needs). VERSION is base.ts's
-   // build-time define: the binary's version in a make build (the release tag
-   // in CI), "dev" from a bare npm build.
-   const ver = el("div", "srr-status-version")
-   ver.textContent = `drr ${VERSION}`
-   box.append(ver)
 }

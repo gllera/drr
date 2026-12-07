@@ -112,9 +112,6 @@ dialog.srr-mdlg.srr-settings {
          justify-content: flex-end;
          gap: 0.1rem 0.75rem;
       }
-      & .srr-status-version {
-         margin-top: 0;
-      }
    }
 
    /* --- the body: the section list beside the open section ----------------- */
@@ -205,11 +202,6 @@ dialog.srr-mdlg.srr-settings {
       & .srr-settings-head {
          padding-left: 1rem;
          padding-right: 1rem;
-      }
-      /* The header keeps one line: the readout's freshness, not the build's
-         name, which Store & data's About panel shows in full. */
-      & .srr-settings-status .srr-status-version {
-         display: none;
       }
       & .srr-settings-body {
          display: block;

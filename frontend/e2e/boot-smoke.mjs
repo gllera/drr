@@ -39,7 +39,7 @@ if (refs.length === 0) {
 // Bare tokens that MUST have been replaced by literals at build time. Their
 // survival means the define transformer didn't run on that asset.
 const FORBIDDEN = [
-   ["DRR_VERSION", "version global was not inlined — the settings-menu footer throws ReferenceError"],
+   ["DRR_VERSION", "version global was not inlined — reading the build's version label throws ReferenceError"],
    ["process.env.NODE_ENV", "NODE_ENV was not inlined — boot throws 'process is not defined'"],
 ]
 

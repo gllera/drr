@@ -60,8 +60,9 @@ describe("browser: the Settings page", () => {
          expect(await shown(page, `${PAGE} .srr-settings-section[data-section="reading"]`)).toBe(true)
          expect(await shown(page, `${PAGE} .srr-settings-done`)).toBe(true)
          expect(await shown(page, `${PAGE} .srr-settings-back`)).toBe(false)
-         // The menu footer's readout rides the header.
-         expect(await page.$eval(`${PAGE} .srr-settings-status`, (e) => e.textContent)).toMatch(/drr /)
+         // The menu footer's readout rides the header: empty while healthy, with
+         // no last-fetch age and no build version (D220).
+         expect(await page.$eval(`${PAGE} .srr-settings-status`, (e) => e.textContent)).toBe("")
          // A row moves to its section.
          await page.click(`${PAGE} .srr-settings-row[data-section="feeds"]`)
          await page.waitForSelector(`${PAGE} .srr-settings-section[data-section="feeds"]`)

@@ -277,7 +277,7 @@ describe("browser: filter picker & mark menu", () => {
       }
    })
 
-   it("opens the settings menu from ··· with the status footer", async () => {
+   it("opens the settings menu from ··· with its status footer hidden while healthy", async () => {
       const [page, close] = await open()
       try {
          await page.click(".srr-settings")
@@ -290,8 +290,13 @@ describe("browser: filter picker & mark menu", () => {
          // Search, Mark all as read, a rule, Settings….
          const labels = await page.$$eval(".srr-ctxmenu-item", (els) => els.map((e) => e.textContent))
          expect(labels).toEqual(["Search articles…", "Mark all as read", "Settings…"])
-         // The status footer carries the build's version label (5i-b: "drr …").
-         expect(await page.$eval(".srr-status-version", (e) => e.textContent)).toMatch(/^drr /)
+         // A healthy reader's status footer is empty and not drawn: no last-fetch
+         // age, no build version (D220).
+         const footer = await page.$eval(".srr-ctxmenu-footer", (e) => ({
+            text: e.textContent,
+            display: getComputedStyle(e).display,
+         }))
+         expect(footer).toEqual({ text: "", display: "none" })
          await page.keyboard.press("Escape")
          await page.waitForFunction(() => !document.querySelector(".srr-ctxmenu"))
       } finally {

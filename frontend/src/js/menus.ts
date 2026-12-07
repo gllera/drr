@@ -4,7 +4,7 @@
 // left edge and the split list pane's controls): this lane's two acts (search,
 // mark all read), then a rule and Settings…, the full-page Settings view
 // (settings/page.ts, D206), which holds every setting, over the
-// freshness status footer. The
+// status footer (shown only when something is wrong). The
 // MARK menu is the reader's next pill: mark all read and mark unread,
 // deliberately off the visible chrome. Both are built fresh per open by
 // dropdown.showContextMenu, so nothing here re-renders in place.
@@ -83,7 +83,7 @@ export function bindMarkMenu(anchor: HTMLElement): void {
 //
 //   this lane     Search articles… · [Mark all as read]
 //   Settings…     the full-page Settings view (settings/page.ts), over the
-//                 status footer (freshness, version)
+//                 status footer (its flags; empty and hidden when healthy)
 //
 // Items derive fresh on every open (the mark gate), so nothing needs
 // re-rendering in place.

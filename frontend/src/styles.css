@@ -4410,9 +4410,6 @@ dialog.srr-dialog {
    margin-left: 0.6rem;
    color: var(--accent);
 }
-/* The settings menu's status footer — the freshness / degradation readout
-   (picker.ts renderStatus): a quiet block under the action rows, set off by a
-   hairline. Non-interactive; the arrows skip it. */
 /* A group boundary inside a menu (MenuItem's separator variant): the same
    faint rule the footer draws, inset to the rows' text edge. */
 .srr-ctxmenu-sep {
@@ -4420,6 +4417,10 @@ dialog.srr-dialog {
    margin: 0.3rem 0.5rem;
    border-top: 1px solid var(--faint);
 }
+/* The settings menu's status footer — the degradation readout (picker.ts
+   renderStatus): a quiet block under the action rows, set off by a hairline.
+   Non-interactive; the arrows skip it. A healthy reader's is empty and not
+   drawn at all (D220). */
 .srr-ctxmenu-footer {
    display: flex;
    flex-direction: column;
@@ -4429,6 +4430,9 @@ dialog.srr-dialog {
    border-top: 1px solid var(--faint);
    font-size: 0.75rem;
    color: var(--muted);
+}
+.srr-ctxmenu-footer:empty {
+   display: none;
 }
 /* A flagged status (stale store / search rebuilding / sync failure): amber
    caution to match the graded-health warn used by the feed rows' tint and the
@@ -4446,13 +4450,6 @@ dialog.srr-dialog {
    height: 0.4rem;
    border-radius: 50%;
    background: currentColor;
-}
-/* The build's version label — the footer's quiet last line, wire-voice mono. */
-.srr-status-version {
-   font-family: var(--font-mono);
-   font-size: 0.7rem;
-   letter-spacing: 0.06em;
-   margin-top: 0.3rem;
 }
 /* The next pill anchors the frontier menu on a touch hold (iOS has no
    contextmenu event): suppress the text-selection callout so the hold reads as
