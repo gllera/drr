@@ -215,6 +215,18 @@ describe("browser: the relevance threshold", () => {
          await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "3", { timeout: 20_000 })
          for (let i = 0; i < 3; i++) await p.keyboard.press("t")
          await p.waitForFunction(() => localStorage.getItem("drr-min-tier") === "0", { timeout: 20_000 })
+
+         // 1–4 set it outright, most relevant first (D219): 1 is
+         // must, 2 read and above, 3 maybe and above, 4 every article.
+         for (const [key, tier] of [
+            ["2", "2"],
+            ["1", "3"],
+            ["3", "1"],
+            ["4", "0"],
+         ]) {
+            await p.keyboard.press(key)
+            await p.waitForFunction((t) => localStorage.getItem("drr-min-tier") === t, { timeout: 20_000 }, tier)
+         }
       } finally {
          await close()
       }

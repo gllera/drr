@@ -940,7 +940,8 @@ profile is set: without one it shows every article and hides its tier controls.
 
 In the reader, the lane sheet shows a button right of the Show read eye (and `t` steps it too) that
 sets a **per-device threshold**, strictest first: all, must, read and above, maybe and above, then
-all again. Lanes list only the articles at or above it, newest first as before, the counts follow it, and Mark all read
+all again. The keys `1` to `4` set it directly, most relevant first: `1` must, `2` read and above,
+`3` maybe and above, `4` all. Lanes list only the articles at or above it, newest first as before, the counts follow it, and Mark all read
 marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles
 are hidden under any threshold, and the saved lane ignores it; the daily digest's edition is stored
 as `must` so it always shows. A profile set while `drr serve` runs without `--categorize-key-file`

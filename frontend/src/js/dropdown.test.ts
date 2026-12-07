@@ -514,6 +514,17 @@ describe("the keyboard shortcuts listing (shortcutsContent)", () => {
       )
       expect(rows.get("R")).toBe("Summary / original, on a summarized article")
    })
+   // D219: 1–4 set the relevance threshold outright, beside T's step,
+   // on either surface (app.ts's keydown listener, ahead of the per-surface maps).
+   it("names 1–4 beside T, in Anywhere: the threshold, most relevant first", () => {
+      const anywhere = [...host().querySelectorAll(".srr-keys-group")].find(
+         (g) => g.querySelector(".srr-keys-group-title")!.textContent === "Anywhere",
+      )!
+      const terms = [...anywhere.querySelectorAll(".srr-keys-rows dt")].map((dt) => dt.textContent)
+      expect(terms.indexOf("1–4")).toBe(terms.indexOf("T") + 1)
+      const what = anywhere.querySelectorAll(".srr-keys-rows dd")[terms.indexOf("1–4")].textContent
+      expect(what).toBe("Set it: 1 Must read, 2 Worth reading and above, 3 Maybe and above, 4 All")
+   })
 })
 
 // The reading preferences' fieldsets, as Settings › Reading's Article text

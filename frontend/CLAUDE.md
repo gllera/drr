@@ -126,8 +126,9 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   response's `cat` moves them.
 - **Relevance threshold** (D189) is a per-device setting (`drr-min-tier`, `MIN_TIER_KEY`,
   written only by `nav.ts`): none, or 1 maybe, 2 read, 3 must. The lane sheet's `.srr-picker-tier`
-  button right of the Show read eye steps it, and so does the `t` key (listed in Settings › Shortcuts);
-  the button is hidden and the key inert while `rprof` is false. It adds `tier=` to the lane's list requests,
+  button right of the Show read eye steps it, and so does the `t` key, while `1`–`4` set it, most
+  relevant first (`1` must … `4` none; all listed in Settings › Shortcuts); the button is hidden and
+  the keys inert while `rprof` is false. It adds `tier=` to the lane's list requests,
   counts come from the `ut` buckets at or above it (± the queued marks at or above it: each outbox
   read entry keeps its card's tier), mark lane read sends it as `tier` so only the shown
   articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores

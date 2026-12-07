@@ -47,6 +47,7 @@ import * as settings from "./settings/page"
 import { initSplit, isSplit, onSplitChange } from "./split"
 import { arrayEqual, effect, onChange } from "./signals"
 import { lsGet, lsSet } from "./storage"
+import { TIER_MUST } from "./tier"
 import { BUSY_STUCK_MS } from "./timing"
 
 // Which surface has the KEYBOARD is model.focus, written by showList /
@@ -847,6 +848,16 @@ function cycleTier() {
    void keepingSheet(rerunPlaceholder)
 }
 
+// The `1`–`4` keys' threshold, set outright rather than stepped
+// (D219), and reconciled as cycleTier's step is. The threshold
+// already in effect is no change: nav would not re-enter the lane, and the
+// placeholder needs nothing re-derived.
+function setTier(t: number) {
+   if (nav.minTier() === t) return
+   nav.setMinTier(t)
+   void keepingSheet(rerunPlaceholder)
+}
+
 // A modal over the reader (the picker, the image lightbox, the player view, any
 // <dialog>) owns input while up. A dialog's keys never reach app.ts
 // (dialog.ts); this is for the touch input the document's gesture machine
@@ -1343,6 +1354,15 @@ async function init() {
          if (!data.db.rprof) return
          e.preventDefault()
          cycleTier()
+         return
+      }
+      // `1`–`4` set the threshold outright, most relevant first
+      // (D219): 1 Must read, 2 Worth reading and above, 3 Maybe and
+      // above, 4 every article. Inert without a profile, as `t` is.
+      if (/^[1-4]$/.test(e.key)) {
+         if (!data.db.rprof) return
+         e.preventDefault()
+         setTier(TIER_MUST + 1 - Number(e.key))
          return
       }
       // `L` puts the desktop list pane away (and brings it back). Surface-

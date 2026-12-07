@@ -146,6 +146,7 @@ const nav = vi.hoisted(() => {
       setUnreadOnly: vi.fn((on: boolean) => seedUnreadOnly(on)),
       // The effective relevance threshold and its cycle (D189).
       minTier: vi.fn(() => 0),
+      setMinTier: vi.fn(),
       cycleMinTier: vi.fn(),
       cardTier: vi.fn<(id: number) => number | null>(() => null),
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
@@ -4090,6 +4091,92 @@ describe("lane picker — the lane capsule's name (both surfaces)", () => {
             press(input)
             await flush()
             expect(nav.cycleMinTier).not.toHaveBeenCalled()
+         } finally {
+            input.remove()
+         }
+      })
+   })
+
+   // `1`–`4` set the threshold outright, most relevant first (D219):
+   // 1 Must read, 2 Worth reading and above, 3 Maybe and above, 4 every
+   // article. Like `t`, on any surface and only with a relevance profile.
+   describe("the 1–4 keys", () => {
+      const press = (key: string, target: EventTarget = document) =>
+         target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+      afterEach(() => {
+         ;(data.db as { rprof?: boolean }).rprof = false
+         nav.minTier.mockReturnValue(0)
+      })
+      it("set the threshold, 1 the strictest and 4 every article", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.minTier.mockReturnValue(-1) // none of them: each press moves it
+         for (const [key, tier] of [
+            ["1", 3],
+            ["2", 2],
+            ["3", 1],
+            ["4", 0],
+         ] as const) {
+            nav.setMinTier.mockClear()
+            press(key)
+            await flush()
+            expect(nav.setMinTier.mock.calls).toEqual([[tier]])
+         }
+         expect(nav.cycleMinTier).not.toHaveBeenCalled()
+      })
+      it("over a reader placeholder re-enter the lane, as T does", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true }) // both of hashTo's routes
+         hashTo("#2")
+         await flush()
+         seedCursor(-1)
+         nav.reenterLane.mockClear()
+         press("1")
+         await flush()
+         expect(nav.setMinTier).toHaveBeenCalledWith(3)
+         expect(nav.reenterLane).toHaveBeenCalledTimes(1)
+      })
+      it("do nothing on the threshold already set: no step, no re-entry", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.fromHash.mockResolvedValue({ ...showFeed(), placeholder: true })
+         hashTo("#2")
+         await flush()
+         seedCursor(-1)
+         nav.minTier.mockReturnValue(2)
+         nav.setMinTier.mockClear()
+         nav.reenterLane.mockClear()
+         press("2")
+         await flush()
+         expect(nav.setMinTier).not.toHaveBeenCalled()
+         expect(nav.reenterLane).not.toHaveBeenCalled()
+      })
+      it("do nothing without a profile", async () => {
+         await boot()
+         nav.setMinTier.mockClear()
+         for (const key of ["1", "2", "3", "4"]) press(key)
+         await flush()
+         expect(nav.setMinTier).not.toHaveBeenCalled()
+      })
+      it("leave every other digit alone", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.setMinTier.mockClear()
+         for (const key of ["0", "5", "9"]) press(key)
+         await flush()
+         expect(nav.setMinTier).not.toHaveBeenCalled()
+      })
+      it("are ignored while typing in an input", async () => {
+         await boot()
+         ;(data.db as { rprof?: boolean }).rprof = true
+         nav.setMinTier.mockClear()
+         const input = document.createElement("input")
+         document.body.append(input)
+         try {
+            press("1", input)
+            await flush()
+            expect(nav.setMinTier).not.toHaveBeenCalled()
          } finally {
             input.remove()
          }
