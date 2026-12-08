@@ -455,7 +455,7 @@ function swipeAction(row: HTMLElement, dir: -1 | 1): RowAction | null {
    // skeleton row (a ★ Saved card still being looked up) has no card, so no
    // flag, to flip yet.
    if (row.dataset.feed === undefined) return null
-   const unread = !nav.isRead(id)
+   const unread = !rowRead(id)
    return {
       kind: "read",
       icon: unread ? "✓" : "↺",
@@ -595,8 +595,15 @@ function endRowSwipe(row: HTMLElement, dir: -1 | 0 | 1): void {
 function toggleRowRead(a: HTMLElement): void {
    if (a.dataset.feed === undefined) return
    const id = Number(a.dataset.chron)
-   nav.markRead(id, !nav.isRead(id))
-   paintRead(a, nav.isRead(id))
+   nav.markRead(id, !rowRead(id))
+   paintRead(a, rowRead(id))
+}
+
+// A row's effective flag, read from the view its row was painted from (lv),
+// as refresh() paints it: right after a lane switch nav already holds the next
+// lane's view, which may hold no card for the row (read as unread there).
+function rowRead(id: number): boolean {
+   return lv !== null ? lv.effectiveRead(id) : nav.isRead(id)
 }
 
 // The ★ Saved toggle, shared by the star tap and the → swipe so the two cannot

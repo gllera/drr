@@ -1702,6 +1702,22 @@ describe("list", () => {
       expect($readToggle(2).getAttribute("aria-label")).toBe("Mark unread")
    })
 
+   // Right after a lane switch nav holds the new lane's view while the rows
+   // are still the old one's (lv): the toggle reads the flag its row was
+   // painted from, and repaints from it.
+   it("the toggle reads the row's own view, not a lane nav entered since", async () => {
+      seed(4, { feed: (id) => (id < 2 ? 1 : 2), read: (id) => id === 1 })
+      await open(["1"])
+      await list.render()
+      expect($unread()).toEqual([0])
+      nav.applyFilter(["2"]) // the list rebuilds later; its rows are still feed 1's
+      tapReadToggle(1)
+      expect($unread()).toEqual([1, 0])
+      expect($readToggle(1).getAttribute("aria-label")).toBe("Mark read")
+      await (await import("./outbox")).flush()
+      expect(sentRowReads()).toEqual([{ ids: [1], read: false }])
+   })
+
    it("the saved view renders only saved articles, in save order (last save on top)", async () => {
       seed(6, { saved: (id) => (id % 2 === 0 ? id + 1 : null) }) // saved 0, then 2, then 4
       await open(["~saved"])
@@ -2269,6 +2285,17 @@ describe("list", () => {
          seed(3, { read: () => true })
          await open()
          await list.render()
+         swipe($row(1), READ)
+         expect($row(1).classList.contains("srr-row-unread")).toBe(true)
+         await (await import("./outbox")).flush()
+         expect(sentReads()).toEqual([{ ids: [1], read: false }])
+      })
+
+      it("a left swipe reads the row's own view, not a lane nav entered since", async () => {
+         seed(4, { feed: (id) => (id < 2 ? 1 : 2), read: (id) => id === 1 })
+         await open(["1"])
+         await list.render()
+         nav.applyFilter(["2"]) // the list rebuilds later; its rows are still feed 1's
          swipe($row(1), READ)
          expect($row(1).classList.contains("srr-row-unread")).toBe(true)
          await (await import("./outbox")).flush()
