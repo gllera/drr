@@ -22,7 +22,9 @@
 //     image id too.
 //   - engine.go is the process's Engine: the request (cached system prompt, no
 //     tools, the schema as the output format), the failure reasons, the daily
-//     token cap and the per-transform counters (in memory, per process).
+//     token cap, which each live call holds its estimate against while it
+//     runs (D234), and the per-transform counters (in
+//     memory, per process).
 //     key.go reads the key file; client.go is what the Engine shares with the
 //     sorter's classifier (backend/categorize.go): the client, the flag
 //     checks, the answer's text, a refusal's error and the configuration's

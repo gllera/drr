@@ -419,6 +419,10 @@ func TestEngineDailyCap(t *testing.T) {
 	}
 }
 
+// D234: each call on its way holds its estimate
+// (above its 1,000 tokens of usage here) against the cap, so four workers
+// never pass it together, as they could when only the answered calls
+// counted; the counters stay exact and every hold is settled.
 func TestEngineDailyCapUnderConcurrency(t *testing.T) {
 	fake := newFakeMessages(t, replyMessage("end_turn", answerRewrite, 1000, 0, 0, 0))
 	cfg := testConfig(t, fake.srv.URL)
@@ -437,12 +441,15 @@ func TestEngineDailyCapUnderConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 	n := len(fake.requests())
-	if n < 10 || n > 13 {
-		t.Fatalf("%d requests, want 10..13", n)
+	if n < 1 || n > 10 {
+		t.Fatalf("%d requests, want 1..10: the day may not pass the cap", n)
 	}
 	st := e.Status()
 	if st.DayTokens != int64(1000*n) {
 		t.Fatalf("DayTokens = %d, want %d", st.DayTokens, 1000*n)
+	}
+	if r := e.Room(); r != cfg.DailyTokens-st.DayTokens {
+		t.Fatalf("Room = %d, want %d: a hold outlived its call", r, cfg.DailyTokens-st.DayTokens)
 	}
 	for name, m := range map[string]map[string]TransformStats{"Since": st.Since, "Today": st.Today} {
 		s := m["deals"]
@@ -456,6 +463,111 @@ func TestEngineDailyCapUnderConcurrency(t *testing.T) {
 		if total != 40 {
 			t.Fatalf("%s outcomes sum to %d, want 40", name, total)
 		}
+	}
+}
+
+// D234: a live call holds its estimate against the
+// cap from its admission until its usage replaces it, so calls started
+// together see each other. With room for one call's estimate, four started
+// together send one: the other three fail daily-cap while it is on its way,
+// whatever their order. Once it answers, the day holds its usage and no
+// hold is left. So for an #ai or a live summary call (Rewrite) and a digest
+// preview (Digest) alike.
+func TestEngineCapHoldsCallsOnTheirWay(t *testing.T) {
+	together := func(t *testing.T, reply http.HandlerFunc, capTokens int64, run func(*Engine) string) *Engine {
+		t.Helper()
+		arrived := make(chan struct{}, 4)
+		release := make(chan struct{})
+		fake := newFakeMessages(t, func(w http.ResponseWriter, r *http.Request) {
+			arrived <- struct{}{}
+			<-release
+			reply(w, r)
+		})
+		cfg := testConfig(t, fake.srv.URL)
+		cfg.DailyTokens = capTokens
+		e := newTestEngine(t, cfg)
+		results := make(chan string, 4)
+		for range 4 {
+			go func() { results <- run(e) }()
+		}
+		sent, refused := 0, 0
+		for (sent != 1 || refused != 3) && sent < 2 {
+			select {
+			case <-arrived:
+				sent++
+			case r := <-results:
+				if r != "daily-cap" {
+					t.Errorf("a call admitted with no room left ended %q, want daily-cap", r)
+				}
+				refused++
+			}
+		}
+		close(release)
+		if sent != 1 {
+			t.Errorf("%d calls sent together, want 1: the first one's hold leaves no room", sent)
+		}
+		for range 4 - refused {
+			if r := <-results; r != "" && r != "daily-cap" {
+				t.Errorf("the call sent ended %q", r)
+			}
+		}
+		return e
+	}
+	t.Run("rewrite", func(t *testing.T) {
+		tr := testTransform(t)
+		doc, err := Compact("T", engineBody, testConfig(t, "").MaxInput, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hold := estimate(tr, doc.Text)
+		e := together(t, replyMessage("end_turn", answerRewrite, 1000, 0, 0, 0), hold, func(e *Engine) string {
+			return e.Rewrite(context.Background(), tr, "T", engineBody).Reason
+		})
+		if st := e.Status(); st.DayTokens != 1000 || st.Today["deals"].Calls != 1 || st.Today["deals"].Failed["daily-cap"] != 3 {
+			t.Fatalf("day tokens %d, stats %+v; want 1000, one call and 3 daily-cap", st.DayTokens, st.Today["deals"])
+		}
+		if r := e.Room(); r != hold-1000 {
+			t.Fatalf("Room = %d, want %d: the answer's usage replaces the hold", r, hold-1000)
+		}
+	})
+	t.Run("digest", func(t *testing.T) {
+		tr, w := digestTransform(t, digestTestSpec), digestWindow(t)
+		hold := estimate(tr, w.Text())
+		e := together(t, digestRoutes(digestAnswer), hold, func(e *Engine) string {
+			if _, f := e.Digest(context.Background(), tr, w); f != nil {
+				return f.Reason
+			}
+			return ""
+		})
+		if st := e.Status(); st.DayTokens != 120 || st.Today["digest"].Calls != 1 || st.Today["digest"].Failed["daily-cap"] != 3 {
+			t.Fatalf("day tokens %d, stats %+v; want 120, one call and 3 daily-cap", st.DayTokens, st.Today["digest"])
+		}
+		if r := e.Room(); r != hold-120 {
+			t.Fatalf("Room = %d, want %d: the answer's usage replaces the hold", r, hold-120)
+		}
+	})
+}
+
+// D234: a call that fails releases its hold and
+// counts nothing, as before holds: an API error, and a call cut before it
+// was on its way.
+func TestEngineFailedCallReleasesHold(t *testing.T) {
+	quietLogs(t)
+	fake := newFakeMessages(t, replyAPIError(http.StatusBadRequest))
+	cfg := testConfig(t, fake.srv.URL)
+	cfg.DailyTokens = 1 << 20
+	e := newTestEngine(t, cfg)
+	tr := testTransform(t)
+	if res := e.Rewrite(context.Background(), tr, "T", engineBody); res.Reason != "api" {
+		t.Fatalf("res = %+v, want api", res)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, f := e.Digest(ctx, digestTransform(t, digestTestSpec), digestWindow(t)); f == nil || !errors.Is(f, context.Canceled) {
+		t.Fatalf("failure %v, want cancelled", f)
+	}
+	if st, r := e.Status(), e.Room(); st.DayTokens != 0 || r != cfg.DailyTokens {
+		t.Fatalf("day tokens %d, Room %d; want 0 and %d", st.DayTokens, r, cfg.DailyTokens)
 	}
 }
 

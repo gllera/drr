@@ -107,6 +107,11 @@ type Engine struct {
 	reserved  int64
 	since     map[string]TransformStats
 	today     map[string]TransformStats
+	// live is what the live calls on their way hold against the cap: each
+	// one's estimate, from its admission until its usage or its failure
+	// settles it (D234), so calls admitted together
+	// see each other. A day roll leaves it.
+	live int64
 }
 
 // thinkingRequired are the model families whose API answers 400 to disabled
@@ -260,17 +265,22 @@ func (r Result) failure() *Failure { return &Failure{Reason: r.Reason, Err: r.Er
 // kept, and its card is Content on Rewritten, which the caller stores beside
 // the article instead of over it. It is build, the call and answer
 // (D158): a batch sends the same request and applies its answer
-// with Answer.
+// with Answer. The call holds its estimate against the cap from its
+// admission until its answer's usage replaces it; a failed call, or one cut
+// on its way, releases it and counts nothing (D234).
 func (e *Engine) Rewrite(ctx context.Context, t *Transform, title, content string) Result {
-	doc, params, fail := e.build(t, title, content)
+	doc, params, hold, fail := e.build(t, title, content, true)
 	if fail != nil {
 		return *fail
 	}
+	held := hold
+	defer func() { e.settle(held, 0) }() // a failure's, or a panic's on the way
 	msg, fail := e.call(ctx, t, params, content)
 	if fail != nil {
 		return *fail
 	}
-	return e.answer(t, doc, content, msg)
+	held = 0
+	return e.answer(t, doc, content, msg, hold)
 }
 
 // call sends params, the one live call (Rewrite's, and a digest preview's,
@@ -316,13 +326,19 @@ func Tokens(u anthropic.Usage) int64 {
 // CountUsage counts one answer's usage u against the day and transform
 // name's stats, one call, exactly as Rewrite and Answer count theirs
 // (D158): for a paid batch answer that is not applied.
-func (e *Engine) CountUsage(name string, u anthropic.Usage) {
+func (e *Engine) CountUsage(name string, u anthropic.Usage) { e.countUsage(name, u, 0) }
+
+// countUsage is CountUsage that also settles a live call's hold, in the
+// same step (D234): no admission sees the call
+// neither held nor counted.
+func (e *Engine) countUsage(name string, u anthropic.Usage, hold int64) {
 	in, out := u.InputTokens, u.OutputTokens
 	cw, cr := u.CacheCreationInputTokens, u.CacheReadInputTokens
 	n := Tokens(u)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rollLocked()
+	e.live -= hold
 	e.dayTokens += n
 	e.unflushed += n
 	e.bump(name, func(s *TransformStats) {
@@ -337,12 +353,19 @@ func (e *Engine) CountUsage(name string, u anthropic.Usage) {
 // CountEstimate counts n tokens against the day, in no transform's stats
 // (D158): a spend whose usage is unknown, as a batch's reservation
 // when its results cannot be read.
-func (e *Engine) CountEstimate(n int64) {
+func (e *Engine) CountEstimate(n int64) { e.settle(0, n) }
+
+// settle ends a live call's hold without an answer (D234):
+// the hold leaves the calls on their way and spent, what the call is taken to
+// have cost (nothing, or a digest's estimate when it was cut on its way),
+// joins the day, in one step.
+func (e *Engine) settle(hold, spent int64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rollLocked()
-	e.dayTokens += n
-	e.unflushed += n
+	e.live -= hold
+	e.dayTokens += spent
+	e.unflushed += spent
 }
 
 // compact reads the article as t's request does; a Compact failure is a
@@ -361,39 +384,47 @@ func (e *Engine) compact(t *Transform, title, content string) (*Doc, *Result) {
 }
 
 // build is Rewrite's first half (D158): Compact, then the request
-// over the compact text. A non-nil fail means do not send: it is a Failed
-// result, already counted.
-func (e *Engine) build(t *Transform, title, content string) (doc *Doc, params anthropic.MessageNewParams, fail *Result) {
+// over the compact text, held against the cap when live (request). A non-nil
+// fail means do not send: it is a Failed result, already counted, and
+// nothing is held.
+func (e *Engine) build(t *Transform, title, content string, live bool) (doc *Doc, params anthropic.MessageNewParams, hold int64, fail *Result) {
 	doc, fail = e.compact(t, title, content)
 	if fail != nil {
-		return nil, params, fail
+		return nil, params, 0, fail
 	}
-	if params, fail = e.request(t, doc.Text, content); fail != nil {
-		return nil, params, fail
+	if params, hold, fail = e.request(t, doc.Text, content, live); fail != nil {
+		return nil, params, 0, fail
 	}
-	return doc, params, nil
+	return doc, params, hold, nil
 }
 
 // request is a call's admission and its params, with text as the user
-// message: the config stop, the cap check (open batches' reservations count
-// against it) and the request (the cached system prompt, the schema as the
-// output format, the effort and the thinking). An article's text is its
-// compact form (build), a digest's its window's (D159). A
-// non-nil fail means do not send: it is a Failed result whose Content is
-// content, already counted.
-func (e *Engine) request(t *Transform, text, content string) (params anthropic.MessageNewParams, fail *Result) {
+// message: the config stop, the cap check (open batches' reservations and
+// the live calls' holds count against it) and the request (the cached system
+// prompt, the schema as the output format, the effort and the thinking). An
+// article's text is its compact form (build), a digest's its window's
+// (D159). A live call is admitted and holds its estimate in one
+// step (D234), hold, which its caller settles; a
+// batch's request holds nothing here, its batch's reservation does once
+// sent. A non-nil fail means do not send: it is a Failed result whose
+// Content is content, already counted, and nothing is held.
+func (e *Engine) request(t *Transform, text, content string, live bool) (params anthropic.MessageNewParams, hold int64, fail *Result) {
 	e.mu.Lock()
 	e.rollLocked()
 	if e.configErr != nil {
 		err := e.configErr
 		e.mu.Unlock()
 		r := e.failed(t, content, "config", err, true)
-		return params, &r
+		return params, 0, &r
 	}
-	if e.cap > 0 && e.dayTokens+e.reserved >= e.cap {
+	if e.cap > 0 && e.dayTokens+e.reserved+e.live >= e.cap {
 		e.mu.Unlock()
 		r := e.failed(t, content, "daily-cap", errors.New("aitx: the daily token cap is reached"), true)
-		return params, &r
+		return params, 0, &r
+	}
+	if live {
+		hold = estimate(t, text)
+		e.live += hold
 	}
 	e.mu.Unlock()
 
@@ -414,13 +445,14 @@ func (e *Engine) request(t *Transform, text, content string) (params anthropic.M
 	if e.thinkOn {
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 	}
-	return params, nil
+	return params, hold, nil
 }
 
-// answer is Rewrite's second half (D158): usage, stop reason,
-// Apply and the outcome counters.
-func (e *Engine) answer(t *Transform, doc *Doc, content string, msg *anthropic.Message) Result {
-	e.CountUsage(t.Name, msg.Usage)
+// answer is Rewrite's second half (D158): usage, which settles the
+// call's hold (D234), stop reason, Apply and the
+// outcome counters.
+func (e *Engine) answer(t *Transform, doc *Doc, content string, msg *anthropic.Message, hold int64) Result {
+	e.countUsage(t.Name, msg.Usage, hold)
 	return e.judge(t, doc, content, msg)
 }
 
@@ -497,8 +529,8 @@ func (e *Engine) SetReserved(tokens int64) {
 	e.mu.Unlock()
 }
 
-// Room is the tokens left under the cap today after the reservations;
-// math.MaxInt64 without a cap.
+// Room is the tokens left under the cap today after the reservations and
+// the live calls' holds; math.MaxInt64 without a cap.
 func (e *Engine) Room() int64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -506,7 +538,7 @@ func (e *Engine) Room() int64 {
 	if e.cap <= 0 {
 		return math.MaxInt64
 	}
-	return max(0, e.cap-e.dayTokens-e.reserved)
+	return max(0, e.cap-e.dayTokens-e.reserved-e.live)
 }
 
 // callError classifies an SDK error by its status or cause, never by its

@@ -1214,7 +1214,11 @@ it through `ssh -L 8080:localhost:8080 drr.example.com` and open `http://localho
 adds its few seconds to its feed's fetch. At Haiku 5.5's list price a few hundred thousand input
 tokens a day cost cents. The daily cap and the usage counters live in memory, per process:
 nothing is written to the store, a restart starts the day's count again, and each CLI process
-has its own cap. Past the cap, articles are stored unchanged until the next UTC day, with one
+has its own cap. Each call holds its estimate (a token per three bytes of the prompt and
+the article, plus 2,000) against the cap from the moment it is admitted until its answer's
+usage replaces it, so calls running together are admitted against each other and cannot all pass
+the cap at once; a call that fails gives its hold back. The summary and digest caps work the same
+way. Past the cap, articles are stored unchanged until the next UTC day, with one
 WARN. `drr serve` reports the usage per transform, since it started and for today (calls, tokens
 including the cache's, rewritten, kept, failed by reason), in `/api/overview` and `drr_overview`
 under `ai` (the model is left out over MCP); a CLI process logs its totals as it ends.
@@ -1319,7 +1323,7 @@ flags), configuration only like `ai-*`, and use the same `ai-key-file`:
 | `summary-effort` | `low` | `low`, `medium` or `high` |
 | `summary-thinking` | `off` | `off` or `adaptive` |
 | `summary-timeout` | `1m` | One call's timeout, the SDK's retries included |
-| `summary-daily-tokens` | `3000000` | Most tokens summaries spend per UTC day, every process's live calls, previews and batches together; `0` is no cap. It is counted in tokens, not dollars: the day's count is kept in the store and survives a restart, and the estimates of open batches count against it until their results arrive. Those reservations are seen by `drr serve` only: a live `drr fetch`, `drr mcp` or preview in another process counts the stored day but not the open batches. The same number is about twice the dollars in live mode as in batch mode, and more on a day of long answers (output tokens cost most). Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
+| `summary-daily-tokens` | `3000000` | Most tokens summaries spend per UTC day, every process's live calls, previews and batches together; `0` is no cap. It is counted in tokens, not dollars: the day's count is kept in the store and survives a restart, and the estimates of open batches count against it until their results arrive, as a live call's does while it runs. Those reservations are seen by `drr serve` only: a live `drr fetch`, `drr mcp` or preview in another process counts the stored day but not the open batches. The same number is about twice the dollars in live mode as in batch mode, and more on a day of long answers (output tokens cost most). Separate from `ai-daily-tokens`, so summaries cannot starve deal cards |
 | `summary-max-input` | `40000` | Largest article, in bytes of text, that is summarized |
 | `summary-calls` | `4` | Calls in flight at once for one feed |
 | `summary-max-calls` | `8` | Calls in flight at once across the process, every feed's and preview's together |
@@ -1488,7 +1492,7 @@ flags), configuration only like `ai-*` and `summary-*`, and use the same `ai-key
 | `digest-effort` | `medium` | `low`, `medium` or `high` |
 | `digest-thinking` | `adaptive` | `off` or `adaptive`; `claude-opus-5-5` and the other models that reject disabled thinking start the engine stopped with `off`, as for `summary-model` |
 | `digest-timeout` | `5m` | One live call's timeout, the SDK's retries included; previews only, since a served digest is a batch |
-| `digest-daily-tokens` | `1000000` | Most tokens (input and output) the digests spend per UTC day, previews and batches of every process together; `0` is no cap. The day's count is kept in the store, and the estimates of open digest batches count against it until their results arrive. Separate from `ai-daily-tokens` and `summary-daily-tokens` |
+| `digest-daily-tokens` | `1000000` | Most tokens (input and output) the digests spend per UTC day, previews and batches of every process together; `0` is no cap. The day's count is kept in the store, and the estimates of open digest batches count against it until their results arrive, as a preview's does while it runs. Separate from `ai-daily-tokens` and `summary-daily-tokens` |
 | `digest-max-input` | `1000000` | Largest window, in bytes of the text sent to the model; a larger one is an error |
 
 **The lifecycle.** A digest feed is fetched by `drr serve` on its usual interval, and only by

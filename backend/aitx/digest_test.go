@@ -476,9 +476,13 @@ func TestDigestLiveCallFailures(t *testing.T) {
 		if n := e.Status().Today["digest"].Failed["timeout"]; n != 1 {
 			t.Fatalf("Failed[timeout] = %d", n)
 		}
-		// The request was out, so its estimate counts (D159).
+		// The request was out, so its estimate counts (D159), and
+		// replaces its hold (D234): nothing else is held.
 		if st := e.Status(); st.DayTokens != estimate(tr, w.Text()) {
 			t.Fatalf("day tokens %d, want the request's estimate %d", st.DayTokens, estimate(tr, w.Text()))
+		}
+		if e.live != 0 {
+			t.Fatalf("%d tokens still held", e.live)
 		}
 	})
 	t.Run("config", func(t *testing.T) {

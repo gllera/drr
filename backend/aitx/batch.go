@@ -56,7 +56,7 @@ type BatchRequest struct {
 // (D158). Its error is a *Failure (too-large, bad-answer, config,
 // daily-cap), already counted as Rewrite counts it.
 func (e *Engine) BatchRequest(t *Transform, customID, title, content string) (BatchRequest, error) {
-	doc, params, fail := e.build(t, title, content)
+	doc, params, _, fail := e.build(t, title, content, false)
 	if fail != nil {
 		return BatchRequest{}, fail.failure()
 	}

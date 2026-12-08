@@ -191,26 +191,27 @@ func (c *digestCheck) ref(name string, v any) (any, *Failure) {
 // daily-cap, bad-answer for a transform that is not a digest), already
 // counted.
 func (e *Engine) DigestRequest(t *Transform, customID string, w *Window) (BatchRequest, error) {
-	params, f := e.digestParams(t, w)
+	params, _, f := e.digestParams(t, w, false)
 	if f != nil {
 		return BatchRequest{}, f
 	}
 	return batchRequest(t, customID, w.Text(), params), nil
 }
 
-// digestParams admits a digest's call over w and builds it (request); a
-// transform that is not a digest is refused before anything is sent.
-func (e *Engine) digestParams(t *Transform, w *Window) (anthropic.MessageNewParams, *Failure) {
+// digestParams admits a digest's call over w and builds it (request),
+// holding its estimate when live; a transform that is not a digest is refused
+// before anything is sent or held.
+func (e *Engine) digestParams(t *Transform, w *Window, live bool) (anthropic.MessageNewParams, int64, *Failure) {
 	if !t.IsDigest() {
 		f := notDigest(t)
 		e.failed(t, "", f.Reason, f.Err, true)
-		return anthropic.MessageNewParams{}, f
+		return anthropic.MessageNewParams{}, 0, f
 	}
-	params, res := e.request(t, w.Text(), "")
+	params, hold, res := e.request(t, w.Text(), "", live)
 	if res != nil {
-		return params, res.failure()
+		return params, 0, res.failure()
 	}
-	return params, nil
+	return params, hold, nil
 }
 
 // AnswerDigest applies a model answer to w as Answer does an article's: it
@@ -219,7 +220,13 @@ func (e *Engine) digestParams(t *Transform, w *Window) (anthropic.MessageNewPara
 // max-tokens, api) or on ApplyDigest's checks, each counted under its
 // reason; an edition counts as Rewritten.
 func (e *Engine) AnswerDigest(t *Transform, w *Window, msg *anthropic.Message) (Edition, *Failure) {
-	e.CountUsage(t.Name, msg.Usage)
+	return e.answerDigest(t, w, msg, 0)
+}
+
+// answerDigest is AnswerDigest that also settles a live call's hold with the
+// usage, in the same step (D234).
+func (e *Engine) answerDigest(t *Transform, w *Window, msg *anthropic.Message, hold int64) (Edition, *Failure) {
+	e.countUsage(t.Name, msg.Usage, hold)
 	if reason, err := stopFailure(msg); err != nil {
 		return Edition{}, e.failed(t, "", reason, err, true).failure()
 	}
@@ -257,19 +264,26 @@ func OnItsWay(ctx context.Context) (context.Context, func() bool) {
 // may still answer and bill it, and its usage is never read, so the request's
 // estimate (the reservation a batch of it holds) counts against the day
 // instead, never zero (D159): a reader whose Preview gave up does not
-// take the spend out of the cap.
+// take the spend out of the cap. From its admission the call holds that
+// estimate against the cap, so previews started together cannot all pass it;
+// its usage replaces the hold, or on a failure what it is taken to have cost
+// (D234).
 func (e *Engine) Digest(ctx context.Context, t *Transform, w *Window) (Edition, *Failure) {
-	params, f := e.digestParams(t, w)
+	params, hold, f := e.digestParams(t, w, true)
 	if f != nil {
 		return Edition{}, f
 	}
+	held := hold
+	defer func() { e.settle(held, 0) }() // a failure's, or a panic's on the way
 	traced, onItsWay := OnItsWay(ctx)
 	msg, res := e.call(traced, t, params, "")
 	if res != nil {
 		if (ctx.Err() != nil || res.Reason == "timeout") && onItsWay() {
-			e.CountEstimate(estimate(t, w.Text()))
+			e.settle(held, hold) // the hold is the request's estimate
+			held = 0
 		}
 		return Edition{}, res.failure()
 	}
-	return e.AnswerDigest(t, w, msg)
+	held = 0
+	return e.answerDigest(t, w, msg, hold)
 }
