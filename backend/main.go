@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -204,6 +205,80 @@ func configResolver(inner kong.Resolver, root map[string]any) kong.Resolver {
 	})
 }
 
+// warnUnknownConfigKeys WARNs, on stderr through slog, each key of the YAML
+// config that no flag reads (D226): a misspelled
+// `serve: {intervall: 5m}` or `ai-key-fil:` is otherwise dropped in silence.
+// A warning, not a refusal: an existing config may hold a stale key.
+func warnUnknownConfigKeys(app *kong.Application, root map[string]any) {
+	for _, k := range unknownConfigKeys(app, root) {
+		slog.Warn("config key " + k + " sets nothing: no flag reads it there (misspelled, or at the wrong level?)")
+	}
+}
+
+// unknownConfigKeys lists, sorted and dotted ("serve.intervall"), the keys of
+// root that no flag of app reads, any command's (a key another command reads
+// is not unknown). It replays the reads configResolver makes: a scoped flag
+// reads its bare top-level key only, and every other flag reads what
+// kongyaml.Loader's lookup finds at its command path. A key under one no flag
+// descends into is not listed: its parent is. The secrets section has a shape
+// of its own (parseSecrets), and a key with no value sets nothing either way.
+func unknownConfigKeys(app *kong.Application, root map[string]any) []string {
+	read, into := map[string]bool{}, map[string]bool{}
+	var visit func(n *kong.Node, cmd []string)
+	visit = func(n *kong.Node, cmd []string) {
+		for _, f := range n.Flags {
+			if scopedYAMLFlags[f.Name] {
+				read["."+f.Name] = true
+				continue
+			}
+			path := strings.Split(strings.Join(append(slices.Clone(cmd), f.Name), "-"), "-")
+			markYAMLReads(root, "", path, read, into)
+		}
+		for _, c := range n.Children {
+			visit(c, append(slices.Clone(cmd), c.Name))
+		}
+	}
+	visit(app.Node, nil)
+	read[".secrets"] = true
+	var unknown []string
+	var walk func(m map[string]any, at string)
+	walk = func(m map[string]any, at string) {
+		for k, v := range m {
+			p := at + "." + k
+			switch child, isMap := v.(map[string]any); {
+			case read[p], v == nil:
+			case into[p] && isMap:
+				walk(child, p)
+			default:
+				unknown = append(unknown, p[1:])
+			}
+		}
+	}
+	walk(root, "")
+	slices.Sort(unknown)
+	return unknown
+}
+
+// markYAMLReads marks what kong-yaml's lookup of path reads in m (kongyaml
+// v0.2.0's find): the first prefix of path, joined by "-", that is a map in m
+// is descended into (into) with the rest of path, the whole map read when no
+// path is left; with none, the key of the whole path is read.
+func markYAMLReads(m map[string]any, at string, path []string, read, into map[string]bool) {
+	for i := range path {
+		k := strings.Join(path[:i+1], "-")
+		if child, ok := m[k].(map[string]any); ok {
+			if i+1 == len(path) {
+				read[at+"."+k] = true
+				return
+			}
+			into[at+"."+k] = true
+			markYAMLReads(child, at+"."+k, path[i+1:], read, into)
+			return
+		}
+	}
+	read[at+"."+strings.Join(path, "-")] = true
+}
+
 // kongOptions is the single source of the CLI's kong configuration; the
 // parser-model tests build the same tree main() parses. resolver may be nil
 // (tests that don't exercise config resolution).
@@ -268,6 +343,7 @@ func main() {
 	}
 
 	ctx := kong.Parse(&cli, kongOptions(configResolver(resolver, rootCfg))...)
+	warnUnknownConfigKeys(ctx.Model, rootCfg) // stderr: stdio `drr mcp` owns stdout
 
 	if secrets, err = parseSecrets(configData); err != nil {
 		fatal("loading secrets", "err", err)

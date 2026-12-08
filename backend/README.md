@@ -211,6 +211,9 @@ preview:
 flags, such as `serve --addr`, are not listed); a value's env var is shown in brackets only when it
 is not the conventional `DRR_<FIELD>`.
 
+A key no flag reads (a misspelling such as `intervall`, or a scoped flag nested under a command)
+sets nothing: every command WARNs it on stderr at startup and runs on. `secrets:` is never warned.
+
 ### Secrets
 
 A top-level `secrets:` section in `drr.yaml` defines **named scopes** of extra environment

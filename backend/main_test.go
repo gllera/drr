@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,5 +208,88 @@ func TestValidateLocalStore(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "local directory") {
 			t.Errorf("validateLocalStore(%q) = %v, want a local-directory refusal", bad, err)
 		}
+	}
+}
+
+// D226: a config key no flag reads is listed, so startup
+// WARNs it instead of dropping a misspelled setting in silence. The lookup
+// replays the resolver's: a command's flag nests under its path (or takes
+// its flat dashed key when no map shadows it), a scoped flag is read at the
+// top level only, an unknown map is listed once, not its children, and the
+// secrets section and a key with no value are never listed.
+func TestUnknownConfigKeys(t *testing.T) {
+	var cli CLI
+	parser, err := kong.New(&cli, kongOptions(nil)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := func(src string) []string {
+		t.Helper()
+		var root map[string]any
+		if err := yaml.Unmarshal([]byte(src), &root); err != nil {
+			t.Fatal(err)
+		}
+		return unknownConfigKeys(parser.Model, root)
+	}
+	const typos = `store: /srv/drr
+workers: 4
+ai-key-file: /etc/drr/ai-key
+ai-key-fil: /etc/drr/ai-key
+summary-batch: true
+serve:
+  addr: 127.0.0.1:8089
+  interval: 5m
+  intervall: 5m
+serve-addr: 127.0.0.1:1
+fetch:
+  cache-dir: /var/cache/drr
+feed:
+  add:
+    title: T
+    titel: T
+sevre:
+  addr: 127.0.0.1:1
+notify:
+servr:
+secrets:
+  tg:
+    TOKEN: x
+`
+	want := []string{"ai-key-fil", "feed.add.titel", "fetch.cache-dir", "serve-addr", "serve.intervall", "sevre"}
+	if got := unknown(typos); !slices.Equal(got, want) {
+		t.Errorf("unknown keys = %q, want %q", got, want)
+	}
+	// What the resolver does read is never listed: the flat dashed key when
+	// no map shadows it, and a whole flag group's empty map.
+	if got := unknown("serve-addr: 127.0.0.1:1\nmcp: {}\ncategorize-model: x\n"); len(got) != 0 {
+		t.Errorf("unknown keys = %q, want none", got)
+	}
+
+	// $DRR_CONFIG_INLINE goes the same way, and the warnings go to slog
+	// (stderr), never to stdout, which stdio `drr mcp` speaks JSON-RPC on.
+	t.Setenv("DRR_CONFIG_INLINE", typos)
+	data, err := readConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ := tapLog(t, "config key")
+	out := captureCmdStdout(t)
+	warnUnknownConfigKeys(parser.Model, root)
+	for _, k := range want {
+		select {
+		case l := <-lines:
+			if !strings.HasPrefix(l, "config key "+k+" sets nothing") {
+				t.Errorf("warning %q, want one for %s", l, k)
+			}
+		default:
+			t.Fatalf("no warning for %s", k)
+		}
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout = %q, want nothing", out)
 	}
 }
