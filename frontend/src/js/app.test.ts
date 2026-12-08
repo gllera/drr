@@ -5892,3 +5892,55 @@ describe("the pane's hide/show re-lays out only what moved", () => {
       }
    })
 })
+
+// Native media controls are shadow DOM: a key pressed on them reaches the
+// document's keymap with the <audio>/<video> host as its target. The arrows
+// there are the browser's seek and volume steps, so the keymap stands down,
+// as it does for a text field (gestures.ts's onScrubber is the touch twin).
+describe("keymap — a key on focused in-article media", () => {
+   const keyOn = (t: EventTarget, k: string) => {
+      const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
+      t.dispatchEvent(e)
+      return e
+   }
+
+   it("leaves the arrows and the letter keys to an <audio controls> in the article", async () => {
+      await boot()
+      nav.fromHash.mockResolvedValue(showFeed({ has_left: true, has_right: true }))
+      hashTo("#2")
+      await flush()
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      const audio = document.createElement("audio")
+      audio.controls = true
+      document.querySelector(".srr-content")!.append(audio)
+      nav.left.mockClear()
+      nav.right.mockClear()
+      nav.cycleFilter.mockClear()
+      for (const k of ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "a", "d", "w", "s"])
+         expect([k, keyOn(audio, k).defaultPrevented]).toEqual([k, false])
+      await flush()
+      expect(nav.right).not.toHaveBeenCalled()
+      expect(nav.left).not.toHaveBeenCalled()
+      expect(nav.cycleFilter).not.toHaveBeenCalled()
+      // Positive control: the same key off the media steps.
+      expect(keyOn(document, "ArrowRight").defaultPrevented).toBe(true)
+      await flush()
+      expect(nav.right).toHaveBeenCalled()
+   })
+
+   it("leaves the list's cycle keys to a focused <video>", async () => {
+      await boot()
+      nav.getFilterEntries.mockReturnValue(["", "news", "7"])
+      const video = document.createElement("video")
+      video.controls = true
+      document.body.append(video)
+      try {
+         nav.cycleToken.mockClear()
+         for (const k of ["ArrowUp", "ArrowDown"]) expect(keyOn(video, k).defaultPrevented).toBe(false)
+         await flush()
+         expect(nav.cycleToken).not.toHaveBeenCalled()
+      } finally {
+         video.remove()
+      }
+   })
+})

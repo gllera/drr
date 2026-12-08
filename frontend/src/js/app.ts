@@ -1320,6 +1320,13 @@ async function init() {
       const target = e.target as HTMLElement
       const tag = target.tagName
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return
+      // A focused media element's keys beat them too: native media controls are
+      // shadow DOM, so a key pressed on them arrives with the <audio>/<video>
+      // host as its target, and an arrow there is the browser's seek or volume step
+      // (gestures.ts's onScrubber is the touch twin). The player's own chrome
+      // needs no entry here: its view is an overlay (overlayUp, above), and
+      // folded it is not focusable.
+      if (target instanceof Element && target.closest("audio, video")) return
       // Ctrl/⌘/Alt combinations are the browser's, never the reader's keymap:
       // page zoom (+/-/=), reload, find, print, bookmark, the location bar
       // on every surface (D156).

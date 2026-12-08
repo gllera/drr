@@ -408,6 +408,40 @@ describe("browser: mini-player relocation keeps real audio playing", () => {
       }
    })
 
+   // Native media controls are shadow DOM: a key pressed on them reaches the
+   // document's keymap retargeted to the <audio> host. The keymap leaves it to
+   // the browser (its seek and volume steps), as it leaves a key typed in a
+   // field; before, → on a focused player stepped to the next article and
+   // marked it read. Only a real browser has the UA shadow root to retarget.
+   it("leaves a key pressed on the focused in-article player to the player", async () => {
+      const [page, close] = await openPage(browser, baseUrl, { wait: waitList })
+      try {
+         await clickRow(page, EPISODE)
+         await waitTitle(page, EPISODE)
+         await page.waitForFunction(() => !!document.querySelector(".srr-content audio"), { timeout: 20000 })
+         // window's bubble listener runs after the document's keymap: it sees
+         // what the keymap did with the key.
+         await page.evaluate(() => {
+            const w = window as unknown as { seen: Array<[string, boolean]> }
+            w.seen = []
+            window.addEventListener("keydown", (e) => w.seen.push([(e.target as Element).tagName, e.defaultPrevented]))
+         })
+         await page.focus(".srr-content audio")
+         expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("AUDIO")
+         await page.keyboard.press("ArrowRight")
+         // A step would have answered by now (the article is a local request).
+         await new Promise((r) => setTimeout(r, 750))
+         expect(await page.evaluate(() => (window as unknown as { seen: unknown[] }).seen)).toEqual([["AUDIO", false]])
+         expect(await page.$eval(".srr-title", (h) => h.textContent)).toBe(EPISODE)
+         // Positive control: the same key off the player steps.
+         await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+         await page.keyboard.press("ArrowRight")
+         await waitTitle(page, NEWER)
+      } finally {
+         await close()
+      }
+   })
+
    // Pure layout — jsdom has none, hence this layer. The FULL player (the
    // unfolded state) at desktop and phone widths: the transport holds one row
    // around the play button, the scrubber spans the sheet (✕ floats in the
