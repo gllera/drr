@@ -345,9 +345,11 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   fetch state moves; `drr preview` keeps the articles and says so. A transform still named by a
   feed's or recipe's pipe is never removed, and a pipe naming an unknown one is refused at write.
   **The AI settings are configuration only** (`drr.yaml` top level, `DRR_AI_*`, `--ai-*`; Kong
-  fields are `Ai…`, since `toKebab` would print `AI…` as `aikey-file`): never in the store, never
-  readable or settable over `/api/*` or `/mcp`, and `drr_overview` omits the model as it does
-  `sorting.model`. The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
+  fields are `Ai…`, since `toKebab` would print `AI…` as `aikey-file`): never in the store and
+  never settable over `/api/*` or `/mcp`. `GET /api/overview` reports each engine's model
+  (`ai.model`, `ai.summary.model`, `ai.digest.model`) and daily cap, and `drr_overview` blanks
+  the models over MCP (`blankModels`), as it does `sorting.model`; no surface reads the key.
+  The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
   The cap and the counters are in memory per process and exact under concurrency.
 - **Article summaries** (D156; schema 12 since D158, which adds the queue `summary_queue` and the ledger `ai_batches`; `feeds.sm` is schema 11): a feed with `Summarize` has its new items
   summarized after the pipe and the seen-pool dedup, before `prepareFeed`, so the calls are outside
@@ -454,7 +456,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   an article that expired meanwhile still renders, its `href` the usual `./#<id>`. The `digest-*`
   settings are configuration only (`digest-model`, `-effort`, `-thinking` default `adaptive` since
   opus-5-5 rejects `off`, `-timeout` previews only, `-daily-tokens`, `-max-input`, hidden
-  `-base-url`), never over `/api/*` or `/mcp`; the key is `ai-key-file`'s. No network call runs
+  `-base-url`), never settable over `/api/*` or `/mcp` (the model is the overview's
+  `ai.digest.model`, blanked over MCP); the key is `ai-key-file`'s. No network call runs
   inside a write transaction.
 - **A deal another feed stored is stored read** (D184; schema 13, `dedup_keys`): a
   rewrite transform's optional `dedup:` names answer fields (top-level, or through one list, whose
@@ -495,7 +498,8 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   edit's re-sort; a normal round's articles are all above it); expiry and feed
   deletion release hits and move `gen`, not `cgen`. Every write that changes hits or counters
   bumps `gen`. Categories' API settings (key, model, effort) are configuration only: neither
-  `/api/*` nor MCP can read or set them, and `drr_overview` over MCP omits `sorting.model`.
+  `/api/*` nor MCP can set them; `GET /api/overview` reports `sorting.model`, which `drr_overview`
+  blanks over MCP, and no surface reads the key or the effort.
   **Sources** (D137, D138; `category_sources`, one row per claimed tag or feed, claimed by at
   most one holder: a branch, or the tree itself as the sentinel row -1, up to 256 sources against a
   branch's 32): an article's scope is the holder of its feed's claim, else the holder of its feed's
