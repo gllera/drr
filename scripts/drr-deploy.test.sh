@@ -257,6 +257,9 @@ repo=$work/repo
 mkdir -p "$repo/scripts"
 cp "$here/drr-deploy" "$here/drr-update" "$repo/scripts/"
 echo readme > "$repo/README"
+echo node_modules/ > "$repo/.gitignore"
+mkdir -p "$repo/backend"
+echo 'package main' > "$repo/backend/main.go"
 git -C "$repo" init -q -b main
 git -C "$repo" add -A
 git -C "$repo" commit -q -m init
@@ -310,6 +313,38 @@ check "deploy dirty checkout: exit 1" test "$rc" -eq 1
 check "deploy dirty checkout: says uncommitted" grep -q "uncommitted" "$err"
 check "deploy dirty checkout: never reaches the target" test ! -s "$DRR_FAKE/log"
 git -C "$repo" checkout -q README
+
+# D228: --dirty ignores an untracked file, which a build
+# compiles in all the same; an ignored one is no source and does not count.
+host_at v0 5
+mkdrr "$artifact" v1 5
+echo 'package main' > "$repo/backend/foo.go"
+deploy "$target"
+check "deploy untracked source: exit 1" test "$rc" -eq 1
+check "deploy untracked source: names the file" grep -q "untracked.*backend/foo.go" "$err"
+check "deploy untracked source: never reaches the target" test ! -s "$DRR_FAKE/log"
+# The Makefile's VERSION, which release-bins stamps, sees it too, so a build
+# made while it was there is refused once it is gone.
+stamp() {  # the VERSION the repository's Makefile gives the test checkout
+   # shellcheck disable=SC2016 # $(VERSION) is make's to expand
+   env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u VERSION \
+      make -s -C "$repo" -f "$here/../Makefile" --eval 'drr-test-version: ; @echo $(VERSION)' drr-test-version
+}
+check "Makefile VERSION: an untracked source adds -dirty" test "$(stamp)" = v1-dirty
+mkdrr "$artifact" "$(stamp)" 5
+rm -f "$repo/backend/foo.go"
+check "Makefile VERSION: no untracked source, no -dirty" test "$(stamp)" = v1
+deploy "$target"
+check "deploy a build made beside a since-deleted untracked source: exit 1" test "$rc" -eq 1
+check "deploy a build made beside a since-deleted untracked source: target untouched" untouched
+host_at v0 5
+mkdrr "$artifact" v1 5
+mkdir -p "$repo/frontend/node_modules"
+echo x > "$repo/frontend/node_modules/x.js"
+deploy "$target"
+check "deploy ignored file under frontend: exit 0" test "$rc" -eq 0
+check "deploy ignored file under frontend: the unit runs v1" running v1
+rm -rf "$repo/frontend"
 
 host_at v0 5
 rm -f "$artifact"

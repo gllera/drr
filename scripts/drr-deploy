@@ -9,8 +9,10 @@
 # sudo. In order:
 #
 #   1. Provenance. Refused unless `git describe --tags --match 'v[0-9]*' --always
-#      --dirty` (the version release-bins stamps) has no -dirty, and dist/drr-linux-<arch>
-#      for the target's arch exists.
+#      --dirty` (the version release-bins stamps) has no -dirty, `git status`
+#      lists no untracked file under backend/ or frontend/ (--dirty ignores one,
+#      a build compiles it in; an ignored file does not count), and
+#      dist/drr-linux-<arch> for the target's arch exists.
 #   2. Sha compare. This checkout's drr-update is staged in a private directory
 #      on the target first (its `health` is the poll). The artifact's sha256
 #      against the installed binary's: the same one is already deployed, and
@@ -106,6 +108,13 @@ want=$(git -C "$repo" describe --tags --match 'v[0-9]*' --always --dirty) || die
 case "$want" in
    *-dirty) die "$repo has uncommitted changes to tracked files ($want): commit them, rebuild with make release-bins and deploy that" ;;
 esac
+# --dirty ignores untracked files, which a build compiles in all the same: an
+# un-added backend/*.go, a frontend module something imports. An ignored file
+# is no source and does not count (D228).
+untracked=$(git -C "$repo" status --porcelain --untracked-files=normal -- backend frontend | sed -n 's/^?? //p') \
+   || die "cannot read the status of $repo"
+[ -z "$untracked" ] \
+   || die "$repo has untracked files under backend/ or frontend/ (${untracked//$'\n'/, }): commit or remove them, rebuild with make release-bins and deploy that"
 arch=$(on uname -m) || die "cannot run a command on $target over ssh"
 case "$arch" in
    x86_64) arch=amd64 ;;

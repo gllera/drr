@@ -757,13 +757,16 @@ above, give it an instance of its own with `drr -o COPY store backup --assets DI
 scripts/drr-deploy drr.example.com
 ```
 
-It refuses unless the checkout has no uncommitted change to a tracked file and the
+It refuses unless the checkout has no uncommitted change to a tracked file and no untracked file
+under `backend/` or `frontend/` (an ignored file does not count), and the
 `dist/drr-linux-<arch>` for the host's architecture, copied to a private directory there, prints in
 `drr version` exactly the `git describe --tags --match 'v[0-9]*' --always --dirty` that
 `release-bins` stamps (from a checkout with no `v*` release tag behind it, that is the bare commit
-sha): a build from before the last commit is never installed (D123). When the installed binary
-already has the build's sha256, only the health check below runs. Otherwise the two binaries' `Schema:`
-lines decide:
+sha): a build from before the last commit is never installed (D123). `--dirty` does not see an
+untracked file, which a build compiles in all the same, so `release-bins` adds `-dirty` for one
+under `backend/` or `frontend/` too, and a build made while one was there is refused after it is
+gone. When the installed binary already has the build's sha256, only the health check below runs.
+Otherwise the two binaries' `Schema:` lines decide:
 
 - **The same schema**: it runs the checkout's `drr-update drr --from FILE` on the host (below).
 - **A higher one**, or a running binary too old to print one: the procedure of the schema

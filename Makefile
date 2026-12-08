@@ -9,7 +9,15 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 # so an untagged build reports its bare short sha (plus -dirty) and a stray
 # milestone tag never names a build (D198). scripts/drr-deploy
 # compares against the same description: keep the two patterns identical.
-VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo development)
+# --dirty does not see an untracked file, which the build compiles in all the
+# same, so one under backend/ or frontend/ (not an ignored one) adds -dirty as
+# well: the binary then says so wherever it runs, and drr-deploy, which refuses
+# such a checkout before it compares, also refuses a build made while one was
+# there and deleted since (D228).
+VERSION ?= $(shell v=$$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null) || v=development; \
+  case $$v in (development | *-dirty) ;; \
+  (*) git status --porcelain --untracked-files=normal -- backend frontend 2>/dev/null | grep -q '^??' && v=$$v-dirty ;; esac; \
+  echo "$$v")
 
 # gate is the local merge gate (D120): the integrator runs it before every
 # merge to main. ONE make runs its four lanes in parallel, verify-fe,
