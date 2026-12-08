@@ -854,6 +854,28 @@ describe("handleFragmentClick", () => {
       expect(ev.defaultPrevented).toBe(true)
    })
 
+   // The sanitizer keeps an image map's <area href="#…"> verbatim as it keeps
+   // an <a>'s, and a click on the mapped <img> lands on the <area>: left
+   // alone, `#7!~saved` would open article 7 (marking it read) in ★ Saved.
+   it("treats an image map's area as an in-page link too", () => {
+      const host = mount(
+         '<img usemap="#m" src="https://example.com/p.png"><map name="m">' +
+            '<area shape="rect" coords="0,0,9,9" href="#fn1"><area shape="default" href="#7!~saved"></map>' +
+            '<li id="fn1">note</li>',
+      )
+      const target = host.querySelector("#fn1") as HTMLElement
+      const scrolled = vi.fn()
+      target.scrollIntoView = scrolled
+      const [toNote, toRoute] = host.querySelectorAll("area")
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true })
+      toNote.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(true)
+      expect(scrolled).toHaveBeenCalled()
+      const ev2 = new MouseEvent("click", { bubbles: true, cancelable: true })
+      toRoute.dispatchEvent(ev2)
+      expect(ev2.defaultPrevented).toBe(true) // no router write
+   })
+
    it("leaves modified clicks to the browser", () => {
       const host = mount('<a href="#fn1">1</a><li id="fn1">note</li>')
       ;(host.querySelector("#fn1") as HTMLElement).scrollIntoView = vi.fn()

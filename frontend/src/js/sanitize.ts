@@ -473,8 +473,13 @@ export function plainClickLink(e: MouseEvent, selector: string): Element | null 
 // allowlist (backend/mod/sanitize.go) is newer than most of the archive and
 // packs are immutable, so every article written before it has footnote anchors
 // with nothing to land on — and a numeric one ("#2") parses as a position.
+//
+// An image map's <area> is a link the same way: the sanitizer gives its
+// fragment href the <a>'s treatment, and a click on the mapped <img> lands on
+// the <area>, so `<area shape="default" href="#7!~saved">` would otherwise
+// open article 7 in ★ Saved, marking it read.
 export function handleFragmentClick(e: MouseEvent): void {
-   const a = plainClickLink(e, "a[href^='#']")
+   const a = plainClickLink(e, "a[href^='#'], area[href^='#']")
    if (!a) return
    const host = e.currentTarget as Element
    const raw = a.getAttribute("href")!.slice(1)
