@@ -28,7 +28,7 @@ optional, one feature per section.
 ### 1. Shape
 
 - **`drr serve` is the whole runtime.** It answers the reader (`/`; feed management is the
-  reader's own dialogs, there is no admin page), the read and admin APIs (`/api/*`), the
+  reader's Settings page, there is no admin page), the read and admin APIs (`/api/*`), the
   self-hosted media (`/assets/*`) and, with `--interval`, runs the fetch loop. It listens on
   `127.0.0.1:8089` by default and requires a loopback `Host` on every request, so the proxy
   rewrites `Host` to `localhost:8089`.
@@ -52,7 +52,7 @@ optional, one feature per section.
   secret of the `drr` user.
 - **Only the CLI adds a shell command** (D114). A pipe step or an ingest that does not start
   with `#` runs as `/bin/sh -c` as the `drr` user, which reads `drr.yaml` and its secrets. Over
-  HTTP, through the reader's management dialogs, the admin API or `/mcp`, a write or a probe
+  HTTP, through the reader's Settings page, the admin API or `/mcp`, a write or a probe
   (preview, resolve) may use such a command only when the store already holds that exact string on
   a feed or a recipe; a new one is refused with a 400 naming the CLI command that stores it
   (`drr recipe set`, `drr feed add`/`upd`; `drr preview` runs one locally and stores nothing). The
@@ -164,8 +164,8 @@ sudo -u drr env DRR_CONFIG=/etc/drr/drr.yaml /opt/drr/bin/drr -o /srv/drr feed i
 ```
 
 Both resolve each URL as they subscribe (a site's home page gives its feed) and store no article:
-the loop fetches a new feed at its next cycle, or the Fetch now button on its feed card does at
-once. To move an existing setup instead, `drr store import` takes the configuration document that
+the loop fetches a new feed at its next cycle, or Fetch now in the feed's editor (Settings ›
+Feeds, then the feed) does at once. To move an existing setup instead, `drr store import` takes the configuration document that
 `drr store export` wrote, as JSON or, with `-f yaml`, as YAML (feeds, recipes, watch rules,
 transforms, the category tree). Once sections 3 and 4 are in place, the reader is at
 `https://drr.example.com/`.
@@ -431,7 +431,7 @@ single-session login).
 
 #### Editing the whole configuration
 
-`drr store edit` opens everything `drr.db` keeps as configuration (the dedup default, recipes, watch
+`drr store edit` opens everything `drr.db` keeps as configuration (the default duplicate window, recipes, watch
 rules, transforms, the category tree and its sources, the relevance profile and the feeds) as one
 YAML document in `$VISUAL` or `$EDITOR`, else `vi`. sudo resets the environment, so name the editor
 in the command:
@@ -501,7 +501,21 @@ question resumes the same way. `store edit` needs a terminal: with stdin from a 
 (exit 4).
 
 The reader edits the same document. Its **Settings…** menu item opens the full-page Settings view, and
-Settings › Configuration (`#settings/config`) opens the document there in one text box, with its line numbers beside it. The box folds the document as a code editor folds YAML: an arrow beside a line that opens a block (a section, an entry, a long text) hides or shows the lines under it, and **Ctrl+Shift+[** and **Ctrl+Shift+]** (**Cmd+Alt+[** and **Cmd+Alt+]** on a Mac) fold and unfold the block at the cursor. The document opens with every entry folded, a feed or branch on one line followed by `⋯` and its title or path; **Expand all** and **Collapse all** open or fold every block. Folding only hides lines: a selection over a folded line takes its block with it (copy, cut, paste, delete), Backspace or Delete beside a fold opens it rather than deleting across it, undo, Ctrl+Z (Cmd+Z on a Mac), and redo, Ctrl+Shift+Z (Cmd+Shift+Z on a Mac), reach across folds, and Review sends the whole document. The browser's find (Ctrl+F) sees only the lines on show. **Review changes** lists every change in the same words, deletions with their cost and the paid re-sorts as notes, and **Apply** applies exactly that list. Errors show above the text, each with its line as a link that unfolds down to that line and selects it (once you have edited the text, it puts the cursor at the line's start instead). A conflict hides Apply, and **Back to editing** opens the merged document with its `# conflict:` comments, every fold hiding one opened. If the store changes before Apply so that the list would differ, the dialog shows the new list for you to confirm again.
+Settings › Configuration (`#settings/config`) opens the document there in one text box, with its line
+numbers beside it. The box folds the document as a code editor folds YAML: an arrow beside a line that
+opens a block (a section, an entry, a long text) hides or shows the lines under it. The document opens
+with every entry folded, a feed or branch on one line followed by `⋯` and its title or path; **Expand
+all** and **Collapse all** open or fold every block. Folding only hides lines: a selection over a folded
+line takes its block with it (copy, cut, paste, delete), Backspace or Delete beside a fold opens it
+rather than deleting across it, undo and redo reach across folds, and Review sends the whole document.
+The browser's find (Ctrl+F) sees only the lines on show.
+
+**Review changes** lists every change in the same words, deletions with their cost and the paid re-sorts
+as notes, and **Apply** applies exactly that list. Errors show above the text, each with its line as a
+link that unfolds down to that line and selects it (once you have edited the text, it puts the cursor at
+the line's start instead). A conflict hides Apply, and **Back to editing** opens the merged document with
+its `# conflict:` comments, every fold hiding one opened. If the store changes before Apply so that the
+list would differ, the page shows the new list for you to confirm again.
 
 The editor helps as you type, and every help is optional: ignore them all and the text edits as
 before. The text is drawn in color by kind (keys, values, numbers, steps, comments). About a second
@@ -510,37 +524,55 @@ after you stop typing it is checked as Review checks it, writing nothing: a stat
 them above the text with their line links, and each error's line is marked. Typing a key, a value
 after `key: ` or a step's `#` opens a list of what fits there: the keys the entry does not have yet,
 a field's choices, the recipes, transforms, tags and feeds the document holds, the built-in steps.
-**Ctrl+Space** opens it anywhere; ↑ and ↓ move in it, **Enter** or **Tab** takes the highlighted
-entry, **Escape** closes it. Where a new name is as right as an existing one (a feed's `tag`), the
-list typing opens highlights nothing until ↑ or ↓ picks an entry, so Enter still ends the line with
-the name you typed. Resting the pointer on a key or a step, or **Ctrl+Shift+Space** with the
-cursor on it, shows a card saying what it does; Escape hides the card.
+Where a new name is as right as an existing one (a feed's `tag`), the list typing opens highlights
+nothing until ↑ or ↓ picks an entry, so Enter still ends the line with the name you typed. Resting the
+pointer on a key or a step shows a card saying what it does.
+
 Click a field's name to open it, the way a file manager opens a folder: a section (`feeds`, one feed's
 `pipe`) then shows alone, with its path above the text (`Configuration › feeds › 12 Hacker News`), and
 a text value opens in the box's place as plain text, with no quotes or escapes. For a list entry, click
-its `-`. A number, a yes/no or a fixed choice is selected instead, so typing replaces it. **Alt+click**
-(**Option+click** on a Mac) places the cursor on a name to rename it, and a drag still selects. **F2**
-opens what is on the cursor's line, **Escape** goes back up a level, and a step of the path goes back
-there. An opened value is written back when you leave it, quoted as it needs, as one undo step: **Ctrl+Z**
-afterwards takes it back. A value that cannot be written where it stands as typed stays open and says
-so. A transform's spec opens as YAML with its colors and cards, and its own fields open the same way.
-Review changes writes an open value first.
-In the text, and in a transform's spec, **Enter** keeps the line's indentation and continues a list,
-**Tab** and **Shift+Tab** indent and outdent the selected lines (**Ctrl+M**, or **Ctrl+Shift+M** on a
-Mac, switches Tab to moving the focus and back, in both), **Ctrl+/** (**Cmd+/** on a Mac) comments
-lines out or back in, and **Alt+Up** and **Alt+Down** (**Option+Up** and **Option+Down** on a Mac)
-move an entry past its neighbour.
+its `-`. A number, a yes/no or a fixed choice is selected instead, so typing replaces it. A step of the
+path goes back there. An opened value is written back when you leave it, quoted as it needs, as one
+undo step: Ctrl+Z afterwards takes it back. A value that cannot be written where it stands as typed
+stays open and says so. A transform's spec opens as YAML with its colors and cards, and its own fields
+open the same way. Review changes writes an open value first.
+
 When the section on show is a list or a map, **＋ New entry** adds an entry at its end with its
 required fields empty and opens it, a map entry's placeholder name selected for you to type over;
 an entry that is a single value (a pipe step, a watch rule) is not opened, and the cursor is left
-on it. **Ctrl+Z** takes the entry back and shows the section again.
+on it. Ctrl+Z takes the entry back and shows the section again.
+
+The keys, where a Mac differs in the second column:
+
+| Key | On a Mac | What it does |
+|---|---|---|
+| Ctrl+Shift+[ | Cmd+Alt+[ | Folds the block at the cursor. |
+| Ctrl+Shift+] | Cmd+Alt+] | Unfolds the block at the cursor. |
+| Ctrl+Z | Cmd+Z | Undoes, across folds. |
+| Ctrl+Shift+Z | Cmd+Shift+Z | Redoes, across folds. |
+| Ctrl+Space | Ctrl+Space | Opens the suggestion list anywhere. |
+| ↑ and ↓ | ↑ and ↓ | Move in the suggestion list. |
+| Enter or Tab | Enter or Tab | Takes the highlighted entry of the suggestion list. |
+| Escape | Escape | Closes the suggestion list. |
+| Escape | Escape | Hides the card. |
+| Escape | Escape | Goes back up a level of an opened section. |
+| Ctrl+Shift+Space | Ctrl+Shift+Space | Shows the card for the key or step under the cursor. |
+| Alt+click | Option+click | Places the cursor on a name to rename it; a drag still selects. |
+| F2 | F2 | Opens what is on the cursor's line. |
+| Enter | Enter | Keeps the line's indentation and continues a list. |
+| Tab and Shift+Tab | Tab and Shift+Tab | Indent and outdent the selected lines. |
+| Ctrl+M | Ctrl+Shift+M | Switches Tab to moving the focus, and back. |
+| Ctrl+/ | Cmd+/ | Comments the lines out or back in. |
+| Alt+Up and Alt+Down | Option+Up and Option+Down | Move an entry past its neighbour. |
+
+Enter, Tab, Ctrl+M, Ctrl+/ and Alt+Up and Down work in the text and in a transform's spec alike.
 
 Leaving Settings › Configuration (another section, Back, closing Settings) with edited text asks before discarding it, and the browser asks before leaving
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
 started runs to its end on the server either way. Over HTTP the edit cannot add a
 shell command, give one a new secret scope or take one to a new host (D114, D200, D202): such a
 document is refused before anything is written, and its error names the CLI command to use. The
-reader keeps no text once the dialog closes, so there is no `--resume`.
+reader keeps no text once you leave the section, so there is no `--resume`.
 
 `drr store export -f yaml` writes the same document without ids, and `drr store import` reads
 either format. It reads YAML as `store edit` does, so a misspelt key is refused with its line
@@ -766,7 +798,9 @@ taken before the upgrade to schema 5 for one, with an error naming the tag
 (D136); 8 the sources a branch claims (D137); 9 the AI transforms (D140); 10 `categories.closed`,
 a closed branch (D141); 11 `feeds.sm`, whether a feed's new articles are summarized (D156); 12 the
 summary queue and the batch ledger (D158); 13 the deal keys of a transform's `dedup` (D184); 14
-the relevance tiers of articles and branches, with their unread counters (D189).
+the relevance tiers of articles and branches, with their unread counters (D189); 15 each lane
+hit's copy of its article's tier, so a lane under a threshold reads only the scored members
+(D203).
 
 A data dir migrated from schema 1 may still hold `packs/`, which nothing reads any more: remove it
 once a backup exists.
@@ -930,7 +964,7 @@ under closed sub-branches, gets no model tier): `must` (squarely your topic and 
 `--categorize-key-file` and the same 7-day window as the sorting, and an empty profile turns the
 model's scoring off: no call asks for a tier, and the reader hides its controls.
 
-A branch may carry a **fixed tier** (the branch editor's Tier select, `drr category add|set
+A branch may carry a **fixed tier** (the branch editor's Relevance tier select, `drr category add|set
 --tier`, `drr_set_category` with `tier`) that every article filed in it takes instead of the
 model's, and its sub-branches inherit it; an article filed in several branches takes the highest fixed tier among them, and a branch
 with no tier of its own and no ancestor's leaves the model's judgment only when none of the
@@ -938,8 +972,8 @@ others has one. Fixed tiers need no profile: they are written whenever an articl
 such a branch, while the model's tiers need one. The reader, though, acts on tiers only while a
 profile is set: without one it shows every article and hides its tier controls.
 
-In the reader, the lane sheet shows a button right of the Show read eye (and `t` steps it too) that
-sets a **per-device threshold**, strictest first: all, must, read and above, maybe and above, then
+In the reader, the sheet that the lane name at the bottom opens shows a button right of the Show
+read eye (and `t` steps it too) that sets a **per-device threshold**, strictest first: all, must, read and above, maybe and above, then
 all again. The keys `1` to `4` set it directly, most relevant first: `1` must, `2` read and above,
 `3` maybe and above, `4` all. Lanes list only the articles at or above it, newest first as before, the counts follow it, and Mark all read
 marks only the articles shown, so the hidden ones come back when you lower it. Unscored articles
@@ -953,7 +987,7 @@ sorts it (one placed without a call has no model tier), so claim a feed that sta
 7 days, which costs about as much as a tree edit (the sorting section above); clearing the profile
 costs nothing and leaves the scored tiers as they are (the model's scoring just stops for new articles); older articles are scored with
 `drr category sort --again --since …`. The sorter's system block is cached for an hour, so a round
-every 10 minutes pays for the profile once. The Sorting status line in the dialog shows the 7-day
+every 10 minutes pays for the profile once. The Sorting status line at the top of Settings › Categories shows the 7-day
 split ("must 12 % · read 31 % · maybe 39 % · skip 18 % · 7 unscored"), `drr_overview` the same, and
 `drr category ls` the same as a `relevance:` line on stderr after its list (stdout stays the list
 alone), so you can tune the profile without reading a lane.
@@ -1081,7 +1115,8 @@ drr transform rm deals                  # refused while a feed's or a recipe's p
 Over MCP there are `drr_list_transforms`, `drr_set_transform` and `drr_remove_transform`;
 transforms also travel in `drr store export` / `import` (the top-level `transforms`, name to spec text). A pipe that
 names an unknown transform is refused when it is written, over the CLI, `/api` and MCP alike.
-There is no reader dialog.
+In the reader, transforms are edited in Settings › Configuration (section 5), with the rest of the
+configuration.
 
 **Two more uses.** A transform's `use` is `rewrite` (the default, above), `summary` (section 11,
 article summaries) or `digest` (section 12, the daily digest, D159): a digest transform is read
@@ -1167,7 +1202,7 @@ transform named `summary`, stored like `deals`, through the same Claude API engi
 `#ai` (`ai-key-file`), under its own settings and its own daily cap. Nothing is summarized until
 the transform exists and a feed is ticked.
 
-**Turning it on.** The feed editor (Settings › Feeds, then the feed's row) has a **Summarize new articles** checkbox; the CLI has
+**Turning it on.** The feed editor (Settings › Feeds, then the feed) has a **Summarize new articles** checkbox under Advanced › Processing; the CLI has
 `drr feed add --summarize` and `drr feed upd --summarize` / `--no-summarize`; MCP
 `drr_add_feed` and `drr_update_feed` take `summarize`; `drr store export` and `import` carry it
 and `drr feed ls` shows it. Only articles fetched from then on are summarized: there is no backfill.
@@ -1310,7 +1345,7 @@ when asked, whatever the feed's setting; the reader's feed-editor preview never 
 transform on a sample of real articles, tutorials and a teaser-only feed included, before ticking feeds.
 
 **Seeing it.** An article with a summary opens in the reader on its summary, with a
-**Summary** toggle first among the article's actions on the kicker line (filled while the summary
+**Summary** toggle first among the article's actions on the line above the headline (filled while the summary
 shows); a tap or `r` shows the original and back, and every article opens on
 Summary. The original's audio and video stay live while it is hidden, as
 they are without a summary; the summary's own audio and video are always inert placeholders,
@@ -1498,8 +1533,8 @@ from the `#ai` feeds in `skipped`. At each cycle:
   meantime.
 
 **Previewing.** `drr preview 'digest:english?lang=Spanish' -i '#digest'` (the transform must be
-stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's, or the Recipes
-dialog's with a `digest:` URL) run the digest as one live call over the last 24 hours of the
+stored), MCP `drr_preview_feed` and the reader's Preview button (a digest feed's, or a recipe's
+editor in Settings › Recipes with a `digest:` URL) run the digest as one live call over the last 24 hours of the
 tagged feeds, whatever the checkpoint says, and show the edition without storing it. Its header
 names those 24 hours, and the previous edition is the newest one of the feed whose URL it is
 (none for a URL no feed holds).
