@@ -33,7 +33,7 @@ jobs:
   # job of its own (race). Revisit if verify ever overtakes race.
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -48,7 +48,7 @@ jobs:
   # `drr serve` and fault proxy per test file (frontend/e2e/drr-serve.ts).
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -66,7 +66,7 @@ jobs:
   # leak in the ingest stub the first time it ran).
   race:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

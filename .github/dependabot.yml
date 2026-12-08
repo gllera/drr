@@ -30,7 +30,9 @@ updates:
     commit-message:
       prefix: build(deps)
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/setup-toolchain
     schedule:
       interval: monthly
     cooldown:

@@ -215,8 +215,8 @@ test-be: | dist
 # internal/perfdb is left out (D112, amending D71): its prepareAll pool is
 # test-only code (D70), and its tests alone took 272 s under -race. The
 # sequential engine walks skip themselves under -race (engine/race_test.go).
-# -timeout 30m: on CI's 4-core runner the drr package alone took 538 s under
-# -race on 2026-11-06 and passed go test's default 10m a few days later.
+# -timeout 30m: on CI's 2-CPU private runner the drr package alone took 538 s
+# under -race on 2026-11-06 and passed go test's default 10m a few days later.
 test-race-be:
 	cd backend && $(TEST_ENV) go test -race -shuffle=on -timeout 30m $$(go list ./... | grep -v /internal/perfdb)
 

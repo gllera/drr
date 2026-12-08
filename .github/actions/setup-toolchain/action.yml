@@ -85,3 +85,10 @@ runs:
         key: puppeteer-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
         restore-keys: |
           puppeteer-${{ runner.os }}-
+    # Only the browser job launches Chrome. Every other job that runs npm ci
+    # skips puppeteer's download of it (and of the headless shell).
+    - if: inputs.node == 'true' && inputs.puppeteer != 'true'
+      name: Skip the Puppeteer Chrome download
+      shell: bash
+      # A constant: nothing for an attacker to steer.
+      run: echo "PUPPETEER_SKIP_DOWNLOAD=true" >> "$GITHUB_ENV" # zizmor: ignore[github-env]
