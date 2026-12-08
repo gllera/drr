@@ -43,9 +43,10 @@ export interface ArticleRefs {
    open?: HTMLAnchorElement
    source: HTMLElement
    // The byline under the headline (D225): the dateline, the tier's
-   // dots, and on the reader the Summary toggle laid over its right end.
+   // filled dots after it, and on the reader the Summary toggle laid over its
+   // right end.
    byline: HTMLElement
-   // The byline's relevance dots, at its right end (D189); the pager's
+   // The byline's relevance dots, after the dateline (D189); the pager's
    // preview has them too, and a surface without the node paints none.
    tier?: HTMLElement
    date: HTMLElement
@@ -77,10 +78,12 @@ export function paintMasthead(
    refs.source.textContent = data.feedTitle(article.f)
    // The tier is the card's, not the article member's (D189): the
    // caller passes the card the reader opened; unscored paints nothing.
+   // The byline keeps the glyph's filled dots alone, so their count is the
+   // tier, and a skip, which fills none, paints nothing either (D225).
    if (refs.tier) {
       const dots = tierDots(tier)
-      refs.tier.replaceChildren(...dots.childNodes)
-      refs.tier.hidden = dots.hidden
+      refs.tier.replaceChildren(...[...dots.children].filter((i) => i.classList.contains("on")))
+      refs.tier.hidden = dots.hidden || tier === 0
       for (const a of ["role", "aria-label"]) {
          const v = dots.getAttribute(a)
          if (v === null) refs.tier.removeAttribute(a)

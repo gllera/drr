@@ -160,12 +160,13 @@ video {
 }
 
 /* The byline (D225): the headline row's last line, --byline-gap under
-   the headline. The dateline at its start; the open article's tier dots
-   (D189) at its end, which on an article with a summary is the edge of the
-   Summary toggle's column (the toggle is laid over it, below), so the dots sit
-   just left of the toggle, on every screen. One line tall even when only the
-   toggle shows, so the toggle always has its line to centre on; hidden with
-   nothing to show (article-view.paintMasthead). */
+   the headline. The dateline, then the open article's tier (D189) as its
+   filled dots alone, after a faint "·" when the date shows: the same place on
+   every article, whether or not a summary puts the Summary toggle over the
+   line's right end (below), whose column the padding then keeps clear. A skip
+   fills no dot and shows nothing (article-view.paintMasthead). One line tall
+   even when only the toggle shows, so the toggle always has its line to centre
+   on; hidden with nothing to show. */
 .srr-byline {
    display: flex;
    align-items: center;
@@ -175,7 +176,13 @@ video {
 }
 .srr-byline-tier {
    flex-shrink: 0;
-   margin-inline-start: auto;
+}
+/* The separator's own space after it makes up the byline's gap, less the
+   glyph's 3px between it and the first dot. */
+.srr-date:not([hidden]) + .srr-byline-tier::before {
+   content: "·";
+   color: var(--faint);
+   margin-inline-end: calc(0.5rem - 3px);
 }
 .srr-reader-summarized .srr-byline {
    padding-right: var(--article-actions-col);

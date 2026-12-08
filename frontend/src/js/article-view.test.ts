@@ -45,24 +45,33 @@ describe("paintMasthead", () => {
       refs = makeRefs()
    })
 
-   // The byline's dots come from the card the reader opened (D189).
-   it("paints the tier's dots in the byline, and nothing when unscored", () => {
+   // The byline's dots come from the card the reader opened (D189), its
+   // filled ones alone, so their count is the tier (D225): a skip fills
+   // none and shows nothing, as an unscored article does. The name stays.
+   it("paints the tier's filled dots alone in the byline, and nothing when unscored or skip", () => {
       const article = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
-      paintMasthead(refs, article, undefined, base, 1)
-      expect(refs.tier!.hidden).toBe(false)
-      expect(refs.tier!.querySelectorAll("i").length).toBe(3)
-      expect(refs.tier!.querySelectorAll("i.on").length).toBe(1)
+      for (const [tier, n, name] of [
+         [1, 1, "Maybe"],
+         [2, 2, "Worth reading"],
+         [3, 3, "Must read"],
+      ] as const) {
+         paintMasthead(refs, article, undefined, base, tier)
+         expect(refs.tier!.hidden).toBe(false)
+         expect([refs.tier!.querySelectorAll("i").length, refs.tier!.querySelectorAll("i.on").length]).toEqual([n, n])
+         expect([refs.tier!.getAttribute("role"), refs.tier!.getAttribute("aria-label")]).toEqual(["img", name])
+      }
       paintMasthead(refs, article, undefined, base, null)
       expect(refs.tier!.hidden).toBe(true)
       paintMasthead(refs, article, undefined, base, 0)
-      expect(refs.tier!.hidden).toBe(false)
-      expect(refs.tier!.querySelectorAll("i.on").length).toBe(0)
+      expect(refs.tier!.hidden, "a skip fills no dot").toBe(true)
+      expect(refs.tier!.children.length).toBe(0)
    })
 
    // D225: the byline under the headline holds the dateline, the
-   // tier's dots and (laid over its right end) the Summary toggle, so it shows
-   // when any of the three has something to show and takes no room otherwise.
-   // An undated, unscored article with a summary keeps it for the toggle's line.
+   // tier's filled dots and (laid over its right end) the Summary toggle, so it
+   // shows when any of the three has something to show and takes no room
+   // otherwise. An undated, unscored article with a summary keeps it for the
+   // toggle's line.
    it("shows the byline for a date, a tier or a summary, and hides it with none of them", () => {
       const dated = { f: 7, a: 1, p: 1_700_000_000, t: "Headline", c: "<p>x</p>" }
       const undated = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
@@ -71,7 +80,9 @@ describe("paintMasthead", () => {
       paintMasthead(refs, undated, undefined, base)
       expect([refs.byline.hidden, refs.date.hidden]).toEqual([true, true])
       paintMasthead(refs, undated, undefined, base, 0)
-      expect([refs.byline.hidden, refs.tier!.hidden], "a skip tier is a tier").toEqual([false, false])
+      expect([refs.byline.hidden, refs.tier!.hidden], "a skip shows no dot").toEqual([true, true])
+      paintMasthead(refs, undated, undefined, base, 1)
+      expect([refs.byline.hidden, refs.tier!.hidden], "a maybe shows one").toEqual([false, false])
       paintMasthead(refs, { ...undated, s: "<p>sum</p>" }, undefined, base)
       expect(refs.byline.hidden, "the summary's toggle sits on the byline's line").toBe(false)
    })

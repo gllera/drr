@@ -134,8 +134,8 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores
   it. `tgen` is the state's tier generation: a poll that sees it move reopens a lane open under a
   threshold, as `cgen` reopens a category lane, since a sort's tier write changes it below its top.
-  Cards show `tierDots` between source and age, and the article's byline shows them too, at its
-  end: just left of the Summary toggle on an article with a summary (D225).
+  Cards show `tierDots` between source and age; the article's byline shows its filled dots alone
+  right after the date, so a skip shows none there (D225).
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered (`index.html` preloads `/api/state`); the first `route()` consumes those
   requests unchanged, memoized by canonical URL.

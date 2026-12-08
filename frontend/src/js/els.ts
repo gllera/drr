@@ -38,8 +38,8 @@ export const el = {
    lanePrev: q<HTMLButtonElement>(".srr-lane-prev"),
    laneNext: q<HTMLButtonElement>(".srr-lane-next"),
    source: q(".srr-source"),
-   // The byline under the headline: the dateline and the tier's dots
-   // (D225).
+   // The byline under the headline: the dateline and the tier's filled dots
+   // after it (D225).
    byline: q(".srr-byline"),
    bylineTier: q(".srr-byline-tier"),
    date: q(".srr-date"),

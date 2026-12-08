@@ -99,7 +99,7 @@ describe("the skeleton placeholder (D128)", () => {
          "srr-open-original",
       ])
       // The kicker is the source alone; the headline row's last line is the
-      // byline: the dateline, then the tier's dots (D225).
+      // byline: the dateline, then the tier's filled dots (D225).
       expect([...doc.querySelector(".srr-title-row > .srr-kicker")!.children].map((c) => c.className)).toEqual([
          "srr-source",
       ])

@@ -27,7 +27,8 @@ export function thresholdLabel(t: number): string {
 }
 
 // The glyph: three dots, the first `t` filled (skip three hollow, must three
-// filled), named by the tier. role=img, so the name belongs to the glyph (an
+// filled), named by the tier; the article's byline keeps the filled ones
+// alone (article-view.paintMasthead). role=img, so the name belongs to the glyph (an
 // aria-label on a bare span names nothing). An unscored card's glyph is
 // hidden, so a caller appends it blindly.
 export function tierDots(t: number | null): HTMLElement {
