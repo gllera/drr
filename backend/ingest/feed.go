@@ -370,8 +370,9 @@ var errNotFeed = errors.New("not a recognized feed")
 // An error from the callback is propagated. A document that is not a
 // recognized feed is reported wrapped in errNotFeed; a fault while parsing a
 // recognized feed is a plain error. partial is true when the parse stopped at
-// a malformed mid-feed element (still non-error — the items streamed so far
-// are the good prefix): the caller must treat the response as incomplete (see
+// a malformed mid-feed element, or at an item nesting its elements more than
+// maxItemDepth deep (still non-error — the items streamed so far are the good
+// prefix): the caller must treat the response as incomplete (see
 // Result.Partial).
 func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, partial bool, err error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -424,7 +425,7 @@ func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, pa
 			}
 		case xml.StartElement:
 			if se.Name.Local == itemTag {
-				raw, err := parseElement(dec, se, false) // the item element's own Txt is never read
+				raw, err := parseElement(dec, se, false, 0) // the item element's own Txt is never read
 				if err != nil {
 					// A malformed element wedges the decoder (Go's xml decoder rejects a
 					// bare "]]>" even in non-strict mode, and keeps erroring after).
@@ -477,6 +478,19 @@ func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, pa
 	}
 }
 
+// maxItemDepth is how deep an item may nest elements below itself
+// (D233). Each element keeps its own copy of the text under it
+// (parseElement), so the copies grow as the depth times the text: depth
+// 20,000 in a 300 KB body took 1.6 GB, and an OOM kill records nothing, so
+// serve crash-looped on the feed. Well-formed RSS, Atom and Media RSS nest 3
+// to 5 deep (media:group > media:content > media:title), and markup a sloppy
+// feed leaves unescaped in a <description> adds its own nesting, some 20 to 40
+// in real articles, plus one for each unclosed void tag (<br>, <img>), which
+// the non-strict decoder keeps open until its block closes. 128 is far above
+// both, and holds an item to 128 copies of its text, linear in the feed. A
+// deeper item stops the parse there, as a malformed element does.
+const maxItemDepth = 128
+
 // parseElement reads one element into a RawField. wantText controls whether the
 // element's own text is accumulated: the ITEM element's text is never read (the
 // caller consumes only its children, and every RawField.Txt reader in the
@@ -485,8 +499,9 @@ func ParseFeed(data []byte, fn func(*mod.RawItem) error) (title, lang string, pa
 // <description> per item of every response, every cycle, for a value nothing
 // looks at. Nested elements still fold their children's text, which is what
 // makes mixed content like <description>Hello <b>world</b></description> come
-// out whole.
-func parseElement(dec *xml.Decoder, start xml.StartElement, wantText bool) (mod.RawField, error) {
+// out whole. depth is the element's below the item (the item's is 0); a child
+// deeper than maxItemDepth is an error.
+func parseElement(dec *xml.Decoder, start xml.StartElement, wantText bool, depth int) (mod.RawField, error) {
 	f := mod.RawField{NS: start.Name.Space}
 	if len(start.Attr) > 0 {
 		f.Attr = make(map[string]string, len(start.Attr))
@@ -525,7 +540,10 @@ func parseElement(dec *xml.Decoder, start xml.StartElement, wantText bool) (mod.
 			}
 			return f, nil
 		case xml.StartElement:
-			child, err := parseElement(dec, t, true)
+			if depth >= maxItemDepth {
+				return f, fmt.Errorf("parsing <%s>: elements nested more than %d deep in an item", t.Name.Local, maxItemDepth)
+			}
+			child, err := parseElement(dec, t, true, depth+1)
 			if err != nil {
 				return f, err
 			}

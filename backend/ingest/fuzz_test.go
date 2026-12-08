@@ -28,6 +28,11 @@ func FuzzParseFeed(f *testing.F) {
 	f.Add(`<?xml version="1.0" encoding="ISO-8859-1"?><rss><channel><item><title>caf&eacute;</title></item></channel></rss>`)
 	f.Add(`<rss><channel><item><title>unterminated`)
 	f.Add("")
+	// Items nested past maxItemDepth (D233): just past it,
+	// and 4,000 deep, where each level's copy of the text under it made
+	// memory grow as the depth squared.
+	f.Add(`<rss><channel>` + nested("a", maxItemDepth+1) + `</channel></rss>`)
+	f.Add(`<rss><channel>` + nested("a", 4000) + `</channel></rss>`)
 
 	f.Fuzz(func(t *testing.T, doc string) {
 		// A feed is size-capped at fetch (--max-feed-size); mirror that so runs

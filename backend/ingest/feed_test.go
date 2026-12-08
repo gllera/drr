@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1120,6 +1121,70 @@ func TestParseFeedPartialOnMalformedElement(t *testing.T) {
   </channel></rss>`), func(*mod.RawItem) error { return nil })
 	if err != nil || partial {
 		t.Fatalf("clean parse: partial = %v, err = %v; want false, nil", partial, err)
+	}
+}
+
+// nested is an item titled name whose <description> nests its elements
+// depth deep, each holding a word.
+func nested(name string, depth int) string {
+	var b strings.Builder
+	b.WriteString("<item><guid>" + name + "</guid><title>" + name + "</title><description>")
+	for range depth - 1 { // the description is the first level
+		b.WriteString("<a>xxxxxxxx")
+	}
+	b.WriteString(strings.Repeat("</a>", depth-1) + "</description></item>")
+	return b.String()
+}
+
+// D233: an item may nest its elements maxItemDepth deep and
+// no deeper. Each element keeps a copy of the text under it, so a deeper one
+// cost memory quadratic in its depth: the reviewer's item, 20,000 deep in
+// 300 KB, allocated 1.6 GB. The parse stops at such an item as at a malformed
+// element: partial, the items before it streamed, none after.
+func TestParseFeedBoundsItemDepth(t *testing.T) {
+	parse := func(doc string) ([]string, bool) {
+		t.Helper()
+		var titles []string
+		_, _, partial, err := ParseFeed([]byte(doc), func(i *mod.RawItem) error {
+			titles = append(titles, i.Title)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ParseFeed: %v", err)
+		}
+		return titles, partial
+	}
+	feed := func(deep string) string {
+		return `<rss version="2.0"><channel>` + nested("a", 2) + deep + nested("c", 2) + `</channel></rss>`
+	}
+
+	guids, partial := parse(feed(nested("b", maxItemDepth)))
+	if partial || !slices.Equal(guids, []string{"a", "b", "c"}) {
+		t.Errorf("an item %d deep: items %q, partial %v; want [a b c], false", maxItemDepth, guids, partial)
+	}
+	items := collectFeed(t, `<rss version="2.0"><channel>`+nested("b", maxItemDepth)+`</channel></rss>`)
+	if want := strings.Repeat("xxxxxxxx", maxItemDepth-1); len(items) != 1 || items[0].Content != want {
+		t.Errorf("an item %d deep keeps its text whole: got %d items", maxItemDepth, len(items))
+	}
+
+	guids, partial = parse(feed(nested("b", maxItemDepth+1)))
+	if !partial || !slices.Equal(guids, []string{"a"}) {
+		t.Errorf("an item %d deep: items %q, partial %v; want [a], true", maxItemDepth+1, guids, partial)
+	}
+
+	// The reviewer's shape stops at the bound, allocating a few times its
+	// bytes; past it, it allocated 1.6 GB.
+	doc := feed(nested("b", 20000))
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	guids, partial = parse(doc)
+	runtime.ReadMemStats(&after)
+	if !partial || !slices.Equal(guids, []string{"a"}) {
+		t.Errorf("an item 20,000 deep: items %q, partial %v; want [a], true", guids, partial)
+	}
+	if got, bound := after.TotalAlloc-before.TotalAlloc, 64*uint64(len(doc)); got > bound {
+		t.Errorf("an item 20,000 deep in %d bytes allocated %d bytes, want at most %d", len(doc), got, bound)
 	}
 }
 
