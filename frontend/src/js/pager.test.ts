@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => {
       [1, { id: 1, f: 4, w: 1_700_000_000, t: "Older title", read: false, rgen: 1 }],
       [3, { id: 3, f: 4, w: 1_700_000_000, t: "Neighbor title", read: false, rgen: 1 }],
    ])
+   // The tiers nav.cardTier answers (the view's card, else the card cache's),
+   // by article id; a case sets its own, and beforeEach clears them.
+   const tiers = new Map<number, number | null>()
    return {
       setPager: vi.fn(),
       currentChron: vi.fn(() => 2),
@@ -20,6 +23,8 @@ const mocks = vi.hoisted(() => {
       neighborNewer: vi.fn(async () => 3),
       cards,
       card: vi.fn((id: number) => cards.get(id)),
+      tiers,
+      cardTier: vi.fn((id: number) => tiers.get(id) ?? null),
       loadArticle: vi.fn(async () => ({ f: 4, a: 1_700_000_000, t: "Neighbor title", c: "<p>body</p>" })),
       feedTitle: vi.fn(() => "Feed A"),
       instance: vi.fn(() => "A"),
@@ -32,6 +37,7 @@ vi.mock("./nav", () => ({
    neighborOlder: mocks.neighborOlder,
    neighborNewer: mocks.neighborNewer,
    view: () => ({ card: mocks.card }),
+   cardTier: mocks.cardTier,
 }))
 // The data facade (article-view.ts reads it too, so this one mock serves both).
 vi.mock("./data", () => ({
@@ -67,6 +73,7 @@ const settle = () => new Promise((r) => setTimeout(r, PAST_SETTLE_MS))
 beforeEach(async () => {
    vi.useRealTimers()
    vi.clearAllMocks()
+   mocks.tiers.clear()
    vi.resetModules()
    // els.ts resolves refs at module load — seed the skeleton first (the
    // dropdown.test.ts precedent).
@@ -128,6 +135,21 @@ describe("page mode visuals", () => {
       expect(page()!.querySelector(".srr-title")!.textContent).toBe("Neighbor title")
       expect(page()!.querySelector(".srr-source")!.textContent).toBe("Feed A")
       expect((page()!.querySelector(".srr-reader") as HTMLElement).dataset.src).toBeDefined()
+   })
+
+   // The preview paints the tier the reader paints at the commit
+   // (nav.cardTier: the view's card, else the card cache's, as the article is
+   // committed), not the view's card alone: a ★ Saved id whose card is still
+   // being looked up, or a tier written since, would otherwise show or hide an
+   // undated article's byline on one page only, and the handoff would move the
+   // prose (D225). The view's card here carries no tier.
+   it("paints the tier the reader will, from nav.cardTier", async () => {
+      mocks.tiers.set(3, 3)
+      spec.engage("next")
+      await flush()
+      const tier = page()!.querySelector<HTMLElement>(".srr-byline-tier")!
+      expect([tier.hidden, tier.querySelectorAll("i.on").length]).toEqual([false, 3])
+      expect(mocks.cardTier).toHaveBeenCalledWith(3)
    })
 
    it("a cancelled drag orphans its in-flight fill (freshness token)", async () => {

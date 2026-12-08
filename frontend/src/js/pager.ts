@@ -312,8 +312,12 @@ async function fillPage(s: PagerSide): Promise<void> {
       }
       const article = await articleP
       if (!live()) return
-      // One store, one base: drr serves /assets/ at its root (RDR-18).
-      paintMasthead(refs, article, data.db.feeds[article.f], PACK_BASE, card?.tier ?? null)
+      // One store, one base: drr serves /assets/ at its root (RDR-18). The tier
+      // is the one the reader paints at the commit (nav.cardTier: the view's
+      // card, else the card cache's), read now rather than from `card`: a ★
+      // Saved card still being looked up, or a tier written since, would show
+      // or hide an undated article's byline on this page only (D225).
+      paintMasthead(refs, article, data.db.feeds[article.f], PACK_BASE, nav.cardTier(target))
       stampContentHost(refs.content, article)
       // inert: the preview never holds live audio/video (article-view §2).
       refs.content.replaceChildren(buildContent(article, PACK_BASE, { inert: true }))
