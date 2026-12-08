@@ -152,7 +152,7 @@ const nav = vi.hoisted(() => {
       // The marks (design §7.4): what nav offers, and the two acts. markLaneRead
       // answers readstate's handle, or null when nothing is offered.
       canMarkLaneRead: vi.fn(() => false),
-      markLaneRead: vi.fn((): { flipped: number; undo: () => void } | null => null),
+      markLaneRead: vi.fn((): { flipped: number; undo: () => Promise<boolean> } | null => null),
       markCurrentUnread: vi.fn(),
       // The kicker's Keep unread (D97 addendum 2) marks the article on screen
       // through markRead, by the flag it reads: the mock's articles are read
@@ -4536,7 +4536,7 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
    })
 
    it("'Mark all read' keeps the rows (D32), re-derives the chrome, and offers an Undo that undoes it (RDR-13)", async () => {
-      const undo = vi.fn()
+      const undo = vi.fn(async () => true)
       await boot()
       seedCursor(7) // a real article on screen, seeded before the landing
       hashTo("#2")

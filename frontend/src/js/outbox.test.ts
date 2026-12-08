@@ -268,6 +268,41 @@ describe("keep or drop (spec §5.4, RDR-11)", () => {
       else expect(dropped).toHaveBeenCalledWith({ kind: "read", ids: [1], read: true }, fault.status, [1])
    })
 
+   // D230: a kept lane op whose attempt the server may have
+   // applied is `lost`, so its undo can say the answer it settles with may not
+   // name all the op changed. A refusal, an expired session or a fetch that
+   // failed offline never reached the server.
+   const lostTable: Array<[string, Parameters<FakeServer["failNext"]>[1], boolean]> = [
+      ["a network error online", { network: true }, true],
+      ["a 2xx whose body does not parse", { status: 200, body: "{" }, true],
+      ["502", { status: 502 }, true],
+      ["503", { status: 503 }, true],
+      ["408", { status: 408 }, false],
+      ["409", { status: 409, body: '{"error":"busy"}' }, false],
+      ["429", { status: 429 }, false],
+      ["401 (session expired)", { status: 401 }, false],
+      ["a redirected 200", { status: 200, redirected: true, body: "{}" }, false],
+   ]
+   it.each(lostTable)("a lane op kept after %s is lost: %s (D230)", async (_name, fault, lost) => {
+      await boot()
+      const rec = outbox.recordLane({ lane: "f:0", upto: 9 }, (_id, f) => f === 0)
+      expect(rec.lost).toBe(false)
+      s.failNext(/^POST \/api\/read\/lane/, fault)
+      await outbox.flush()
+      expect(outbox.pendingLaneRecords()).toEqual([rec])
+      expect(rec.lost).toBe(lost)
+   })
+
+   it("a lane op kept after a fetch that failed offline is not lost (D230)", async () => {
+      await boot()
+      const rec = outbox.recordLane({ lane: "f:0", upto: 9 }, (_id, f) => f === 0)
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false)
+      s.failNext(/^POST \/api\/read\/lane/, { network: true })
+      await outbox.flush()
+      expect(outbox.pendingLaneRecords()).toEqual([rec])
+      expect(rec.lost).toBe(false)
+   })
+
    it("a 412 also asks for a refresh", async () => {
       await boot()
       const want = vi.fn()

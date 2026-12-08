@@ -19,7 +19,11 @@
 // unread. An article already read on the server before the press is not in
 // `changed` and stays read. One the user opens after the press and before the
 // Undo (the snackbar's 8 s) was flipped by the press all the same, so it is
-// in `changed` and is marked unread again: the same as mark all read.
+// in `changed` and is marked unread again: the same as mark all read. An op
+// one of whose attempts lost its answer (a timeout the server may have
+// committed, then a retry) settles with an answer naming only what the retry
+// flipped: the Undo restores that, and a second snackbar says some articles
+// may stay read (D230), as mark all read's does.
 //
 // Done: once pressed, the button says so and is aria-disabled (it keeps the
 // focus a `disabled` would drop), and a second press posts nothing. The state
@@ -32,7 +36,7 @@ import { digestReadLabel } from "./article-view"
 import { makeLRU } from "./cache"
 import * as data from "./data"
 import * as nav from "./nav"
-import type { MarkIdsHandle } from "./readstate"
+import { UNDO_LOST, type MarkIdsHandle } from "./readstate"
 
 export interface DigestReadDeps {
    // The transient, focus-free notice: the press's Undo, as mark all read's.
@@ -87,7 +91,11 @@ function press(key: string, dw: readonly number[]): void {
       label: "Undo",
       run: () => {
          d.hideSnackbar()
-         h.undo()
+         // An attempt whose answer was lost may have marked more than the
+         // answer the undo works from names (D230).
+         void h.undo().then((whole) => {
+            if (!whole) d.showSnackbar(UNDO_LOST)
+         })
          void h.settled().then(() => offer(key, h))
       },
    })

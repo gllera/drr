@@ -440,6 +440,45 @@ describe("mark all read and its undo (§5.3, D32)", () => {
       h2.undo()
       expect(outbox.pendingLaneRecords()).toHaveLength(0)
    })
+
+   it("each case's undo resolves true once applied: it restored all the op changed", async () => {
+      await boot()
+      await expect(rs.markLane("f:0", 4, [card(4)], (_id, f) => f === 0).undo()).resolves.toBe(true) // 1. cancelled
+      const settled = rs.markLane("f:0", 4, [card(4)], (_id, f) => f === 0)
+      await outbox.flush()
+      await expect(settled.undo()).resolves.toBe(true) // 2. settled
+      const held = s.hold(/^POST \/api\/read\/lane/)
+      const flying = rs.markLane("f:1", 9, [card(9)], (_id, f) => f === 1)
+      const done = outbox.flush()
+      await vi.waitFor(() => expect(s.requests.some((r) => r.url.startsWith("/api/read/lane"))).toBe(true))
+      const undone = flying.undo() // 3. in flight
+      held.release()
+      await done
+      await expect(undone).resolves.toBe(true)
+   })
+
+   // D230: an attempt that timed out on the client may have
+   // committed on the server; the op stays queued and is sent again, and the
+   // second answer's `changed` names nothing the first attempt flipped. No
+   // answer says what that was, so the undo restores what the answer names
+   // and says it may not be all.
+   it("an undo after an attempt whose answer was lost resolves false: the last answer may not name all the op changed (D230)", async () => {
+      await boot()
+      const held = s.hold(/^POST \/api\/read\/lane/)
+      s.failNext(/^POST \/api\/read\/lane/, { network: true })
+      const h = rs.markLane("f:0", 9, [card(0), card(2)], (_id, f) => f === 0)
+      const first = outbox.flush()
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1))
+      const undone = h.undo() // in flight: applied once the op settles
+      s.markLane("f:0", 9) // the server applied the attempt whose answer is lost
+      held.release()
+      await first
+      expect(outbox.pendingLaneRecords()).toHaveLength(1) // kept, and sent again
+      await outbox.flush()
+      expect(s.requests.at(-1)?.url).toMatch(/^\/api\/read\/lane/)
+      await expect(undone).resolves.toBe(false)
+      expect(outbox.pendingRead().size).toBe(0) // the retry flipped nothing, so nothing is marked unread
+   })
 })
 
 // D167: a digest edition's window marked read in one action is an

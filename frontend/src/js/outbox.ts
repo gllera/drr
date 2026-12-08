@@ -61,6 +61,11 @@ export const KEEPALIVE_BODY_MAX = 60_000 // under the 64 KiB in-flight keepalive
 export interface LaneRecord {
    readonly op: QueuedOp
    readonly covered: ReadonlyMap<number, ReadEntry> // the queued read entries this op superseded (not persisted)
+   // An attempt of this op ended in a kept failure the server may have
+   // applied (mayHaveApplied: a timeout, say) with its answer lost: the answer
+   // it settles with then names only what the last attempt flipped
+   // (D230).
+   readonly lost: boolean
    settled(): Promise<IMarkWire | null> // the response; null when the op was dropped or cancelled
 }
 
@@ -72,6 +77,7 @@ export type Sent =
 class Lane implements LaneRecord {
    readonly op: QueuedOp
    readonly covered = new Map<number, ReadEntry>()
+   lost = false
    private done = false
    private resolve: (r: IMarkWire | null) => void = () => {}
    private readonly answer = new Promise<IMarkWire | null>((r) => (this.resolve = r))
@@ -504,6 +510,18 @@ function dropAll(): void {
    q = fresh(q.i)
 }
 
+// A kept failure after which the server may have applied the request: it
+// may have reached drr (our timer fired, the connection broke while online, a
+// front proxy's 5xx) or did (a 2xx whose body did not parse). A refusal (408,
+// 409, 429), an expired session and a fetch that failed offline never reached
+// it (D230).
+function mayHaveApplied(e: unknown): boolean {
+   if (!(e instanceof ApiError)) return true
+   if (e.kind === "timeout" || e.kind === "json") return true
+   if (e.kind === "network") return navigator.onLine
+   return e.kind === "http" && e.status >= 500
+}
+
 async function round(keepalive: boolean): Promise<Outcome> {
    for (;;) {
       // Before the boot state arrives, the queue is sent under its own i: a
@@ -517,7 +535,10 @@ async function round(keepalive: boolean): Promise<Outcome> {
          resp = await send(b, i, keepalive)
       } catch (e) {
          sending = null
-         if (keepsQueued(e)) return "kept"
+         if (keepsQueued(e)) {
+            if (b.kind === "lane" && mayHaveApplied(e)) b.lane.lost = true
+            return "kept"
+         }
          // An instance adopted meanwhile already emptied what this answer is about.
          if (q.i === i) drop(b, e instanceof ApiError ? e.status : 0)
          if (keepalive) return "stopped"

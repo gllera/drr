@@ -6,7 +6,7 @@ import { afterEach, describe, it, expect, vi, beforeEach } from "vitest"
 // app-level wiring (which anchor, which surface) is app.test.ts's.
 
 // What nav.markLaneRead hands back (readstate.MarkLaneHandle).
-const handle = vi.hoisted(() => ({ flipped: 3, undo: vi.fn() }))
+const handle = vi.hoisted(() => ({ flipped: 3, undo: vi.fn(async () => true) }))
 const nav = vi.hoisted(() => ({
    canMarkLaneRead: vi.fn(() => true),
    markLaneRead: vi.fn((): typeof handle | null => handle),
@@ -25,6 +25,7 @@ vi.mock("./els", () => ({ el: { settings: document.createElement("button") } }))
 vi.mock("./settings/page", () => ({ openSettings: vi.fn() }))
 
 import * as menus from "./menus"
+import { UNDO_LOST } from "./readstate"
 import * as settings from "./settings/page"
 
 const showSnackbar = vi.fn<(text: string, action?: { label: string; run: () => void }) => void>()
@@ -93,6 +94,21 @@ describe("the mark menu (spec §5.2, design §7.4)", () => {
       showSnackbar.mock.calls[0][1]!.run()
       expect(hideSnackbar).toHaveBeenCalledTimes(1)
       expect(handle.undo).toHaveBeenCalledTimes(1)
+   })
+
+   it("says so when the undo may not have restored everything (D230)", async () => {
+      openMarkMenu()
+      row("Mark all read").click()
+      showSnackbar.mock.calls[0][1]!.run()
+      await vi.waitFor(() => expect(handle.undo).toHaveBeenCalledTimes(1))
+      await Promise.resolve()
+      expect(showSnackbar).toHaveBeenCalledTimes(1) // a whole undo: nothing more to say
+      handle.undo.mockResolvedValueOnce(false) // an attempt of the op lost its answer
+      openMarkMenu()
+      row("Mark all read").click()
+      showSnackbar.mock.calls[1][1]!.run()
+      await vi.waitFor(() => expect(showSnackbar).toHaveBeenCalledTimes(3))
+      expect(showSnackbar).toHaveBeenLastCalledWith(UNDO_LOST)
    })
 
    it("a mark all read nav declines offers no undo", () => {

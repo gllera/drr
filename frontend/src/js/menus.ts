@@ -18,6 +18,7 @@ import { bindPressMenu, showContextMenu, type MenuItem } from "./dropdown"
 import { el } from "./els"
 import * as nav from "./nav"
 import * as picker from "./picker"
+import { UNDO_LOST } from "./readstate"
 import { enterSearch } from "./search-ui"
 import { openSettings } from "./settings/page"
 
@@ -39,8 +40,9 @@ export function setup(deps: MenuDeps): void {
 // newest card shown, never the arrivals above it. The rows stay and read as
 // read (D32); the snackbar's Undo restores the rendering the lane had before
 // (RDR-13: an op not yet sent is cancelled, a sent one is answered with the
-// opposite marks). Absent where nav offers nothing to mark (★ Saved, search,
-// a lane that has shown no card yet).
+// opposite marks), and says so when it may not have restored everything: an
+// attempt of the op lost its answer (D230). Absent where nav
+// offers nothing to mark (★ Saved, search, a lane that has shown no card yet).
 function markAllRead(): void {
    const h = nav.markLaneRead()
    if (h === null) return
@@ -48,7 +50,9 @@ function markAllRead(): void {
       label: "Undo",
       run: () => {
          d.hideSnackbar()
-         h.undo()
+         void h.undo().then((whole) => {
+            if (!whole) d.showSnackbar(UNDO_LOST)
+         })
       },
    })
 }

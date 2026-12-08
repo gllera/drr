@@ -20,8 +20,16 @@ interface Entry extends Flag {
 
 export interface MarkLaneHandle {
    readonly flipped: number // resident cards flipped locally
-   undo(): void // §5.3's three cases
+   // §5.3's three cases. Resolves once the undo is applied: true when it
+   // restored all the op changed, false when an attempt of the op lost its
+   // answer (outbox's `lost`), so the answer it worked from may not name
+   // everything the op marked read and some of it may stay read
+   // (D230). The caller says so: UNDO_LOST.
+   undo(): Promise<boolean>
 }
+
+// What the reader says when an undo resolves false (D230).
+export const UNDO_LOST = "Undo may have left some articles read: a reply was lost"
 
 // A digest window's mark (D167) is a lane mark's handle that also says
 // how the op ended: true once acknowledged, false when it was cancelled,
@@ -140,7 +148,7 @@ class LaneHandle implements MarkIdsHandle {
    private readonly ours: Map<number, Entry> // the entries the op wrote
    private readonly known: Map<number, MarkCard> // the cards the op was made over, by id
    private resp: IMarkWire | null | undefined // undefined until the op settles
-   private undone = false
+   private undoing: Promise<boolean> | null = null
 
    constructor(
       rec: outbox.LaneRecord,
@@ -190,9 +198,12 @@ class LaneHandle implements MarkIdsHandle {
       }
    }
 
-   undo(): void {
-      if (this.undone) return
-      this.undone = true
+   undo(): Promise<boolean> {
+      this.undoing ??= this.startUndo()
+      return this.undoing
+   }
+
+   private startUndo(): Promise<boolean> {
       const cancelled = step(() => {
          // 1. Not yet sent: the op goes, its covered entries come back.
          if (!outbox.cancelLane(this.rec)) return false
@@ -201,16 +212,26 @@ class LaneHandle implements MarkIdsHandle {
          this.restore(false)
          return true
       })
-      if (cancelled) return
+      if (cancelled) return Promise.resolve(this.whole())
       if (this.resp !== undefined) {
          // 2. Settled. A drop (null) already restored everything.
          if (this.resp !== null) this.undoAcked(this.resp)
-      } else {
-         // 3. In flight: case 2 once it settles.
-         void this.rec.settled().then((r) => {
-            if (r !== null) this.undoAcked(r)
-         })
+         return Promise.resolve(this.whole())
       }
+      // 3. In flight: case 2 once it settles.
+      return this.rec.settled().then((r) => {
+         if (r !== null) this.undoAcked(r)
+         return this.whole()
+      })
+   }
+
+   // Whether the undo restored all the op changed: not when an attempt of it
+   // lost its answer, which the server may have applied (D230).
+   // A cancel or a drop after such an attempt restores the rendering, not
+   // what that attempt marked. After an instance change nothing of the op's
+   // is on screen to restore.
+   private whole(): boolean {
+      return !this.rec.lost || state.instance() !== this.inst
    }
 
    // Mark unread what the op flipped, except what the user had marked read

@@ -2,6 +2,7 @@
 // (D167): a digest edition's action marks its window read in one
 // POST /api/read, shows it done, and its Undo restores only what it changed.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { UNDO_LOST } from "./readstate"
 import { FakeServer, type NewArticle } from "./testkit/fake-server"
 
 // prefetch.ts is the one DOM-touching module nav calls; nothing here lands.
@@ -128,6 +129,27 @@ describe("a digest edition's action (D167)", () => {
       await done
       await vi.waitFor(() => expect(offered(btn)[1]).toBe(null))
       expect([...outbox.pendingRead().keys()]).toEqual([0, 1]) // the unread marks, queued
+   })
+
+   // D230: the first attempt's answer is lost after the
+   // server applied it; the retry's answer names nothing, so the Undo can
+   // restore nothing it is sure of, and says so.
+   it("Undo after an attempt whose answer was lost says some articles may stay read (D230)", async () => {
+      await boot()
+      const held = s.hold(/^POST \/api\/read\?/)
+      s.failNext(/^POST \/api\/read\?/, { network: true })
+      const btn = mount(9, [0, 1])
+      btn.click()
+      const first = outbox.flush()
+      await vi.waitFor(() => expect(posts()).toHaveLength(1))
+      undo()
+      s.markRead([0, 1], true) // the server applied the attempt whose answer is lost
+      held.release()
+      await first
+      await outbox.flush()
+      await vi.waitFor(() => expect(showSnackbar).toHaveBeenLastCalledWith(UNDO_LOST))
+      expect(readFlags([0, 1])).toEqual([true, true])
+      await vi.waitFor(() => expect(offered(btn)[1]).toBe(null))
    })
 
    it("an op the server refuses offers the action again", async () => {

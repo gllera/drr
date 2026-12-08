@@ -112,7 +112,9 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
 
 - **Read state** is the server's flags, plus the overlay, plus the outbox. The outbox's lane queue
   holds mark all read's lane ops and a digest's id-set ops (`{ids}`, sent alone as `POST /api/read`,
-  D167), both undone from their answer's `changed`. Cards are immutable: a
+  D167), both undone from their answer's `changed`; an op one of whose attempts lost its answer (a
+  kept failure the server may have applied) is `lost`, and its Undo says some articles may stay
+  read (D230). Cards are immutable: a
   card's effective flag is the overlay's when the card is older than the overlay entry. An
   acknowledgement lowers an entry to the response's `rgen` unless its id was marked again since;
   a dropped entry restores the previous value. Marks made offline wait in the outbox; a 401 or an
