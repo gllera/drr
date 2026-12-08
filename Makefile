@@ -233,14 +233,15 @@ test-race-be:
 
 # The fuzz gate, also kept OUT of verify: a SMOKE pass over every target (the
 # feed parser, the sanitizer, #minify's idempotence, the parse guard's
-# tree bound, D110, and the coverage score, D176), long enough
+# tree bound, D110, the coverage score, D176, and the split of a step's
+# parameters), long enough
 # to catch a target that no longer compiles or that the checked-in seed corpus
 # already breaks, short enough to run on demand. Real fuzzing is the nightly CI
 # job, which runs the same targets with a much larger FUZZTIME and reports any
 # crasher it writes to testdata/. Override the budget per target with
 # `make fuzz-be FUZZTIME=5m`.
 FUZZTIME ?= 20s
-FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifySettles ./mod:FuzzPipelineBoundsTheTree ./doctor:FuzzCoverageOf
+FUZZ_TARGETS = ./ingest:FuzzParseFeed ./mod:FuzzSanitize ./mod:FuzzMinifySettles ./mod:FuzzPipelineBoundsTheTree ./mod:FuzzSplitParamFields ./doctor:FuzzCoverageOf
 
 fuzz-be:
 	@cd backend && for t in $(FUZZ_TARGETS); do \

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Params are the key=value parameters parsed from a pipeline module token.
@@ -23,6 +24,16 @@ type Params map[string]string
 // contain spaces (e.g. a browser User-Agent in `ua="Mozilla/5.0 (X11)"`) stay
 // one field. An unterminated quote is a configuration error; there is no
 // escape syntax for a literal '"' inside a quoted span.
+//
+// Whitespace is a Unicode space (unicode.IsSpace), so a no-break space
+// separates fields too, and the scan goes by rune, decoded as TrimLeftFunc
+// decodes it; an invalid byte is kept as it is. It once went by byte and read
+// each byte as a rune: the continuation bytes 0x85 and 0xA0 (in à, Å, ą,
+// Cyrillic Р, many CJK characters) read as U+0085 and U+00A0, both spaces, so
+// a field was cut inside its character, and the next round, which starts on
+// the orphan byte that TrimLeftFunc decodes as U+FFFD and keeps, split at 0
+// forever. Decoded, a round's first rune is never a space, so each round
+// consumes at least one rune.
 func splitParamFields(s string) ([]string, error) {
 	var fields []string
 	rest := s
@@ -34,20 +45,18 @@ func splitParamFields(s string) ([]string, error) {
 		var b strings.Builder
 		inQuote := false
 		i := 0
-		for ; i < len(rest); i++ {
-			switch c := rest[i]; {
-			case c == '"':
-				inQuote = !inQuote
-			case !inQuote && unicode.IsSpace(rune(c)):
-				// Field boundary. Multi-byte whitespace runes never appear
-				// mid-UTF-8 sequence, so byte-wise scanning is UTF-8 safe;
-				// any non-ASCII whitespace is caught by the outer TrimLeft.
-				goto done
-			default:
-				b.WriteByte(c)
+		for i < len(rest) {
+			r, w := utf8.DecodeRuneInString(rest[i:])
+			if !inQuote && unicode.IsSpace(r) {
+				break // field boundary
 			}
+			if r == '"' {
+				inQuote = !inQuote
+			} else {
+				b.WriteString(rest[i : i+w])
+			}
+			i += w
 		}
-	done:
 		if inQuote {
 			return nil, fmt.Errorf("unterminated quote in parameters %q", s)
 		}
