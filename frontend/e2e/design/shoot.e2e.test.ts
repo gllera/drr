@@ -6,7 +6,7 @@
 // state to e2e/design/design-shots/. These PNGs are the artifacts Claude reads
 // to ground a design round. Run via `make design-shots` (needs the fixture,
 // $DRR_BIN and the puppeteer Chromium, like `make test-browser`). Excluded
-// from `npm test` (vitest.config.ts excludes e2e/**).
+// from `npm test` (vitest.config.mts excludes e2e/**).
 import { execFile } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"

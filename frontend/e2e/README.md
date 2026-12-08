@@ -42,7 +42,7 @@ await d.stop() // afterAll
   or a development bundle, which never registers the service worker).
 
 `$DRR_BIN` names the binary (the Makefile passes `../dist/drr`), and `$DRR_BROWSER_WORKERS` how many
-files run at once (4 when unset, the size CI runs at; read by `vitest.browser.config.ts`). The layer
+files run at once (4 when unset, the size CI runs at; read by `vitest.browser.config.mts`). The layer
 needs the Chromium that `puppeteer` installs under `~/.cache/puppeteer/`.
 
 ## Shared pieces

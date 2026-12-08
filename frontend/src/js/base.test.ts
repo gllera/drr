@@ -26,7 +26,7 @@ describe("base", () => {
       )
    })
 
-   it("VERSION is the build's label (vitest.shared.ts defines it as test)", async () => {
+   it("VERSION is the build's label (vitest.shared.mts defines it as test)", async () => {
       vi.resetModules()
       const { VERSION } = await import("./base")
       expect(VERSION).toBe("test")

@@ -1,7 +1,7 @@
 // design-store.gen.test.ts — GATED generator (not a real test). Builds the
 // design harness's fixture: a small drr data dir that exercises the reader's
 // visual edge cases, plus design.json, the curated targets design.ts reads.
-// Run via `make design-fixture`; excluded from `npm test` (vitest.config.ts
+// Run via `make design-fixture`; excluded from `npm test` (vitest.config.mts
 // excludes e2e/**) and gated on DRR_DESIGN_GEN so an accidental run is a no-op.
 //
 // It writes through the CLI and reads back through the read API of its own

@@ -1,5 +1,5 @@
 import { defineConfig, configDefaults } from "vitest/config"
-import { buildDefines } from "./vitest.shared"
+import { buildDefines } from "./vitest.shared.mts"
 
 export default defineConfig({
    define: buildDefines,

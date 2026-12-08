@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config"
 
 // Isolated config for the gated design-fixture generator. Node env (it runs a
 // drr serve, the drr CLI and an in-process feed server), only the generator
-// file, long timeout. Excluded from `npm test` because vitest.config.ts
+// file, long timeout. Excluded from `npm test` because vitest.config.mts
 // excludes e2e/**.
 export default defineConfig({
    test: {

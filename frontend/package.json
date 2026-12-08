@@ -18,13 +18,13 @@
       "build": "rm -rf ../dist/drrf && parcel build src/index.html --dist-dir ../dist/drrf --no-cache --no-source-maps",
       "smoke": "node e2e/boot-smoke.mjs",
       "test": "vitest run",
-      "test-browser": "vitest run --config vitest.browser.config.ts",
-      "gen-design": "vitest run --config vitest.design.config.ts",
-      "shoot-design": "vitest run --config vitest.design-shots.config.ts",
+      "test-browser": "vitest run --config vitest.browser.config.mts",
+      "gen-design": "vitest run --config vitest.design.config.mts",
+      "shoot-design": "vitest run --config vitest.design-shots.config.mts",
       "typecheck": "tsc -p tsconfig.check.json",
       "lint": "eslint src/js src/sw.ts e2e",
-      "format": "prettier --write src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs",
-      "format-check": "prettier --check src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.ts\" eslint.config.mjs"
+      "format": "prettier --write src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.mts\" eslint.config.mjs",
+      "format-check": "prettier --check src \"e2e/**/*.{ts,mjs}\" parcel \"vitest*.mts\" eslint.config.mjs"
    },
    "devDependencies": {
       "@eslint/js": "^10.0.1",
