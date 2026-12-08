@@ -252,6 +252,8 @@ func TestPlanStepTwoStatements(t *testing.T) {
 		{"mark sent", markSentSQL, []any{"b", "[1,2]"}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"requeue", requeueSummarySQL, []any{"b", "[1,2]", 2}, wantPlan(`SEARCH summary_queue USING INDEX summary_queue_batch \(batch=\? AND rowid=\?\)`, `LIST SUBQUERY 1`, `SCAN json_each VIRTUAL TABLE INDEX 1:`)},
 		{"drop unsent", dropUnsentSQL, []any{"[1,2]"}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"count a failed send", countSendSQL, []any{"[1,2]"}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"drop rows sent the most times", dropSpentSQL, []any{"[1,2]", 2}, wantPlan(`SEARCH summary_queue USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"prune gone", pruneGoneSQL, nil, wantPlan(`SCAN summary_queue`, `USING ROWID SEARCH ON TABLE articles FOR IN-OPERATOR`)},
 		{"prune unticked", pruneUntickedSQL, nil, wantPlan(`SCAN summary_queue`)},
 		{"prune aged", pruneAgedSQL, []any{5}, wantPlan(`SCAN summary_queue`)},

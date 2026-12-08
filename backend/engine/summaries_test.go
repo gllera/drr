@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -254,6 +255,39 @@ func TestCloseBatchDropsRowsAtMaxSends(t *testing.T) {
 	}
 	if n := queryInt(t, s, `SELECT count(*) FROM summary_queue WHERE article_id = 1 AND batch = 'b'`); n != 1 {
 		t.Fatal("closing b2 touched a row of batch b")
+	}
+}
+
+// D158: a send that failed, or that the ledger could not record, counts as
+// one of a row's sends: its unsent rows' sends move by one, a row in a batch
+// is left alone, and a row brought to maxSends is deleted.
+func TestCountFailedSend(t *testing.T) {
+	s := openT(t, Options{})
+	queueIDs(t, s, 1, 100, 0, 1, 2)
+	recordBatch(t, s, "b", 2)
+	count := func(ids ...int64) (dropped int) {
+		t.Helper()
+		mustWrite(t, s, func(tx *Tx) (err error) { dropped, err = tx.CountFailedSend(ctx, ids, 2); return err })
+		return dropped
+	}
+	sends := func(id int64) int64 {
+		t.Helper()
+		return queryInt(t, s, `SELECT sends FROM summary_queue WHERE article_id = ?`, id)
+	}
+	if n := count(0, 1, 2); n != 0 {
+		t.Fatalf("first failed send dropped %d, want 0", n)
+	}
+	if sends(0) != 1 || sends(1) != 1 || sends(2) != 1 {
+		t.Fatalf("sends = %d, %d, %d; want 1 each (article 2 in batch b, sent once by it)", sends(0), sends(1), sends(2))
+	}
+	if n := count(0, 2); n != 1 {
+		t.Fatalf("second failed send dropped %d, want 1: article 0", n)
+	}
+	if got := unsentIDs(t, s); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("unsent %v, want [1]", got)
+	}
+	if n := queryInt(t, s, `SELECT count(*) FROM summary_queue WHERE article_id = 2 AND batch = 'b' AND sends = 1`); n != 1 {
+		t.Fatal("a failed send counted on a row in a batch")
 	}
 }
 

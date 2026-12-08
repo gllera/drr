@@ -1336,7 +1336,7 @@ and `claude-mythos-5-1` reject disabled thinking: naming one (or a dated id of o
 **Batch mode** (`summary-batch: true`, D158) trades delay for half the price. A fetch
 makes no summary call: each new article of a ticked feed (past the pipe, the dedup and
 `summary-min-chars`) is stored without a summary and queued, in the same commit as the article. `drr serve`
-sends the queue as a batch every `summary-batch-every` (a create the API refuses also waits one
+sends the queue as a batch every `summary-batch-every` (a create that fails also waits one
 interval before the next try) and, when the batch ends, adds each summary
 to its article; that is usually within a couple of hours, and once sent a batch takes at most 24
 hours (a re-sent row waits longer). A batch is cut to the day's remaining room under
@@ -1346,8 +1346,10 @@ is why the queue can grow, until their 3 days are up. Previews stay live. Any
 process that fetches queues (the serve loop, `drr fetch`, MCP `drr_fetch`), also with no key or no
 `summary` transform, and only `drr serve` sends and receives, so a queue waits for a serve that can.
 A row is sent at most twice, whatever sent it back: a request that errored or expired, a batch that
-ended as a whole, or a changed `summary` transform (then the batch's articles are queued again and
-sent with the new one, and its answers' tokens still count against the day). A batch the API no
+ended as a whole, a changed `summary` transform (then the batch's articles are queued again and
+sent with the new one, and its answers' tokens still count against the day), or a send that failed
+or that drr could not record (then cancelled): the API may have made that batch all the same, so its
+estimate counts as spent. A batch the API no
 longer knows (a 404) also sends its rows back once, its estimate counted as spent. A batch not
 received 3 days after its send is cancelled and its rows dropped, its estimate counted as spent.
 Answers the checks reject, refusals and the model's `keep` are final at

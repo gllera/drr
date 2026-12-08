@@ -40,15 +40,16 @@ import (
 //
 // A row is sent at most summaryMaxSends times, whatever sent it back: a
 // request that errored or expired, a batch the API no longer knows or that
-// ended without the row's result, or a summary transform that changed between
-// send and receive. Everything else (the model's keep, a refusal, max-tokens,
+// ended without the row's result, a summary transform that changed between
+// send and receive, or a send that failed or went unrecorded. Everything else (the model's keep, a refusal, max-tokens,
 // an answer the checks reject, an empty card, a result type the client does
 // not know) ends the row at once, as live mode does.
 //
 // A batch's spend reaches the day's count: its answers' usage when they are
 // read, applied or not (a batch closed unread because the transform changed
 // is read for its usage alone), or its reservation when the usage cannot be
-// read or the API no longer knows the batch. The one gap is the answer of an
+// read or the API no longer knows the batch, or its estimate when the send
+// failed or the ledger could not record it (countFailedSend). The one gap is the answer of an
 // article deleted before its result was read: it is skipped as a non-member,
 // which a row already applied is too. A batch not received within
 // summaryQueueMaxAge of its send is cancelled and closed, its rows dropped
@@ -652,7 +653,9 @@ func (b *summaryBatcher) closeBatch(ctx context.Context, batch string, maxSends 
 // not decode) is dropped; the cap or a stopped engine stops the building and
 // leaves every row from there unsent. The batch is recorded with its rows, the
 // transform's spec and its reservation; one the ledger cannot record is
-// cancelled, and its rows stay unsent.
+// cancelled. A send that fails, or that the ledger cannot record, counts as
+// one (countFailedSend): its rows stay unsent unless sent summaryMaxSends
+// times. A send a shutdown cut counts nothing (D159 parks it).
 func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Transform, why string, now time.Time) error {
 	if now.Before(b.lastSent.Add(b.cfg.SummaryBatchEvery)) {
 		return nil
@@ -765,7 +768,12 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Tr
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		b.warn("send", err, "summary batch not sent; its articles stay queued until the next send", "articles", len(reqs))
+		// The create may have made a batch whose id never came back (a
+		// timeout, or a retry of the SDK's after the first create): it runs
+		// and is paid for, and the ledger never holds it.
+		dropped, cerr := countFailedSend(context.WithoutCancel(ctx), eng, ids, est)
+		b.warn("send", err, "summary batch not sent; its estimate counts as spent and its articles as sent once more",
+			"articles", len(reqs), "tokens", est, "dropped", dropped, "count_err", cerr)
 		return nil
 	}
 	b.ok("send")
@@ -777,15 +785,40 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Tr
 	}); err != nil {
 		// Unrecorded, the batch would be paid for and never read. The
 		// cancel is best effort, under a context of its own: a shutdown
-		// that cut the record still asks.
-		cerr := cancelBatch(context.WithoutCancel(ctx), eng, id)
-		slog.Warn("summary batch sent but not recorded; asked the API to cancel it, and its articles stay queued",
-			"batch", id, "articles", len(reqs), "err", err, "cancel_err", cerr)
+		// that cut the record still asks. What it ran before the cancel
+		// is paid for.
+		bg := context.WithoutCancel(ctx)
+		cerr := cancelBatch(bg, eng, id)
+		dropped, nerr := countFailedSend(bg, eng, ids, est)
+		slog.Warn("summary batch sent but not recorded; asked the API to cancel it, its estimate counts as spent and its articles as sent once more",
+			"batch", id, "articles", len(reqs), "tokens", est, "dropped", dropped, "err", err, "cancel_err", cerr, "count_err", nerr)
 		return nil
 	}
 	slog.Info("summary batch sent", "batch", id, "articles", len(reqs), "feeds", len(feeds), "reserved", est)
 	b.ok("idle")
 	return reserveBatches(ctx, eng, summaryBatchKind)
+}
+
+// countFailedSend counts a send that failed, or that the ledger could not
+// record, as sendDigest counts its own (D159): the API may have made the
+// batch all the same, and a batch the ledger does not hold is never received
+// nor its usage read. Its estimate est counts against the day, in memory
+// first, so the cap bounds the repeats even when the store cannot be
+// written, and then in the store; and each of ids' rows counts one send, so
+// summaryMaxSends bounds them (Tx.CountFailedSend drops the rows that
+// reach it, logged at INFO). err is the store's: the rows' sends stand as they
+// were then.
+func countFailedSend(ctx context.Context, eng *aitx.Engine, ids []int64, est int64) (dropped int, err error) {
+	eng.CountEstimate(est)
+	err = withDBCtx(ctx, true, func(ctx context.Context, db *DB) (err error) {
+		dropped, err = db.Tx().CountFailedSend(ctx, ids, summaryMaxSends)
+		return err
+	})
+	syncSummaryUsage(ctx, eng)
+	if dropped > 0 {
+		slog.Info("summary queue rows dropped: sent the most times allowed", "dropped", dropped, "sends", summaryMaxSends)
+	}
+	return dropped, err
 }
 
 // record keeps rep as the last received batch's report.

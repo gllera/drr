@@ -924,6 +924,86 @@ func TestSummaryBatchRecordFailsCancels(t *testing.T) {
 	}
 }
 
+// D158, as D159's sendDigest counts its own: a create that fails may
+// have made a batch all the same (its answer lost on the way back, or a retry
+// of the SDK's after a create that timed out), which runs and is paid for and
+// which the ledger never holds. So a failed send counts the batch's estimate
+// against the day, in the store too, and one send on each of its rows, so a
+// row is sent at most summaryMaxSends times: a0, refused twice, is dropped.
+// A batch the API accepted and the ledger refused (a trigger here) is
+// cancelled and counts the same; its row stays queued after its first send.
+func TestSummaryBatchFailedSendCounts(t *testing.T) {
+	x := newBatchFixture(t, nil, "Alpha")
+	tr := parseSummarySpec(t, summarizeSpec)
+	estimate := func(id int64) int64 {
+		t.Helper()
+		ad, _ := articleOf(t, id)
+		br, err := procSummary.BatchRequest(tr, summaryCustomID(id), ad.Title, ad.Content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return br.Estimate
+	}
+	sends := func(id int64) int {
+		t.Helper()
+		for _, q := range queuedRows(t) {
+			if q.ID == id {
+				return q.Sends
+			}
+		}
+		t.Fatalf("article %d is not queued unsent", id)
+		return 0
+	}
+	day := procSummary.Status().Day
+	est0 := estimate(x.ids[0])
+	x.api.failCreates(http.StatusBadRequest)
+	logs := captureLogs(t)
+
+	x.tick(t, 0)
+	if got := procSummary.Status().DayTokens; got != est0 {
+		t.Errorf("after a failed send: day tokens %d, want its estimate %d", got, est0)
+	}
+	if got := storedDayTokens(t, day); got != est0 {
+		t.Errorf("after a failed send: stored day tokens %d, want %d", got, est0)
+	}
+	if n := sends(x.ids[0]); n != 1 {
+		t.Errorf("after a failed send: a0 has %d sends, want 1", n)
+	}
+
+	x.tick(t, time.Hour)
+	if q := queuedIDs(t); len(q) != 0 {
+		t.Errorf("unsent %v after a second failed send, want a0 dropped", q)
+	}
+	if got := procSummary.Status().DayTokens; got != 2*est0 {
+		t.Errorf("after two failed sends: day tokens %d, want %d", got, 2*est0)
+	}
+	if logLine(logs, "level=INFO", "summary queue rows dropped: sent the most times allowed", "dropped=1") == "" {
+		t.Errorf("no INFO line for the dropped row:\n%s", logs)
+	}
+
+	x.api.failCreates(0)
+	bravo := putQueued(t, x.feed, x.now.Unix(), "Bravo")[0]
+	est1 := estimate(bravo)
+	storeSQL(t, `CREATE TRIGGER refuse_batch BEFORE INSERT ON ai_batches BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	x.tick(t, 2*time.Hour)
+	storeSQL(t, `DROP TRIGGER refuse_batch`)
+	if !x.api.asked("/v1/messages/batches/msgbatch_1/cancel") {
+		t.Errorf("the API got no cancel of msgbatch_1: %v", x.api.requests())
+	}
+	if got := procSummary.Status().DayTokens; got != 2*est0+est1 {
+		t.Errorf("after an unrecorded send: day tokens %d, want %d", got, 2*est0+est1)
+	}
+	if got := storedDayTokens(t, day); got != 2*est0+est1 {
+		t.Errorf("after an unrecorded send: stored day tokens %d, want %d", got, 2*est0+est1)
+	}
+	if n := sends(bravo); n != 1 {
+		t.Errorf("after an unrecorded send: its row has %d sends, want 1", n)
+	}
+	if logLine(logs, "level=WARN", "summary batch sent but not recorded", "batch=msgbatch_1", fmt.Sprintf("tokens=%d", est1)) == "" {
+		t.Errorf("no WARN for the unrecorded batch:\n%s", logs)
+	}
+}
+
 // drr serve runs the batcher, and its shutdown returns only once the
 // batcher's goroutine has: the startup tick receives an ended batch (its
 // tokens counted and saved), then its send is held at the API; SIGTERM cuts
@@ -1263,7 +1343,9 @@ func TestSummaryBatchForeignCustomID(t *testing.T) {
 
 // A send the API refuses WARNs once and counts for the pace like
 // a sent batch: no attempt 5 minutes on, one at the interval (no second WARN
-// for the same error), and the rows go once the API takes them.
+// for the same error), and the rows go once the API takes them. Each refused
+// send counts as one of its rows' sends (TestSummaryBatchFailedSendCounts), so
+// a0, refused twice, is dropped, and a1, queued after the first, goes.
 func TestSummaryBatchSendErrorPaces(t *testing.T) {
 	x := newBatchFixture(t, nil, "Alpha")
 	x.api.failCreates(http.StatusBadRequest)
@@ -1276,6 +1358,7 @@ func TestSummaryBatchSendErrorPaces(t *testing.T) {
 	if logLine(logs, "level=WARN", "summary batch not sent", "articles=1") == "" {
 		t.Errorf("no WARN for the refused send:\n%s", logs)
 	}
+	putQueued(t, x.feed, x.now.Unix(), "Bravo")
 
 	x.tick(t, 5*time.Minute)
 	if n := x.api.tried(); n != 1 {
@@ -1291,8 +1374,8 @@ func TestSummaryBatchSendErrorPaces(t *testing.T) {
 
 	x.api.failCreates(0)
 	x.tick(t, 2*time.Hour)
-	if c := x.api.created(); len(c) != 1 || !slices.Equal(c[0].customIDs(), []string{"a0"}) {
-		t.Errorf("creates %+v, want one of a0", c)
+	if c := x.api.created(); len(c) != 1 || !slices.Equal(c[0].customIDs(), []string{"a1"}) {
+		t.Errorf("creates %+v, want one of a1", c)
 	}
 	if q := queuedIDs(t); len(q) != 0 {
 		t.Errorf("unsent %v, want none", q)

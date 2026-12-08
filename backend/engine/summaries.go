@@ -26,8 +26,12 @@ WHERE batch IS NULL AND article_id IN (SELECT value FROM json_each(?2)) RETURNIN
 	batchMembersSQL   = `SELECT article_id, feed_id, queued_at, sends FROM summary_queue WHERE batch = ? ORDER BY queued_at, article_id`
 	requeueSummarySQL = `UPDATE summary_queue SET batch = NULL
 WHERE batch = ?1 AND article_id IN (SELECT value FROM json_each(?2)) AND sends < ?3`
-	dropMembersSQL   = `DELETE FROM summary_queue WHERE batch = ? AND article_id IN (SELECT value FROM json_each(?))`
-	dropUnsentSQL    = `DELETE FROM summary_queue WHERE batch IS NULL AND article_id IN (SELECT value FROM json_each(?))`
+	dropMembersSQL = `DELETE FROM summary_queue WHERE batch = ? AND article_id IN (SELECT value FROM json_each(?))`
+	dropUnsentSQL  = `DELETE FROM summary_queue WHERE batch IS NULL AND article_id IN (SELECT value FROM json_each(?))`
+	// countSendSQL counts a send on the unsent rows ?1 names, and
+	// dropSpentSQL drops those of them sent ?2 times (CountFailedSend).
+	countSendSQL     = `UPDATE summary_queue SET sends = sends + 1 WHERE batch IS NULL AND article_id IN (SELECT value FROM json_each(?))`
+	dropSpentSQL     = `DELETE FROM summary_queue WHERE batch IS NULL AND article_id IN (SELECT value FROM json_each(?1)) AND sends >= ?2`
 	pruneGoneSQL     = `DELETE FROM summary_queue WHERE batch IS NULL AND article_id NOT IN (SELECT id FROM articles)`
 	pruneUntickedSQL = `DELETE FROM summary_queue WHERE batch IS NULL AND feed_id NOT IN (SELECT id FROM feeds WHERE sm <> 0)`
 	pruneAgedSQL     = `DELETE FROM summary_queue WHERE batch IS NULL AND queued_at < ?`
@@ -178,6 +182,22 @@ func (t *Tx) DropUnsentSummaries(ctx context.Context, ids []int64) (int, error) 
 		return 0, err
 	}
 	return t.execCount(ctx, dropUnsentSQL, jsonInts(ids))
+}
+
+// CountFailedSend counts one send on the unsent rows among ids, those of a
+// send that failed or that the ledger could not record, which the API may
+// have made and billed all the same, and deletes those it brings to
+// maxSends: a row is sent at most maxSends times, whatever sent it back
+// (D158). A row in a batch stays.
+func (t *Tx) CountFailedSend(ctx context.Context, ids []int64, maxSends int) (dropped int, err error) {
+	if err := t.mustWrite(); err != nil {
+		return 0, err
+	}
+	list := jsonInts(ids)
+	if _, err := t.tx.ExecContext(ctx, countSendSQL, list); err != nil {
+		return 0, err
+	}
+	return t.execCount(ctx, dropSpentSQL, list, maxSends)
 }
 
 // CloseBatch deletes the ledger row; the rows still in the batch are
