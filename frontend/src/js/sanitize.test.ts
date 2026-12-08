@@ -388,6 +388,28 @@ describe("sanitizeHtml content mechanics", () => {
       expect(h2.hasAttribute("class")).toBe(false)
       expect(h2.hasAttribute("id")).toBe(false)
    })
+
+   // A throw here is not caught inside the sanitizer: the article would
+   // never render, and Retry would fail the same way.
+   it("demotes an h1 of more children than one call can take as arguments", () => {
+      const n = 200_000
+      const c = sanitizeFragment(`<h1>a${"<wbr>".repeat(n)}b</h1>`)
+      expect(c.querySelector("h1")).toBeNull()
+      const h2 = c.querySelector("h2")!
+      expect(h2.childNodes.length).toBe(n + 2)
+      expect(h2.textContent).toBe("ab")
+   })
+
+   it("demotes an h1 carrying an attribute name the DOM refuses, dropping that attribute", () => {
+      // The HTML parser admits `=x` as an attribute name; setAttribute throws
+      // InvalidCharacterError on it (possible on a pipe without #sanitize).
+      const c = frag('<h1 =x="1" id="lede">t</h1>')
+      expect(c.querySelector("h1")).toBeNull()
+      const h2 = c.querySelector("h2")!
+      expect(h2.textContent).toBe("t")
+      expect(h2.getAttribute("id")).toBe("lede")
+      expect([...h2.attributes].map((a) => a.name)).toEqual(["id"])
+   })
 })
 
 // PACK_BASE is the page origin's root (base.ts) — jsdom's http://localhost:3000/

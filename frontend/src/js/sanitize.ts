@@ -261,10 +261,19 @@ export function sanitizeFragment(html: string, base: URL = PACK_BASE): DocumentF
    // moves on screen. Done BEFORE the attribute walk (a static NodeList, so
    // replacing as we go is safe) — the copied attributes then get sanitized with
    // everything else, and the TreeWalker never has its current node yanked.
+   // Neither copy may throw, since nothing here catches it and the article
+   // would never render: an attribute name the parser admits but setAttribute
+   // refuses (`<h1 =x>`) is skipped, and the children move one at a time (a
+   // spread into one call throws past ~150k of them).
    for (const h1 of tmpl.content.querySelectorAll("h1")) {
       const h2 = document.createElement("h2")
-      for (const a of h1.attributes) h2.setAttribute(a.name, a.value)
-      h2.replaceChildren(...h1.childNodes)
+      for (const a of h1.attributes)
+         try {
+            h2.setAttribute(a.name, a.value)
+         } catch {
+            // InvalidCharacterError: an attribute no element could carry.
+         }
+      while (h1.firstChild) h2.append(h1.firstChild)
       h1.replaceWith(h2)
    }
    const walker = document.createTreeWalker(tmpl.content, NodeFilter.SHOW_ELEMENT)
