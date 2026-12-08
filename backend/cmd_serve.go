@@ -280,10 +280,24 @@ func forbid(w http.ResponseWriter, msg string) {
 // loopback Host. Neither check can tell the reader's own calls from a
 // request markup made the browser send on the same origin (an <img src>, a
 // form post); fetchOnly refuses those on /api/* by their fetch metadata.
+//
+// The Origin rule takes a loopback Origin on any port (srr's guard, kept for
+// a browser without fetch metadata on `make dev-fe`'s Parcel page), so a page
+// on another loopback port passes it. A write is therefore also refused when
+// the browser labels it another site's (D227): another port
+// of localhost is same-site, any other host cross-site, where the reader's own
+// calls, the dev proxy's included, are same-origin. A client that is no
+// browser (curl, an MCP client, the tests) sends no Sec-Fetch-Site; a GET or
+// HEAD has no side effect (spec §2.6 item 3).
 func hostGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r.Host) {
 			forbid(w, "forbidden: non-loopback Host")
+			return
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); (site == "cross-site" || site == "same-site") &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead {
+			forbid(w, "forbidden: a write from another site's page")
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {

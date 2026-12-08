@@ -322,7 +322,10 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 - **The security baseline** (spec §2.6): every route requires a loopback `Host`; `/api/*` accepts
   only `fetch()`-shaped requests (the one exception is a `document` navigation to
   `GET /api/export`); no GET has a side effect; JSON bodies must be `application/json` and exactly
-  one value. `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
+  one value. The Origin rule takes a loopback Origin on any port, so `hostGuard` also refuses a
+  write whose `Sec-Fetch-Site` is `same-site` or `cross-site` (D227), and
+  `POST /api/import`, the one write with a body that is not JSON, takes only `application/xml` or
+  `text/xml` (415; 413 over the cap). `decodeJSON` reads them with `encoding/json/v2` (D95): a member named twice or invalid
   UTF-8 is a 400, and names match their fields exactly; an unknown member is ignored unless the
   route passes `json.RejectUnknownMembers(true)`, as `putCategory` does (D139);
   `drr feed apply` and `feed edit` decode their documents the same way. Every other read and write

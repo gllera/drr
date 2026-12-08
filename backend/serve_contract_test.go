@@ -1272,3 +1272,81 @@ func TestServeContractConfigRoutes(t *testing.T) {
 		t.Errorf("feed 0's tag %q after the reader's apply, want world", f.Tag)
 	}
 }
+
+// D227: the Origin rule takes a loopback Origin on any port,
+// so a page on another loopback port (same-site to the browser) passed it,
+// and the three writes that take no JSON body were simple requests such a
+// page sends with no CORS preflight. A write whose Sec-Fetch-Site says
+// same-site or cross-site is refused on every route, POST /api/import takes
+// only an XML body (415 otherwise, as a browser predating fetch metadata
+// could still send one) and answers a body over the cap 413, and nothing
+// the refused requests carried is stored. Reads keep the Origin rule alone.
+// The reader's own shapes pass: through the production proxy, through `make
+// dev-fe`'s Parcel proxy (an Origin on another loopback port, same-origin),
+// and from a client that sends no fetch metadata.
+func TestServeRefusesWritesFromAnotherSite(t *testing.T) {
+	setupTestDB(t)
+	stubPassthroughResolve(t)
+	const opml = `<opml version="2.0"><body><outline text="Evil" type="rss" xmlUrl="https://evil.example.com/feed"/></body></opml>`
+	send := func(method, target, contentType, body string, header map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		return contractReq{method, target, contentType, body, header}.do(t, newMux())
+	}
+	page := func(origin, site string) map[string]string {
+		return map[string]string{"Origin": origin, "Sec-Fetch-Site": site, "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"}
+	}
+	before := stateTag(t)
+	for _, w := range []struct{ method, target, contentType, body string }{
+		{"POST", "/api/import", "text/plain", "x=" + opml}, // the reviewer's request
+		{"POST", "/api/import", "application/xml", opml},
+		{"POST", "/api/fetch", "", ""},
+		{"POST", "/api/store/check", "", ""},
+		{"PUT", "/api/recipes/evil", "application/json", `{"pipe":["#sanitize"]}`},
+	} {
+		for _, h := range []map[string]string{
+			page("http://localhost:3000", "same-site"),
+			page("http://127.0.0.1:3000", "cross-site"),
+			page("https://evil.example.com", "cross-site"),
+		} {
+			if rec := send(w.method, w.target, w.contentType, w.body, h); rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s (%s) from %s, %s = %d, want 403 (%s)", w.method, w.target, w.contentType, h["Origin"], h["Sec-Fetch-Site"], rec.Code, rec.Body)
+			}
+		}
+	}
+	for _, ct := range []string{"", "text/plain", "text/plain;charset=UTF-8", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "application/json"} {
+		rec := send("POST", "/api/import", ct, "x="+opml, map[string]string{"Origin": "http://localhost:3000"})
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("POST /api/import with Content-Type %q = %d, want 415 (%s)", ct, rec.Code, rec.Body)
+		}
+	}
+	if rec := send("POST", "/api/import", "application/xml", opml+strings.Repeat(" ", maxRequestBody), nil); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST /api/import over the cap = %d, want 413 (%.200s)", rec.Code, rec.Body)
+	}
+	if after := stateTag(t); after != before {
+		t.Fatalf("a refused request wrote: state ETag %s, was %s", after, before)
+	}
+	if rec := send("GET", "/api/state", "", "", page("http://localhost:3000", "same-site")); rec.Code != http.StatusOK {
+		t.Errorf("GET /api/state from another loopback port = %d, want 200", rec.Code)
+	}
+
+	for name, h := range map[string]map[string]string{
+		"the dev proxy":        page("http://localhost:1234", "same-origin"),
+		"the production proxy": page("https://drr.example.com", "same-origin"),
+		"no fetch metadata":    nil,
+	} {
+		for _, ct := range []string{"application/xml", "text/xml", "application/xml; charset=utf-8"} {
+			if rec := send("POST", "/api/import?dry_run=1", ct, opml, h); rec.Code != http.StatusOK {
+				t.Errorf("%s: POST /api/import?dry_run=1 (%s) = %d, want 200 (%s)", name, ct, rec.Code, rec.Body)
+			}
+		}
+		if rec := send("POST", "/api/store/check", "", "", h); rec.Code != http.StatusOK {
+			t.Errorf("%s: POST /api/store/check = %d, want 200 (%s)", name, rec.Code, rec.Body)
+		}
+	}
+	if rec := send("POST", "/api/import", "application/xml", opml, page("http://localhost:1234", "same-origin")); rec.Code != http.StatusOK {
+		t.Fatalf("the dev proxy's import = %d, want 200 (%s)", rec.Code, rec.Body)
+	}
+	if stateTag(t) == before {
+		t.Error("the dev proxy's import stored nothing")
+	}
+}

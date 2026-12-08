@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -167,10 +169,23 @@ func handleStoreCheck(w http.ResponseWriter, r *http.Request) {
 // The webui only calls the dry run — its review sheet commits the operator's
 // selection via POST /api/feeds/apply — but the commit path stays for direct
 // API users wanting the one-shot import-all behavior.
+//
+// The body must be labelled XML, as the reader labels it: an unlabelled or
+// text/plain body is what a page of another origin can send with no CORS
+// preflight (D227), so it is a 415, and a body over the cap
+// is a 413, as decodeJSON answers.
 func handleImport(w http.ResponseWriter, r *http.Request) {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || (mt != "application/xml" && mt != "text/xml") {
+		writeErrStatus(w, http.StatusUnsupportedMediaType, "request body must be Content-Type: application/xml or text/xml")
+		return
+	}
 	q := r.URL.Query()
 	dryRun := q.Get("dry_run") == "1"
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		writeErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20))
+		return
+	}
 	if err != nil {
 		writeErr(w, r, err)
 		return
