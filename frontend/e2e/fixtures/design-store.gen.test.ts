@@ -266,15 +266,21 @@ describe("design fixture data dir", () => {
          return rss(title, items)
       }
       const feeds = await feedServer({
+         // The three items of 20 to 26 hours fill the list below the deal, so the
+         // right-to-left article, the oldest, sits below the fold of the desktop
+         // reader-summary shot, the README's screenshot.
          "/tech.xml": feed("/tech.xml", "Tech Daily", [
             { title: "Compilers are back", body: "<p>Body one.</p>", guid: "t1", ageH: 5 },
             { title: LONG_TITLE, body: "<p>Long.</p>", guid: "t2", ageH: 4 },
+            { title: "A field guide to flaky tests", body: "<p>Flaky.</p>", guid: "t3", ageH: 22 },
          ]),
          "/news.xml": feed("/news.xml", "World News", [
             { title: "Election results", body: "<p>News.</p>", guid: "n1", ageH: 2 },
+            { title: "Markets steady after the rate decision", body: "<p>Markets.</p>", guid: "n2", ageH: 20 },
          ]),
          "/food.xml": feed("/food.xml", "Cooking Weekly", [
             { title: "Best bread", body: "<p>Bread.</p>", guid: "f1", ageH: 10 },
+            { title: "Weeknight lentil soup", body: "<p>Soup.</p>", guid: "f2", ageH: 26 },
          ]),
          "/deal.png": { body: gradientPng(640, 480), type: "image/png" },
          "/lead.png": { body: gradientPng(960, 540), type: "image/png" },
@@ -293,7 +299,7 @@ describe("design fixture data dir", () => {
          "/longreads.xml",
          feed("/longreads.xml", "Long Reads", [
             { title: RICH_TITLE, body: richBody(`${feeds.url}/lead.png`), guid: "l1", ageH: 6 },
-            { title: RTL_TITLE, body: RTL_BODY, guid: "l2", ageH: 9 },
+            { title: RTL_TITLE, body: RTL_BODY, guid: "l2", ageH: 30 },
             { title: SUMMARY_TITLE, body: summaryOriginal(`${feeds.url}/lead.png`), guid: "l3", ageH: 12 },
          ]),
       )
@@ -391,8 +397,9 @@ describe("design fixture data dir", () => {
          const listAges = first.cards.map((c) => ageOf.get(c.t))
          expect(listAges.every((a) => a !== undefined)).toBe(true)
          expect(listAges).toEqual([...listAges].sort((a, b) => a! - b!))
-         expect(first.cards).toHaveLength(9)
-         expect(cards).toHaveLength(8) // the gone feed's one article left with it
+         expect(first.cards).toHaveLength(12)
+         expect(cards).toHaveLength(11) // the gone feed's one article left with it
+         expect(cards.findIndex((c) => c.t === RTL_TITLE)).toBe(cards.length - 1) // the oldest, under the fold
          expect(cards.some((c) => c.f === Number(goneId))).toBe(false)
          expect(st.last_id).toBeGreaterThan(cards.length - 1) // the gap: more ids allocated than articles left
          expect(ferrToken).toBeTypeOf("string")
