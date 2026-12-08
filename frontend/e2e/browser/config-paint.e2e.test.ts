@@ -10,7 +10,7 @@
 // color, and leaves the indentation out (the pixels the mark changes); every kind's color, in light,
 // dark and both high-contrast themes (emulated: the design harness has no Configuration state), is
 // not the body ink and is >=4.5:1 on the page and on the editor (punctuation aside); and the line
-// reader reads a 1,000-line live-shaped document in under 2 ms in Chrome.
+// reader reads a 1,000-line live-shaped document in under 2 ms in Chrome (6 ms on a CI runner, D235).
 //
 // The mark's case paints its own editor (mountEditor) with the paint module (loadModule), so it can
 // set marks; the section's own paint has no marks until the live check feeds them.
@@ -745,7 +745,10 @@ describe("browser: the configuration editor's colors (D214)", () => {
             }
             return out.sort((a, b) => a - b)
          }, text)
-         expect((runs[9] + runs[10]) / 2).toBeLessThan(2) // the median of 20
+         // 2 ms in the merge gate, which runs locally. A CI runner (CI set, as GitHub Actions sets
+         // it) measured the same scan about 3 times slower, so there the budget is 6 ms (D235).
+         const budget = process.env.CI ? 6 : 2
+         expect((runs[9] + runs[10]) / 2).toBeLessThan(budget) // the median of 20
       } finally {
          await close()
       }
