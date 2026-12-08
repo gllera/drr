@@ -240,7 +240,7 @@ func callAs[T any](t *testing.T, cs *mcp.ClientSession, name string, args map[st
 // listing's newest article and skipped the news article ingested before it.
 func TestMCPCheckpointWorkflowSkipsNothing(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	news := &Feed{Title: "News", URL: "https://example.com/news", Tag: "news"}
 	chat := &Feed{Title: "Chat", URL: "https://example.com/chat", Tag: "chat"}
 	seedFeed(t, db, news)

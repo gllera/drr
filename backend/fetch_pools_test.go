@@ -77,6 +77,7 @@ func TestProbeBufSizing(t *testing.T) {
 // Every subscribe-time probe goes through ONE client, so an import's parallel
 // probes share its connection pool instead of leaking a transport each.
 func TestResolveClientShared(t *testing.T) {
+	testGlobals(t, Globals{})
 	c := resolveClient()
 	if c == nil {
 		t.Fatal("resolveClient returned nil")

@@ -919,6 +919,7 @@ template: |
 // writes and runs beside it.
 func TestAIStepRefusesSummaryTransform(t *testing.T) {
 	db, _ := setupTestDB(t)
+	stubPassthroughResolve(t)
 	allowLoopback(t)
 	putTransform(t, "summary", summaryTestSpec)
 	putTransform(t, "deals", aiTestSpec)

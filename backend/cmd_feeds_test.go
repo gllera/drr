@@ -46,9 +46,11 @@ func stubResolve(t *testing.T, fn func(context.Context, string) (string, error))
 
 // stubPassthroughResolve makes subscribe-time discovery an offline no-op (URL
 // stored verbatim), so cmd tests that aren't about resolution never hit the
-// network. Installed by the setup helpers; resolution tests override it.
-func stubPassthroughResolve() {
-	resolveFeedURL = func(_ context.Context, rawURL string) (string, error) { return rawURL, nil }
+// network. Installed by the setup helpers; resolution tests override it. The
+// stub is undone when the test ends, so a test that needs it installs it.
+func stubPassthroughResolve(t *testing.T) {
+	t.Helper()
+	stubResolve(t, func(_ context.Context, rawURL string) (string, error) { return rawURL, nil })
 }
 
 // feed add stores the discovered feed URL when subscribe-time discovery
@@ -200,7 +202,7 @@ func setupEmptyDB(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	testGlobals(t, Globals{Store: dir})
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 }
 
 func TestFeedAddCreates(t *testing.T) {

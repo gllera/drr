@@ -19,7 +19,7 @@ const d4Msg = "a feed with this URL already exists (id 0)"
 func d4Store(t *testing.T) (u0, u1 string) {
 	t.Helper()
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	u0, u1 = "https://a.example.com/feed", "https://b.example.com/feed"
 	seedFeed(t, db, &Feed{Title: "A", URL: u0})
 	seedFeed(t, db, &Feed{Title: "B", URL: u1})

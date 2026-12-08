@@ -75,7 +75,7 @@ func (hr hostRun) args(m map[string]any) map[string]any {
 func storeHostRun(t *testing.T, axis string) (*testDB, hostRun) {
 	t.Helper()
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	allowLoopback(t)
 	setSecretScopeFixture(t)
 	ingest, step, ingestSaw, stepSaw := scopeEcho(t)
@@ -363,7 +363,7 @@ func TestHostOf(t *testing.T) {
 // not.
 func TestRemoteHostTriplesCheckedOneByOne(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	setSecretScopeFixture(t)
 	ingest, _, _, _ := scopeEcho(t)
 	storeGrant(t, "tgr", []string{"tg"}, ingest)
@@ -389,7 +389,7 @@ func TestRemoteHostTriplesCheckedOneByOne(t *testing.T) {
 // tied to hosts: over HTTP it reaches any host.
 func TestRemoteUngrantedRunsReachAnyHost(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	setSecretScopeFixture(t)
 	ingest, _, ingestSaw, _ := scopeEcho(t)
 	storeCommands(t, "plain", ingest) // the store's default grants none

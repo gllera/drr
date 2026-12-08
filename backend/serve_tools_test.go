@@ -227,7 +227,7 @@ func TestResolveInvalidURL(t *testing.T) {
 
 func TestServeExportImportRoundTrip(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed", Tag: "news"})
 
 	exp := doReq(t, newMux(), "GET", "/api/export", "")
@@ -241,7 +241,7 @@ func TestServeExportImportRoundTrip(t *testing.T) {
 
 	// Fresh store; import the exported OPML.
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	imp := doRawReq(t, newMux(), "POST", "/api/import", "application/xml", opml)
 	if imp.Code != http.StatusOK {
 		t.Fatalf("import = %d (%s)", imp.Code, imp.Body)
@@ -254,7 +254,7 @@ func TestServeExportImportRoundTrip(t *testing.T) {
 
 func TestHandleImportTagOverrideSkipsGroupResolution(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve() // keep the feed (else it lands in skipped, tagless)
+	stubPassthroughResolve(t) // keep the feed (else it lands in skipped, tagless)
 	// A numeric-only folder name ("2024") makes resolveTag/normalizeGroupName error;
 	// a ?tag= override must skip that resolution (the CLI -g does).
 	opml := `<opml version="2.0"><body><outline text="2024">` +
@@ -347,7 +347,7 @@ func TestSetStoreDedupRejectsNegative(t *testing.T) {
 // (OPML, the default, drops every processing field).
 func TestServeExportJSONFormat(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Alpha", URL: "https://a.example/feed", Tag: "news", ExpireDays: 30, DedupTitle: true})
 
 	res := doReq(t, newMux(), "GET", "/api/export?format=json", "")

@@ -12,7 +12,7 @@ import (
 
 func TestCreateFeed(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	body := `{"title":"New","url":"https://n.example/feed","tag":"news"}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusOK {
@@ -35,7 +35,7 @@ func TestCreateFeed(t *testing.T) {
 
 func TestCreateFeedBadRecipe(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	body := `{"title":"X","url":"https://x.example/feed","recipe":"nope"}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusBadRequest {
@@ -45,7 +45,7 @@ func TestCreateFeedBadRecipe(t *testing.T) {
 
 func TestCreateFeedLockContention(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	// Hold the store the way another drr process would.
 	holdStoreLock(t)
 	body := `{"title":"X","url":"https://x.example/feed"}`
@@ -80,7 +80,7 @@ func TestCreateFeedProbesOutsideLock(t *testing.T) {
 
 func TestUpdateFeedPreservesStateOnSameURL(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", FailStreak: 3, FetchError: "x"})
 
 	body := `{"title":"Renamed","url":"https://u.example/feed","tag":"news"}`
@@ -109,7 +109,7 @@ func TestUpdateFeedPreservesStateOnSameURL(t *testing.T) {
 
 func TestUpdateFeedResetsStateOnNewURL(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", FailStreak: 3, FetchError: "x"})
 
 	body := `{"title":"Old","url":"https://v.example/feed"}`
@@ -195,7 +195,7 @@ func TestDeleteFeedNotFound(t *testing.T) {
 // DELETE's not-found; only DELETE's 404 was previously covered).
 func TestUpdateFeedNotFound(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/999",
 		`{"title":"X","url":"https://x.example/feed"}`)
 	if rec.Code != http.StatusNotFound {
@@ -218,7 +218,7 @@ func TestPathIDNonNumeric(t *testing.T) {
 // so this exercises saveFeed's own guard, not validateFeedFields.
 func TestCreateFeedRequiresTitle(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	rec := doReq(t, newMux(), "POST", "/api/feeds", `{"url":"https://x.example/feed"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (%s)", rec.Code, rec.Body)
@@ -232,7 +232,7 @@ func TestCreateFeedRequiresTitle(t *testing.T) {
 // saveFeed's guard refuses that too (400), and the stored title stays.
 func TestUpdateFeedRequiresTitle(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Keep", URL: "https://x.example/feed"})
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0", `{"url":"https://x.example/feed"}`)
 	if rec.Code != http.StatusBadRequest {
@@ -336,7 +336,7 @@ func TestServeFeedSaveRoundTripsNoTitle(t *testing.T) {
 // cleared.
 func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 	// Over HTTP a feed may only name a stored command (D114): the CLI's path stores it first.
 	storeCommands(t, "held", "my-fetcher")
@@ -392,7 +392,7 @@ func TestServeFeedSaveRoundTripsIngestPipe(t *testing.T) {
 // as a recipe pipe (400, nothing stored).
 func TestServeFeedSaveRejectsBadPipeToken(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	body := `{"title":"X","url":"https://x.example/feed","pipe":["#sanitise"]}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusBadRequest {
@@ -402,7 +402,7 @@ func TestServeFeedSaveRejectsBadPipeToken(t *testing.T) {
 
 func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed"})
 
 	// expire_days is writable; content_bytes is server-owned (like error) — a
@@ -427,7 +427,7 @@ func TestServeFeedExpireDaysRoundTrip(t *testing.T) {
 
 func TestServeFeedSaveOmittedExpireDaysZeroes(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Old", URL: "https://u.example/feed", ExpireDays: 30})
 
 	// Full-replace semantics: a body omitting expire_days clears it — the
@@ -477,7 +477,7 @@ func TestFeedListViewEmitsDedup(t *testing.T) {
 // them (mirrors TestServeFeedSaveRoundTripsIngestPipe / …OmittedExpireDaysZeroes).
 func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
@@ -529,7 +529,7 @@ func TestServeFeedSaveRoundTripsDedup(t *testing.T) {
 // the URL probe, like a bad pipe token.
 func TestServeFeedSaveRejectsBadDedupDays(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	body := `{"title":"X","url":"https://x.example/feed","dedup_days":-2}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusBadRequest {
@@ -542,7 +542,7 @@ func TestServeFeedSaveRejectsBadDedupDays(t *testing.T) {
 // modal must always send the field (mirrors TestServeFeedSaveRoundTripsDedup).
 func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
@@ -594,7 +594,7 @@ func TestServeFeedSaveRoundTripsSecrets(t *testing.T) {
 // forbids '.' there) — rejected offline (400), like a bad pipe token.
 func TestServeFeedSaveRejectsDottedSecretScope(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	body := `{"title":"X","url":"https://x.example/feed","secrets":["a.b"]}`
 	rec := doReq(t, newMux(), "POST", "/api/feeds", body)
 	if rec.Code != http.StatusBadRequest {
@@ -606,7 +606,7 @@ func TestServeFeedSaveRejectsDottedSecretScope(t *testing.T) {
 // ceiling with a 400, writing nothing.
 func TestServeFeedSaveCheckMinutes(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 	stored := func() int {
 		t.Helper()
@@ -643,7 +643,7 @@ func TestServeFeedSaveCheckMinutes(t *testing.T) {
 // D156: the admin API round-trips summarize; a body without it resets it.
 func TestServeFeedSaveSummarize(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "Chan", URL: "https://t.example.com/feed"})
 	rec := doReq(t, newMux(), "PUT", "/api/feeds/0",
 		`{"title":"Chan","url":"https://t.example.com/feed","summarize":true}`)
@@ -659,7 +659,7 @@ func TestServeFeedSaveSummarize(t *testing.T) {
 // A title of only spaces is no title either (D218 B6).
 func TestCreateFeedRefusesBlankTitle(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	rec := doReq(t, newMux(), "POST", "/api/feeds", `{"title":"  ","url":"https://x.example/feed"}`)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "title required") {
 		t.Fatalf("status = %d, body = %s, want 400 with 'title required'", rec.Code, rec.Body)

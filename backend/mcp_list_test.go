@@ -101,7 +101,7 @@ func TestMCPListArticlesExcludeRefusesUnknown(t *testing.T) {
 
 func TestMCPListArticlesExcerpt(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "Chat", URL: "https://c.example/f", Tag: "chat"}
 	seedFeed(t, db, f)
 	putArticles(t, &Item{Feed: f, Title: "", Content: `<p>Hello <a href="https://x.example/">brave</a>   new</p><p>world</p>`, Link: "l"})
@@ -141,7 +141,7 @@ func TestMCPListArticlesExcerpt(t *testing.T) {
 func bigArticles(t *testing.T, n, textBytes int) {
 	t.Helper()
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "Big", URL: "https://b.example/f", Tag: "big"}
 	seedFeed(t, db, f)
 	body := "<p>" + strings.Repeat("word ", textBytes/5) + "</p>"
@@ -345,7 +345,7 @@ func TestMCPListArticlesCategory(t *testing.T) {
 // TestListExcerptPrefersSummary pins the excerpt source rule (D156).
 func TestListExcerptPrefersSummary(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "Chat", URL: "https://c.example/f", Tag: "chat"}
 	seedFeed(t, db, f)
 	putSummarized(t, f, `<p>Long original body</p>`, `<p>Card <i>opening</i></p>`)

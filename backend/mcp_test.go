@@ -36,7 +36,7 @@ import (
 func mcpTestStore(t *testing.T) (*testDB, *Feed, *Feed) {
 	t.Helper()
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f0 := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	f1 := &Feed{Title: "Tech feed", URL: "https://t.example/f", Tag: "tech"}
 	seedFeed(t, db, f0)
@@ -67,7 +67,7 @@ func mcpTitles(out listArticlesOut) []string {
 // version (which is how a client tells which drr it is talking to).
 func TestMCPOverviewCarriesVitalsAndVersion(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	broken := &Feed{
 		Title:      "Broken feed",
 		URL:        "https://b.example/f",
@@ -250,7 +250,7 @@ func TestMCPListArticlesBadTimeBound(t *testing.T) {
 // the GUI's full-replace save, where an omitted field means "clear it".
 func TestMCPUpdateFeedMergesOnAbsent(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 
 	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{
 		Title:      "News",
@@ -319,7 +319,7 @@ func TestMCPUpdateFeedMergesOnAbsent(t *testing.T) {
 // keeps the stored grant, an explicit empty array clears it.
 func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 
 	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{
 		Title:   "News",
@@ -358,7 +358,7 @@ func TestMCPUpdateFeedSecretsMergeAndClear(t *testing.T) {
 // as), so every other edit of such a feed still goes through.
 func TestMCPFeedToolsTitleRule(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{URL: "https://t.example.com/feed"})
 
 	_, _, err := mcpAddFeed(ctx, nil, addFeedIn{URL: "https://n.example/feed"})
@@ -388,7 +388,7 @@ func TestMCPFeedToolsTitleRule(t *testing.T) {
 // so it has to see which one was wrong.
 func TestMCPUnknownFeedID(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 
 	_, _, err := mcpUpdateFeed(ctx, nil, updateFeedIn{ID: 4242, Title: new("x")})
 	wantErr(t, err, "feed id 4242 not found")
@@ -405,7 +405,7 @@ func TestMCPUnknownFeedID(t *testing.T) {
 // mirror of the admin API's 409 contract.
 func TestMCPFetchStoreBusy(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 
 	// Hold the store the way another drr PROCESS would (holdStoreLock).
 	holdStoreLock(t)
@@ -518,7 +518,7 @@ func rawJSON(t *testing.T, v any) string {
 // sees is the same registry `drr mcp` serves.
 func TestMCPInMemorySession(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"})
 	cs := mcpSession(t)
 
@@ -1021,7 +1021,7 @@ func TestMCPToolErrLogsPassthroughOnly(t *testing.T) {
 // on an explicit 0 and refuses a value past the ceiling.
 func TestMCPFeedCheckMinutes(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{Title: "N", URL: "https://n.example/feed", CheckMinutes: 60})
 	if err != nil {
 		t.Fatalf("mcpAddFeed: %v", err)
@@ -1051,7 +1051,7 @@ func TestMCPFeedCheckMinutes(t *testing.T) {
 // D156: drr_update_feed stores summarize, shows it, and keeps it when absent.
 func TestMCPUpdateFeedSummarize(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	_, added, err := mcpAddFeed(ctx, nil, addFeedIn{Title: "N", URL: "https://n.example/feed"})
 	if err != nil {
 		t.Fatal(err)

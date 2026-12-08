@@ -95,7 +95,7 @@ func TestServeRoutesShellAndAPI(t *testing.T) {
 // decodeJSON runs before any DB scope, so a bad body never touches state.
 func TestServeMalformedJSONBodyRejected(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/api/feeds"},
 		{"PUT", "/api/recipes/x"},
@@ -115,7 +115,7 @@ func TestServeMalformedJSONBodyRejected(t *testing.T) {
 // or running a probe.
 func TestServeJSONBodyRequiresJSONContentType(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	marker := filepath.Join(t.TempDir(), "ran")
 	probe := probeBody(t, map[string]any{"url": "https://x.example/f", "ingest": "touch " + marker})
 	routes := []struct{ method, path, body string }{
@@ -179,7 +179,7 @@ func TestServeJSONContentTypeParametersAndCase(t *testing.T) {
 // route answers 400 instead, before touching the store or running a probe.
 func TestServeJSONBodyRejectsTrailingData(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	if rec := doReq(t, newMux(), "POST", "/api/feeds", `{"title":"Keep","url":"https://keep.example/feed"}`); rec.Code != http.StatusOK {
 		t.Fatalf("seed = %d (%s)", rec.Code, rec.Body)
 	}
@@ -219,7 +219,7 @@ func TestServeJSONBodyRejectsTrailingData(t *testing.T) {
 // on every JSON-body route.
 func TestServeJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	allowLoopback(t)
 	probe := probeBody(t, map[string]any{"url": rssServer(t)})
 	// Each pass creates feeds under its own URLs: a second create of one URL
@@ -250,7 +250,7 @@ func TestServeJSONBodyAllowsTrailingWhitespace(t *testing.T) {
 // a probe.
 func TestServeJSONBodyRejectsDuplicateNamesAndInvalidUTF8(t *testing.T) {
 	setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	if rec := doReq(t, newMux(), "POST", "/api/feeds", `{"title":"Keep","url":"https://keep.example/feed"}`); rec.Code != http.StatusOK {
 		t.Fatalf("seed = %d (%s)", rec.Code, rec.Body)
 	}

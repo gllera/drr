@@ -25,7 +25,7 @@ import (
 func articleTestStore(t *testing.T, items ...Item) *Feed {
 	t.Helper()
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "News feed", URL: "https://n.example/f", Tag: "news"}
 	seedFeed(t, db, f)
 	ptrs := make([]*Item, len(items))
@@ -161,7 +161,7 @@ func TestMCPGetArticleMaxCharsBounds(t *testing.T) {
 func TestMCPGetArticleMissingAndExpired(t *testing.T) {
 	db, _ := setupTestDB(t)
 	logs := captureSlog(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	keep := &Feed{Title: "Keep", URL: "https://k.example/f"}
 	gone := &Feed{Title: "Gone", URL: "https://g.example/f"}
 	seedFeed(t, db, keep)
@@ -261,7 +261,7 @@ func putSummarized(t *testing.T, f *Feed, content, summary string) {
 // TestGetArticleSummary pins drr_get_article's summary field (D156).
 func TestGetArticleSummary(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "F", URL: "https://n.example/f", Tag: "news"}
 	seedFeed(t, db, f)
 	putSummarized(t, f, `<p>Body</p>`, `<p>Short <b>card</b></p>`)

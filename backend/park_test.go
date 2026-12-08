@@ -69,7 +69,7 @@ func TestFeedHealthContentParked(t *testing.T) {
 // No write path records a cfg-<id> config-change checkpoint.
 func TestNoConfigCheckpoint(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	f := &Feed{Title: "A", URL: "https://example.com/f", Pipe: []string{"#default"}}
 	seedFeed(t, db, f)
 	putArticles(t, &Item{Feed: f, Title: "a0", Content: "x", Link: "https://example.com/a0"})

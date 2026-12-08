@@ -102,7 +102,7 @@ func TestAPIRefusesNewCommands(t *testing.T) {
 		for _, axis := range rt.axes {
 			t.Run(rt.name+"/"+axis, func(t *testing.T) {
 				db, _ := setupTestDB(t)
-				stubPassthroughResolve()
+				stubPassthroughResolve(t)
 				allowLoopback(t)
 				seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
 				ingest, step, ingestRan, stepRan := newCommands(t)
@@ -165,7 +165,7 @@ func TestAPIRefusesNewCommandsBeforeTheProbe(t *testing.T) {
 // over HTTP; and a feed's command already stored on that feed counts.
 func TestAPIResavesStoredCommands(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	ingest, step, _, _ := newCommands(t)
 	storeCommands(t, "r", "", "#sanitize", step)
 	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed", Ingest: ingest})
@@ -211,7 +211,7 @@ func TestImportCommitRefusesARemoteNewCommand(t *testing.T) {
 // and accept the same one once the CLI has stored it.
 func TestMCPOverHTTPRefusesNewCommands(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	allowLoopback(t)
 	rss := rssServer(t)
 	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
@@ -281,7 +281,7 @@ func TestMCPCommandToolsStateTheRule(t *testing.T) {
 // tools introduce a new command.
 func TestMCPOverStdioIntroducesCommands(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
 	ingest, step, ingestRan, _ := newCommands(t)
 	cs := mcpSessionOn(t, newMCPServer())
@@ -486,7 +486,7 @@ func TestAPIRefusesNewGrants(t *testing.T) {
 		for _, axis := range rt.axes {
 			t.Run(rt.name+"/"+axis, func(t *testing.T) {
 				db, _ := setupTestDB(t)
-				stubPassthroughResolve()
+				stubPassthroughResolve(t)
 				allowLoopback(t)
 				setSecretScopeFixture(t)
 				seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
@@ -562,7 +562,7 @@ func TestAPIRefusesNewGrantsBeforeTheProbe(t *testing.T) {
 // (D202).
 func TestAPIKeepsStoredGrants(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	allowLoopback(t)
 	setSecretScopeFixture(t)
 	rss := rssServer(t)
@@ -612,7 +612,7 @@ func TestAPIKeepsStoredGrants(t *testing.T) {
 // (D202).
 func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	setSecretScopeFixture(t)
 	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
 	ingest, _, ingestSaw, _ := scopeEcho(t)
@@ -664,7 +664,7 @@ func TestMCPOverHTTPRefusesNewGrants(t *testing.T) {
 // scope, each verb with a scope no run of the store pairs it with yet.
 func TestLocalCallersPairNewGrants(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	setSecretScopeFixture(t)
 	seedFeed(t, db, &Feed{Title: "T", URL: "https://t.example/feed"})
 	ingest, _, ingestSaw, _ := scopeEcho(t)
@@ -716,7 +716,7 @@ func TestLocalCallersPairNewGrants(t *testing.T) {
 // changes nothing, and the CLI, a local caller, stores it.
 func TestRemoteRefusesWideningTheDefaultRecipeGrant(t *testing.T) {
 	db, _ := setupTestDB(t)
-	stubPassthroughResolve()
+	stubPassthroughResolve(t)
 	setSecretScopeFixture(t)
 	ingest, _, ingestSaw, _ := scopeEcho(t)
 	// The feed names no recipe and runs a stored command; the default recipe
