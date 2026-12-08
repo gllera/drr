@@ -540,8 +540,9 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
 long flag; per-command flags nest under the command path (`serve: { addr: … }`). Precedence: CLI >
 env > YAML > default. The `secrets:` section is scoped (`secrets → <scope> → <NAME> → <value>`); a
 feed's resolved grant (feed, else recipe, else `default`) decides which scopes reach its external
-commands, and no grant means none (SEC5). `drr config` prints the resolved values with secrets
-masked. A key no flag reads is WARNed at startup on stderr, never refused (`unknownConfigKeys`
+commands, and no grant means none (SEC5). No command drr runs gets `$DRR_CONFIG_INLINE`, which may
+hold every scope (`mod.baseEnv`, D232). `drr config` prints the resolved values with
+secrets masked. A key no flag reads is WARNed at startup on stderr, never refused (`unknownConfigKeys`
 replays the resolver's lookups, D226).
 
 ## Tests

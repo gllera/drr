@@ -235,7 +235,9 @@ A scope reaches a command's environment only when the feed **grants** it: throug
 --secrets telegram`), resolved like the ingest and pipe axes (feed, else recipe, else the `default`
 recipe; no grant anywhere means no secrets). A scope `drr.yaml` does not define is a fetch-time
 warning and contributes nothing. The `--notify` hook alone gets every scope. A granted secret
-overrides an ambient variable of the same name. Values are plaintext in `drr.yaml` (restrict the
+overrides an ambient variable of the same name. No command drr runs gets `$DRR_CONFIG_INLINE`: a
+configuration given there is the whole document, every scope in it, so it reaches commands only by
+grant, as the file's does. Values are plaintext in `drr.yaml` (restrict the
 file to its owner); `drr config secrets[.<scope>[.<NAME>]]` lists them masked. Secrets are read
 once at startup, so restart a running `serve` or `fetch --interval` after editing them. The secret
 names are passed through verbatim (an `SRR_TG_*` name stays `SRR_TG_*`).
@@ -273,7 +275,7 @@ drr preview "https://example.com/x" -i "myfetch --token=\$TOK"
 
 The SSRF guard is a hook inside drr's own HTTP client, so it does not reach a command: an external ingest command fetches on its own, and one that fetches the feed's URL (or any URL taken from feed content) must refuse private, loopback and link-local addresses itself.
 
-The command receives a JSON **request** on `stdin` and must print a JSON **response** on `stdout`. `stderr` is passed through to the terminal — use it for logging; when the command fails, its last non-empty stderr line (about 300 bytes at most) is appended to the fetch error as `; stderr: <line>` (D106). The process environment is inherited, so `DRR_*` and any credentials already in the environment are available to the command; the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override **grants** are merged in too (overriding any ambient value of the same name).
+The command receives a JSON **request** on `stdin` and must print a JSON **response** on `stdout`. `stderr` is passed through to the terminal — use it for logging; when the command fails, its last non-empty stderr line (about 300 bytes at most) is appended to the fetch error as `; stderr: <line>` (D106). The process environment is inherited, so `DRR_*` and any credentials already in the environment are available to the command, except `$DRR_CONFIG_INLINE`, which may hold every secret scope (see [Secrets](#secrets)); the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override **grants** are merged in too (overriding any ambient value of the same name).
 
 **Request** (stdin):
 
@@ -450,7 +452,7 @@ it, the write is accepted with the WARN above.
 
 The SSRF guard does not cover an external mod either: a mod that fetches URLs must refuse private addresses itself.
 
-A pipeline step whose first word is not a built-in `#`-token is run as an external mod (a new one is added from the CLI, as an [ingest command](#selecting-a-strategy) is): `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
+A pipeline step whose first word is not a built-in `#`-token is run as an external mod (a new one is added from the CLI, as an [ingest command](#selecting-a-strategy) is): `/bin/sh -c <step>` is invoked **once per item**, with the process environment inherited, less `$DRR_CONFIG_INLINE` (plus the `drr.yaml` [`secrets:`](#secrets) scopes the feed's recipe/override grants, which override any ambient value of the same name) and `stderr` passed through to the terminal (use it for logging; on failure its last non-empty line, about 300 bytes at most, is appended to the error as `; stderr: <line>`, D106).
 
 On the fetch path, an external mod gets `SRR_ASSET_DIR` pointing at the run's shared asset cache dir — so a mod may download or place a file there and reference it in `content` with a `#`-prefixed relative path, like an external ingest command ([above](#self-hosting-files)), except that a step owns only the markers its input did not already hold (D201); the automatic end-of-pipeline upload step then ships it to the store. Markers are resolved by name against that directory, so the environment variable is the whole contract: unlike external *ingest*, a mod's **working directory is always inherited** from drr's own process, on every path — a mod invoked by a relative path (`./mods/<name>.sh`) keeps working. `drr preview` leaves `SRR_ASSET_DIR` unset — a mod that places assets must detect that and pass items through untouched rather than writing markers nothing will ever upload.
 

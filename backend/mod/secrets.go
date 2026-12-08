@@ -64,19 +64,37 @@ func secretScopesFromContext(ctx context.Context) []string {
 	return scopes
 }
 
+// configInline is the variable that may carry drr.yaml itself, its
+// `secrets:` section included (main's readConfig).
+const configInline = "DRR_CONFIG_INLINE"
+
+// baseEnv is the environment every command drr runs starts from: the process
+// environment less $DRR_CONFIG_INLINE (D232). That variable is
+// the whole configuration, every secret scope in it, so passing it on handed
+// each external ingest and pipe command every scope whatever its grant
+// (SEC5), and --asset-process and --asset-peek too, where the same document
+// read from a file reaches none. Every other DRR_* input holds a setting or
+// a path (drr reads a key or a token from its file itself), so the rest of
+// the environment passes through as it is.
+func baseEnv() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, configInline+"=")
+	})
+}
+
 // SubprocessEnv returns the environment handed to an external ingest/mod
-// command: the process environment (os.Environ) with the ctx-granted scopes'
-// secrets overlaid so a secret REPLACES — not merely shadows — any ambient var
-// of the same name (secrets win; when two granted scopes define the same var,
-// the later grant wins). The result is deduped to one entry per name and
-// sorted for determinism. (A plain append won't do: exec.Cmd does not dedup
-// env, and whether a later duplicate wins is up to the child runtime —
-// shell/Python keep the last, but glibc/Go getenv return the first, so an
-// ambient var could beat a secret.) With no granted secrets it returns
-// os.Environ() unchanged. Shared by the external pipe step and ingest's external path
-// so both subprocess paths see the same merged environment.
+// command: the process environment less $DRR_CONFIG_INLINE (baseEnv) with the
+// ctx-granted scopes' secrets overlaid so a secret REPLACES — not merely
+// shadows — any ambient var of the same name (secrets win; when two granted
+// scopes define the same var, the later grant wins). The result is deduped to
+// one entry per name and sorted for determinism. (A plain append won't do:
+// exec.Cmd does not dedup env, and whether a later duplicate wins is up to the
+// child runtime — shell/Python keep the last, but glibc/Go getenv return the
+// first, so an ambient var could beat a secret.) With no granted secrets it
+// returns baseEnv unchanged. Shared by the external pipe step and ingest's
+// external path so both subprocess paths see the same merged environment.
 func SubprocessEnv(ctx context.Context) []string {
-	base := os.Environ()
+	base := baseEnv()
 	granted := secretScopesFromContext(ctx)
 
 	total := 0

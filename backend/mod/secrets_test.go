@@ -64,11 +64,23 @@ func TestSubprocessEnvGrantedScope(t *testing.T) {
 	}
 }
 
+// unsetConfigInline unsets $DRR_CONFIG_INLINE for the test, so that the
+// environment a command gets with no grant is os.Environ() as it stands (the
+// command never gets that variable, D232).
+func unsetConfigInline(t *testing.T) {
+	t.Helper()
+	t.Setenv("DRR_CONFIG_INLINE", "") // restores the old value after the test
+	if err := os.Unsetenv("DRR_CONFIG_INLINE"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestSubprocessEnvUngrantedScopeExcluded is the SEC5 containment property: a
 // configured scope that the ctx does NOT grant never reaches the command's
 // environment — including the no-grant case, which is a pure os.Environ()
-// pass-through.
+// pass-through, $DRR_CONFIG_INLINE aside.
 func TestSubprocessEnvUngrantedScopeExcluded(t *testing.T) {
+	unsetConfigInline(t)
 	t.Cleanup(func() { SetSecrets(nil) })
 	SetSecrets(map[string]map[string]string{
 		"tg": {"SRR_SECRETS_LEAK": "top-secret"},
@@ -94,6 +106,7 @@ func TestSubprocessEnvUngrantedScopeExcluded(t *testing.T) {
 // does not define adds no vars and does not fail — the loud feedback lives at
 // the fetch call site (MissingScopes), not in the env merge.
 func TestSubprocessEnvUnknownScopeContributesNothing(t *testing.T) {
+	unsetConfigInline(t)
 	t.Cleanup(func() { SetSecrets(nil) })
 	SetSecrets(map[string]map[string]string{"tg": {"SRR_SECRETS_X": "v"}})
 
@@ -166,4 +179,62 @@ func TestExternalModSecretEnv(t *testing.T) {
 	if got := run(context.Background()); got != "ambient" {
 		t.Errorf("ungranted mod should see only the ambient value: got %q, want %q", got, "ambient")
 	}
+}
+
+// D232: $DRR_CONFIG_INLINE is drr.yaml itself, every
+// secret scope in it, so no command drr runs sees it: an external step gets
+// its grant's secrets alone, granted a scope or none, and an asset command
+// (--asset-process, --asset-peek) none, as when the same document is a file.
+// The rest of the environment, a DRR_* setting included, passes through.
+func TestSubprocessEnvDropsInlineConfig(t *testing.T) {
+	t.Setenv("DRR_CONFIG_INLINE", "secrets:\n  tg:\n    SRR_SECRETS_TG: tg-secret\n  gh:\n    SRR_SECRETS_GH: gh-secret\n")
+	t.Setenv("DRR_WORKERS", "3")
+	t.Cleanup(func() { SetSecrets(nil) })
+	SetSecrets(map[string]map[string]string{
+		"tg": {"SRR_SECRETS_TG": "tg-secret"},
+		"gh": {"SRR_SECRETS_GH": "gh-secret"},
+	})
+
+	check := func(name, env, wantGH string) {
+		t.Helper()
+		// The message names what leaked, never the environment, which holds
+		// the test process's own.
+		if strings.Contains(env, "DRR_CONFIG_INLINE") {
+			t.Errorf("%s: $DRR_CONFIG_INLINE reached the command", name)
+		}
+		if strings.Contains(env, "tg-secret") {
+			t.Errorf("%s: the ungranted scope's secret reached the command", name)
+		}
+		vars := envMap(strings.Split(env, "\n"))
+		if vars["SRR_SECRETS_GH"] != wantGH {
+			t.Errorf("%s: SRR_SECRETS_GH = %q, want %q", name, vars["SRR_SECRETS_GH"], wantGH)
+		}
+		if vars["DRR_WORKERS"] != "3" {
+			t.Errorf("%s: DRR_WORKERS = %q, want the ambient 3", name, vars["DRR_WORKERS"])
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		ctx    context.Context
+		wantGH string
+	}{
+		{"granted gh", WithSecretScopes(context.Background(), []string{"gh"}), "gh-secret"},
+		{"no grant", context.Background(), ""},
+	} {
+		out := filepath.Join(t.TempDir(), "env.txt")
+		item := &RawItem{GUID: 1, Title: "T", Content: "C", Link: "https://example.com/1"}
+		if err := Process(c.ctx, fmt.Sprintf("env > %s; cat", out), item); err != nil {
+			t.Fatalf("%s: process: %v", c.name, err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(c.name+" pipe step", string(data), c.wantGH)
+	}
+	data, err := RunCommandTimeout(context.Background(), 0, "env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("asset command", string(data), "")
 }

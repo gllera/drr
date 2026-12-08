@@ -216,6 +216,7 @@ func RunCommandTimeout(ctx context.Context, timeout time.Duration, name string, 
 	// --asset-process / --asset-peek, which are operator flags.
 	//nolint:gosec // G204: operator-configured command, no shell involved
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = baseEnv() // no secret scope reaches it (D232)
 	tail := &tailBuffer{limit: stderrTailBytes}
 	cmd.Stderr = tail
 	out, err := runBounded(cmd)
