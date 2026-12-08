@@ -51,5 +51,6 @@ Update the project's documentation to reflect the current state of the codebase.
 - Do not add speculative content — only document what you can verify in code.
 - In the maintainer's sessions, a decision made in the change is cited `DNEW-<ID>` until the
   integrator numbers it at landing; an outside contribution cites no id and describes the decision
-  in its pull request. Never pick a `D<n>` yourself.
+  in its pull request. The maintainer's checkout is the one where the private decision log exists;
+  the root `CLAUDE.md` gives the command. Never pick a `D<n>` yourself.
 - No production hostnames or domains in any tracked file: `example.com` placeholders only.

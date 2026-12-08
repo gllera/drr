@@ -14,8 +14,12 @@ The maintainer is the person who owns the repository. Who you work for decides t
   `DNEW-<ID>` until the integrator numbers it (Conventions). The integrator is the maintainer, or
   the maintainer's session, that lands a change on `main`.
 
-If the user has not said you work on a fork, you are in the maintainer's checkout: never push,
-never open a pull request.
+You work as the maintainer only when the private decision log exists: test for
+`$(git rev-parse --path-format=absolute --git-common-dir)/../docs/superpowers/plans/00-decisions.md`
+(it is in the main checkout and in every worktree of it, and never in a clone from GitHub). When it
+exists, never push and never open a pull request; without it, follow the outside-contributor
+workflow, but push a branch or open a pull request only when the user asks for it: in a
+self-hoster's clone, a session's work stays local until then.
 
 Every other rule here binds both. In drr's docs, "the operator" is whoever runs a drr instance.
 
@@ -29,7 +33,7 @@ an authenticating reverse proxy. Read state lives on the server and is shared by
 
 - **`backend/`** — the Go module `drr`: the fetch pipeline, the store, the HTTP routes, the CLI and
   the MCP tools. Guide: [`backend/CLAUDE.md`](backend/CLAUDE.md).
-- **`frontend/`** — the reader, its management dialogs included (TypeScript, Parcel, plain CSS,
+- **`frontend/`** — the reader, Settings page included (TypeScript, Parcel, plain CSS,
   zero runtime dependencies), embedded in the binary. Guide: [`frontend/CLAUDE.md`](frontend/CLAUDE.md).
 
 drr is a hard fork of srr, a static RSS reader, taken at the tag `drr-fork-point`; srr's static

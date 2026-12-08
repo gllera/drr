@@ -19,7 +19,8 @@ rely on a memorized inventory of test files — the suite grows constantly. Disc
    `frontend/docs/ARCHITECTURE.md` or `backend/docs/ARCHITECTURE.md` section when it has one.
 4. A test that pins a decision cites it (`D<n>`, or in the maintainer's sessions `DNEW-<ID>`
    before landing) in its comment or its file's header, never in a list in a guide:
-   `git grep -nw D<n>` is how its pins are found. In an outside contribution a new decision has no
+   `git grep -nw D<n>` is how its pins are found. The maintainer's checkout is the one where the
+   private decision log exists; the root `CLAUDE.md` gives the command. In an outside contribution a new decision has no
    id yet: describe it in the pull request, and the maintainer numbers it at landing.
 
 ## Frontend conventions

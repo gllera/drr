@@ -21,7 +21,7 @@ From the repository root (`make`), or `npm run <script>` inside `frontend/`:
   gate that reads types (Parcel strips them, vitest transpiles, ESLint is not type-aware); it
   covers `src/js` and `src/sw.ts`, not the tests. `make lint-fe`, `make format-fe`,
   `make format-check-fe`.
-- `make build-fe` — `dist/drrf/` (one Parcel build: the reader, its management dialogs in the same
+- `make build-fe` — `dist/drrf/` (one Parcel build: the reader, its Settings page in the same
   bundle). `make smoke-fe` — `e2e/boot-smoke.mjs`, a Chrome-free check of the built bundle (it
   boots, with no unreplaced define). Both run in `make verify-fe`.
 - `make test-browser` — the browser suite (`e2e/browser/`): headless Chrome against a real
@@ -55,7 +55,7 @@ and the built-in steps' docs, with the parameter of a step that names an entry, 
 |---|---|
 | `timing.ts` | Every time bound the mutex depends on; `timing.test.ts` pins their inequalities (D35) |
 | `api-url.ts` | The one canonical spelling of a request URL, shared with the service worker |
-| `api.ts` | The transport: `apiGet`/`apiPost`, `apiRequest` (the management dialogs' any-method form) and `apiStream` (an SSE body), one timer per request and the error classes; a redirected or non-JSON answer is an expired session |
+| `api.ts` | The transport: `apiGet`/`apiPost`, `apiRequest` (the Settings page's any-method form) and `apiStream` (an SSE body), one timer per request and the error classes; a redirected or non-JSON answer is an expired session |
 | `sse.ts` | The SSE frame parser leaf (`readSSE`), read by `manage/feed-health.ts` and `manage/fetch.ts` |
 | `core-types.ts` | The request and window types, so the window builds without the modules wired into it |
 | `state.ts` | The resident `/api/state`, its adoption rules (a new `instance` or another `gen` replaces it), boot, and the request wrappers |
