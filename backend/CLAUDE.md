@@ -89,7 +89,7 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   the read API `serve_reader.go`, `serve_list.go`, `serve_article.go`, `serve_marks.go`;
   `serve_assets.go`; `serve_shell.go` and `shell_mime.go`; `/mcp` in `serve_mcp.go` and
   `serve_mcp_token.go` (D91); the admin API `serve_feeds.go`, `serve_recipes.go`, `serve_tools.go`,
-  `serve_overview.go`, `serve_fetch.go`, `serve_categories.go` (the tree's admin routes), `serve_config.go` (the configuration editor's `GET /api/config`, `POST /api/config/plan` and `/apply`, D204). `api_dto.go` is the read API's wire contract, which
+  `serve_overview.go`, `serve_fetch.go`, `serve_categories.go` (the tree's admin routes), `serve_config.go` (the configuration editor's `GET /api/config`, `POST /api/config/plan` and `/apply`, D204; each document at most 1 MiB, `maxEditDoc`, D223). `api_dto.go` is the read API's wire contract, which
   `cmd_gents.go` emits into `format.gen.ts` with the constants the reader shares (D115).
 - **MCP** — `mcp.go` (the registry and the stdout rule), `mcp_tools.go`, `mcp_marks.go`,
   `mcp_article.go` with `htmltext.go`, `mcp_health.go`, `mcp_config.go`, `mcp_checkpoint.go`,
@@ -171,9 +171,13 @@ are in [`backend/docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Read the section 
   (D210) and writes characters above U+FFFF as themselves, through private-use placeholders
   proved by a read-back (D213), `docFromYAML`, which refuses aliases,
   anchors, merge keys, non-string keys and nesting past 64 levels before anything expands, and
-  `yamlLineOf`), `config_merge.go` (`mergeDocs`, the three-way merge by item and field, and
-  `diffDocs`), `config_validate.go` (`validateEndState`: every error of the end state as
-  `configErrors`), `config_plan.go` (`planConfigEdit`, each removal's cost, the side effects and the
+  `yamlLineOf`), `config_merge.go` (`mergeDocs`, the three-way merge by item and field, which also
+  returns what it took from the store alone, and `diffDocs`), `config_validate.go`
+  (`validateEndState`: every error of the end state as `configErrors`), `config_grants.go`
+  (D224: the runs a document's store makes and what the store holds of them,
+  `setGrants`, which names on each change the grants the store does not hold, and
+  `grantConflicts`, a local plan's conflict on a field only the store changed that a new run
+  rides), `config_plan.go` (`planConfigEdit`, each removal's cost, the side effects and the
   fingerprint, `renderPlan` and the list's words it writes (`listChange`, `conflictText`, which the
   plan route sends with each change and conflict for the dialog to show), `mergedYAML`,
   `decodeEditDoc`, `lineOfError`), `config_apply.go`

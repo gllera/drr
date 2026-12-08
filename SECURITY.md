@@ -34,8 +34,12 @@ The latest `main`. Fixes land there and nowhere else.
   holds, and a command runs only with the secret scopes the store already pairs it with (D200), and
   only on a scheme and host a stored feed already fetches with that same command and scope
   (D202), each command, scope and host checked on its own, not the set of scopes a run
-  hands the command. The first feed on a new host goes through the CLI. A way around any of these
-  is a vulnerability. A command that sends a secret should still hard-code the host it sends it to
+  hands the command. The first feed on a new host goes through the CLI. The CLI's `drr store edit`
+  lists each grant it adds with its command, scope and host (a scope the store gives on a host
+  counts as held only for a feed that keeps it there), and when a change made elsewhere while the
+  editor was open would combine with the edit into a run the store does not hold, the plan stops
+  on a conflict instead of merging it (D224). A way around any of these is a
+  vulnerability. A command that sends a secret should still hard-code the host it sends it to
   rather than take it from its input (the feed URL or an item's link): the host check reads the URL
   as drr parses it, and a `#feed` feed's fetch may repoint it, with no write, to the URL its own
   page advertises, so a pipe step can reach that host. The notify hook runs with every secret scope

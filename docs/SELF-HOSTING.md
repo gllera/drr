@@ -448,9 +448,15 @@ branch's sub-branches and filed articles) and names a change's side effects: a r
 7 days of articles through the Claude API, which is paid (a branch added or removed; a branch's
 name, description, `closed` or tier changed; a change to the set of tags and feeds a branch or the
 tree claims; the profile changed), a watch rule that matches only from then on, a URL change that
-keeps the feed's seen history. A change the sorter does not see is listed without the note: a
-claimed feed's URL written anew in its sources, or a sub-branch's path rewritten for its parent's
-rename. Answer `y` to apply exactly that list, `e` to edit again or `q` to quit.
+keeps the feed's seen history. A change under which a shell command would get a secret scope on a
+host where it does not get that scope yet names each such run: `gives "<command>" secret scope
+"<scope>" on <scheme>://<host>`. What the store already gives counts only where it stays: a scope
+on a host counts for a feed that still gives it there after the edit, and nothing counts from the
+feeds and recipes the same edit removes. A recipe's own run fetches nothing, so a scope given to a
+command that no feed runs yet is named with no host. A change the sorter does not see is listed
+without the note: a claimed feed's URL written anew in its sources, or a sub-branch's path
+rewritten for its parent's rename. Answer `y` to apply exactly that list, `e` to edit again or `q`
+to quit.
 
 Feeds and branches carry an `id`: keep it, and a URL change or a rename keeps the feed and its
 articles, or the branch and its filed ones. An entry without an id is new. Transforms, recipes and
@@ -475,12 +481,20 @@ behind gives the path to write.
 An error (a YAML mistake, a bad URL, a recipe a feed still names) shows every error found, and
 editing again puts them above your text as comments, `# error (line N): …`, each naming its line.
 A change made elsewhere while the editor is open (in the reader, over MCP, by the fetch loop) is
-kept, not undone: the merge works field by field. Only a field changed on both sides to different
-values, an entry removed on one side and changed on the other, or an entry both sides added
-differently is a conflict, marked `!` in the list, and `y` is not offered while one stands. Editing
-again opens the store's current document with your changes, a `# conflict:` comment above each
-conflicting field giving the store's value. If the store changes between the list and your `y` so
-that the list would differ, drr shows the new list and asks again.
+kept, not undone: the merge works field by field. A conflict is a field changed on both sides to
+different values, an entry removed on one side and changed on the other, or an entry both sides
+added differently. In `store edit` it is also a change made elsewhere to what a shell command runs
+with (a feed's `url`, `ingest`, `pipe`, `recipe` or `secrets`, a recipe's `ingest`, `pipe` or
+`secrets`, or a whole entry the store added) when, merged with your edit, it would run a shell
+command, or give one a secret scope or a host, that the store does not already hold
+(D224). Its line names what it would run, and for an entry only the store added it says
+so. Such a conflict is listed with the others. Conflicts come before the end state is checked, so
+its errors show once they are resolved: only text drr cannot read (a YAML mistake, say) or an id
+listed twice is reported before them. A conflict is marked `!` in the list, and `y` is not offered
+while one stands. Editing again opens the store's current document with your changes, a
+`# conflict:` comment above each conflicting field giving the store's value and, for a command's
+run, what it would run. If the store changes between the list and your `y` so that the list would
+differ, drr shows the new list and asks again.
 
 The apply deletes the removed feeds and branches first, each in short sessions of its own, then
 writes everything else at once. A deletion that finished stands even when the apply stops after
@@ -571,8 +585,10 @@ Leaving Settings › Configuration (another section, Back, closing Settings) wit
 the page (a reload, a closed tab) while the text is edited or an Apply runs; an Apply that has
 started runs to its end on the server either way. Over HTTP the edit cannot add a
 shell command, give one a new secret scope or take one to a new host (D114, D200, D202): such a
-document is refused before anything is written, and its error names the CLI command to use. The
-reader keeps no text once you leave the section, so there is no `--resume`.
+document is refused before anything is written, and its error names the CLI command to use. Review,
+Apply and the live check read at most 1 MiB of the document, and of the base it was opened on, and
+refuse a larger one with an error naming the limit (D223); `drr store edit` has no such cap.
+The reader keeps no text once you leave the section, so there is no `--resume`.
 
 `drr store export -f yaml` writes the same document without ids, and `drr store import` reads
 either format. It reads YAML as `store edit` does, so a misspelt key is refused with its line
@@ -1848,11 +1864,11 @@ it at the new source; it keeps its past editions:
 drr feed upd <id> -u 'digest:…' -i '#digest' --dedup-days <store default>
 ```
 
-`--dedup-days` takes the store default again (`0`) if the old feed had its dedup pool switched off
-(`-1`) for the generator. Convert after the old generator's last edition: the feed's first fetch
-then marks that day as published (section 12, "The first fetch"), and the first edition drr writes
-comes at the next `at`, over what arrived after that day's due instant. Remove the generator's
-units and public directory when that edition has arrived. The feed's checkpoint
+`--dedup-days` takes the default duplicate window again (`0`) if the old feed had its duplicate
+window switched off (`-1`) for the generator. Convert after the old generator's last edition: the
+feed's first fetch then marks that day as published (section 12, "The first fetch"), and the first
+edition drr writes comes at the next `at`, over what arrived after that day's due instant. Remove
+the generator's units and public directory when that edition has arrived. The feed's checkpoint
 `digest-<feed id>` (section 12) is the cutover tool: the first fetch sets it for a conversion made
 after the old generator's last edition, and you set it to cut over at another moment, once that
 edition is out.
