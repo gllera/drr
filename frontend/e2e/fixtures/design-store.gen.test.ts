@@ -35,12 +35,26 @@ const LONG_TITLE =
 const WATCH_RULE = "kitchen"
 const WATCH_SPEC = "title=/bread|compilers/i"
 
-// Items carry a link and a pubDate (ageH hours before generation) — without
+// Article ids follow arrival order and the reader lists by id. The generator
+// therefore fetches oldest first, so the date dividers read in order.
+//
+// Items carry a link and a pubDate (ageH hours before generation): without
 // them the reader masthead renders bare (no dateline, no ↗ permalink, no title
 // link) and every row lands under one day divider, so design-grounding
-// screenshots misrepresent both surfaces.
-function rss(title: string, items: { title: string; body: string; guid: string; ageH: number }[]): string {
+// screenshots misrepresent both surfaces. The two items no design state opens
+// ("Compilers are back", "Best bread") are newer than the summary article, so
+// the reader's next-unread counter beside it is positive.
+interface Item {
+   title: string
+   body: string
+   guid: string
+   ageH: number
+}
+
+// A feed's XML: the items at least `minAgeH` hours old (all of them by default).
+function rss(title: string, items: Item[], minAgeH = 0): string {
    const entries = items
+      .filter((i) => i.ageH >= minAgeH)
       .map(
          (i) =>
             `<item><title>${i.title}</title><guid>${i.guid}</guid>` +
@@ -245,16 +259,28 @@ describe("design fixture data dir", () => {
       // its feeds and articles. No serve runs over OUT yet (D38).
       rmSync(OUT, { recursive: true, force: true })
 
+      // Every feed's title and items by path, for the staged fetch below.
+      const catalog: Record<string, { title: string; items: Item[] }> = {}
+      const feed = (path: string, title: string, items: Item[]): string => {
+         catalog[path] = { title, items }
+         return rss(title, items)
+      }
       const feeds = await feedServer({
-         "/tech.xml": rss("Tech Daily", [
-            { title: "Compilers are back", body: "<p>Body one.</p>", guid: "t1", ageH: 30 },
+         "/tech.xml": feed("/tech.xml", "Tech Daily", [
+            { title: "Compilers are back", body: "<p>Body one.</p>", guid: "t1", ageH: 5 },
             { title: LONG_TITLE, body: "<p>Long.</p>", guid: "t2", ageH: 4 },
          ]),
-         "/news.xml": rss("World News", [{ title: "Election results", body: "<p>News.</p>", guid: "n1", ageH: 2 }]),
-         "/food.xml": rss("Cooking Weekly", [{ title: "Best bread", body: "<p>Bread.</p>", guid: "f1", ageH: 52 }]),
+         "/news.xml": feed("/news.xml", "World News", [
+            { title: "Election results", body: "<p>News.</p>", guid: "n1", ageH: 2 },
+         ]),
+         "/food.xml": feed("/food.xml", "Cooking Weekly", [
+            { title: "Best bread", body: "<p>Bread.</p>", guid: "f1", ageH: 10 },
+         ]),
          "/deal.png": { body: gradientPng(640, 480), type: "image/png" },
          "/lead.png": { body: gradientPng(960, 540), type: "image/png" },
-         "/gone.xml": rss("Soon Deleted", [{ title: "Vanishing source", body: "<p>Gone.</p>", guid: "g1", ageH: 28 }]),
+         "/gone.xml": feed("/gone.xml", "Soon Deleted", [
+            { title: "Vanishing source", body: "<p>Gone.</p>", guid: "g1", ageH: 28 },
+         ]),
          // /broken.xml resolves validly (empty) at `feed add` time — the backend
          // rejects an unresolvable add — then gets removed below so `drr fetch`
          // 404s and records the ferr.
@@ -265,7 +291,7 @@ describe("design fixture data dir", () => {
       // data dir's assets/ so the harness never depends on the server again.
       feeds.set(
          "/longreads.xml",
-         rss("Long Reads", [
+         feed("/longreads.xml", "Long Reads", [
             { title: RICH_TITLE, body: richBody(`${feeds.url}/lead.png`), guid: "l1", ageH: 6 },
             { title: RTL_TITLE, body: RTL_BODY, guid: "l2", ageH: 9 },
             { title: SUMMARY_TITLE, body: summaryOriginal(`${feeds.url}/lead.png`), guid: "l3", ageH: 12 },
@@ -274,7 +300,9 @@ describe("design fixture data dir", () => {
 
       feeds.set(
          "/deals.xml",
-         rss("Deals", [{ title: DEAL_TITLE, body: dealBody(`${feeds.url}/deal.png`), guid: "d1", ageH: 18 }]),
+         feed("/deals.xml", "Deals", [
+            { title: DEAL_TITLE, body: dealBody(`${feeds.url}/deal.png`), guid: "d1", ageH: 18 },
+         ]),
       )
 
       const d = await startDrr({ dir: OUT })
@@ -301,7 +329,16 @@ describe("design fixture data dir", () => {
          await d.drr("feed", "add", "-t", "Deals", "-u", `${feeds.url}/deals.xml`, "-p", "#default", "-p", "#selfhost")
          await d.drr("watch", "set", WATCH_RULE, WATCH_SPEC)
          feeds.remove("/broken.xml") // now 404s → drr fetch records the ferr
-         await d.drr("fetch")
+         // Fetch oldest first: each round serves only the items at least that
+         // old (the ones already stored are skipped by guid), so the ids, and
+         // with them the list, follow the publication dates across feeds.
+         const ages = [...new Set(Object.values(catalog).flatMap((f) => f.items.map((i) => i.ageH)))].sort(
+            (a, b) => b - a,
+         )
+         for (const age of ages) {
+            for (const [path, f] of Object.entries(catalog)) feeds.set(path, rss(f.title, f.items, age))
+            await d.drr("fetch")
+         }
 
          // ★ Saved lives on the server now: seed it through the API, as the
          // reader would (two long reads, so the lane shows both kinds).
@@ -349,6 +386,11 @@ describe("design fixture data dir", () => {
             newestPos,
          })
 
+         // Arrival follows publication: the newest-first list ascends in age.
+         const ageOf = new Map(Object.values(catalog).flatMap((f) => f.items.map((i) => [i.title, i.ageH] as const)))
+         const listAges = first.cards.map((c) => ageOf.get(c.t))
+         expect(listAges.every((a) => a !== undefined)).toBe(true)
+         expect(listAges).toEqual([...listAges].sort((a, b) => a! - b!))
          expect(first.cards).toHaveLength(9)
          expect(cards).toHaveLength(8) // the gone feed's one article left with it
          expect(cards.some((c) => c.f === Number(goneId))).toBe(false)

@@ -10,7 +10,7 @@ your reverse proxy's login.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/reader-dark.png">
-  <img alt="The drr reader: the lane list on the left and an article open on the right, with its summary above the body" src="docs/screenshots/reader-light.png" width="800">
+  <img alt="The drr reader: the article list on the left and an article open on the right, with its summary above the body" src="docs/screenshots/reader-light.png" width="800">
 </picture>
 
 ## Is drr for you?
