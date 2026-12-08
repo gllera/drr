@@ -350,7 +350,9 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   (`ai.model`, `ai.summary.model`, `ai.digest.model`) and daily cap, and `drr_overview` blanks
   the models over MCP (`blankModels`), as it does `sorting.model`; no surface reads the key.
   The key comes from the key file only (`option.WithoutEnvironmentDefaults()`).
-  The cap and the counters are in memory per process and exact under concurrency.
+  The cap and the counters are in memory per process and exact under concurrency. A live call
+  (`Rewrite`, a preview's `Digest`) holds its estimate against the cap from its admission until
+  its usage, or on a failure what the rules count, replaces it, in one step (D234).
 - **Article summaries** (D156; schema 12 since D158, which adds the queue `summary_queue` and the ledger `ai_batches`; `feeds.sm` is schema 11): a feed with `Summarize` has its new items
   summarized after the pipe and the seen-pool dedup, before `prepareFeed`, so the calls are outside
   the write session and the summary rides in the member as `"s"` (the `articles` row gets no
@@ -387,7 +389,9 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   `summaryQueueMaxAge` are pruned, and an open batch not received that long after its send is
   cancelled and closed, its rows dropped. Every batch's spend reaches the day's count: its answers' usage, applied or
   not (`Engine.CountUsage`; `Answer` counts before it compacts), else its reservation
-  (`CountEstimate`). A late summary is written by `SetSummary` in a short session of
+  (`CountEstimate`). A send that fails, or that the ledger cannot record (then cancelled), counts
+  its estimate and one send on each of its rows (`Tx.CountFailedSend`); a send a shutdown cut
+  counts nothing. A late summary is written by `SetSummary` in a short session of
   its own, never inside a feed's session, with the member built outside the transaction; it moves
   the article's `isize` and its feed's `cb` by relative SQL and touches no `gen` or counter. While a
   row is queued or in a batch, `GET /api/article/{id}` is `private, no-cache`, not `immutable`. The
@@ -491,7 +495,9 @@ Spec §2.3, §3.3–§3.5 and §2.6 have the reasons; these are the rules an ord
   a real row of `categories` that is the root and "No category", and an unsortable article holds
   none. The tree's version is the setting `ctv`: every change of a name, description, `closed` flag or
   the set of branches moves it, and `ApplySorts`/`RecordMisses` compare the version the answer was made under
-  with `ctv` inside their own transaction and write nothing when it moved. **A sorting round never
+  with `ctv` inside their own transaction and write nothing when it moved. They also skip an
+  article whose feed no source claims any more, read once per feed in their transaction (not when
+  the store holds no source), since a retag moves no `ctv`. **A sorting round never
   runs inside a transaction and never holds a fetch slot**: it reads, calls the API with no session
   open, then writes one short session (code placements: sessions of at most `sortBatch` verdicts, never inside a call's). `cgen` moves only when a write adds or removes a hit of an
   article at or below the highest `category_hits` article id at its start (a re-sort, a tree
