@@ -85,9 +85,9 @@ type FeedGroup struct {
 
 type StoreGroup struct {
 	Edit    StoreEditCmd    `cmd:"" help:"Edit the whole store configuration as one YAML document in $VISUAL or $EDITOR: every change is listed, a deletion with its cost, and applied only once confirmed."`
-	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, transforms, categories, dedup default) as JSON, or YAML with -f yaml."`
+	Export  ExportAllCmd    `cmd:"" help:"Write the whole store configuration (feeds, recipes, watch rules, transforms, categories, relevance profile, default duplicate window) as JSON, or YAML with -f yaml."`
 	Import  ImportAllCmd    `cmd:"" help:"Restore a configuration written by 'drr store export', JSON or YAML (feeds matched by url; fetch state untouched; nothing deleted)."`
-	Dedup   DedupCmd        `cmd:"" help:"Print or set the store-wide default dedup horizon (in days)."`
+	Dedup   DedupCmd        `cmd:"" help:"Print or set the default duplicate window (in days)."`
 	Migrate StoreMigrateCmd `cmd:"" help:"Create or migrate drr.db in the data dir to this binary's schema version."`
 	Check   StoreCheckCmd   `cmd:"" help:"Check the store's consistency: drr.db's integrity, the title index, every counter and asset reference (exit 4 on an inconsistency). --repair rewrites what a recount can fix."`
 	Backup  StoreBackupCmd  `cmd:"" help:"Write a consistent copy of drr.db into DIR while drr runs (SQLite's VACUUM INTO); --assets also links the assets it references. Restore DIR/drr.db and DIR/assets/ together."`

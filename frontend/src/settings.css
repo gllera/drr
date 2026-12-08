@@ -192,10 +192,6 @@ dialog.srr-mdlg.srr-settings {
       flex: 1 0 auto;
       max-width: 60rem;
    }
-   & .srr-settings-building {
-      margin: 0;
-      color: var(--fg-2);
-   }
 
    /* --- a phone: one column, the list or the section ----------------------- */
    @media (max-width: 999px) {

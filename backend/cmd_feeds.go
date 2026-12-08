@@ -250,7 +250,7 @@ type AddCmd struct {
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant."`
 	Expire  int      `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
 	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
-	DedupDays    int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
+	DedupDays    int  `name:"dedup-days" optional:"" help:"Duplicate window in days for this feed (0 = store default, -1 = turn it off)."`
 	DedupTitle   bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 	CheckMinutes int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
 	Summarize    bool `name:"summarize" optional:"" help:"Write an AI summary of each new article of this feed (takes effect only on a process with an AI key, ai-key-file)."`
@@ -381,7 +381,7 @@ type UpdCmd struct {
 	Secrets []string `name:"secrets" sep:"none" optional:"" help:"Secret scope granted to this feed's external commands; repeat per scope. Overrides the recipe's grant. A single --secrets \"\" clears (⇒ recipe's)."`
 	Expire  *int     `short:"e" name:"expire-days" optional:"" help:"Expire articles after N days (0 = keep forever)."`
 	// DedupDays / DedupTitle tune the persistent seen (dedup) pool per feed.
-	DedupDays    *int  `name:"dedup-days" optional:"" help:"Dedup horizon in days for this feed (0 = store default, -1 = disable the pool)."`
+	DedupDays    *int  `name:"dedup-days" optional:"" help:"Duplicate window in days for this feed (0 = store default, -1 = turn it off)."`
 	DedupTitle   *bool `name:"dedup-title" optional:"" help:"Also dedup by folded title (catches a re-promotion with a fresh guid but the same headline)."`
 	CheckMinutes *int  `name:"check-minutes" optional:"" help:"Check this feed at most every N minutes in any --interval loop (0 = drr decides; max 1440). A one-shot drr fetch, Fetch now and Fetch all ignore it."`
 	Summarize    *bool `name:"summarize" negatable:"" optional:"" help:"Write an AI summary of each new article of this feed; --no-summarize stops it."`

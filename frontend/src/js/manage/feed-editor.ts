@@ -457,7 +457,7 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
       stage(
          "Keeping",
          daysField(expire, "Expire after", "0 keeps articles forever."),
-         daysField(dedupDays, "Dedup pool", "0 = store default; -1 disables it here."),
+         daysField(dedupDays, "Duplicate window", "0 = store default; -1 disables it here."),
          checkField(dedupTitle, "Also dedup by title", "A re-post with a new guid but the same headline."),
       ),
       stage("Showing", checkField(noTitle, "Hide article titles", "For microblog feeds without real titles.")),

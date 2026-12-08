@@ -487,7 +487,7 @@ describe("the editor", () => {
       expect(stages.map((s) => names(fields(s)))).toEqual([
          ["Check at most every", "Ingest", "Secret scopes"],
          ["Pipe", "Summarize new articles"],
-         ["Expire after", "Dedup pool", "Also dedup by title"],
+         ["Expire after", "Duplicate window", "Also dedup by title"],
          ["Hide article titles"],
       ])
       // Every control of the fold is in a stage; nothing hangs loose under the summary.

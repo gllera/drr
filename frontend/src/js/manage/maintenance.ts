@@ -3,7 +3,7 @@
 // Six panels: Fetch (the per-feed log over the one "Fetch all" runner,
 // manage/fetch.ts), OPML (the import review sheet and the two export
 // downloads), Duplicate window (the store-wide dedup horizon, which a feed's
-// own Dedup pool overrides), Generation (read-only, D26), Store check (D25,
+// own Duplicate window overrides), Generation (read-only, D26), Store check (D25,
 // read-only: the repair is the operator's `drr store check --repair`) and
 // About (the server's version from the overview, the reader's from the build). Opened lazily on the overview
 // snapshot; never redrawn in place, which would wipe the streamed logs. This
@@ -328,7 +328,7 @@ async function openImportReview(dry: ImportDryRun): Promise<void> {
 }
 
 // Duplicate window — the store-wide default dedup horizon (the fallback for
-// feeds whose own Dedup pool, the feed editor's field, is 0). No off switch
+// feeds whose own Duplicate window, the feed editor's field, is 0). No off switch
 // here (min 0, 0 resets to default).
 export function dedupPanel(ov: OverviewView): HTMLElement {
    const dedupIn = h("input", {
@@ -373,7 +373,7 @@ export function dedupPanel(ov: OverviewView): HTMLElement {
       h(
          "p",
          { class: "hint" },
-         "Used by every feed whose own Dedup pool (in the feed editor) is 0 days. A feed's own Dedup pool overrides it: a positive number of days, or -1 to disable the pool for that feed. 0 here resets to the built-in default.",
+         "Used by every feed whose own Duplicate window (in the feed editor) is 0 days. A feed's own Duplicate window overrides it: a positive number of days, or -1 to turn it off for that feed. 0 here resets to the built-in default.",
       ),
    )
 }

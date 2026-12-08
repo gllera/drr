@@ -11,7 +11,7 @@ import (
 // the store default has NO off switch, so it must stay >= 0 (0 resets to the
 // built-in defaultDedupDays).
 type DedupCmd struct {
-	Days *int `name:"days" help:"Set the store-wide default dedup horizon in days (0 resets to the built-in default). Omit to print the current default."`
+	Days *int `name:"days" help:"Set the default duplicate window in days (0 resets to the built-in default). Omit to print the current default."`
 }
 
 func (o *DedupCmd) Run() error {
