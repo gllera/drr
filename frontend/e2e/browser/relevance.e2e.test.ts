@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed, type FeedItem } from "../fixtures"
-import { feedServer, makeDataDir, type FeedServer } from "../harness"
+import { feedServer, makeDataDir, setSummary, type FeedServer } from "../harness"
 import { launchBrowser, waitList } from "./helpers"
 import {
    api,
@@ -153,6 +153,10 @@ describe("browser: the relevance threshold", () => {
       await d.restart()
       // Unread by tier: no unscored, two skip, one maybe, no read, two must.
       await waitState<Tiered>(d, "scored", (s) => s.rprof === true && same(s.feeds["0"]?.ut, [0, 2, 1, 0, 2]))
+      // A must article with a summary, so its byline shows the dots beside
+      // the Summary toggle (D225). Written before anything serves it.
+      const mars = (await api(d).cards()).find((c) => c.t === "Mars landing")!
+      await setSummary(dir, mars.id, "<p>Mars, in short.</p>")
       browser = await launchBrowser()
    })
 
@@ -164,8 +168,8 @@ describe("browser: the relevance threshold", () => {
       if (dir) rmSync(dir, { recursive: true, force: true })
    })
 
-   // The dots on the cards and the kicker, and the T key (D189).
-   it("paints each row's tier, the open article's kicker, and steps the threshold with T", async () => {
+   // The dots on the cards and the open article's byline, and the T key (D189).
+   it("paints each row's tier, the open article's byline, and steps the threshold with T", async () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, {
          storage: { "srr-unread-only": "1" },
          wait: waitList,
@@ -188,7 +192,7 @@ describe("browser: the relevance threshold", () => {
          expect(await dotsOf("Weather report")).toEqual([3, 1])
          expect(await dotsOf("Sports roundup")).toEqual([3, 0])
 
-         // The open article's kicker repeats its card's dots.
+         // The open article's byline repeats its card's dots.
          await p.evaluate(() => {
             const row = [...document.querySelectorAll<HTMLElement>(".srr-list a.srr-row")].find(
                (r) => r.querySelector(".srr-row-title")?.textContent === "Mars landing",
@@ -199,9 +203,30 @@ describe("browser: the relevance threshold", () => {
             timeout: 20_000,
          })
          await p.waitForFunction(
-            () => document.querySelectorAll(".srr-kicker .srr-kicker-tier:not([hidden]) i.on").length === 3,
+            () => document.querySelectorAll(".srr-masthead .srr-byline-tier:not([hidden]) i.on").length === 3,
             { timeout: 20_000 },
          )
+         // D225: under the headline, at the byline's right end, right
+         // up to the Summary toggle's column and on its glyph's line. This is a
+         // computer's window; the rule has no breakpoint, so a phone's is the
+         // same. The kicker above holds the source alone.
+         const g = await p.evaluate(() => {
+            const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+            const mid = (b: DOMRect) => b.top + b.height / 2
+            const byline = document.querySelector<HTMLElement>(".srr-masthead .srr-byline")!
+            const b = byline.getBoundingClientRect()
+            const dots = r(".srr-masthead .srr-byline-tier")
+            const glyph = r(".srr-summary-toggle-icon")
+            return {
+               end: Math.abs(dots.right - (b.right - parseFloat(getComputedStyle(byline).paddingRight))),
+               left: dots.right < glyph.left,
+               line: [Math.abs(mid(dots) - mid(b)), Math.abs(mid(glyph) - mid(b))].every((dy) => dy <= 1),
+               under: dots.top >= r(".srr-title").bottom,
+               kicker: document.querySelector(".srr-kicker")!.querySelector(".srr-tier, .srr-date") === null,
+            }
+         })
+         expect(g.end, "the dots end where the toggle's column starts").toBeLessThan(0.5)
+         expect(g).toMatchObject({ left: true, line: true, under: true, kicker: true })
 
          // Opening it read it: put it back unread, so the next case sees all five.
          await p.keyboard.press("u")

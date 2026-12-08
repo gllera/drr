@@ -982,7 +982,7 @@ const KEY_ACTIONS: Record<string, () => void> = {
    // Mark the article on screen unread (spec §5.2) — the mark menu's second
    // item, here without the pointer; nav no-ops without an article.
    u: () => nav.markCurrentUnread(),
-   // Summary ⇄ Original on a summarized article (D156), the kicker's
+   // Summary ⇄ Original on a summarized article (D156), the byline's
    // Summary toggle without the pointer (D168); a no-op on any other.
    r: () => reader.flipSummary(),
    // Text size, one step of the reading preferences' scale (reading.ts; the

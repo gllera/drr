@@ -38,14 +38,17 @@ export const el = {
    lanePrev: q<HTMLButtonElement>(".srr-lane-prev"),
    laneNext: q<HTMLButtonElement>(".srr-lane-next"),
    source: q(".srr-source"),
-   kickerTier: q(".srr-kicker-tier"),
+   // The byline under the headline: the dateline and the tier's dots
+   // (D225).
+   byline: q(".srr-byline"),
+   bylineTier: q(".srr-byline-tier"),
    date: q(".srr-date"),
    searchbar: q(".srr-searchbar"),
    searchInput: q<HTMLInputElement>(".srr-search-input"),
    searchClear: q<HTMLButtonElement>(".srr-search-clear"),
    searchNote: q(".srr-search-note"),
-   // The article's actions on the masthead's kicker line (D97 addendum 2):
-   // ★, Keep unread, and the Summary toggle (D168).
+   // The article's actions: ★ and Keep unread on the masthead's kicker line
+   // (D97 addendum 2), the Summary toggle (D168) on the byline's (D225).
    summaryToggle: q<HTMLButtonElement>(".srr-summary-toggle"),
    save: q<HTMLButtonElement>(".srr-save"),
    keepUnread: q<HTMLButtonElement>(".srr-keep-unread"),

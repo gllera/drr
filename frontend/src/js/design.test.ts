@@ -88,19 +88,30 @@ describe("the skeleton placeholder (D128)", () => {
    // Keep unread, ★ and ↗ Open original on the kicker line (D97 addendum 2,
    // D132): the masthead's, beside the headline row, which is plain text
    // (no link to miss into), and out of the floating controls, whose DOM order
-   // is every surface's row.
-   it("puts the Summary toggle, Keep unread, ★ and Open original beside the plain headline row, out of the floating controls", () => {
+   // is every surface's row. The Summary toggle follows them, laid over the
+   // byline's right end under the headline (D225).
+   it("puts Keep unread, ★ and Open original beside the plain headline row, then the Summary toggle, out of the floating controls", () => {
       const doc = new DOMParser().parseFromString(readFileSync(join(SRC, "index.html"), "utf8"), "text/html")
       const actions = doc.querySelector(".srr-reader > .srr-masthead > .srr-article-actions")!
       expect([...actions.children].map((b) => b.className)).toEqual([
-         "srr-summary-toggle",
          "srr-keep-unread",
          "srr-save",
          "srr-open-original",
       ])
-      // D168: the Summary toggle leads them, named for itself, its key
-      // in its title; the root's srr-reader-summarized shows it.
-      const sum = doc.querySelector(".srr-summary-toggle")!
+      // The kicker is the source alone; the headline row's last line is the
+      // byline: the dateline, then the tier's dots (D225).
+      expect([...doc.querySelector(".srr-title-row > .srr-kicker")!.children].map((c) => c.className)).toEqual([
+         "srr-source",
+      ])
+      const byline = doc.querySelector(".srr-title-row > .srr-byline")!
+      expect(byline.previousElementSibling?.matches("h1.srr-title")).toBe(true)
+      expect([...byline.children].map((c) => c.className)).toEqual(["srr-date", "srr-byline-tier srr-tier"])
+      // D168: the Summary toggle, named for itself, its key in its title; the
+      // root's srr-reader-summarized shows it. The masthead's sibling of the
+      // headline row as the actions are (D225), after them in the tab
+      // order as it is below them on screen.
+      const sum = doc.querySelector(".srr-reader > .srr-masthead > .srr-summary-toggle")!
+      expect(sum.previousElementSibling).toBe(actions)
       expect([
          sum.getAttribute("type"),
          sum.getAttribute("aria-label"),

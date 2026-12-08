@@ -21,14 +21,16 @@ function makeRefs(): ArticleRefs {
    const root = document.createElement("article")
    root.className = "srr-reader"
    root.innerHTML =
-      '<div class="srr-title-row"><div class="srr-kicker">' +
-      '<span class="srr-source"></span><span class="srr-kicker-tier" hidden></span><time class="srr-date"></time>' +
-      '</div><h1 class="srr-title"></h1></div><a class="srr-open-original" hidden></a><div class="srr-content"></div>'
+      '<div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span></div>' +
+      '<h1 class="srr-title"></h1><div class="srr-byline">' +
+      '<time class="srr-date"></time><span class="srr-byline-tier" hidden></span></div></div>' +
+      '<a class="srr-open-original" hidden></a><div class="srr-content"></div>'
    return {
       root,
       open: root.querySelector(".srr-open-original") as HTMLAnchorElement,
       source: root.querySelector(".srr-source") as HTMLElement,
-      tier: root.querySelector(".srr-kicker-tier") as HTMLElement,
+      byline: root.querySelector(".srr-byline") as HTMLElement,
+      tier: root.querySelector(".srr-byline-tier") as HTMLElement,
       date: root.querySelector(".srr-date") as HTMLElement,
       title: root.querySelector(".srr-title") as HTMLElement,
       content: root.querySelector(".srr-content") as HTMLElement,
@@ -43,8 +45,8 @@ describe("paintMasthead", () => {
       refs = makeRefs()
    })
 
-   // The kicker's dots come from the card the reader opened (D189).
-   it("paints the tier's dots on the kicker, and nothing when unscored", () => {
+   // The byline's dots come from the card the reader opened (D189).
+   it("paints the tier's dots in the byline, and nothing when unscored", () => {
       const article = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
       paintMasthead(refs, article, undefined, base, 1)
       expect(refs.tier!.hidden).toBe(false)
@@ -57,11 +59,29 @@ describe("paintMasthead", () => {
       expect(refs.tier!.querySelectorAll("i.on").length).toBe(0)
    })
 
+   // D225: the byline under the headline holds the dateline, the
+   // tier's dots and (laid over its right end) the Summary toggle, so it shows
+   // when any of the three has something to show and takes no room otherwise.
+   // An undated, unscored article with a summary keeps it for the toggle's line.
+   it("shows the byline for a date, a tier or a summary, and hides it with none of them", () => {
+      const dated = { f: 7, a: 1, p: 1_700_000_000, t: "Headline", c: "<p>x</p>" }
+      const undated = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
+      paintMasthead(refs, dated, undefined, base)
+      expect([refs.byline.hidden, refs.date.hidden]).toEqual([false, false])
+      paintMasthead(refs, undated, undefined, base)
+      expect([refs.byline.hidden, refs.date.hidden]).toEqual([true, true])
+      paintMasthead(refs, undated, undefined, base, 0)
+      expect([refs.byline.hidden, refs.tier!.hidden], "a skip tier is a tier").toEqual([false, false])
+      paintMasthead(refs, { ...undated, s: "<p>sum</p>" }, undefined, base)
+      expect(refs.byline.hidden, "the summary's toggle sits on the byline's line").toBe(false)
+   })
+
    it("fills source, title and the source tint, and leaves the tag out", () => {
       paintMasthead(refs, { f: 7, a: 1, t: "Headline", l: "https://ex.com/a", c: "<p>x</p>" }, { tag: "world" }, base)
       expect(refs.source.textContent).toBe("The Wire")
       expect(refs.title.textContent).toBe("Headline")
-      // The kicker is source · dateline; the feed's tag is not shown (D133).
+      // The kicker is the source alone (the dateline is the byline's,
+      // D225); the feed's tag is not shown (D133).
       expect(refs.root.textContent).not.toContain("world")
       expect(refs.root.dataset.src).toBeDefined()
       // The headline is plain text; the ↗ link carries the permalink (D132).
@@ -111,8 +131,9 @@ describe("paintMasthead", () => {
    })
 
    // D168: an article that opens on a summary marks the root, which
-   // shows the kicker's Summary toggle and reserves its column, on the reader
-   // and on the pager's preview alike; an expired one (no `c`) shows no summary.
+   // shows the Summary toggle and makes the byline reserve its column
+   // (D225), on the reader and on the pager's preview alike; an
+   // expired one (no `c`) shows no summary.
    it("marks an article with a summary on the root, and clears the mark for the next without one", () => {
       paintMasthead(refs, { f: 7, a: 0, c: "<p>x</p>", s: "<p>sum</p>" }, undefined, base)
       expect(refs.root.classList.contains("srr-reader-summarized")).toBe(true)

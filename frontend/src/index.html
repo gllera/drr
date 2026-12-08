@@ -97,32 +97,36 @@
             <div class="srr-search-note" role="status" hidden></div>
          </div>
          <article class="srr-reader" hidden>
-            <!-- The masthead: the headline row (source · date, then the
-                 title) and, beside it on the kicker's line, the article's three
-                 actions (D97 addendum 2, D132). The row is plain text: the
+            <!-- The masthead: the headline row (the source, the title, then
+                 the byline) and, beside it on the kicker's line, the article's
+                 three actions (D97 addendum 2, D132), and on the byline's line
+                 the Summary toggle (D225). The row is plain text: the
                  article's "open original" permalink is the ↗ among the actions,
                  so a tap that misses them lands on text, never on a link that
                  leaves the app. A titleless feed hides just the <h1>, the
-                 actions still on the kicker's line; the reader empty-state hides
-                 the whole masthead. -->
+                 byline then right under the kicker; the reader empty-state
+                 hides the whole masthead. -->
             <div class="srr-masthead">
                <div class="srr-title-row">
                   <div class="srr-kicker">
-                     <!-- Source · dateline. The feed's tag is not shown here (D133):
-                          the lane capsule names a tag lane. -->
+                     <!-- The source alone, so a long feed name has the line up
+                          to the actions (D225). The feed's tag is not
+                          shown here (D133): the lane capsule names a tag lane. -->
                      <span class="srr-source"></span>
-                     <!-- The article's relevance tier (D189): tier.ts fills
-                          it; hidden when the article is unscored. -->
-                     <span class="srr-kicker-tier srr-tier" hidden></span>
-                     <time class="srr-date"></time>
                   </div>
                   <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
+                  <!-- The byline (D225): the dateline, and at its right
+                       end the article's relevance tier (D189: tier.ts fills it;
+                       hidden when the article is unscored), left of the Summary
+                       toggle's column on an article with a summary. Hidden with
+                       none of the three (article-view.paintMasthead). -->
+                  <div class="srr-byline">
+                     <time class="srr-date"></time>
+                     <span class="srr-byline-tier srr-tier" hidden></span>
+                  </div>
                </div>
                <!-- Right-aligned on the kicker's line, which reserves their room:
-                    the Summary toggle (D168: shown by the root's
-                    srr-reader-summarized only on an article with a summary, pressed
-                    while the summary shows, its card filled accent; the r key
-                    flips it; reader.flipSummary), Keep unread (the article's read flag as a toggle: pressed while
+                    Keep unread (the article's read flag as a toggle: pressed while
                     it is unread; reader.paintKeepUnread), ★ (save;
                     reader.paintSaveButton), both disabled with no article, and ↗
                     Open original, the article's link (article-view.paintMasthead
@@ -133,12 +137,6 @@
                     read toggle draws the same ring for its ACTION (the check on an
                     unread row: "mark read"). Both on purpose. -->
                <div class="srr-article-actions">
-                  <button class="srr-summary-toggle" type="button" aria-label="Summary" aria-keyshortcuts="r" aria-pressed="false" title="Summary (R)">
-                     <svg class="srr-summary-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <rect x="4" y="4" width="16" height="16" rx="3" />
-                        <path d="M8 9h8M8 12.5h8M8 16h4.5" />
-                     </svg>
-                  </button>
                   <button class="srr-keep-unread" type="button" aria-label="Keep unread" aria-keyshortcuts="u" aria-pressed="false" title="Keep unread (U)" disabled>
                      <svg class="srr-keep-unread-icon" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="12" cy="12" r="8" />
@@ -157,6 +155,19 @@
                      </svg>
                   </a>
                </div>
+               <!-- The Summary toggle (D168; D225): laid over the byline's
+                    right end, which reserves its column, as the actions are over
+                    the kicker's: a sibling of the plain headline row, after the
+                    actions in the tab order as it is below them on screen. Shown
+                    by the root's srr-reader-summarized only on an article with a
+                    summary, pressed while the summary shows, its card filled
+                    accent; the r key flips it (reader.flipSummary). -->
+               <button class="srr-summary-toggle" type="button" aria-label="Summary" aria-keyshortcuts="r" aria-pressed="false" title="Summary (R)">
+                  <svg class="srr-summary-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
+                     <rect x="4" y="4" width="16" height="16" rx="3" />
+                     <path d="M8 9h8M8 12.5h8M8 16h4.5" />
+                  </svg>
+               </button>
             </div>
             <div class="srr-content"></div>
          </article>

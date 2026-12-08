@@ -173,18 +173,23 @@ function ensurePage(): { box: HTMLElement; refs: ArticleRefs } {
    const titleRow = mk("div", "srr-title-row")
    const kicker = mk("div", "srr-kicker")
    const source = mk("span", "srr-source")
-   const tier = mk("span", "srr-kicker-tier srr-tier")
-   tier.hidden = true
-   const date = mk("time", "srr-date")
-   kicker.append(source, tier, date)
+   kicker.append(source)
    const title = mk("h1", "srr-title")
    title.dir = "auto" // as index.html's reader <h1>: an RTL headline must break the same way on both pages
-   titleRow.append(kicker, title)
+   // The byline (D225), as index.html's: the dateline, then the tier's
+   // dots. No Summary toggle here, but the root's srr-reader-summarized makes
+   // the byline reserve its column, so the dots land where the reader's do.
+   const byline = mk("div", "srr-byline")
+   const date = mk("time", "srr-date")
+   const tier = mk("span", "srr-byline-tier srr-tier")
+   tier.hidden = true
+   byline.append(date, tier)
+   titleRow.append(kicker, title, byline)
    const content = mk("div", "srr-content")
    root.append(titleRow, content)
    box.append(root)
    document.body.appendChild(box)
-   page = { box, refs: { root, source, tier, date, title, content } }
+   page = { box, refs: { root, source, byline, tier, date, title, content } }
    return page
 }
 

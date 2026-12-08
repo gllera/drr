@@ -64,7 +64,7 @@ and the built-in steps' docs, with the parameter of a step that names an entry, 
 | `saved.ts` | ★ Saved: the server's set plus the outbox's queued saves (D84) |
 | `data.ts` | The facade every surface imports: projections of the resident state |
 | `nav.ts`, `nav/` | Lanes and landings: `nav/window.ts` the lane window, `lane.ts` and `make-lane.ts` hash tokens to a lane, `lane-search.ts` the search lane, `lane-saved.ts` ★ Saved's ghost; `nav.minTier`, `setMinTier` and `cycleMinTier` hold the per-device relevance threshold (`drr-min-tier`, D189) |
-| `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `thresholdLabel`, `tierDots` (the card's, the kicker's and the lane sheet's threshold button's dots) |
+| `tier.ts` | The relevance tiers (D189): `TIER_NAMES`, `tierLabel`, `thresholdLabel`, `tierDots` (the card's, the byline's and the lane sheet's threshold button's dots) |
 | `route.ts` | The URL hash grammar (`laneOf`, the lane tokens, `#pos`, and the reserved `#settings[/<section>[/<sub>]]` addresses, `settingsOf` / `settingsHash`) |
 | `refresh.ts` | The state poll and what a new `gen` starts |
 | `prefetch.ts` | Neighbour article and media prefetch |
@@ -74,7 +74,7 @@ and the built-in steps' docs, with the parameter of a step that names an entry, 
 
 `app.ts` (boot, the command mutex `guard`, the session prompt), `effects.ts` (every paint that
 projects `model.ts` atoms), `list.ts` and `empty-state.ts`, `reader.ts` and `article-view.ts` (an article with a summary, `s` in its member, opens on
-its summary pane, `summarizedContent`; the kicker's Summary toggle and `r` flip it, D156),
+its summary pane, `summarizedContent`; the byline's Summary toggle and `r` flip it, D156),
 `digest-read.ts` (a digest edition's "Mark the N articles of this digest read" after its body, `dw` in
 its member: its done state and Undo, over the outbox's id-set op, D167),
 `menus.ts` and `dropdown.ts` (the settings and mark menus, whose Settings… item opens the Settings page; dropdown.ts also
@@ -134,7 +134,8 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   articles are marked, and an unscored article is hidden under any threshold. The saved lane ignores
   it. `tgen` is the state's tier generation: a poll that sees it move reopens a lane open under a
   threshold, as `cgen` reopens a category lane, since a sort's tier write changes it below its top.
-  Cards show `tierDots` between source and age, and the article's kicker line shows them too.
+  Cards show `tierDots` between source and age, and the article's byline shows them too, at its
+  end: just left of the Summary toggle on an article with a summary (D225).
 - **Boot** sends `GET /api/state`, the landing list and the landing article concurrently when an
   instance is remembered (`index.html` preloads `/api/state`); the first `route()` consumes those
   requests unchanged, memoized by canonical URL.
@@ -166,10 +167,11 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   sub-view acts only on its section's own in-page ask, never on an address alone (D221), and
   calls `ctx.settle()` once it has acted. The page keeps the reader's `srr-hash` out of its
   addresses.
-- **The headline is text**: the reader's masthead row `div.srr-title-row` (kicker and `<h1>`)
-  holds no link. The article's permalink is the ↗ `a.srr-open-original` beside Keep unread and ★
-  on the kicker line (D97 addendum 2, D132), so a tap that misses an action lands on text,
-  never on a link that leaves the app.
+- **The headline is text**: the reader's masthead row `div.srr-title-row` (kicker, `<h1>` and
+  byline) holds no link or button. The article's permalink is the ↗ `a.srr-open-original` beside
+  Keep unread and ★ on the kicker line (D97 addendum 2, D132), and the Summary toggle is laid over
+  the byline's end from outside the row (D225), so a tap that misses an action lands on
+  text, never on a link that leaves the app.
 - **Content URLs** (spec §2.6 item 4): a URL in an article that resolves to this origin is kept only
   when it is exactly `/assets/<key>`, or, on an `<a>`/`<area>` href only, exactly the article route
   `/#<id>` (no path, query or `!tokens`; a digest's story link, kept with `target="_self"` and

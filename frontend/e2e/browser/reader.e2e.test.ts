@@ -481,7 +481,8 @@ describe("browser: the reader over the read API", () => {
    })
 
    // The article's actions on its kicker line (D97 addendum 2), right of the
-   // date: Keep unread, ★ and the ↗ permalink (D132), the kicker sitting
+   // source (the dateline is the byline's, D225): Keep unread, ★ and
+   // the ↗ permalink (D132), the kicker sitting
    // right on the headline, which is plain text. Keep unread is the article's read flag as
    // a toggle: the landing read it, a press keeps it unread on the server
    // (once the outbox flushes) and reads pressed, a press again reads it. ★
@@ -525,7 +526,7 @@ describe("browser: the reader over the read API", () => {
                cols: [keep, save, open].map((b) => Math.round(b.width)),
                above: Math.round(icons[0].top + icons[0].height / 2 - keep.top),
                bottom: Math.round((open.bottom - title.top) * 10) / 10,
-               order: r(".srr-date").right <= keep.left && keep.right <= save.left && save.right <= open.left,
+               order: r(".srr-source").right <= keep.left && keep.right <= save.left && save.right <= open.left,
                right: Math.round(kicker.right - open.right),
                belowTitle: Math.max(keep.bottom, save.bottom, open.bottom) <= title.top + 0.5,
                gap: Math.round((title.top - kicker.bottom) * 10) / 10,

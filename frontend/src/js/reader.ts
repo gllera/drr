@@ -42,7 +42,8 @@ const readerRefs: ArticleRefs = {
    root: el.article,
    open: el.openOriginal,
    source: el.source,
-   tier: el.kickerTier,
+   byline: el.byline,
+   tier: el.bylineTier,
    date: el.date,
    title: el.title,
    content: el.content,
@@ -189,7 +190,7 @@ function scrollReaderTop() {
    d.resetScroll()
 }
 
-// The kicker's Summary toggle (D168): pressed while the content
+// The byline's Summary toggle (D168, D225): pressed while the content
 // shows its summary. The root's srr-reader-summarized (paintMasthead) is what
 // shows it; this paints its state from the panes, the one place it lives
 // (`shown`, when the caller has just read them).
@@ -197,7 +198,7 @@ function paintSummaryToggle(shown = summaryShown(el.content)): void {
    el.summaryToggle.setAttribute("aria-pressed", String(shown === true))
 }
 
-// `r` and the kicker's Summary toggle (D156, D168): flip the
+// `r` and the byline's Summary toggle (D156, D168): flip the
 // article on screen between its summary and its original; nothing to flip on
 // one without a summary. Pressed deep in one pane, the toggle has scrolled off
 // the top, and the other pane would open wherever the old offset falls in it

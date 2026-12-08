@@ -11,8 +11,8 @@ import { clickRow, launchBrowser, waitList, waitReader, withPage } from "./helpe
 import { $controlsTop, api, frames, openPage, waitControlsStill } from "./kit"
 
 // Titleless feeds (Telegram-style: the title duplicates the content lead). A
-// feed flagged `nt` in /api/state makes the reader HIDE the <h1>; its source · date
-// kicker stays, and the ↗ beside it is the permalink (D132). The list still
+// feed flagged `nt` in /api/state makes the reader HIDE the <h1>; its source
+// kicker and the byline stay, and the ↗ beside it is the permalink (D132). The list still
 // uses the title as its row label. Ported from srr's titleless.e2e at
 // drr-fork-point (plan 5k).
 
@@ -56,12 +56,12 @@ const $hasTitleless = (p: Page) => p.$eval(".srr-reader", (e) => e.classList.con
 // offsetParent is null for a display:none element → a robust "is it visible".
 const $titleVisible = (p: Page) => p.$eval(".srr-title", (e) => (e as HTMLElement).offsetParent !== null)
 // The headline row is plain text and the ↗ on the kicker line is the permalink
-// (D132). For a titleless feed the <h1> hides but the row (its source · date
-// kicker) stays visible.
+// (D132). For a titleless feed the <h1> hides but the row (its source kicker
+// and the byline under it, D225) stays visible.
 const $rowVisible = (p: Page) => p.$eval(".srr-title-row", (e) => (e as HTMLElement).offsetParent !== null)
 const $rowHref = (p: Page) => p.$eval(".srr-open-original", (e) => e.getAttribute("href"))
 const $titleText = (p: Page) => p.$eval(".srr-title", (e) => e.textContent)
-// The kicker is source · dateline: no tag (D133).
+// The kicker is the source: no tag (D133).
 const $kickerText = (p: Page) => p.$eval(".srr-kicker", (e) => (e as HTMLElement).innerText)
 
 // Click the list row whose title matches (rows are <a> with intercepted clicks).
@@ -117,14 +117,14 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
          // The reader is flagged titleless: the <h1> heading is hidden…
          expect(await $hasTitleless(page)).toBe(true)
          expect(await $titleVisible(page)).toBe(false)
-         // …the masthead row (its source · date kicker) stays, and the ↗ beside
-         // it points at the article link.
+         // …the masthead row (its source kicker, the byline under it,
+         // D225) stays, and the ↗ beside it points at the article link.
          expect(await $rowVisible(page)).toBe(true)
          expect(await $rowHref(page)).toBe("http://example.com/micro/0")
          // The kicker leaves the feed's tag out (D133).
          expect(await $kickerText(page)).not.toMatch(/updates/i)
          // The article's actions stay on the kicker's line (D97 addendum 2),
-         // right of the date, outside the permalink, and a click there is theirs.
+         // right of the source, outside the permalink, and a click there is theirs.
          const m = await page.evaluate(() => {
             const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
             const kicker = r(".srr-kicker")
@@ -134,7 +134,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
             const hit = (b: DOMRect) => document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)
             return {
                mids: [mid(kicker), mid(r(".srr-keep-unread-icon")), mid(r(".srr-save-icon"))],
-               order: r(".srr-date").right <= keep.left && keep.right <= save.left,
+               order: r(".srr-source").right <= keep.left && keep.right <= save.left,
                inLink: !!document.querySelector(".srr-title-row :is(.srr-keep-unread, .srr-save)"),
                hits: [!!hit(keep)?.closest(".srr-keep-unread"), !!hit(save)?.closest(".srr-save")],
             }

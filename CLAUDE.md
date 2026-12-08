@@ -131,7 +131,7 @@ maintainer's decision (D77 (4)) until the store passes ~500k articles.
   `summary-*` engine (same `ai-key-file`, own settings and daily cap), stored as `"s"` in the
   body member (the `articles` row and search are unchanged). Best effort: any failure stores the
   article as it came, and any process fetches the feed. The reader opens such an article on its
-  summary, with a Summary toggle on the kicker line (`r`); MCP returns and excerpts the summary. With `summary-batch`
+  summary, with a Summary toggle on the byline under the headline (`r`); MCP returns and excerpts the summary. With `summary-batch`
   a fetch only queues the article and `drr serve` sends the queue as half-price batches and adds each
   summary when its batch ends, within hours (D158). Setup:
   `docs/SELF-HOSTING.md` "Article summaries".

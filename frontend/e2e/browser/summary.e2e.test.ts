@@ -9,8 +9,9 @@ import { clickRow, launchBrowser, waitList, waitReader, waitTitle } from "./help
 import { api, drain, frames, openPage, sleep, waitFlag } from "./kit"
 
 // D156: the reader's Summary | Original switch, in a real browser over
-// a real serve. The switch is the kicker's Summary toggle (D168),
-// first of the article's actions. A summarized article opens on its summary,
+// a real serve. The switch is the Summary toggle (D168), at the right
+// end of the byline under the headline (D225): a column from the
+// headline's bottom to the prose's top. A summarized article opens on its summary,
 // the toggle pressed; the toggle (a click, or `r`) shows the original; every
 // article opens on Summary again, the pager's pre-rendered neighbour included;
 // an article without a summary shows no toggle; and the
@@ -275,7 +276,7 @@ describe("browser: the Summary | Original switch (D156)", () => {
             await p.waitForFunction(() => getComputedStyle(document.querySelector(".srr-content")!).opacity === "1")
             const res = (await p.evaluate(() =>
                window.axe.run(
-                  { include: [[".srr-article-actions"], [".srr-content"]] },
+                  { include: [[".srr-article-actions"], [".srr-summary-toggle"], [".srr-content"]] },
                   { resultTypes: ["violations"] },
                ),
             )) as axe.AxeResults
@@ -291,6 +292,54 @@ describe("browser: the Summary | Original switch (D156)", () => {
          await close()
       }
    })
+
+   // D225: the toggle is laid over the byline's right end, which keeps
+   // its column clear: from the headline's bottom to the prose's top, its glyph
+   // on the byline's line, every point of the column the toggle's. A computer's
+   // column is 40px, a finger's 48px, as the kicker's actions are.
+   for (const [name, viewport, col] of [
+      ["a computer", undefined, 40],
+      ["a phone", { width: 390, height: 844, hasTouch: true, isMobile: true }, 48],
+   ] as const) {
+      it(`lays the Summary toggle over the byline's right end, under the headline, on ${name}`, async () => {
+         const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ, viewport })
+         try {
+            await clickRow(p, TWO)
+            await waitTitle(p, TWO)
+            await onSummary(p)
+            const g = await p.evaluate(() => {
+               const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+               const mid = (b: DOMRect) => b.top + b.height / 2
+               const byline = document.querySelector<HTMLElement>(".srr-masthead .srr-byline")!
+               const b = byline.getBoundingClientRect()
+               const t = r(".srr-summary-toggle")
+               const inToggle: boolean[] = []
+               for (let y = t.top + 1; y < t.bottom - 1; y += 4)
+                  for (let x = t.left + 1; x < t.right - 1; x += 4)
+                     inToggle.push(!!document.elementFromPoint(x, y)?.closest(".srr-summary-toggle"))
+               return {
+                  w: t.width,
+                  pad: parseFloat(getComputedStyle(byline).paddingRight),
+                  right: t.right - b.right,
+                  top: t.top - r(".srr-title").bottom,
+                  bottom: t.bottom - r(".srr-content").top,
+                  glyph: Math.abs(mid(r(".srr-summary-toggle-icon")) - mid(b)),
+                  date: r(".srr-masthead .srr-date").right <= t.left,
+                  inToggle: inToggle.every(Boolean),
+               }
+            })
+            expect(g.w, "its column").toBe(col)
+            expect(g.pad, "the byline's room for it is its column").toBeCloseTo(col, 0)
+            expect(g.right, "at the byline's right end").toBeCloseTo(0, 0)
+            expect(g.top, "from the headline's bottom").toBeCloseTo(0, 0)
+            expect(g.bottom, "to the prose's top, never into it").toBeLessThanOrEqual(0.5)
+            expect(g.glyph, "its glyph on the byline's line").toBeLessThanOrEqual(1)
+            expect(g).toMatchObject({ date: true, inToggle: true })
+         } finally {
+            await close()
+         }
+      })
+   }
 
    it("keeps a right-to-left article right to left: no reader chrome in the host is its first strong character", async () => {
       const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ })
@@ -343,15 +392,19 @@ describe("browser: the Summary | Original switch (D156)", () => {
          const preview = await $view(p, ".srr-pager-page .srr-content")
          expect([preview.summary, preview.original]).toEqual([true, false])
          expect(preview.text).toContain(`Lead of ${ONE}.`)
-         // The preview's kicker reserves the toggle's column as the reader's
-         // does (D168), so the commit handoff moves nothing.
-         const room = await p.evaluate(() => ({
-            pads: [".srr-masthead .srr-kicker", ".srr-pager-page .srr-kicker"].map((s) =>
-               parseFloat(getComputedStyle(document.querySelector(s)!).paddingRight),
-            ),
-            col: document.querySelector(".srr-keep-unread")!.getBoundingClientRect().width,
-         }))
-         expect(room.pads).toEqual([4 * room.col, 4 * room.col])
+         // The preview's byline reserves the toggle's column as the reader's
+         // does (D225), and both kickers the three actions' alone, so
+         // the commit handoff moves nothing.
+         const room = await p.evaluate(() => {
+            const pad = (s: string) => parseFloat(getComputedStyle(document.querySelector(s)!).paddingRight)
+            return {
+               kickers: [pad(".srr-masthead .srr-kicker"), pad(".srr-pager-page .srr-kicker")],
+               bylines: [pad(".srr-masthead .srr-byline"), pad(".srr-pager-page .srr-byline")],
+               col: document.querySelector(".srr-keep-unread")!.getBoundingClientRect().width,
+            }
+         })
+         expect(room.kickers).toEqual([3 * room.col, 3 * room.col])
+         expect(room.bylines).toEqual([room.col, room.col])
          // The article under the finger is still on Original.
          expect((await $view(p)).pressed).toBe("false")
          await touch.end()

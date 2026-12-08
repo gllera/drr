@@ -114,7 +114,7 @@ video {
 /* Header */
 .srr-title-row {
    display: block;
-   margin-bottom: 1.4rem;
+   margin-bottom: var(--title-row-gap);
    overflow-wrap: anywhere;
 }
 /* A tinted source spine beside the reader's kicker + title — a masthead accent
@@ -130,19 +130,23 @@ video {
    margin-left: -0.85rem;
 }
 
-/* Masthead — "SOURCE · dateline" in tracked mono (the wire voice), the source
-   name in its own color, right on the headline (--kicker-gap, D132). Its
+/* Masthead — the SOURCE alone on the kicker's line, in tracked mono (the wire
+   voice) and its own color, right on the headline (--kicker-gap, D132). Its
    right end is the article actions' (below): the padding reserves their
-   columns, so the source ellipsizes and the date stops before them, never
-   under. */
-.srr-kicker {
-   display: flex;
-   align-items: baseline;
+   columns, so a long name ellipsizes before them, never under, and has the
+   rest of the line to itself (D225: the dateline and the tier's dots
+   are the byline's, under the headline). The byline speaks in the same voice. */
+.srr-kicker,
+.srr-byline {
    font-family: var(--font-mono);
    font-size: 0.72rem;
    letter-spacing: 0.05em;
    text-transform: uppercase;
    color: var(--muted);
+}
+.srr-kicker {
+   display: flex;
+   align-items: baseline;
    margin-bottom: var(--kicker-gap);
    padding-right: var(--article-actions-w);
 }
@@ -155,16 +159,34 @@ video {
    white-space: nowrap;
 }
 
-/* The open article's tier dots, inline after the source on the kicker line
-   (D189). The kicker's row is a baseline-aligned flex, so they add
-   no height and the headline does not move. */
-.srr-kicker-tier {
+/* The byline (D225): the headline row's last line, --byline-gap under
+   the headline. The dateline at its start; the open article's tier dots
+   (D189) at its end, which on an article with a summary is the edge of the
+   Summary toggle's column (the toggle is laid over it, below), so the dots sit
+   just left of the toggle, on every screen. One line tall even when only the
+   toggle shows, so the toggle always has its line to centre on; hidden with
+   nothing to show (article-view.paintMasthead). */
+.srr-byline {
+   display: flex;
+   align-items: center;
+   gap: 0.5rem;
+   min-height: 1lh;
+   margin-top: var(--byline-gap);
+}
+.srr-byline-tier {
    flex-shrink: 0;
-   margin-inline-start: 0.5rem;
+   margin-inline-start: auto;
+}
+.srr-reader-summarized .srr-byline {
+   padding-right: var(--article-actions-col);
 }
 
-/* Titleless feeds: the heading is hidden; the source · date kicker stays, the
-   actions on its line. */
+/* Titleless feeds: the heading is hidden; the kicker stays, the actions on its
+   line, and the byline takes the heading's place right under it: the kicker's
+   --kicker-gap is the space between them, where the actions' columns end. */
+.srr-reader.srr-reader-titleless {
+   --byline-gap: 0px;
+}
 .srr-reader-titleless .srr-title {
    display: none;
 }
@@ -185,8 +207,8 @@ video {
    edge (the kicker's line and --kicker-gap; the title has no margin of its
    own), never into the headline (D97 addendum 3), and a click or a tap that
    lands lower meets text. The kicker's room is exactly theirs, no gap between
-   the date and Keep unread; the glyph's own inset in its column is the visual
-   gap. A titleless feed's stop 1rem under the kicker's line, above the prose.
+   the source and Keep unread; the glyph's own inset in its column is the visual
+   gap. A titleless feed's stop at the same edge, where its byline starts.
    Square corners, because a rounded box is hit-tested round; the hover tint
    is a 30px circle on the glyph itself (its padding, taken back by its
    margin), clear of the headline. A computer gets 40px columns, 20px above
@@ -199,6 +221,11 @@ video {
    --article-actions-w: calc(3 * var(--article-actions-col));
    --article-glyph: 1.25rem;
    --kicker-gap: 0.4rem;
+   /* The byline's space under the headline, and the headline row's under the
+      byline, above the prose: the Summary toggle's column spans both and the
+      byline's line, 48px at the default root size (D225). */
+   --byline-gap: 0.45rem;
+   --title-row-gap: 1.4rem;
 }
 .srr-masthead {
    position: relative;
@@ -212,10 +239,8 @@ video {
    font-size: 0.72rem;
    height: calc(var(--article-actions-above) + 0.5lh + var(--kicker-gap));
 }
-.srr-reader-titleless .srr-article-actions {
-   height: calc(var(--article-actions-above) + 0.5lh + 1rem);
-}
-.srr-article-actions :is(button, a) {
+.srr-article-actions :is(button, a),
+.srr-masthead > .srr-summary-toggle {
    display: inline-flex;
    flex: none;
    align-items: flex-start;
@@ -254,7 +279,8 @@ video {
       --article-actions-col: 48px;
       --article-actions-above: 24px;
    }
-   .srr-article-actions :is(button, a):hover:not(:disabled) > svg {
+   .srr-article-actions :is(button, a):hover:not(:disabled) > svg,
+   .srr-masthead > .srr-summary-toggle:hover > svg {
       background-color: transparent;
    }
 }
@@ -288,14 +314,26 @@ video {
 .srr-keep-unread[aria-pressed="true"] .srr-keep-unread-check {
    display: none;
 }
-/* The Summary toggle (D168) leads the actions on an article with a
-   summary (the root's srr-reader-summarized, article-view.paintMasthead), and
-   the kicker reserves its column there, on the pager's preview too, so the two
-   kickers still break alike. Its glyph is the article's state like the others':
-   the card outlined on the original, filled accent with page-coloured lines
-   while the summary shows. */
-.srr-reader.srr-reader-summarized {
-   --article-actions-w: calc(4 * var(--article-actions-col));
+/* The Summary toggle (D168), on an article with a summary (the root's
+   srr-reader-summarized, article-view.paintMasthead), laid over the byline's
+   right end, whose padding reserves its column there (D225), on the
+   pager's preview too, so the two bylines lay out alike. A column as wide as
+   the kicker's actions', from the headline's bottom edge (--byline-gap above
+   the byline's line) down to the prose's top (--title-row-gap below it), its
+   glyph centred on the byline's line (its font size is the byline's, the line
+   height inherits): never into the headline, and a tap lower meets the prose.
+   The masthead's sibling of the plain headline row, as the actions are, so it
+   hangs from the masthead's bottom edge, which is the byline's: the row's
+   bottom margin collapses through the masthead. Its glyph is the article's
+   state like the others': the card outlined on the original, filled accent
+   with page-coloured lines while the summary shows. */
+.srr-masthead > .srr-summary-toggle {
+   position: absolute;
+   right: 0;
+   bottom: calc(-1 * var(--title-row-gap));
+   font-size: 0.72rem;
+   height: calc(var(--byline-gap) + 1lh + var(--title-row-gap));
+   padding-top: calc(var(--byline-gap) + 0.5lh - var(--article-glyph) / 2);
 }
 .srr-reader:not(.srr-reader-summarized) .srr-summary-toggle {
    display: none;
@@ -319,7 +357,7 @@ video {
    letter-spacing: -0.022em;
    line-height: 1.22;
    /* No margin of its own: the kicker's --kicker-gap is the space above it,
-      and the row's 1.4rem the space below. */
+      and the byline's --byline-gap the space below. */
    margin: 0;
 }
 
@@ -328,11 +366,6 @@ video {
    color: var(--muted);
    white-space: nowrap;
    flex-shrink: 0;
-}
-.srr-date::before {
-   content: "·";
-   color: var(--faint);
-   margin: 0 0.4rem;
 }
 
 /* Content — the prose voice is sans; headings stay sans but heavier, code and

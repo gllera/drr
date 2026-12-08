@@ -42,7 +42,10 @@ export interface ArticleRefs {
    // The ↗ permalink among the reader's actions; the pager's preview has none.
    open?: HTMLAnchorElement
    source: HTMLElement
-   // The kicker's relevance dots beside the source (D189); the pager's
+   // The byline under the headline (D225): the dateline, the tier's
+   // dots, and on the reader the Summary toggle laid over its right end.
+   byline: HTMLElement
+   // The byline's relevance dots, at its right end (D189); the pager's
    // preview has them too, and a surface without the node paints none.
    tier?: HTMLElement
    date: HTMLElement
@@ -62,14 +65,15 @@ export function paintMasthead(
    // Titleless feeds (Telegram-style: the title is just the content's first line)
    // hide the <h1> so the body isn't shown twice.
    refs.root.classList.toggle("srr-reader-titleless", !!feed?.nt)
-   // An article that opens on its summary shows the kicker's Summary toggle,
-   // whose column the kicker reserves (D168): on the pager's preview
-   // too, which has no actions, so its kicker breaks where the reader's does.
-   refs.root.classList.toggle("srr-reader-summarized", hasSummary(article))
+   // An article that opens on its summary shows the Summary toggle, whose
+   // column the byline reserves (D168, D225): on the pager's preview
+   // too, which has no toggle, so its byline lays out as the reader's does.
+   const summarized = hasSummary(article)
+   refs.root.classList.toggle("srr-reader-summarized", summarized)
    // Key the masthead to the article's source color (same ramp as the list rails).
    stampSrc(refs.root, article.f)
-   // The kicker is the source and the dateline; the feed's tag is not shown
-   // (D133: the lane capsule names a tag lane).
+   // The kicker is the source alone, the dateline the byline's (D225);
+   // the feed's tag is not shown (D133: the lane capsule names a tag lane).
    refs.source.textContent = data.feedTitle(article.f)
    // The tier is the card's, not the article member's (D189): the
    // caller passes the card the reader opened; unscored paints nothing.
@@ -104,9 +108,10 @@ export function paintMasthead(
    const dateline = published ? readerDateline(published) : null
    refs.date.textContent = dateline ? dateline.text : ""
    refs.date.title = dateline ? dateline.title : ""
-   // Hide the date (and its leading "·" separator) when undated, so the source
-   // name doesn't trail a dangling middot.
    refs.date.hidden = !published
+   // The byline takes no room with nothing to show: no date, no dots and no
+   // Summary toggle, whose line it is (D225).
+   refs.byline.hidden = refs.date.hidden && (refs.tier?.hidden ?? true) && !summarized
 }
 
 // The article's own language (`g` on the wire). Without it the surface inherits
@@ -135,7 +140,7 @@ export function stampContentHost(host: HTMLElement, article: IArticleWire): void
 // instead (summarizedContent), always opening on Summary: the state lives in
 // the nodes built here and nowhere else, so every build — the reader's next
 // landing, a return to an article left on Original, the pager's pre-rendered
-// neighbour — opens on Summary again. The switch is the kicker's Summary
+// neighbour — opens on Summary again. The switch is the byline's Summary
 // toggle (D168), which reads and flips them through summaryShown and
 // toggleSummary. One without `s` is exactly the article it was before
 // summaries existed.
@@ -221,7 +226,7 @@ export function toggleSummary(host: ParentNode, focusTo: HTMLElement): boolean |
 const SUMMARY = "summary"
 const ORIGINAL = "original"
 
-// The two panes, the original hidden, and nothing else: the kicker's toggle
+// The two panes, the original hidden, and nothing else: the byline's toggle
 // says which shows, so the summary pane is the card alone (D170).
 //
 // The classes, not the data-pane values, are what this module and the CSS

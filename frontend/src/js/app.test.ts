@@ -440,13 +440,14 @@ const SKELETON = `
          <div class="srr-search-note"></div></div>
       <article class="srr-reader" hidden>
          <div class="srr-masthead">
-            <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span><time class="srr-date"></time></div><h1 class="srr-title" tabindex="-1"></h1></div>
+            <div class="srr-title-row"><div class="srr-kicker"><span class="srr-source"></span></div><h1 class="srr-title" tabindex="-1"></h1>
+               <div class="srr-byline"><time class="srr-date"></time><span class="srr-byline-tier srr-tier" hidden></span></div></div>
             <div class="srr-article-actions">
-               <button class="srr-summary-toggle" type="button" aria-pressed="false"></button>
                <button class="srr-keep-unread" type="button" aria-pressed="false" disabled></button>
                <button class="srr-save" type="button" aria-pressed="false" disabled></button>
                <a class="srr-open-original" rel="noreferrer" hidden></a>
             </div>
+            <button class="srr-summary-toggle" type="button" aria-pressed="false"></button>
          </div>
          <div class="srr-content"></div></article>
       <div class="srr-list" hidden></div>
@@ -3064,9 +3065,9 @@ describe("reader dateline + permalink structure", () => {
    })
 })
 
-// The kicker is the source and the dateline: the feed's tag left it (D133),
-// the lane capsule at the bottom naming a tag lane.
-describe("reader kicker (source · dateline, no tag)", () => {
+// The kicker is the source (the dateline is the byline's, D225): the
+// feed's tag left it (D133), the lane capsule at the bottom naming a tag lane.
+describe("reader kicker (the source, no tag)", () => {
    it("shows a tagged feed's article without its tag", async () => {
       await boot()
       data.db.feeds = { 3: { tag: "ofertas" } } as unknown as import("./data").State["feeds"]

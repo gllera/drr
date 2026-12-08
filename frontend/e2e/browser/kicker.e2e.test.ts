@@ -18,7 +18,9 @@ import { api, frames, openPage, waitControlsStill } from "./kit"
 // leave the app. On a coarse pointer each action is a square 48px target
 // centred on its glyph, from 24px above it down to the headline's top edge,
 // never into it, and the kicker's room for them is theirs to its last pixel.
-// A titleless feed's targets stop above the prose.
+// The kicker is the source alone: the dateline is the byline's, under the
+// headline (D225). A titleless feed's targets stop at its byline,
+// which takes the hidden headline's place, above the prose.
 let baseUrl = ""
 
 const HEADLINE =
@@ -62,7 +64,8 @@ interface Corner {
    kickerRight: number
    kickerBottom: number
    kickerPad: number
-   dateRight: number
+   sourceRight: number
+   bylineTop: number
 }
 
 const corner = (p: Page): Promise<Corner> =>
@@ -84,7 +87,8 @@ const corner = (p: Page): Promise<Corner> =>
          kickerRight: kicker.right,
          kickerBottom: kicker.bottom,
          kickerPad: parseFloat(getComputedStyle(document.querySelector(".srr-kicker")!).paddingRight),
-         dateRight: r(".srr-date").right,
+         sourceRight: r(".srr-source").right,
+         bylineTop: r(".srr-masthead .srr-byline").top,
       }
    })
 
@@ -173,7 +177,7 @@ describe("browser: the article's actions on a touch screen", () => {
          expect(c.keep.right, "Keep unread · ★, side by side").toBeCloseTo(c.save.left, 0)
          expect(c.save.right, "★ · ↗, side by side").toBeCloseTo(c.open.left, 0)
          expect(c.open.right, "↗ at the column's right edge").toBeCloseTo(c.kickerRight, 0)
-         expect(c.dateRight, "the date clear of the actions").toBeLessThanOrEqual(c.keep.left)
+         expect(c.sourceRight, "the source clear of the actions").toBeLessThanOrEqual(c.keep.left)
          expect(c.kickerPad, "the kicker's room is the targets' exactly").toBeCloseTo(c.open.right - c.keep.left, 0)
          for (const g of [c.glyphs.keep, c.glyphs.save, c.glyphs.open])
             expect(g.y, "the glyph on the kicker's line").toBeCloseTo(c.kickerMid, 0)
@@ -232,7 +236,7 @@ describe("browser: the article's actions on a touch screen", () => {
       }
    })
 
-   it("stops a titleless feed's targets above the article's prose", async () => {
+   it("stops a titleless feed's targets at its byline, above the article's prose", async () => {
       const [p, close] = await openArticle("micro title 0")
       try {
          expect(await p.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-titleless"))).toBe(true)
@@ -243,6 +247,7 @@ describe("browser: the article's actions on a touch screen", () => {
             return { top: a.getBoundingClientRect().top, right: first.right, mid: (first.top + first.bottom) / 2 }
          })
          expect([c.keep.w, c.save.w, c.open.w], "48px wide").toEqual([48, 48, 48])
+         expect(c.open.bottom, "the targets end at the byline").toBeCloseTo(c.bylineTop, 0)
          expect(c.open.bottom, "the targets end above the prose").toBeLessThanOrEqual(prose.top)
          const zone = { left: c.keep.left, right: c.open.right, top: c.keep.top, bottom: c.open.bottom }
          expect((await hitsAt(p, grid(zone))).filter((h) => !ours(h))).toEqual([])
