@@ -7,15 +7,24 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
-// AllowPrivateFetch disables the SSRF guard when true. Self-hosters who
+// allowPrivateFetch disables the SSRF guard when true. Self-hosters who
 // legitimately fetch feeds/media from LAN or loopback addresses opt out via the
 // --allow-private-fetch flag / DRR_ALLOW_PRIVATE_FETCH env; main sets this from
-// the resolved global after parsing. Defaults false (guard on).
-var AllowPrivateFetch bool
+// the resolved global after parsing. Defaults false (guard on). The flag is
+// atomic because a dial that outlives its caller (a step's timeout returns
+// first) still reads it while the next test or reload writes it.
+var allowPrivateFetch atomic.Bool
+
+// AllowPrivateFetch reports whether the SSRF guard is disabled.
+func AllowPrivateFetch() bool { return allowPrivateFetch.Load() }
+
+// SetAllowPrivateFetch turns the SSRF guard off (true) or on (false).
+func SetAllowPrivateFetch(v bool) { allowPrivateFetch.Store(v) }
 
 // extraBlockedCIDRs are ranges the stdlib IP predicates don't cover but an SSRF
 // probe can still reach into infrastructure:
@@ -104,7 +113,7 @@ var ErrSSRFGuard = errors.New("ssrf guard")
 // rebinding TOCTOU and re-checks every hop of a redirect (each hop dials
 // afresh). Disabled when DRR_ALLOW_PRIVATE_FETCH is set.
 func guardDialControl(_, address string, _ syscall.RawConn) error {
-	if AllowPrivateFetch {
+	if allowPrivateFetch.Load() {
 		return nil
 	}
 	host, _, err := net.SplitHostPort(address)

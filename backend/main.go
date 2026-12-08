@@ -299,7 +299,7 @@ func main() {
 	// Apply the resolved config into the mod package (its external-command
 	// timeout + SSRF opt-out were formerly read straight from the environment).
 	mod.CmdTimeout = globals.CmdTimeout
-	mod.AllowPrivateFetch = globals.AllowPrivateFetch
+	mod.SetAllowPrivateFetch(globals.AllowPrivateFetch)
 	// #selfhost enforces the asset size cap at download (KB → bytes).
 	mod.MaxAssetSize = int64(globals.MaxAssetSize) * (1 << 10)
 	// drr.yaml `secrets:` merged into external ingest/mod command environments.

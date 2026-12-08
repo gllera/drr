@@ -338,7 +338,7 @@ func (o *FetchCmd) fetchLoop(ctx context.Context, client *http.Client) error {
 // feed-fetch path: the #feed fetcher drives this client for BOTH the configured
 // feed URL and the auto-discovered <link rel=alternate> target — a URL pulled
 // out of fetched HTML, i.e. attacker-influenced — and the guard re-checks every
-// redirect hop. It honors DRR_ALLOW_PRIVATE_FETCH (via mod.AllowPrivateFetch),
+// redirect hop. It honors DRR_ALLOW_PRIVATE_FETCH (via mod.SetAllowPrivateFetch),
 // so the flag's documented scope actually covers feed fetches. Pooling limits
 // are sized to the worker count; SafeTransport's IdleConnTimeout is 90 s.
 func newFetchClient(workers int) *http.Client {

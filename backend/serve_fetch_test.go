@@ -28,9 +28,9 @@ func rssServer(t *testing.T) string {
 
 func allowLoopback(t *testing.T) {
 	t.Helper()
-	prev := mod.AllowPrivateFetch
-	mod.AllowPrivateFetch = true
-	t.Cleanup(func() { mod.AllowPrivateFetch = prev })
+	prev := mod.AllowPrivateFetch()
+	mod.SetAllowPrivateFetch(true)
+	t.Cleanup(func() { mod.SetAllowPrivateFetch(prev) })
 }
 
 func TestRunFetchAllAndProgress(t *testing.T) {

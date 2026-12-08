@@ -58,19 +58,19 @@ func TestGuardDialControlBlocksPrivate(t *testing.T) {
 }
 
 // allowPrivateForTest flips the SSRF opt-out for the duration of a test and
-// restores it after (production sets mod.AllowPrivateFetch from the resolved
-// --allow-private-fetch global; tests set it directly).
+// restores it after (production calls SetAllowPrivateFetch with the resolved
+// --allow-private-fetch global; tests call it directly).
 func allowPrivateForTest(t *testing.T) {
 	t.Helper()
-	prev := AllowPrivateFetch
-	AllowPrivateFetch = true
-	t.Cleanup(func() { AllowPrivateFetch = prev })
+	prev := AllowPrivateFetch()
+	SetAllowPrivateFetch(true)
+	t.Cleanup(func() { SetAllowPrivateFetch(prev) })
 }
 
 func TestGuardDialControlOptOut(t *testing.T) {
 	allowPrivateForTest(t)
 	if err := guardDialControl("tcp", "127.0.0.1:80", nil); err != nil {
-		t.Errorf("AllowPrivateFetch should allow loopback, got %v", err)
+		t.Errorf("allow-private-fetch should allow loopback, got %v", err)
 	}
 }
 
