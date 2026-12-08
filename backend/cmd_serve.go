@@ -414,7 +414,8 @@ func errStatus(r *http.Request, err error) (int, string) {
 	return http.StatusBadRequest, err.Error()
 }
 
-// maxRequestBody caps every management-API request body. The GUI is loopback/
+// maxRequestBody caps every management-API request body but the configuration
+// editor's, whose routes read less (maxEditBody). The GUI is loopback/
 // forward-auth-gated, but an unbounded io.ReadAll / json.Decode still lets a single
 // large body balloon memory — 8 MiB is far above any real feed-config or OPML
 // payload.
@@ -430,8 +431,15 @@ const maxRequestBody = 8 << 20
 // the point: an HTML form can submit only text/plain, urlencoded or multipart
 // bodies, and a text/plain one can be made to parse as JSON, so a route that
 // decoded whatever arrived could be driven by a form. Every route that takes a
-// JSON body goes through here.
+// JSON body goes through here or through decodeJSONUpTo.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any, opts ...json.Options) bool {
+	return decodeJSONUpTo(w, r, v, maxRequestBody, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20), opts...)
+}
+
+// decodeJSONUpTo is decodeJSON with the body capped at limit bytes instead of
+// maxRequestBody: 413 over it, answering tooLarge, which names the limit the
+// caller can act on.
+func decodeJSONUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64, tooLarge string, opts ...json.Options) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeErrStatus(w, http.StatusUnsupportedMediaType, "request body must be Content-Type: application/json")
 		return false
@@ -444,7 +452,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any, opts ...json.Opti
 	// turned into U+FFFD, anywhere in the body; and it matches a member's
 	// name to its field exactly. Responses keep v1's bytes through jsonx
 	// (D96), which the read API's vectors pin.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err == nil {
 		err = json.Unmarshal(body, v, opts...)
 	}
@@ -452,7 +460,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any, opts ...json.Opti
 		// The cap answers 413, naming the cause (D55); every other failure is
 		// a malformed body: 400 through writeErr.
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			writeErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body over %d MiB", maxRequestBody>>20))
+			writeErrStatus(w, http.StatusRequestEntityTooLarge, tooLarge)
 			return false
 		}
 		writeErr(w, r, fmt.Errorf("decode request body: %w", err))

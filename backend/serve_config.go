@@ -30,11 +30,38 @@ import (
 // still judged against the live store. The routes sit under /api/'s
 // remoteCallers, so the plan judges each shell command and secret scope as
 // the apply's write session will, and that session judges them again (D114,
-// D200, D202). The bodies decode strictly (D95), under maxRequestBody; the
-// YAML in them arrives over HTTP, and decodeEditDoc refuses aliases, merge
-// keys, non-string keys and nesting past 64 levels before expanding
-// anything. The wire types are mirrored by hand in the reader's
-// manage/types.ts, as every admin route's are.
+// D200, D202). The bodies decode strictly (D95), under maxEditBody, and each
+// document in them is at most maxEditDoc (D223); the YAML in them
+// arrives over HTTP, and decodeEditDoc refuses aliases, merge keys,
+// non-string keys and nesting past 64 levels before expanding anything. The
+// wire types are mirrored by hand in the reader's manage/types.ts, as every
+// admin route's are.
+
+// maxEditDoc caps each document of a plan's or an apply's request, the base
+// and the operator's text (D223). A real store's document is tens of
+// KB, the reader posts the whole text on every live check, and planning a
+// document grows the server by about 90 times its size, so a larger one is a
+// 413 before either is parsed.
+const maxEditDoc = 1 << 20
+
+// maxEditBody caps a plan's or an apply's request body: its two documents at
+// maxEditDoc each as JSON strings, and the apply's fingerprint. The reader's
+// JSON.stringify writes non-ASCII text as it is and escapes only a quote, a
+// backslash and the control characters, of which a YAML text holds a tab and
+// a line break, each in two bytes, so the reader's bodies at most double
+// their documents, and a body over the cap holds a document over maxEditDoc.
+// Its 413 names that limit, the one the operator can act on (editTooLarge).
+// A client that writes \uXXXX escapes grows a byte up to six times (Go's
+// json.Marshal writes "<" as \u003c) and a character outside the BMP from
+// four bytes to twelve, so it may be refused for a smaller document, with
+// the same words; a real store's document is far below the cap either way.
+const maxEditBody = 4*maxEditDoc + 4<<10
+
+// editTooLarge is the 413's message for a document over maxEditDoc, named
+// ("the document", "the base document").
+func editTooLarge(name string) string {
+	return fmt.Sprintf("%s is over %d MiB, the limit of a configuration edit", name, maxEditDoc>>20)
+}
 
 // configDocView is GET /api/config's answer.
 type configDocView struct {
@@ -202,7 +229,8 @@ func getConfig(w http.ResponseWriter, r *http.Request) {
 // postConfigPlan answers POST /api/config/plan. It writes nothing.
 func postConfigPlan(w http.ResponseWriter, r *http.Request) {
 	var req configPlanRequest
-	if !decodeJSON(w, r, &req, json.RejectUnknownMembers(true)) {
+	if !decodeJSONUpTo(w, r, &req, maxEditBody, editTooLarge("the document"), json.RejectUnknownMembers(true)) ||
+		!editDocsFit(w, req.Base, req.YAML) {
 		return
 	}
 	base, mine, ok := decodeEditPair(w, req.Base, req.YAML)
@@ -238,7 +266,8 @@ func postConfigPlan(w http.ResponseWriter, r *http.Request) {
 // still holds for every check.
 func postConfigApply(w http.ResponseWriter, r *http.Request) {
 	var req configApplyRequest
-	if !decodeJSON(w, r, &req, json.RejectUnknownMembers(true)) {
+	if !decodeJSONUpTo(w, r, &req, maxEditBody, editTooLarge("the document"), json.RejectUnknownMembers(true)) ||
+		!editDocsFit(w, req.Base, req.YAML) {
 		return
 	}
 	if req.Plan == "" {
@@ -308,6 +337,19 @@ func writeApplyErr(w http.ResponseWriter, r *http.Request, res *configApplied, e
 		slog.Warn("config apply: stopped after deleting", "deleted", deleted, "cut", cut, "status", status, "err", err)
 	}
 	writeJSON(w, status, configFailedView{Error: msg, Deleted: deleted})
+}
+
+// editDocsFit answers 413 and reports false when baseYAML or mineYAML, a
+// request's two documents, is over maxEditDoc, naming the limit
+// (D223).
+func editDocsFit(w http.ResponseWriter, baseYAML, mineYAML string) bool {
+	for _, d := range []struct{ name, text string }{{"the document", mineYAML}, {"the base document", baseYAML}} {
+		if len(d.text) > maxEditDoc {
+			writeErrStatus(w, http.StatusRequestEntityTooLarge, editTooLarge(d.name))
+			return false
+		}
+	}
+	return true
 }
 
 // decodeEditPair reads a request's two documents, the operator's first, and

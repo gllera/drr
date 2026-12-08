@@ -811,7 +811,7 @@ func TestConfigRoutesRefuseNewCommand(t *testing.T) {
 // nesting past 64 levels is refused before anything is expanded, as yaml or
 // as base, from the plan and from the apply: a fast 400, the operator's text's
 // at its line, the base's named as the base's with no line. A body over the
-// 8 MiB cap is a 413. Nothing is written.
+// routes' cap (maxEditBody) is a 413. Nothing is written.
 func TestConfigRoutesRefuseHostileYAML(t *testing.T) {
 	seedConfigFixture(t)
 	y := routeOpen(t)
@@ -859,7 +859,7 @@ func TestConfigRoutesRefuseHostileYAML(t *testing.T) {
 			}
 		})
 	}
-	big := strings.Repeat("#", maxRequestBody)
+	big := strings.Repeat("#", maxEditBody)
 	for _, rec := range []*httptest.ResponseRecorder{routePlan(t, y, big), routeApply(t, y, big, changesFingerprint(nil))} {
 		if rec.Code != http.StatusRequestEntityTooLarge {
 			t.Errorf("a body over the cap = %d (%.200s), want 413", rec.Code, rec.Body)
@@ -873,18 +873,22 @@ func TestConfigRoutesRefuseHostileYAML(t *testing.T) {
 // D204: finding an error's line parses the operator's whole text
 // again, so the errors view spends at most errorLinesBudget bytes of it: a
 // long document with many errors gets every error, the first ones at their
-// lines and the rest by their messages alone, which name their entries.
+// lines and the rest by their messages alone, which name their entries. The
+// document stays under the routes' 1 MiB a document (maxEditDoc).
 func TestConfigRoutesErrorLinesBounded(t *testing.T) {
 	seedConfigFixture(t)
 	y := routeOpen(t)
 	var b strings.Builder
 	b.WriteString(y)
-	b.WriteString(strings.Repeat("# padding: a long document\n", (1<<20)/27))
+	b.WriteString(strings.Repeat("# padding: a long document\n", (900<<10)/27))
 	const broken = 40
 	for i := range broken {
 		b.WriteString("  - title: Broken " + strconv.Itoa(i) + "\n    url: not a url " + strconv.Itoa(i) + "\n")
 	}
 	mine := b.String()
+	if len(mine) > maxEditDoc {
+		t.Fatalf("the document is %d bytes, over the routes' %d", len(mine), maxEditDoc)
+	}
 	lined := errorLinesBudget / len(mine)
 	if lined < 1 || lined >= broken {
 		t.Fatalf("%d errors would get lines, want some but not all %d", lined, broken)
@@ -901,5 +905,61 @@ func TestConfigRoutesErrorLinesBounded(t *testing.T) {
 		if e.Line != want || !strings.Contains(e.Message, `new feed "Broken `+strconv.Itoa(i)+`"`) {
 			t.Errorf("error %d = %+v, want line %d naming its feed", i, e, want)
 		}
+	}
+}
+
+// padTo is doc with a comment line added that makes it size bytes long.
+func padTo(t *testing.T, doc string, size int) string {
+	t.Helper()
+	if !strings.HasSuffix(doc, "\n") {
+		doc += "\n"
+	}
+	if n := size - len(doc) - 2; n < 0 {
+		t.Fatalf("the document is %d bytes, over %d", len(doc), size)
+	} else {
+		doc += "#" + strings.Repeat("x", n) + "\n"
+	}
+	return doc
+}
+
+// D223: the plan and the apply read at most 1 MiB of each document,
+// the base and the operator's text: one larger is a 413 whose message names
+// the limit, before either is parsed, and nothing is written. The reader
+// posts the whole text on every live check, and a parse grows the server by
+// about 90 times the text, so the routes keep no more than a real store's
+// document needs. A document of exactly 1 MiB still plans and applies.
+func TestConfigRoutesCapEachDocument(t *testing.T) {
+	seedConfigFixture(t)
+	y := routeOpen(t)
+	before := storeDoc(t)
+	over := padTo(t, y, 1<<20+1)
+	// A body over the routes' cap (maxEditBody) names the document's limit
+	// too, the one the operator can act on, not the body's.
+	for _, tc := range []struct{ side, base, yaml, msg string }{
+		{"yaml", y, over, "the document is over 1 MiB, the limit of a configuration edit"},
+		{"base", over, y, "the base document is over 1 MiB, the limit of a configuration edit"},
+		{"a body over the cap", y, padTo(t, y, 5<<20), "the document is over 1 MiB, the limit of a configuration edit"},
+	} {
+		for _, route := range []string{"plan", "apply"} {
+			rec := routePlan(t, tc.base, tc.yaml)
+			if route == "apply" {
+				rec = routeApply(t, tc.base, tc.yaml, changesFingerprint(nil))
+			}
+			if got := wireOf[wireFailed](t, rec, http.StatusRequestEntityTooLarge); got.Error != tc.msg {
+				t.Errorf("%s over the limit: %s = %q, want %q", tc.side, route, got.Error, tc.msg)
+			}
+		}
+	}
+	if after := storeDoc(t); docJSON(t, &after) != docJSON(t, &before) {
+		t.Errorf("a refused document wrote:\n%s", docJSON(t, &after))
+	}
+
+	mine := padTo(t, routeEdit(t, y, func(d *configDoc) { docFeedOf(d, 1).Tag = "capped" }), 1<<20)
+	p := wireOf[wirePlan](t, routePlan(t, padTo(t, y, 1<<20), mine), http.StatusOK)
+	if len(p.Changes) != 1 || p.Changes[0].Key != "1" {
+		t.Fatalf("a document of 1 MiB plans %+v, want the tag's change", p.Changes)
+	}
+	if res := wireOf[wireApplied](t, routeApply(t, padTo(t, y, 1<<20), mine, p.Plan), http.StatusOK); res != (wireApplied{Applied: 1}) {
+		t.Errorf("apply = %+v", res)
 	}
 }
