@@ -29,9 +29,14 @@
 #      `store backup --assets` with the RUNNING binary into
 #      <backups>/<UTC time>-pre-<version>, stop the unit, install (the old
 #      binary kept as drr.prev), `store migrate` over `ssh -t` so its progress
-#      and errors are on this terminal, start the unit. A refused migration
-#      leaves the store unchanged: the previous binary goes back and the unit
-#      starts on it. A lower schema is refused: drr has no way down.
+#      and errors are on this terminal, start the unit. Each migration step
+#      commits on its own, so after a failed one the previous binary is asked,
+#      read-only, whether it still opens the store. When it does, it goes back
+#      and the unit starts on it. When it does not (the steps that committed
+#      took the store past it), or the target stops answering, the new binary
+#      stays, the one that finishes the migration, and the unit stays stopped:
+#      the message says what to run. Either way it names the backup. A lower
+#      schema is refused: drr has no way down.
 #   6. Health. `drr-update health` on the target polls the unit's loopback until
 #      /api/overview's version is the description and /api/state answers; then
 #      the installed sha256 is checked.
@@ -79,9 +84,12 @@ q() { printf '%q' "$1"; }                  # one word for the target's shell
 on() { ssh "$target" "$@"; }               # on <command line>: run it on the target
 field() { sed -n "s/^$1: //p" <<<"$2" | head -n 1; }   # field <name> <drr version output>
 remote_sha() { on "sha256sum < $(q "$1")" | cut -d' ' -f1; }
-as_drr() {  # as_drr <args>: the drr command line the service user runs on the store (SELF-HOSTING sections 7, 8)
-   echo "sudo -u $(q "$user") env DRR_CONFIG=$(q "$config") $(q "$bin") -o $(q "$store") $*"
+run_drr() {  # run_drr <binary> <args>: its command line as the service user, on the store (SELF-HOSTING sections 7, 8)
+   local exe=$1
+   shift
+   echo "sudo -u $(q "$user") env DRR_CONFIG=$(q "$config") $(q "$exe") -o $(q "$store") $*"
 }
+as_drr() { run_drr "$bin" "$@"; }   # as_drr <args>: the installed binary's
 put_bin() {  # put_bin <path on the target>: install it as the binary (the unit is stopped)
    on "sudo install -m 0755 $(q "$1") $(q "$bin.new") && sudo mv -f $(q "$bin.new") $(q "$bin")"
 }
@@ -174,12 +182,32 @@ else
       die "could not install $want; $unit was started again on $live_ver"
    fi
    if ! ssh -t "$target" "$(as_drr store migrate)"; then
-      echo "drr-deploy: store migrate refused; the store is unchanged, putting $live_ver back" >&2
-      if ! put_bin "$bin.prev" || ! on "sudo systemctl start $(q "$unit")"; then
-         die "could not put $live_ver back: $bin.prev is the previous binary, start $unit on it by hand"
+      # Each migration step commits on its own (engine/schema.go), so a failed
+      # run may have moved the store part of the way, past what $live_ver
+      # opens. $live_ver tells, read-only: like every command but migrate, it
+      # opens only its own schema, and refuses another before it writes
+      # (D229).
+      rc=0
+      why=$(on "$(run_drr "$bin.prev" store dedup)" 2>&1 >/dev/null) || rc=$?
+      if [ "$rc" -eq 0 ]; then
+         echo "drr-deploy: store migrate refused, and $live_ver still opens the store: putting it back" >&2
+         if ! put_bin "$bin.prev" || ! on "sudo systemctl start $(q "$unit")"; then
+            die "could not put $live_ver back: $bin.prev is the previous binary, start $unit on it by hand (the backup is $backup)"
+         fi
+         poll "$live_ver" || die "store migrate refused, and $unit does not answer on $live_ver either (the backup is $backup)"
+         die "store migrate refused (its output above says why); $target runs $live_ver on the unchanged store (the backup is $backup)"
       fi
-      poll "$live_ver" || die "store migrate refused, and $unit does not answer on $live_ver either"
-      die "store migrate refused (its output above says why); $target runs $live_ver on the unchanged store"
+      if [ "$rc" -eq 255 ]; then
+         why="$target does not answer over ssh to tell whether it moved the store; $bin there is $want and $unit is stopped"
+      else
+         why="$live_ver no longer opens the store (${why##*$'\n'}), so $bin stays $want, the build that finishes the migration, and $unit stays stopped"
+      fi
+      # The unit stays stopped: drr serve would finish the migration when it
+      # starts, but Restart= would retry a failing one in a loop.
+      die "store migrate failed, and $why.
+Fix what its output above names, then run on $target:
+   $(as_drr store migrate) && sudo systemctl start $(q "$unit")
+or go back with the backup $backup and $bin.prev (docs/SELF-HOSTING.md, section 7)"
    fi
    on "sudo systemctl start $(q "$unit")" || true   # a unit that does not start is the poll's to report
    way_back="the store is at schema $new_schema now, so the way back is the backup $backup with $bin.prev (docs/SELF-HOSTING.md, section 7)"

@@ -33,7 +33,7 @@ check() {  # check <name> <command...>: PASS when the command succeeds
 }
 
 shims=$work/shims
-export DRR_FAKE=$work/fake   # the shims' state: log, running, broken, migrate-fails
+export DRR_FAKE=$work/fake   # the shims' state: log, running, broken, migrate-fails, migrate-moves, ssh-down
 mkdir -p "$shims"
 
 cat > "$shims/ssh" <<'EOF'
@@ -49,6 +49,7 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 shift
+[ ! -e "$DRR_FAKE/ssh-down" ] || exit 255   # the host stopped answering
 # A transport failure (255) on the next N health calls, as a dropped connection gives.
 if [ -s "$DRR_FAKE/ssh-drops" ] && [[ $* == *" health "* ]]; then
    n=$(<"$DRR_FAKE/ssh-drops")
@@ -129,8 +130,22 @@ shift 2
 echo "drr $version: $*" >> "$DRR_FAKE/log"
 case "$1 $2" in
 "store backup") mkdir -p "${!#}" && cp "$store/drr.db" "${!#}/drr.db" ;;
+"store dedup")   # a read: like every command but migrate, it opens only its own schema
+   at=$(sed -n 's/^schema //p' "$store/drr.db")
+   if [ "$at" != "${schema:-5}" ]; then
+      echo "ERROR drr.db schema version mismatch: $store/drr.db is at version $at, newer than this drr (${schema:-5})" >&2
+      exit 1
+   fi
+   echo 30 ;;
 "store migrate")
-   if [ -e "$DRR_FAKE/migrate-fails" ]; then
+   # Each step commits on its own: migrate-moves holds the schema the steps
+   # that committed reached before one failed; migrate-drops-ssh, the session
+   # dropping then (the host answers no more ssh).
+   if [ -s "$DRR_FAKE/migrate-moves" ]; then
+      echo "schema $(<"$DRR_FAKE/migrate-moves")" > "$store/drr.db"
+      [ ! -e "$DRR_FAKE/migrate-drops-ssh" ] || touch "$DRR_FAKE/ssh-down"
+   fi
+   if [ -e "$DRR_FAKE/migrate-fails" ] || [ -s "$DRR_FAKE/migrate-moves" ]; then
       echo "migrate: article 7: unreadable body" >&2
       exit 1
    fi
@@ -437,6 +452,40 @@ check "deploy refused migration: says so" grep -q "store migrate refused" "$err"
 check "deploy refused migration: the old binary is back" same "$prefix/bin/drr" "$work/live-before"
 check "deploy refused migration: the unit runs v0" running v0
 check "deploy refused migration: the store unchanged" grep -qx "schema 5" "$store/drr.db"
+check "deploy refused migration: the previous binary was asked first" before "drr v0: store dedup" "systemctl start drr"
+check "deploy refused migration: names the backup" grep -q "backup is $remote/srv/drr-backup/.*-pre-v1" "$err"
+
+# D229: each migration step commits on its own, so a
+# failed migrate can leave the store past what the previous binary opens:
+# putting it back would crash-loop the unit. The new binary stays, the unit
+# stays stopped, and the message says what to run and names the backup.
+host_at v0 13
+mkdrr "$artifact" v1 15
+echo 14 > "$DRR_FAKE/migrate-moves"
+deploy "$target"
+check "deploy partial migration: exit 1" test "$rc" -eq 1
+check "deploy partial migration: the previous binary was asked" logged "drr v0: store dedup"
+check "deploy partial migration: says why, in its words" grep -q "v0 no longer opens the store (.*is at version 14, newer than this drr (13))" "$err"
+check "deploy partial migration: the new binary stays" same "$prefix/bin/drr" "$artifact"
+check "deploy partial migration: drr.prev is the old binary" same "$prefix/bin/drr.prev" "$work/live-before"
+check "deploy partial migration: the unit stays stopped" bash -c "[ ! -e '$DRR_FAKE/running' ] && ! grep -q 'systemctl start' '$DRR_FAKE/log'"
+check "deploy partial migration: the store as the migrate left it" grep -qx "schema 14" "$store/drr.db"
+check "deploy partial migration: says what to run" grep -qF "sudo -u drr env DRR_CONFIG=$remote/etc/drr/drr.yaml $prefix/bin/drr -o $store store migrate && sudo systemctl start drr" "$err"
+check "deploy partial migration: names the backup" grep -q "the backup $remote/srv/drr-backup/.*-pre-v1 and $prefix/bin/drr.prev" "$err"
+check "deploy partial migration: staging removed" clean_stage
+
+# The session drops in the migrate, and the host answers no more: nothing can
+# be asked, so nothing more is changed, and the message holds either way.
+host_at v0 13
+mkdrr "$artifact" v1 15
+echo 14 > "$DRR_FAKE/migrate-moves"
+touch "$DRR_FAKE/migrate-drops-ssh"
+deploy "$target"
+check "deploy migration lost with the host: exit 1" test "$rc" -eq 1
+check "deploy migration lost with the host: says it cannot tell" grep -q "does not answer over ssh" "$err"
+check "deploy migration lost with the host: the new binary stays" same "$prefix/bin/drr" "$artifact"
+check "deploy migration lost with the host: says what to run" grep -qF "$prefix/bin/drr -o $store store migrate && sudo systemctl start drr" "$err"
+check "deploy migration lost with the host: names the backup" grep -q "the backup $remote/srv/drr-backup/.*-pre-v1" "$err"
 
 host_at v0 6
 mkdrr "$artifact" v1 5

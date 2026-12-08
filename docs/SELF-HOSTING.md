@@ -774,8 +774,14 @@ Otherwise the two binaries' `Schema:` lines decide:
   `/srv/drr-backup/<UTC time>-pre-<version>` (section 7: the service user owns that directory),
   stop the service, install the build (the old binary kept as `/opt/drr/bin/drr.prev`),
   `drr store migrate` over `ssh -t`, so its progress and errors are on your terminal, and start the
-  service. A refused migration leaves the store unchanged: the previous binary goes back and the
-  service starts on it.
+  service. Each migration step commits on its own, so a failed `store migrate` may have moved the
+  store part of the way; the previous binary, which opens only its own schema, is then asked
+  read-only whether it still opens the store. When it does, it goes back and the service starts on
+  it. When it does not, or the host stops answering, the new binary stays installed, since it is
+  the one that finishes the migration, and the service stays stopped, so that `Restart=always` does
+  not retry a failing migration in a loop: fix what the migration's output names, run
+  `drr store migrate` again (below) and start the service, or go back with the backup and
+  `drr.prev` (section 7). The message names the backup either way.
 - **A lower one** is refused: the only way down is a backup.
 
 Either way it ends by running the staged `drr-update health <version>` on the host, which polls
