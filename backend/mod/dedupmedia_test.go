@@ -1,9 +1,13 @@
 package mod
 
 import (
+	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/net/html"
 )
 
 func countSub(s, sub string) int { return strings.Count(s, sub) }
@@ -224,6 +228,95 @@ func TestMediaFileIDMatchesRegexpForms(t *testing.T) {
 		s := b.String()
 		if got, want := mediaFileID(s), regexpMediaFileID(s); got != want {
 			t.Fatalf("mediaFileID(%q) = %q, regexp form = %q", s, got, want)
+		}
+	}
+}
+
+// A batch of removals prunes its wrappers in one walk of the article: a climb
+// per removed copy walked its parent's subtree again each time, and a <div>
+// holding n empty <span>s before n copies of a picture took 36 s at 3.2 MB.
+// Here, at 2 MB, the climbs took 18 s and the walk takes a few
+// hundredths of a second; the ceiling sits far from both.
+func TestDedupMediaManyCopiesLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a timing ceiling under -race measures the detector")
+	}
+	const n = 40000
+	in := "<div>" + strings.Repeat("<span></span>", n) +
+		strings.Repeat(`<img src="https://example.com/a.jpg">`, n) + "</div>"
+	start := time.Now()
+	got := runMod(t, "#dedupmedia", in)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("#dedupmedia took %v over %d copies behind %d empty wrappers, want well under 2s", d, n, n)
+	}
+	if countSub(got, "<img") != 1 || countSub(got, "<span>") != n {
+		t.Errorf("want one copy and the %d spans, got %d copies and %d spans", n, countSub(got, "<img"), countSub(got, "<span>"))
+	}
+}
+
+// pruneEmptied leaves what a climb after each removal (pruneEmptyWrappers)
+// leaves, over random trees: wrappers nested and side by side, blank and real
+// text, comments, keep-worthy elements, and media removed in a random order,
+// a copy sometimes inside another (an <img> in a <video>), the batch in
+// another order than the climbs.
+func TestPruneEmptiedMatchesClimbs(t *testing.T) {
+	r := rand.New(rand.NewSource(11)) //nolint:gosec // G404: a FIXED seed is the point — the sweep must be reproducible
+	var tree func(depth int) string
+	tree = func(depth int) string {
+		var b strings.Builder
+		for range 1 + r.Intn(4) {
+			switch k := r.Intn(10); {
+			case k < 4 && depth > 0:
+				tag := []string{"div", "p", "span", "a", "figure"}[r.Intn(5)]
+				fmt.Fprintf(&b, "<%s>%s</%s>", tag, tree(depth-1), tag)
+			case k < 6:
+				fmt.Fprintf(&b, `<img src="https://example.com/%d.jpg">`, r.Intn(3))
+			case k == 6:
+				fmt.Fprintf(&b, `<video src="https://example.com/v.mp4">%s</video>`, tree(0))
+			case k == 7:
+				b.WriteString([]string{" ", "\n", "x"}[r.Intn(3)])
+			default:
+				b.WriteString([]string{"<br>", "<!-- c -->", "<table><tr><td></td></tr></table>", "<iframe></iframe>"}[r.Intn(4)])
+			}
+		}
+		return b.String()
+	}
+	media := func(body *html.Node) []*html.Node {
+		var out []*html.Node
+		for n := range descend(body) {
+			if n.Type == html.ElementNode && mediaTags[n.Data] {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	for range 5000 {
+		in := tree(4)
+		climbs, batch := ParseBodyHTML(in), ParseBodyHTML(in)
+		a, b := media(climbs), media(batch)
+		var picked []int
+		for i := range a {
+			if r.Intn(2) == 0 {
+				picked = append(picked, i)
+			}
+		}
+		r.Shuffle(len(picked), func(i, j int) { picked[i], picked[j] = picked[j], picked[i] })
+		for _, i := range picked {
+			parent := a[i].Parent
+			parent.RemoveChild(a[i])
+			pruneEmptyWrappers(parent, climbs)
+		}
+		r.Shuffle(len(picked), func(i, j int) { picked[i], picked[j] = picked[j], picked[i] })
+		var parents []*html.Node
+		for _, i := range picked {
+			parents = append(parents, b[i].Parent)
+			b[i].Parent.RemoveChild(b[i])
+		}
+		pruneEmptied(batch, parents)
+		want, _ := renderBodyHTML(climbs)
+		got, _ := renderBodyHTML(batch)
+		if got != want {
+			t.Fatalf("%q less %d media: batch\n%q, climbs\n%q", in, len(picked), got, want)
 		}
 	}
 }

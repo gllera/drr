@@ -74,8 +74,21 @@ func prependEnclosures(raw RawFeedItem, body *html.Node) bool {
 		return false
 	}
 	refs, present := scanContent(body)
+	// Which candidates refs names, in one pass over it: a strings.Contains
+	// per candidate cost their number times the article's length, 11 s for
+	// 20,000 enclosures over 1.7 MB of text full of their URLs' prefix.
+	index := make(map[string]int, len(cands))
+	urls := make([]string, 0, len(cands))
+	for _, c := range cands {
+		if _, ok := index[c.url]; !ok {
+			index[c.url] = len(urls)
+			urls = append(urls, c.url)
+		}
+	}
+	named := newMarkerScan(urls)
+	named.scan(refs)
 	fresh := func(u string) bool {
-		return !strings.Contains(refs, u) && !present[mediaFileID(u)]
+		return !named.found(index[u]) && !present[mediaFileID(u)]
 	}
 
 	var img, vid, aud *enclosureCand

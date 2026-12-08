@@ -3,6 +3,7 @@ package mod
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // utm_* parameters are dropped; other parameters keep order and encoding.
@@ -287,5 +288,27 @@ func TestTrackerHintsAreNecessary(t *testing.T) {
 		if got := matchesTrackerPixel(u); got != want {
 			t.Errorf("matchesTrackerPixel(%q) = %v, trackerPixelRe = %v — the hint list no longer implies the pattern", u, got, want)
 		}
+	}
+}
+
+// The pixels' wrappers are pruned in one walk of the article, as
+// #dedupmedia's copies' are (pruneEmptied): a climb per pixel walked its
+// parent's subtree again each time, 10 s for 2.3 MB of pixels behind empty
+// wrappers. Here, at 2.8 MB, the climbs took 21 s and the walk takes a
+// few hundredths of a second; the ceiling sits far from both.
+func TestUntrackManyPixelsLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a timing ceiling under -race measures the detector")
+	}
+	const n = 40000
+	in := "<div>" + strings.Repeat("<span></span>", n) +
+		strings.Repeat(`<img src="https://example.com/p.gif" width="1" height="1">`, n) + "<p>story</p></div>"
+	start := time.Now()
+	got := runMod(t, "#untrack", in)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("#untrack took %v over %d pixels behind %d empty wrappers, want well under 2s", d, n, n)
+	}
+	if strings.Contains(got, "<img") || countSub(got, "<span>") != n || !strings.Contains(got, "<p>story</p>") {
+		t.Errorf("want the pixels gone and the rest kept, got %d imgs and %d spans", countSub(got, "<img"), countSub(got, "<span>"))
 	}
 }

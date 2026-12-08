@@ -2,6 +2,7 @@ package mod
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -77,7 +78,7 @@ func dedupMedia(body *html.Node) bool {
 		}
 	}
 
-	changed := false
+	var parents []*html.Node
 	for _, copies := range groups {
 		if len(copies) < 2 {
 			continue
@@ -95,13 +96,12 @@ func dedupMedia(body *html.Node) bool {
 			if i == best {
 				continue
 			}
-			parent := n.Parent
-			parent.RemoveChild(n)
-			pruneEmptyWrappers(parent, body)
-			changed = true
+			parents = append(parents, n.Parent)
+			n.Parent.RemoveChild(n)
 		}
 	}
-	return changed
+	pruneEmptied(body, parents)
+	return len(parents) > 0
 }
 
 // mediaFileID normalizes a media URL to the file identity behind it (see the
@@ -262,14 +262,64 @@ func pruneEmptyWrappers(n, stop *html.Node) *html.Node {
 
 func hasRealContent(n *html.Node) bool {
 	for d := range descend(n) {
-		if d.Type == html.TextNode && strings.TrimSpace(d.Data) != "" {
-			return true
-		}
-		if d.Type == html.ElementNode && dedupKeepTags[d.Data] {
+		if isRealContent(d) {
 			return true
 		}
 	}
 	return false
+}
+
+// isRealContent reports whether n itself keeps its wrappers: text that is not
+// blank, or a keep-worthy element.
+func isRealContent(n *html.Node) bool {
+	return n.Type == html.TextNode && strings.TrimSpace(n.Data) != "" ||
+		n.Type == html.ElementNode && dedupKeepTags[n.Data]
+}
+
+// pruneEmptied is pruneEmptyWrappers after a batch of removals, given the
+// parents the removed nodes had: every wrapper under stop that holds one of
+// them and no longer holds real content goes. A removal only takes content
+// away and a pruned wrapper held none, so this is what a climb after each
+// removal leaves, in any order. But it walks the tree once: a climb per
+// removal walked again the subtree of the ancestor it stopped at, so a <div>
+// holding n empty <span>s before n copies of a picture cost n² (36 s at
+// 3.2 MB). A parent a later removal detached is not under stop and is
+// skipped, as its climb could change nothing under stop.
+func pruneEmptied(stop *html.Node, parents []*html.Node) {
+	if len(parents) == 0 {
+		return
+	}
+	const (
+		touched uint8 = 1 << iota // a removed node's parent
+		chain                     // holds a touched node
+		full                      // holds real content
+	)
+	flags := make(map[*html.Node]uint8, len(parents))
+	for _, p := range parents {
+		flags[p] = touched
+	}
+	nodes := slices.Collect(descend(stop)) // stop, then the rest in document order
+	for i := len(nodes) - 1; i > 0; i-- {  // each node after all of its descendants
+		n := nodes[i]
+		f := flags[n]
+		if f&touched != 0 {
+			f |= chain
+		}
+		if isRealContent(n) {
+			f |= full
+		}
+		if f != 0 {
+			flags[n] = f
+			flags[n.Parent] |= f &^ touched
+		}
+	}
+	// The outermost empty wrapper of a chain goes, and the chain under it
+	// with it: a chain node's parent is a chain node or stop.
+	for _, n := range nodes[1:] {
+		if f := flags[n]; f&chain != 0 && f&full == 0 && (n.Parent == stop || flags[n.Parent]&full != 0) {
+			n.Parent.RemoveChild(n)
+		}
+	}
 }
 
 // mediaAttr returns the value of the named attribute, or "".

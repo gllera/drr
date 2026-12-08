@@ -2,6 +2,7 @@ package mod
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -196,5 +197,32 @@ func TestEnclosureMediumAttrClassifiesVideo(t *testing.T) {
 	got := runModRaw(t, "#enclosure", raw, "<p>t</p>")
 	if !strings.Contains(got, `<video controls="" src="https://x.org/stream"></video>`) {
 		t.Fatalf("medium=video should classify as video, got %q", got)
+	}
+}
+
+// Which candidates the article already names is one pass over its text
+// (markerScan), whatever their number: a strings.Contains per candidate cost
+// their number times the article's length, 11 s for 20,000 enclosures over
+// 1.7 MB of their URLs' prefix. Here, 30,000 over 2.5 MB, the searches took
+// 27 s and the pass takes a few hundredths of a second; the ceiling
+// sits far from both. The first candidate is named, so the second leads.
+func TestEnclosureManyCandidatesLinear(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a timing ceiling under -race measures the detector")
+	}
+	const n = 30000
+	var fields []RawField
+	for k := range n {
+		fields = append(fields, RawField{Attr: map[string]string{
+			"url": fmt.Sprintf("https://example.com/%d.jpg", k), "type": "image/jpeg"}})
+	}
+	content := "<p>" + strings.Repeat("https://example.com/ ", 4*n) + "https://example.com/0.jpg</p>"
+	start := time.Now()
+	got := runModRaw(t, "#enclosure", RawFeedItem{"enclosure": fields}, content)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("#enclosure took %v over %d candidates, want well under 2s", d, n)
+	}
+	if want := `<p><img src="https://example.com/1.jpg"/></p><p>`; !strings.HasPrefix(got, want) {
+		t.Errorf("got %.80q, want it to start %q", got, want)
 	}
 }

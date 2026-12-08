@@ -537,7 +537,9 @@ func TestAdoptStepMarkersAllocation(t *testing.T) {
 // multibyte rune and the bytes 0x00 and 0xff, markers of 1 to 6 bytes
 // (a bare "#" among them) that nest, overlap and end one another, and the
 // fixed case of a marker found only through a dict link off the trie path
-// ("#b" inside "#a#bd", on the way to "#a#bc").
+// ("#b" inside "#a#bd", on the way to "#a#bc"). A set of markers that do not
+// all start with "#" (#enclosure's URLs, "https://" or "HTTP://") scans
+// without the skip to their first byte, every fourth set here.
 func TestMarkerScanMatchesContains(t *testing.T) {
 	type tc struct{ markers, texts []string }
 	cases := []tc{{[]string{"#a#bc", "#b"}, []string{"#a#bd"}}}
@@ -553,8 +555,12 @@ func TestMarkerScanMatchesContains(t *testing.T) {
 	for range 4000 {
 		var c tc
 		seen := map[string]bool{}
+		anyLead := r.IntN(4) == 0
 		for range 1 + r.IntN(8) {
 			m := "#" + piece(r.IntN(6))
+			if anyLead {
+				m = piece(1 + r.IntN(6))
+			}
 			if !seen[m] {
 				seen[m] = true
 				c.markers = append(c.markers, m)

@@ -217,8 +217,10 @@ const maxMarkerLen = 4096
 // 65,536 images. Its memory is linear too, and small: 14 bytes a trie state
 // (at most one a marker byte) in arrays sized once, 8 a marker, and a map
 // entry only for a branch, a state's second child or later (at most one a
-// marker), since a map entry a byte cost ten times as much. Every marker
-// starts with "#", so a scan at the root skips to the text's next "#".
+// marker), since a map entry a byte cost ten times as much. When every
+// marker starts with one byte, as an asset marker starts with "#", a scan at
+// the root skips to that byte's next occurrence. #enclosure asks it which
+// candidate URLs an article names.
 type markerScan struct {
 	next  []int32          // a state's first child, 0 for none: the root is no state's child
 	via   []byte           // the byte leading to next
@@ -229,6 +231,7 @@ type markerScan struct {
 	end   []int32          // per marker: the state that spells it
 	n     int32            // the states made
 	left  int              // the markers not found yet
+	lead  int              // the first byte every marker shares, -1 when they differ
 	steps int              // the work done, which TestMarkerScanIsLinear bounds
 }
 
@@ -241,7 +244,7 @@ const (
 func edge(state int32, b byte) uint64 { return uint64(state)<<8 | uint64(b) }
 
 // newMarkerScan builds the automaton over markers, which are distinct and
-// start with "#". It builds the trie a depth at a time, the markers longest
+// not empty. It builds the trie a depth at a time, the markers longest
 // first so that those still growing are a prefix of the order: every proper
 // suffix of a new state is shallower, so it is made and linked first.
 func newMarkerScan(markers []string) *markerScan {
@@ -258,8 +261,18 @@ func newMarkerScan(markers []string) *markerScan {
 		end:   make([]int32, len(markers)),
 		n:     1,
 		left:  len(markers),
+		lead:  -1,
 	}
 	s.dict[0] = -1
+	if len(markers) > 0 {
+		s.lead = int(markers[0][0])
+		for _, v := range markers[1:] {
+			if int(v[0]) != s.lead {
+				s.lead = -1
+				break
+			}
+		}
+	}
 	order := make([]int32, len(markers))
 	for m := range order {
 		order[m] = int32(m)
@@ -343,8 +356,8 @@ func (s *markerScan) scan(text string) {
 	st := int32(0)
 	for j := 0; j < len(text) && s.left > 0; j++ {
 		s.steps++
-		if st == 0 {
-			k := strings.IndexByte(text[j:], '#')
+		if st == 0 && s.lead >= 0 {
+			k := strings.IndexByte(text[j:], byte(s.lead))
 			if k < 0 {
 				return
 			}

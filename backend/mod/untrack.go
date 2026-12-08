@@ -86,12 +86,13 @@ func untrackContent(body *html.Node) bool {
 		}
 	}
 
+	parents := make([]*html.Node, 0, len(pixels))
 	for _, n := range pixels {
-		parent := n.Parent
-		parent.RemoveChild(n)
-		pruneEmptyWrappers(parent, body)
+		parents = append(parents, n.Parent)
+		n.Parent.RemoveChild(n)
 		changed = true
 	}
+	pruneEmptied(body, parents)
 	if removeWPTrailer(body) {
 		changed = true
 	}
