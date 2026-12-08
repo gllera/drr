@@ -166,11 +166,14 @@ build-fe: frontend/node_modules/.package-lock.json
 # copied over, then what it no longer has (an old content hash, a source map)
 # is deleted, and any directory left empty. Files coming and going are
 # harmless to a walk; the tagged builds that read them run after embed-fe.
+# The copy is `-exec … {} +`, whose failing cp fails find and so the recipe:
+# `-exec … \;` ignores it, and the cleanup would then delete the bundles the
+# old index.html still names, embedding a broken reader.
 WEBUI_DIST := backend/webui/dist
 
 embed-fe: build-fe
 	mkdir -p $(WEBUI_DIST)
-	cd dist/drrf && find . -type f ! -name '*.map' -exec cp --parents {} ../../$(WEBUI_DIST)/ \;
+	cd dist/drrf && find . -type f ! -name '*.map' -exec cp --parents -t ../../$(WEBUI_DIST)/ {} +
 	cd $(WEBUI_DIST) && find . -type f | while read -r f; do \
 	  [ -f '$(CURDIR)/dist/drrf/'"$$f" ] && [ "$${f%.map}" = "$$f" ] || rm -f "$$f"; done
 	find $(WEBUI_DIST) -mindepth 1 -type d -empty -delete
