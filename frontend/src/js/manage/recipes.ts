@@ -62,12 +62,7 @@ export function recipesTable(
 }
 
 async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
-   return confirmDelete(
-      `Delete recipe "${name}"?`,
-      "/api/recipes/" + encodeURIComponent(name),
-      "Deleted recipe " + name,
-      from,
-   )
+   return confirmDelete(`Delete recipe "${name}"?`, "/api/recipes/" + encodeURIComponent(name), "recipe " + name, from)
 }
 
 // recipeEditorKids builds the recipe editor's form: on `name` and its recipe

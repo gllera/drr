@@ -11,9 +11,11 @@ import { ApiError, apiRequest, type ApiMethod } from "../api"
 
 // The timer bound for the calls that run long by design: the store check
 // walks the whole database, the OPML dry run resolves every feed over the
-// network, a #digest preview waits on a live Claude API call (D159),
-// and a probe or any other preview runs a feed's ingest. Admin's transport had
-// no timer at all; the reader's 30 s would cut these short on a large store.
+// network, a feed's or a branch's deletion and the configuration's apply run
+// in batched sessions (D77), a #digest preview waits on a live Claude API call
+// (D159), and a probe or any other preview runs a feed's ingest. Admin's
+// transport had no timer at all; the reader's 30 s would cut these short on a
+// large store.
 export const LONG_TIMEOUT_MS = 10 * 60_000
 export const PROBE_TIMEOUT_MS = 2 * 60_000
 

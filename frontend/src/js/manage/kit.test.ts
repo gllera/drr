@@ -12,6 +12,7 @@ import { shimDialog } from "../testkit/dialog"
 vi.mock("../refresh", () => ({ requestRefresh: vi.fn() }))
 
 import * as refresh from "../refresh"
+import { LONG_TIMEOUT_MS } from "./api"
 import { closeDialog as closeReaderDialog, openDialog as openReaderDialog } from "../dialog"
 import {
    appendRecipeOptions,
@@ -276,7 +277,7 @@ describe("confirmDelete", () => {
       )
       const shown: string[] = []
       setNotice((t) => shown.push(t))
-      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero")
+      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero")
       dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
       await expect(p).resolves.toBe(true)
       expect(calls).toEqual([
@@ -292,11 +293,11 @@ describe("confirmDelete", () => {
       vi.stubGlobal("fetch", f)
       const shown: string[] = []
       setNotice((t) => shown.push(t))
-      const declined = confirmDelete("Sure?", "/api/feeds/0", "Deleted")
+      const declined = confirmDelete("Sure?", "/api/feeds/0", "Zero")
       dialogs()[0].dispatchEvent(key("Escape"))
       await expect(declined).resolves.toBe(false)
       expect(f).not.toHaveBeenCalled()
-      const failed = confirmDelete("Sure?", "/api/feeds/0", "Deleted")
+      const failed = confirmDelete("Sure?", "/api/feeds/0", "Zero")
       dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
       await expect(failed).resolves.toBe(false)
       expect(shown).toEqual(["the fetch loop holds the store lock — retry (store busy)"])
@@ -316,15 +317,68 @@ describe("confirmDelete", () => {
       )
       setNotice((t) => calls.push(`notice ${t}`))
       const leave = vi.fn(() => calls.push("leave"))
-      const declined = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+      const declined = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero", leave)
       dialogs()[0].dispatchEvent(key("Escape"))
       await expect(declined).resolves.toBe(false)
       expect(leave).not.toHaveBeenCalled()
-      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero", leave)
       dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
       await expect(p).resolves.toBe(true)
       expect(leave).toHaveBeenCalledTimes(1)
       expect(calls).toEqual(["DELETE /api/feeds/0", "leave", "GET /api/overview", "notice Deleted Zero"])
+   })
+
+   // A feed's or a branch's deletion runs in batched sessions the server
+   // finishes whatever the client does (D50, D77): the reader's 30 s bound
+   // reported a large one as failed while it went on.
+   it("waits LONG_TIMEOUT_MS; a timeout re-reads, says it may still be finishing and stays", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+         const calls: string[] = []
+         vi.stubGlobal(
+            "fetch",
+            vi.fn((url: string, init?: RequestInit) => {
+               calls.push(`${init?.method} ${url}`)
+               if (init?.method !== "DELETE") return Promise.resolve(json(200, OVERVIEW))
+               return new Promise<Response>((_, reject) =>
+                  init.signal!.addEventListener("abort", () => reject(init.signal!.reason)),
+               )
+            }),
+         )
+         const shown: string[] = []
+         setNotice((t) => shown.push(t))
+         const leave = vi.fn()
+         const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero", leave)
+         dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+         await vi.advanceTimersByTimeAsync(60_000)
+         expect(shown).toEqual([])
+         await vi.advanceTimersByTimeAsync(LONG_TIMEOUT_MS)
+         await expect(p).resolves.toBe(false)
+         expect(calls).toEqual(["DELETE /api/feeds/0", "GET /api/overview"])
+         expect(refresh.requestRefresh).toHaveBeenCalled()
+         expect(shown).toEqual(["Deleting Zero timed out here: it may still be finishing"])
+         expect(leave).not.toHaveBeenCalled()
+      } finally {
+         vi.useRealTimers()
+      }
+   })
+
+   it("a 404 reads as already gone, and leaves and re-reads as a landed delete does", async () => {
+      const calls: string[] = []
+      vi.stubGlobal(
+         "fetch",
+         vi.fn(async (url: string, init?: RequestInit) => {
+            calls.push(`${init?.method} ${url}`)
+            if (init?.method === "DELETE") return json(404, { error: "feed 0 not found" })
+            return json(200, OVERVIEW)
+         }),
+      )
+      setNotice((t) => calls.push(`notice ${t}`))
+      const leave = vi.fn(() => calls.push("leave"))
+      const p = confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero", leave)
+      dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
+      await expect(p).resolves.toBe(true)
+      expect(calls).toEqual(["DELETE /api/feeds/0", "leave", "GET /api/overview", "notice Already gone: Zero"])
    })
 })
 
@@ -451,7 +505,7 @@ describe("dialogRow", () => {
       // An onDelete that awaits before it confirms is the same Delete.
       const row = dialogRow(leave, save, async () => {
          await Promise.resolve()
-         return confirmDelete("Delete feed Zero?", "/api/feeds/0", "Deleted Zero", leave)
+         return confirmDelete("Delete feed Zero?", "/api/feeds/0", "Zero", leave)
       })
       row.querySelector<HTMLButtonElement>("button.delete-left")!.click()
       await vi.waitFor(() => expect(dialogs()).toHaveLength(1))
@@ -475,7 +529,7 @@ describe("dialogRow", () => {
       setNotice((t) => shown.push(t))
       const leave = vi.fn()
       const save = h("button", { class: "btn primary" }, "Save")
-      const first = dialogRow(leave, save, () => confirmDelete("Delete?", "/api/feeds/0", "Deleted Zero", leave))
+      const first = dialogRow(leave, save, () => confirmDelete("Delete?", "/api/feeds/0", "Zero", leave))
       first.querySelector<HTMLButtonElement>("button.delete-left")!.click()
       dialogs()[0].querySelector<HTMLButtonElement>("button.btn.danger")!.click()
       await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(1))

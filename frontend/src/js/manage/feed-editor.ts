@@ -35,7 +35,7 @@ export function deleteConfirmQuestion(f: FeedListView): string {
 }
 
 function deleteFeed(f: FeedListView, from: () => void): Promise<boolean> {
-   return confirmDelete(deleteConfirmQuestion(f), `/api/feeds/${f.id}`, "Deleted " + f.title, from)
+   return confirmDelete(deleteConfirmQuestion(f), `/api/feeds/${f.id}`, f.title, from)
 }
 
 // The editable fields, with the defaults an add starts from.

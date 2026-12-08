@@ -490,7 +490,7 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
          landed = await confirmDelete(
             `Delete "${c.name}" and its sub-branches? ${c.total.toLocaleString()} articles leave this lane.`,
             "/api/categories/" + c.id,
-            "Deleted branch " + c.name,
+            "branch " + c.name,
             leave,
          )
          return landed

@@ -14,8 +14,9 @@
 // Nothing here writes a model atom: a mutation ends in overview.mutated(),
 // which asks the reader for a refresh through refresh.ts's own writer.
 
+import { ApiError } from "../api"
 import * as dialog from "../dialog"
-import { errText, mapi } from "./api"
+import { errText, LONG_TIMEOUT_MS, mapi } from "./api"
 import { loadOverview, mutated } from "./overview"
 import type { OverviewView, Recipe } from "./types"
 
@@ -192,19 +193,35 @@ export function confirmDialog(question: string, verb = "Delete"): Promise<boolea
 }
 
 // confirmDelete is the shared confirm → DELETE → refresh → notice flow of
-// every delete action. True once the delete landed; false when declined or
-// failed (the failure is noticed — in the editor the delete came from, when
-// `from` names it, since that dialog is the top one once the confirm closed).
-// A landed delete closes `from` before the notice, so the notice lands in the
-// dialog beneath it (the Recipes table, say) or in the app, not in an editor
-// about to go; an editor in place (a function closer) is left the same way.
-export async function confirmDelete(question: string, path: string, okMsg: string, from?: Closer): Promise<boolean> {
+// every delete action; `what` names the item as the notices say it ("Deleted
+// <what>"). True once the delete landed; false when declined or failed (the
+// failure is noticed — in the editor the delete came from, when `from` names
+// it, since that dialog is the top one once the confirm closed). A landed
+// delete closes `from` before the notice, so the notice lands in the dialog
+// beneath it (the Recipes table, say) or in the app, not in an editor about
+// to go; an editor in place (a function closer) is left the same way.
+//
+// A feed's or a branch's deletion runs in batched sessions (D77) that the
+// server finishes even when the client goes away (D50), so a large one is
+// given LONG_TIMEOUT_MS, and a timeout is no failure: the outcome is unknown.
+// The view is re-read and the notice says the delete may still be finishing;
+// the editor stays, and a later Delete that finds the item gone (a 404)
+// reads as already gone and leaves as a landed one does.
+export async function confirmDelete(question: string, path: string, what: string, from?: Closer): Promise<boolean> {
    if (!(await confirmDialog(question))) return false
+   let okMsg = "Deleted " + what
    try {
-      await mapi("DELETE", path)
+      await mapi("DELETE", path, undefined, undefined, { timeoutMs: LONG_TIMEOUT_MS })
    } catch (e) {
-      notice.show(errText(e))
-      return false
+      if (e instanceof ApiError && e.kind === "timeout") {
+         await settle(`Deleting ${what} timed out here: it may still be finishing`)
+         return false
+      }
+      if (!(e instanceof ApiError && e.kind === "http" && e.status === 404)) {
+         notice.show(errText(e))
+         return false
+      }
+      okMsg = "Already gone: " + what
    }
    if (from !== undefined) {
       closeWith(from)
