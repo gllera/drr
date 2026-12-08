@@ -79,7 +79,9 @@ export function paintMasthead(
    // The tier is the card's, not the article member's (D189): the
    // caller passes the card the reader opened; unscored paints nothing.
    // The byline keeps the glyph's filled dots alone, so their count is the
-   // tier, and a skip, which fills none, paints nothing either (D225).
+   // tier, and a skip, which fills none, paints nothing either (D225):
+   // the span is hidden, so a screen reader hears no tier for it, as for an
+   // unscored article; a shown span keeps the glyph's name.
    if (refs.tier) {
       const dots = tierDots(tier)
       refs.tier.replaceChildren(...[...dots.children].filter((i) => i.classList.contains("on")))

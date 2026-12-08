@@ -46,8 +46,9 @@ describe("paintMasthead", () => {
    })
 
    // The byline's dots come from the card the reader opened (D189), its
-   // filled ones alone, so their count is the tier (D225): a skip fills
-   // none and shows nothing, as an unscored article does. The name stays.
+   // filled ones alone, so their count is the tier (D225), named by it.
+   // A skip fills none and shows nothing, as an unscored article does: the
+   // span is hidden, so its name ("Skip") is not heard either.
    it("paints the tier's filled dots alone in the byline, and nothing when unscored or skip", () => {
       const article = { f: 7, a: 1, t: "Headline", c: "<p>x</p>" }
       for (const [tier, n, name] of [
