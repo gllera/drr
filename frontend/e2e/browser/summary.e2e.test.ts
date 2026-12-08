@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import type { Browser, Page } from "puppeteer"
 import axe from "axe-core"
@@ -41,6 +44,11 @@ const ONE = "brief one"
 const TWO = "brief two"
 const THREE = "brief three"
 const RTL = "brief rtl"
+// A titleless feed's post (the <h1> hidden, D225) and an untitled
+// article in an ordinary feed (an empty <h1>), both summarized and older than
+// the briefs, so the step keys never walk onto them.
+const MICRO = "brief micro"
+const UNTITLED = ""
 const body = (t: string) =>
    `<p>The original of ${t}, long enough to read as an article, <a href="http://example.com/more">with a link</a>.</p>` +
    `<p>${"More of the original. ".repeat(300)}</p>`
@@ -127,17 +135,44 @@ describe("browser: the Summary | Original switch (D156)", () => {
             },
          ]),
       )
+      for (const [path, title, i] of [
+         ["/micro.xml", MICRO, -20],
+         ["/untitled.xml", UNTITLED, -30],
+      ] as const)
+         feeds.set(
+            path,
+            rssFeed(path.slice(1, -4), [
+               {
+                  title,
+                  link: `http://example.com${path}/0`,
+                  guid: `${path}-0`,
+                  pubDate: pubDate(i),
+                  content: body(path),
+               },
+            ]),
+         )
       d = await startDrr()
       baseUrl = d.baseUrl
       await d.drr("feed", "add", "-t", "Briefs", "-u", `${feeds.url}/briefs.xml`)
       await d.drr("feed", "add", "-t", "RTL", "-u", `${feeds.url}/rtl.xml`)
+      await d.drr("feed", "add", "-t", "Untitled", "-u", `${feeds.url}/untitled.xml`)
+      const applyDir = mkdtempSync(join(tmpdir(), "drr-summary-apply-"))
+      try {
+         const applyFile = join(applyDir, "micro.json")
+         writeFileSync(applyFile, JSON.stringify({ title: "Micro", url: `${feeds.url}/micro.xml`, no_title: true }))
+         await d.drr("feed", "apply", "-f", applyFile)
+      } finally {
+         rmSync(applyDir, { recursive: true, force: true })
+      }
       await d.drr("fetch")
-      for (const t of [ONE, TWO, THREE, RTL]) ids[t] = await api(d).idOf(t)
+      for (const t of [ONE, TWO, THREE, RTL, MICRO, UNTITLED]) ids[t] = await api(d).idOf(t)
       // ONE and TWO are summarized, THREE is not. Written before any page asks
       // for them: an article's answer is cached as immutable.
       await setSummary(d.dir, ids[ONE], card(`Lead of ${ONE}.`))
       await setSummary(d.dir, ids[TWO], card(`Lead of ${TWO}.`))
       await setSummary(d.dir, ids[RTL], `<section data-drr="summary"><p data-drr="lead">${RTL_TEXT}</p></section>`)
+      await setSummary(d.dir, ids[MICRO], card(`Lead of ${MICRO}.`))
+      await setSummary(d.dir, ids[UNTITLED], card("Lead of the untitled."))
       expect(await d.drr("store", "check")).toMatch(/^store check: ok/m)
       browser = await launchBrowser()
    })
@@ -337,6 +372,73 @@ describe("browser: the Summary | Original switch (D156)", () => {
             expect(g).toMatchObject({ date: true, inToggle: true })
          } finally {
             await close()
+         }
+      })
+   }
+
+   // D225: the toggle's column takes nothing of ↗'s above it, whatever
+   // the headline: a titled article, a titleless feed's (its <h1> hidden, the
+   // byline right under the kicker) and an untitled one (an empty <h1>, which
+   // the kicker's and the byline's margins collapse through). Every point of
+   // ↗'s column, down to its last pixel, is ↗'s (the toggle's glyph and the
+   // 5px halo round it included), the first point under it (or under the
+   // headline) is the toggle's, and the toggle's glyph is centred on the
+   // byline's line.
+   for (const [name, viewport] of [
+      ["a computer", undefined],
+      ["a phone", { width: 390, height: 844, hasTouch: true, isMobile: true }],
+   ] as const) {
+      it(`leaves ↗'s column whole above the Summary toggle, titled, titleless or untitled, on ${name}`, async () => {
+         for (const [t, lead] of [
+            [TWO, `Lead of ${TWO}.`],
+            [MICRO, `Lead of ${MICRO}.`],
+            [UNTITLED, "Lead of the untitled."],
+         ] as const) {
+            const [p, close] = await openPage(browser, `${baseUrl}#${ids[t]}`, { storage: SHOW_READ, viewport })
+            try {
+               await p.waitForFunction(
+                  (l) =>
+                     document.querySelector(".srr-reader.srr-reader-summarized:not([hidden])") !== null &&
+                     (document.querySelector(".srr-content") as HTMLElement | null)?.innerText.includes(l),
+                  { timeout: 20_000 },
+                  lead,
+               )
+               await frames(p, 2)
+               const g = await p.evaluate(() => {
+                  const r = (s: string) => document.querySelector(s)!.getBoundingClientRect()
+                  const mid = (b: DOMRect) => b.top + b.height / 2
+                  const open = r(".srr-open-original")
+                  const toggle = r(".srr-summary-toggle")
+                  const hit = (x: number, y: number) => {
+                     const e = document.elementFromPoint(x, y)
+                     return e?.closest(".srr-open-original") ? "O" : e?.closest(".srr-summary-toggle") ? "S" : "-"
+                  }
+                  const xs: number[] = []
+                  for (let x = open.left + 1; x < open.right - 1; x += 3) xs.push(x)
+                  return {
+                     low: [0.25, 1, 2, 3, 4, 5, 6].flatMap((dy) => xs.map((x) => hit(x, open.bottom - dy))),
+                     under: xs.map((x) => hit(x, Math.max(open.bottom, toggle.top) + 1)),
+                     glyph: Math.abs(mid(r(".srr-summary-toggle-icon")) - mid(r(".srr-masthead .srr-byline"))),
+                     titleless: document.querySelector(".srr-reader")!.classList.contains("srr-reader-titleless"),
+                  }
+               })
+               const what = `${JSON.stringify(t)} (titleless: ${g.titleless})`
+               expect
+                  .soft(
+                     g.low.filter((h) => h !== "O"),
+                     `↗'s lowest pixels are ↗'s, ${what}`,
+                  )
+                  .toEqual([])
+               expect
+                  .soft(
+                     g.under.filter((h) => h !== "S"),
+                     `the toggle's column starts under it, ${what}`,
+                  )
+                  .toEqual([])
+               expect.soft(g.glyph, `the toggle's glyph on the byline's line, ${what}`).toBeLessThan(0.5)
+            } finally {
+               await close()
+            }
          }
       })
    }

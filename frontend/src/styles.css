@@ -234,11 +234,20 @@ video {
    --byline-gap: 0.45rem;
    --title-row-gap: 1.4rem;
 }
+/* The actions are stacked over the Summary toggle, which comes after them in
+   the tree (below): where the toggle's column or its glyph's halo reaches into
+   ↗'s, which it does on an untitled article (an empty <h1>, which the kicker's
+   and the byline's margins collapse through) and on a titleless one (the
+   byline right under the kicker), every point of ↗'s column stays ↗'s
+   (D225). The masthead isolates that order, so nothing outside it
+   moves. */
 .srr-masthead {
    position: relative;
+   isolation: isolate;
 }
 .srr-article-actions {
    position: absolute;
+   z-index: 1;
    top: calc(0.5lh - var(--article-actions-above));
    right: 0;
    display: flex;
@@ -329,6 +338,11 @@ video {
    the byline's line) down to the prose's top (--title-row-gap below it), its
    glyph centred on the byline's line (its font size is the byline's, the line
    height inherits): never into the headline, and a tap lower meets the prose.
+   The glyph is placed by its own top margin, not the box's padding, which
+   cannot go negative: a titleless feed's --byline-gap is 0, and its glyph,
+   taller than the byline's line, then starts a hair above the box. Where the
+   box or the glyph's halo reaches into ↗'s column (a titleless or an untitled
+   article), ↗ is stacked over it (.srr-masthead, above).
    The masthead's sibling of the plain headline row, as the actions are, so it
    hangs from the masthead's bottom edge, which is the byline's: the row's
    bottom margin collapses through the masthead. Its glyph is the article's
@@ -340,7 +354,11 @@ video {
    bottom: calc(-1 * var(--title-row-gap));
    font-size: 0.72rem;
    height: calc(var(--byline-gap) + 1lh + var(--title-row-gap));
-   padding-top: calc(var(--byline-gap) + 0.5lh - var(--article-glyph) / 2);
+   padding-top: 0;
+   /* The halo's 5px (the shared rule's margin) taken back as before. */
+   & > .srr-summary-toggle-icon {
+      margin-top: calc(var(--byline-gap) + 0.5lh - var(--article-glyph) / 2 - 5px);
+   }
 }
 .srr-reader:not(.srr-reader-summarized) .srr-summary-toggle {
    display: none;
