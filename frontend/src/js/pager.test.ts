@@ -74,6 +74,7 @@ beforeEach(async () => {
    vi.useRealTimers()
    vi.clearAllMocks()
    mocks.tiers.clear()
+   mocks.db.feeds = {}
    vi.resetModules()
    // els.ts resolves refs at module load — seed the skeleton first (the
    // dropdown.test.ts precedent).
@@ -150,6 +151,54 @@ describe("page mode visuals", () => {
       const tier = page()!.querySelector<HTMLElement>(".srr-byline-tier")!
       expect([tier.hidden, tier.querySelectorAll("i.on").length]).toEqual([false, 3])
       expect(mocks.cardTier).toHaveBeenCalledWith(3)
+   })
+
+   // The card pre-paint gives the skeleton the masthead the article will most
+   // likely have, from what the card knows (D225): its feed's titleless
+   // flag, its date, its tier, and no summary until the article says. A
+   // titleless feed's headline is hidden from the first frame, not shown and
+   // then taken away mid-drag when the article lands.
+   it("hides a titleless feed's headline before its article arrives", async () => {
+      mocks.db.feeds[4] = { nt: true }
+      mocks.loadArticle.mockReturnValueOnce(new Promise(() => {}))
+      spec.engage("next")
+      await flush()
+      expect(page()!.querySelector(".srr-pager-skeleton")).not.toBeNull()
+      const root = page()!.querySelector(".srr-reader")!
+      expect(root.classList.contains("srr-reader-titleless")).toBe(true)
+   })
+
+   // ...and never the shape the previous neighbour left on the reused page: a
+   // reversal mid-drag refills it for the other side.
+   it("shapes the skeleton's byline from the card, not from the previous neighbour", async () => {
+      const older = mocks.cards.get(1)!
+      mocks.cards.set(1, { ...older, f: 5 })
+      try {
+         // The newer neighbour: a titleless feed's undated post with a summary.
+         mocks.db.feeds[4] = { nt: true }
+         mocks.loadArticle.mockResolvedValueOnce({ f: 4, a: 1_700_000_000, c: "<p>body</p>", s: "<p>sum</p>" })
+         spec.engage("next")
+         await flush()
+         const root = page()!.querySelector<HTMLElement>(".srr-reader")!
+         const shape = () => ({
+            titleless: root.classList.contains("srr-reader-titleless"),
+            summarized: root.classList.contains("srr-reader-summarized"),
+            byline: root.querySelector<HTMLElement>(".srr-byline")!.hidden,
+            date: root.querySelector<HTMLElement>(".srr-date")!.hidden,
+            dots: root.querySelector<HTMLElement>(".srr-byline-tier")!.querySelectorAll("i.on").length,
+         })
+         expect(shape()).toEqual({ titleless: true, summarized: true, byline: false, date: true, dots: 0 })
+         // The finger reverses onto the older neighbour, an ordinary feed's
+         // must read, whose article is still loading.
+         mocks.tiers.set(1, 3)
+         mocks.loadArticle.mockReturnValueOnce(new Promise(() => {}))
+         spec.engage("prev")
+         await flush()
+         expect(root.querySelector(".srr-title")!.textContent).toBe("Older title")
+         expect(shape()).toEqual({ titleless: false, summarized: false, byline: false, date: false, dots: 3 })
+      } finally {
+         mocks.cards.set(1, older)
+      }
    })
 
    it("a cancelled drag orphans its in-flight fill (freshness token)", async () => {

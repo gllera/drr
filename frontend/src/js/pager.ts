@@ -16,7 +16,8 @@ import { PACK_BASE } from "./base"
 import * as data from "./data"
 import * as digestRead from "./digest-read"
 import { el } from "./els"
-import { el as mk, stampSrc, timeAgo } from "./fmt"
+import { el as mk } from "./fmt"
+import { type IArticleWire } from "./format.gen"
 import { setPager, type PagerSide } from "./gestures"
 import { prefersReducedMotion } from "./motion"
 import * as nav from "./nav"
@@ -304,10 +305,14 @@ async function fillPage(s: PagerSide): Promise<void> {
       articleP.catch(() => {})
       const card = nav.view().card(target)
       if (card) {
-         stampSrc(refs.root, card.f)
-         refs.source.textContent = data.feedTitle(card.f)
-         refs.date.textContent = timeAgo(card.w)
-         refs.title.textContent = card.t
+         // The card stands in for the article through the same paintMasthead,
+         // with what a card knows (its feed, its title, its date, the tier the
+         // reader will paint), so the skeleton's masthead takes the shape the
+         // article most likely will: the feed's titleless flag, the dateline,
+         // the dots, and no summary, which only the article says. Never the
+         // shape the previous neighbour left on the reused page (D225).
+         const stand: IArticleWire = { f: card.f, a: card.w, p: card.w, t: card.t, c: "" }
+         paintMasthead(refs, stand, data.db.feeds[card.f], PACK_BASE, nav.cardTier(target))
          refs.content.replaceChildren(skeleton())
       }
       const article = await articleP
