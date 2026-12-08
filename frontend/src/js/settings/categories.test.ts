@@ -199,7 +199,7 @@ describe("Settings › Categories", () => {
       expect(parts[0].compareDocumentPosition(parts[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(parts[1].compareDocumentPosition(parts[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(s.querySelector(".sorting-status .status-line")!.textContent).toBe("Sorting: ok · not sorted yet")
-      expect(s.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things")
+      expect(s.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!.value).toBe("I follow example things")
       expect([...s.querySelectorAll(".cat-tree td.name")].map((td) => td.textContent)).toEqual([
          "Whole tree",
          "ofertas",
@@ -222,8 +222,8 @@ describe("Settings › Categories", () => {
       expect(document.querySelectorAll("dialog")).toHaveLength(1)
       const ed = s.querySelector<HTMLElement>(".category-editor")!
       expect(ed.querySelector("h3")!.textContent).toBe("Edit branch")
-      expect(s.querySelector<HTMLInputElement>("#c_name")!.value).toBe("tech")
-      expect(document.activeElement).toBe(s.querySelector("#c_name"))
+      expect(s.querySelector<HTMLInputElement>("#srr-cat-name")!.value).toBe("tech")
+      expect(document.activeElement).toBe(s.querySelector("#srr-cat-name"))
       button(ed, "Cancel").click()
       expect(view()).toBe("tree")
 
@@ -243,7 +243,7 @@ describe("Settings › Categories", () => {
       await closeSettings()
       await openCategories("2")
       expect(view()).toBe("editor")
-      expect(section().querySelector<HTMLInputElement>("#c_name")!.value).toBe("ropa")
+      expect(section().querySelector<HTMLInputElement>("#srr-cat-name")!.value).toBe("ropa")
       await closeSettings()
       await openCategories("new:3")
       expect(section().querySelector(".category-editor .where")!.textContent).toBe("Under tech")
@@ -294,7 +294,7 @@ describe("Settings › Categories", () => {
       expect(document.activeElement).toBe(addBtn("tech"))
 
       addBtn("ofertas").click()
-      set(s.querySelector<HTMLInputElement>("#c_name")!, "zapatos")
+      set(s.querySelector<HTMLInputElement>("#srr-cat-name")!, "zapatos")
       cur.snap = snap([TREE[0], TREE[1], cat(5, 1, "zapatos"), TREE[2]])
       button(s, "Save").click()
       await settle()
@@ -363,9 +363,9 @@ describe("Settings › Categories", () => {
       expect(row("zero").querySelectorAll(".srr-tier i.on")).toHaveLength(0)
       nameBtn("zero").click()
       expect(gone).toEqual(["0"])
-      const sel = s.querySelector<HTMLSelectElement>("select#c_tier")!
+      const sel = s.querySelector<HTMLSelectElement>("select#srr-cat-tier")!
       expect(sel.value).toBe("skip")
-      set(s.querySelector<HTMLTextAreaElement>("#c_desc")!, "nothing to read")
+      set(s.querySelector<HTMLTextAreaElement>("#srr-cat-desc")!, "nothing to read")
       button(s, "Save").click()
       await settle()
       // Unchanged, the tier is not sent: the server keeps skip.
@@ -375,7 +375,7 @@ describe("Settings › Categories", () => {
       calls.length = 0
       // Skip chosen on a branch without a tier is sent as skip.
       nameBtn("four").click()
-      s.querySelector<HTMLSelectElement>("select#c_tier")!.value = "skip"
+      s.querySelector<HTMLSelectElement>("select#srr-cat-tier")!.value = "skip"
       button(s, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
@@ -387,7 +387,7 @@ describe("Settings › Categories", () => {
       const cur = { snap: snap(TREE) }
       stubFetch(cur)
       const s = await openCategories()
-      const ta = s.querySelector<HTMLTextAreaElement>("#c_profile")!
+      const ta = s.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!
       ta.focus()
       set(ta, "I follow example things and more")
       // The store moved (a Fetch all ended): the snapshot is dropped, read again
@@ -396,12 +396,12 @@ describe("Settings › Categories", () => {
       invalidate()
       await settle()
       expect(row("zeta")).toBeTruthy()
-      expect(s.querySelector("#c_profile")).toBe(ta)
+      expect(s.querySelector("#srr-cat-profile")).toBe(ta)
       expect(ta.value).toBe("I follow example things and more")
       expect(document.activeElement).toBe(ta)
       // And across a visit to an editor.
       nameBtn("tech").click()
       button(s, "Cancel").click()
-      expect(s.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things and more")
+      expect(s.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!.value).toBe("I follow example things and more")
    })
 })

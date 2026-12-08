@@ -516,10 +516,10 @@ dialog.srr-settings .srr-settings-section[data-section="feeds"] {
    & .feed-editor .field > .tag-chips {
       margin-top: 0;
    }
-   & .feed-editor .field > .tag-chips + input#f_tag {
+   & .feed-editor .field > .tag-chips + input#srr-feed-tag {
       max-width: 20rem;
    }
-   & .feed-editor :is(#f_title, #f_url, #f_ingest, #f_secrets) {
+   & .feed-editor :is(#srr-feed-title, #srr-feed-url, #srr-feed-ingest, #srr-feed-secrets) {
       max-width: 44rem;
    }
    /* The URL probe's line takes room only while it says something. */
@@ -665,7 +665,7 @@ dialog.srr-mdlg.srr-settings .categories :is(.category-editor, .category-sources
 }
 /* The relevance profile is up to 2,000 characters of prose: the page has the
    room the dialog lacked, so its box shows a paragraph, not three lines. */
-dialog.srr-mdlg.srr-settings .categories #c_profile {
+dialog.srr-mdlg.srr-settings .categories #srr-cat-profile {
    min-height: 9.5em;
 }
 

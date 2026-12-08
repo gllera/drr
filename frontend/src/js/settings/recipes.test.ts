@@ -126,6 +126,17 @@ const tableUp = () => vi.waitFor(() => expect(host.querySelector("table")).not.t
 const editorUp = (title: string) =>
    vi.waitFor(() => expect(host.querySelector(".recipe-editor h3")?.textContent).toBe(title))
 
+// Every id the view creates, and every id a label or an aria reference of it
+// names. Each must carry the reader's srr- prefix, which the sanitizer refuses
+// to article content: an article's id comes earlier in the document, so an
+// unprefixed one would take over a label's or a description's target.
+const ID_REFS = ["for", "aria-describedby", "aria-controls", "aria-labelledby", "aria-activedescendant"]
+const idsOf = (root: Element): string[] =>
+   [...root.querySelectorAll("*")].flatMap((e) => [
+      ...(e.id === "" ? [] : [e.id]),
+      ...ID_REFS.flatMap((a) => (e.getAttribute(a) ?? "").split(/\s+/).filter((t) => t !== "")),
+   ])
+
 beforeAll(shimDialog)
 
 beforeEach(() => {
@@ -185,6 +196,15 @@ describe("the Recipes section", () => {
       await editorUp("New recipe")
       expect(inputs().name.disabled).toBe(false)
       expect(inputs().name.value).toBe("")
+   })
+
+   it("every id the editor creates or names is srr- prefixed", async () => {
+      stubFetch({ snap: snap(RECIPES) })
+      start("alpha")
+      await editorUp("Edit recipe")
+      const ids = idsOf(host)
+      expect(ids).toEqual(expect.arrayContaining(["srr-recipe-name", "srr-recipe-ingest", "srr-recipe-secrets"]))
+      expect(ids.filter((id) => !id.startsWith("srr-"))).toEqual([])
    })
 
    it("a recipe name that needs encoding opens its editor by the decoded sub", async () => {

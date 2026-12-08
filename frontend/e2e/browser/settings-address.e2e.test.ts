@@ -113,10 +113,12 @@ describe("browser: Settings addresses and Back", () => {
       const [page, close] = await openPage(browser, `${d.baseUrl}/#settings/feeds/0`, { viewport: DESKTOP })
       try {
          await atSection(page, "feeds")
-         const title = `${PAGE} .srr-settings-section[data-section="feeds"] #f_title`
+         const title = `${PAGE} .srr-settings-section[data-section="feeds"] #srr-feed-title`
          await page.waitForSelector(title)
          expect(await page.$eval(title, (e) => (e as HTMLInputElement).value)).toBe("News")
-         expect(await page.$eval(`${PAGE} #f_url`, (e) => (e as HTMLInputElement).value)).toBe(`${feeds.url}/news.xml`)
+         expect(await page.$eval(`${PAGE} #srr-feed-url`, (e) => (e as HTMLInputElement).value)).toBe(
+            `${feeds.url}/news.xml`,
+         )
          expect(await page.evaluate(() => location.hash)).toBe("#settings/feeds/0")
          // A bookmark's entry went to the reader, beneath the address: Back
          // closes Settings onto the reader's list.

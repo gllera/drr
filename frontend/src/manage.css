@@ -362,7 +362,7 @@ dialog.srr-mdlg {
    & .chip.choice.none.active {
       color: var(--signal);
    }
-   & .tag-chips + input#f_tag {
+   & .tag-chips + input#srr-feed-tag {
       margin-top: 0.6em;
    }
    /* Pipe steps as connected wire tokens — the processing pipeline made visible. */

@@ -126,7 +126,7 @@ export interface HealthRows {
    fresh: HTMLElement | null
 }
 
-const DETAIL_ID = "f_health_detail"
+const DETAIL_ID = "srr-feed-health-detail"
 
 // The status button's face: the grade's word and dot, then the streak as "×N"
 // when there is one. Its title

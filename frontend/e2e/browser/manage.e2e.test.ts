@@ -272,8 +272,8 @@ describe("browser: the management dialogs", () => {
       const [page, close] = await open()
       try {
          await openFeed(page, 0)
-         expect(await $value(page, `${EDITOR} #f_url`)).toBe(`${feeds.url}/a.xml`)
-         expect(await $value(page, `${EDITOR} #f_title`)).toBe("Alpha")
+         expect(await $value(page, `${EDITOR} #srr-feed-url`)).toBe(`${feeds.url}/a.xml`)
+         expect(await $value(page, `${EDITOR} #srr-feed-title`)).toBe("Alpha")
          expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
          // "Fetch now" is a footer button, right after Preview: Delete,
          // Preview, Fetch now, Cancel, Save.
@@ -315,7 +315,7 @@ describe("browser: the management dialogs", () => {
          const detail = () =>
             page.$eval(EDITOR, (ed) => {
                const b = ed.querySelector<HTMLButtonElement>("button.srr-info-health")!
-               const d = ed.querySelector<HTMLElement>("#f_health_detail")!
+               const d = ed.querySelector<HTMLElement>("#srr-feed-health-detail")!
                return {
                   word: b.firstChild?.textContent,
                   expanded: b.getAttribute("aria-expanded"),
@@ -335,8 +335,8 @@ describe("browser: the management dialogs", () => {
          // The old card's "Edit feed…" button is gone with the card (D82).
          expect(await page.$(`${EDITOR} .srr-info-edit`)).toBeNull()
 
-         await page.$eval(`${EDITOR} #f_title`, (e) => ((e as HTMLInputElement).value = ""))
-         await page.type(`${EDITOR} #f_title`, "Alpha Prime")
+         await page.$eval(`${EDITOR} #srr-feed-title`, (e) => ((e as HTMLInputElement).value = ""))
+         await page.type(`${EDITOR} #srr-feed-title`, "Alpha Prime")
          const at = mark(d)
          await clickButton(page, EDITOR, "Save")
          await waitGone(page, EDITOR)
@@ -402,13 +402,13 @@ describe("browser: the management dialogs", () => {
          await openSettings(page, "feeds")
          await clickButton(page, `${FEEDS} .srr-feeds-head`, "Add feed…")
          await waitAt(page, EDITOR, "Add feed")
-         expect(await $value(page, `${EDITOR} #f_title`)).toBe("")
-         await page.type(`${EDITOR} #f_url`, `${feeds.url}/b.xml`)
+         expect(await $value(page, `${EDITOR} #srr-feed-title`)).toBe("")
+         await page.type(`${EDITOR} #srr-feed-url`, `${feeds.url}/b.xml`)
          const at = mark(d)
          await page.keyboard.press("Enter")
          await waitLogged(d, at, /^POST \/api\/resolve$/)
          await page.waitForFunction(
-            (s) => document.querySelector<HTMLInputElement>(`${s} #f_title`)?.value === "Beta",
+            (s) => document.querySelector<HTMLInputElement>(`${s} #srr-feed-title`)?.value === "Beta",
             { timeout: 20_000 },
             EDITOR,
          )
@@ -421,7 +421,7 @@ describe("browser: the management dialogs", () => {
 
          await page.click(`${FEEDS} a.srr-manage-row[data-value="1"]`)
          await waitAt(page, EDITOR, "Edit feed #1")
-         expect(await $value(page, `${EDITOR} #f_url`)).toBe(`${feeds.url}/b.xml`)
+         expect(await $value(page, `${EDITOR} #srr-feed-url`)).toBe(`${feeds.url}/b.xml`)
          expect(await cardReadouts(page)).toEqual(["status", "content", "notes"])
          await clickButton(page, EDITOR, "Cancel")
          await waitGone(page, EDITOR)

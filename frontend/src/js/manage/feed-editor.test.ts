@@ -168,6 +168,17 @@ function mountEditor(f: FeedListView | null) {
    return { ed, leave, saved }
 }
 
+// Every id the view creates, and every id a label or an aria reference of it
+// names. Each must carry the reader's srr- prefix, which the sanitizer refuses
+// to article content: an article's id comes earlier in the document, so an
+// unprefixed one would take over a label's or a description's target.
+const ID_REFS = ["for", "aria-describedby", "aria-controls", "aria-labelledby", "aria-activedescendant"]
+const idsOf = (root: Element): string[] =>
+   [...root.querySelectorAll("*")].flatMap((e) => [
+      ...(e.id === "" ? [] : [e.id]),
+      ...ID_REFS.flatMap((a) => (e.getAttribute(a) ?? "").split(/\s+/).filter((t) => t !== "")),
+   ])
+
 beforeAll(shimDialog)
 
 beforeEach(() => {
@@ -203,8 +214,8 @@ describe("/api/resolve probe", () => {
       mountEditor(FEED)
       expect(editorTitle()).toBe("Edit feed #7")
 
-      const urlIn = input("f_url")
-      const secretsIn = input("f_secrets")
+      const urlIn = input("srr-feed-url")
+      const secretsIn = input("srr-feed-secrets")
       expect(secretsIn.value).toBe("tg, alerts")
 
       // Probe once (Enter forces it) so checkURL's `probed` memo is armed — it
@@ -234,8 +245,8 @@ describe("/api/resolve probe", () => {
       await loadOverview()
       mountEditor({ ...FEED, secrets: [] })
 
-      expect(input("f_secrets").value).toBe("")
-      input("f_url").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }))
+      expect(input("srr-feed-secrets").value).toBe("")
+      input("srr-feed-url").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }))
 
       await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(2))
       expect(expectProbe(f, 1, "/api/resolve").secrets ?? []).toEqual([])
@@ -291,12 +302,12 @@ describe("save", () => {
       const leave = vi.fn()
       const ed = buildFeedEditor(FEED, leave, undefined, reload)
       document.body.append(ed.el)
-      input("f_title").value = "Mine"
+      input("srr-feed-title").value = "Mine"
       const f = stubFetch(snapshot([{ ...FEED, secrets: ["tg"] }]))
       buttonByText("Save").click()
       await vi.waitFor(() => expect($(".formerr")?.textContent).toBe("This feed changed since you opened it. Reload"))
       expect(f.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"])
-      expect(input("f_title").value).toBe("Mine")
+      expect(input("srr-feed-title").value).toBe("Mine")
       expect(leave).not.toHaveBeenCalled()
       $<HTMLButtonElement>(".formerr button.stale-reload")!.click()
       expect(reload).toHaveBeenCalledTimes(1)
@@ -367,7 +378,7 @@ describe("save", () => {
       stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { ok: true }) })
       await loadOverview()
       const { leave, saved } = mountEditor(FEED)
-      input("f_title").value = "Telegram prime"
+      input("srr-feed-title").value = "Telegram prime"
       buttonByText("Save").click()
       await vi.waitFor(() => expect(shown).toEqual(["Updated Telegram prime"]))
       expect(leave).toHaveBeenCalledTimes(1)
@@ -386,7 +397,7 @@ describe("save", () => {
       buttonByText("Add feed").click()
       expect($(".formerr")?.textContent).toBe("a URL is required")
       expect(f).toHaveBeenCalledTimes(1) // the overview read only
-      input("f_url").value = "https://example.com/feed"
+      input("srr-feed-url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
       await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(1))
       expect(saved).toHaveBeenCalledWith(0) // feed 0 is an id like any other (D5)
@@ -418,6 +429,18 @@ describe("save", () => {
 })
 
 describe("the editor", () => {
+   it("every id it creates or names is srr- prefixed, the Health readout's included", async () => {
+      data.db.feeds = { 7: stateFeed({ id: 7, title: "Telegram wire", ferr: "boom", fail_streak: 1 }) }
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      mountEditor(FEED)
+      const ids = idsOf(editor()!)
+      expect(ids).toEqual(expect.arrayContaining(["srr-feed-title", "srr-feed-url", "srr-feed-health-detail"]))
+      expect(ids.filter((id) => !id.startsWith("srr-"))).toEqual([])
+      // Each label still finds its own control.
+      for (const l of editor()!.querySelectorAll<HTMLLabelElement>("label[for]")) expect(l.control).not.toBeNull()
+   })
+
    it("the editor offers Delete and Preview in edit mode, neither in add mode", async () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
@@ -440,22 +463,22 @@ describe("the editor", () => {
       expect(chips()[2].title).toBe("New tag")
       // Add mode starts untagged; the box is hidden.
       expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"])
-      expect(input("f_tag").hidden).toBe(true)
+      expect(input("srr-feed-tag").hidden).toBe(true)
       chips()[1].click()
       expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"])
-      expect(input("f_tag").hidden).toBe(true)
+      expect(input("srr-feed-tag").hidden).toBe(true)
       // The + chip shows the (empty) box, focused, and takes the pressed state.
       chips()[2].click()
-      expect(input("f_tag").hidden).toBe(false)
-      expect(input("f_tag").value).toBe("")
-      expect(document.activeElement).toBe(input("f_tag"))
+      expect(input("srr-feed-tag").hidden).toBe(false)
+      expect(input("srr-feed-tag").value).toBe("")
+      expect(document.activeElement).toBe(input("srr-feed-tag"))
       expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
-      input("f_tag").value = " fresh "
-      input("f_tag").dispatchEvent(new Event("input"))
+      input("srr-feed-tag").value = " fresh "
+      input("srr-feed-tag").dispatchEvent(new Event("input"))
       // A chip pick hides and clears the box again.
       chips()[0].click()
-      expect(input("f_tag").hidden).toBe(true)
-      expect(input("f_tag").value).toBe("")
+      expect(input("srr-feed-tag").hidden).toBe(true)
+      expect(input("srr-feed-tag").value).toBe("")
       expect(chips()[0].getAttribute("aria-pressed")).toBe("true")
    })
 
@@ -475,8 +498,8 @@ describe("the editor", () => {
       document.body.replaceChildren()
       mountEditor(FEED)
       chips()[2].click()
-      input("f_tag").value = " fresh "
-      input("f_tag").dispatchEvent(new Event("input"))
+      input("srr-feed-tag").value = " fresh "
+      input("srr-feed-tag").dispatchEvent(new Event("input"))
       buttonByText("Save").click()
       await vi.waitFor(() => expect(puts()).toHaveLength(2))
       expect(puts()[1].body).toMatchObject({ tag: "fresh" })
@@ -486,8 +509,8 @@ describe("the editor", () => {
       stubFetch(snapshot([FEED]))
       await loadOverview()
       mountEditor({ ...FEED, tag: "orphan" })
-      expect(input("f_tag").hidden).toBe(false)
-      expect(input("f_tag").value).toBe("orphan")
+      expect(input("srr-feed-tag").hidden).toBe(false)
+      expect(input("srr-feed-tag").value).toBe("orphan")
       const chips = [...document.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Tag] .chip.choice")]
       expect(chips.map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"])
    })
@@ -503,13 +526,13 @@ describe("the editor", () => {
       const top = fields(editor()!)
       expect(names(top)).toEqual(["Title", "URL", "Tag", "Recipe"])
       const [title, url, tag, recipe] = top
-      expect(title.querySelector("label[for=f_title]")?.nextElementSibling).toBe(input("f_title"))
+      expect(title.querySelector("label[for=srr-feed-title]")?.nextElementSibling).toBe(input("srr-feed-title"))
       // The URL's probe line follows its box, inside the field.
-      expect(input("f_url").nextElementSibling).toBe(url.querySelector(".resolve-status"))
+      expect(input("srr-feed-url").nextElementSibling).toBe(url.querySelector(".resolve-status"))
       // Tag: the label, the chips and the (hidden) name box, in that order.
-      const tagLabel = tag.querySelector<HTMLLabelElement>(":scope > label[for=f_tag]")!
+      const tagLabel = tag.querySelector<HTMLLabelElement>(":scope > label[for=srr-feed-tag]")!
       expect(tagLabel.nextElementSibling).toBe(tag.querySelector(".tag-chips[aria-label=Tag]"))
-      expect(tagLabel.nextElementSibling!.nextElementSibling).toBe(input("f_tag"))
+      expect(tagLabel.nextElementSibling!.nextElementSibling).toBe(input("srr-feed-tag"))
       expect(tag.querySelector(".tag-chips .chip.choice:not(.none):not(.new)")?.textContent).toBe("news")
       // Recipe: the label and the recipe chips, a named group (default first, the feed's active).
       const recipes = [...recipe.querySelectorAll<HTMLButtonElement>(".tag-chips[aria-label=Recipe] .chip.recipe")]
@@ -557,9 +580,11 @@ describe("the editor", () => {
       // Every control of the fold is in a stage; nothing hangs loose under the summary.
       expect([...adv.children].map((c) => c.tagName)).toEqual(["SUMMARY", "DIV", "DIV", "DIV", "DIV"])
       // A checkbox's field starts with its label.check, the box inside it.
-      expect(input("f_summarize").closest(".field")!.firstElementChild).toBe(input("f_summarize").parentElement)
-      expect(input("f_expire").closest(".field")!.querySelector("label[for=f_expire]")).not.toBeNull()
-      expect(input("f_dedup").closest(".field")!.querySelector("label[for=f_dedup]")).not.toBeNull()
+      expect(input("srr-feed-summarize").closest(".field")!.firstElementChild).toBe(
+         input("srr-feed-summarize").parentElement,
+      )
+      expect(input("srr-feed-expire").closest(".field")!.querySelector("label[for=srr-feed-expire]")).not.toBeNull()
+      expect(input("srr-feed-dedup").closest(".field")!.querySelector("label[for=srr-feed-dedup]")).not.toBeNull()
       // Closed, the summary's chips name the values set in the fold's order.
       adv.open = false
       adv.dispatchEvent(new Event("toggle"))
@@ -669,7 +694,7 @@ describe("the status block, the content line and the notes", () => {
       expect(head()!.children[1]).toBe(status)
       expect(content.previousElementSibling).toBe(head())
       expect(fetchNotes.previousElementSibling).toBe(content)
-      expect(fetchNotes.nextElementSibling).toBe($(".feed-editor label[for=f_title]")!.parentElement)
+      expect(fetchNotes.nextElementSibling).toBe($(".feed-editor label[for=srr-feed-title]")!.parentElement)
       expect($(".feed-editor .formerr")?.nextElementSibling).toBe(footer())
       expect(dlg.lastElementChild).toBe(footer())
       // The status line: the grade button (its word, its streak badge, the
@@ -679,7 +704,7 @@ describe("the status block, the content line and the notes", () => {
       expect(btn.getAttribute("data-grade")).toBe("crit")
       expect(btn.querySelector(".srr-status-streak")?.textContent).toBe("×2")
       expect(btn.getAttribute("aria-expanded")).toBe("false")
-      expect(btn.getAttribute("aria-controls")).toBe("f_health_detail")
+      expect(btn.getAttribute("aria-controls")).toBe("srr-feed-health-detail")
       const titleLines = (btn.getAttribute("title") ?? "").split("\n")
       expect(titleLines).toHaveLength(3)
       expect(titleLines[0]).toMatch(/^Last fetched: /)
@@ -700,7 +725,7 @@ describe("the status block, the content line and the notes", () => {
       expect(fetchBtn()!.previousElementSibling).toBe(buttonByText("Preview"))
       // The detail grid is folded away, reachable from the button.
       const detail = status.querySelector<HTMLElement>(".srr-status-detail")!
-      expect(detail.id).toBe("f_health_detail")
+      expect(detail.id).toBe("srr-feed-health-detail")
       expect(detail.hidden).toBe(true)
       expect(detail.querySelector("dl.srr-info-grid")).not.toBeNull()
       const hr = rowsOf(status)
@@ -717,7 +742,7 @@ describe("the status block, the content line and the notes", () => {
       expect(content.textContent).not.toContain("Retention")
       expect(content.querySelectorAll(".srr-info-actions")).toHaveLength(0)
       // The editor's own fields are untouched by the readouts.
-      expect(input("f_url").value).toBe("https://zero.example/rss")
+      expect(input("srr-feed-url").value).toBe("https://zero.example/rss")
       expect(buttonByText("Save")).toBeDefined()
       expect(buttonByText("Delete")).toBeDefined()
    })
@@ -764,7 +789,7 @@ describe("the status block, the content line and the notes", () => {
       expect(head()!.childElementCount).toBe(1)
       expect(fetchBtn()).toBeNull()
       expect([...footer().children].map((b) => b.textContent)).toEqual(["Delete", "Preview", "Cancel", "Save"])
-      expect(input("f_title").value).toBe("Telegram wire")
+      expect(input("srr-feed-title").value).toBe("Telegram wire")
    })
 
    it("dispose() aborts a Fetch now in flight and nothing is painted after", async () => {
@@ -867,7 +892,7 @@ describe("check at most every", () => {
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
       await loadOverview()
       const added = mountEditor(null)
-      input("f_url").value = "https://example.com/feed"
+      input("srr-feed-url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
       await vi.waitFor(() => expect(added.leave).toHaveBeenCalledTimes(1))
       expect(sent(g, 1).body.check_minutes).toBe(0)
@@ -890,7 +915,7 @@ describe("check at most every", () => {
 })
 
 describe("summarize (D156)", () => {
-   const box = () => $<HTMLInputElement>("#f_summarize")!
+   const box = () => $<HTMLInputElement>("#srr-feed-summarize")!
 
    it("saves the Summarize checkbox", async () => {
       const f = feed({ id: 3 })
@@ -923,7 +948,7 @@ describe("summarize (D156)", () => {
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
       await loadOverview()
       const added = mountEditor(null)
-      input("f_url").value = "https://example.com/feed"
+      input("srr-feed-url").value = "https://example.com/feed"
       buttonByText("Add feed").click()
       await vi.waitFor(() => expect(added.leave).toHaveBeenCalledTimes(1))
       expect(sent(g, 1).body.summarize).toBe(false)

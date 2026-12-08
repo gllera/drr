@@ -93,9 +93,9 @@ export function recipeEditorKids(
 ): Node[] {
    const isEdit = name !== null
    const rcp = isEdit ? recipes[name] : null
-   const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
+   const nameIn = h("input", { id: "srr-recipe-name", name: "name", value: name ?? "", disabled: isEdit })
    const ingestIn = h("input", {
-      id: "r_ingest",
+      id: "srr-recipe-ingest",
       name: "ingest",
       value: rcp?.ingest ?? "",
       placeholder: "#feed (default)",
@@ -110,7 +110,7 @@ export function recipeEditorKids(
    // drr.yaml's secrets section, comma-separated. Must round-trip — the PUT
    // body is full-replace, so omitting it would wipe the grant on every save.
    const secretsIn = h("input", {
-      id: "r_secrets",
+      id: "srr-recipe-secrets",
       name: "secrets",
       value: (rcp?.secrets ?? []).join(", "),
       placeholder: "no secrets (scope names, comma-separated)",
@@ -166,13 +166,13 @@ export function recipeEditorKids(
 
    return [
       h("h3", {}, isEdit ? "Edit recipe" : "New recipe"),
-      h("label", { for: "r_name" }, "Name"),
+      h("label", { for: "srr-recipe-name" }, "Name"),
       nameIn,
-      h("label", { for: "r_ingest" }, "Ingest (blank = inherit default)"),
+      h("label", { for: "srr-recipe-ingest" }, "Ingest (blank = inherit default)"),
       ingestIn,
       h("label", {}, "Pipe steps"),
       stepsBox,
-      h("label", { for: "r_secrets" }, "Secret scopes"),
+      h("label", { for: "srr-recipe-secrets" }, "Secret scopes"),
       secretsIn,
       h(
          "p",

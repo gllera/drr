@@ -282,9 +282,9 @@ describe("Settings › Feeds", () => {
       await waitEditor("Edit feed #0")
       expect(host()!.querySelector(".srr-feeds-list")).toBeNull()
       expect(host()!.querySelector(".srr-feeds-head")).toBeNull()
-      expect(input("f_title").value).toBe("Zero")
-      expect(input("f_url").value).toBe("http://zero.example.org/rss")
-      expect(document.activeElement).toBe(input("f_title"))
+      expect(input("srr-feed-title").value).toBe("Zero")
+      expect(input("srr-feed-url").value).toBe("http://zero.example.org/rss")
+      expect(document.activeElement).toBe(input("srr-feed-title"))
       // The editor is the dialog's own: the Health block, the footer.
       expect([...host()!.querySelectorAll(".feed-editor > .row > button")].map((b) => b.textContent)).toEqual([
          "Delete",
@@ -299,7 +299,7 @@ describe("Settings › Feeds", () => {
       expect(editorTitle()).toBeNull()
       openSettings("feeds", "2")
       await waitEditor("Edit feed #2")
-      expect(input("f_title").value).toBe("Beta")
+      expect(input("srr-feed-title").value).toBe("Beta")
    })
 
    it("Save, Cancel and a confirmed Delete go back to the list with focus on the row", async () => {
@@ -318,7 +318,7 @@ describe("Settings › Feeds", () => {
       // Save: the PUT, the list, the row, the notice.
       row(1).click()
       await waitEditor("Edit feed #1")
-      input("f_title").value = "Alpha prime"
+      input("srr-feed-title").value = "Alpha prime"
       button("Save").click()
       await waitList()
       expect(calls(f, "PUT /api/feeds/1")).toHaveLength(1)
@@ -352,7 +352,7 @@ describe("Settings › Feeds", () => {
       // Its Save, to the new feed's row once the refresh lists it.
       button("Add feed…").click()
       await waitEditor("Add feed")
-      input("f_url").value = "https://example.com/nine.xml"
+      input("srr-feed-url").value = "https://example.com/nine.xml"
       button("Add feed").click()
       await waitList()
       expect(calls(f, "POST /api/feeds")).toHaveLength(1)
@@ -371,16 +371,16 @@ describe("Settings › Feeds", () => {
       await waitEditor("Edit feed #1")
       // Another tab renames it.
       data.db.feeds[1] = { ...data.db.feeds[1], title: "Alpha (renamed elsewhere)" }
-      input("f_title").value = "Mine"
+      input("srr-feed-title").value = "Mine"
       button("Save").click()
       const err = () => host()!.querySelector(".feed-editor .formerr")!
       await vi.waitFor(() => expect(err().textContent).toContain("This feed changed since you opened it."))
       expect(calls(f, "PUT /api/feeds/1")).toHaveLength(0)
-      expect(input("f_title").value).toBe("Mine")
+      expect(input("srr-feed-title").value).toBe("Mine")
       expect(editorTitle()).toBe("Edit feed #1")
 
       err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
-      await vi.waitFor(() => expect(input("f_title").value).toBe("Alpha (renamed elsewhere)"))
+      await vi.waitFor(() => expect(input("srr-feed-title").value).toBe("Alpha (renamed elsewhere)"))
       expect(err().textContent).toBe("")
       button("Save").click()
       await waitList()
@@ -391,8 +391,8 @@ describe("Settings › Feeds", () => {
       stubFetch()
       openSettings("feeds", "new")
       await waitEditor("Add feed")
-      expect(input("f_url").value).toBe("")
-      expect(document.activeElement).toBe(input("f_url"))
+      expect(input("srr-feed-url").value).toBe("")
+      expect(document.activeElement).toBe(input("srr-feed-url"))
       expect([...host()!.querySelectorAll(".feed-editor > .row > button")].map((b) => b.textContent)).toEqual([
          "Cancel",
          "Add feed",

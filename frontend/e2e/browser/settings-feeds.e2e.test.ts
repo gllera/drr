@@ -109,7 +109,7 @@ describe("browser: Settings › Feeds", () => {
          await waitEditor(page, "Edit feed #0")
          // The editor replaced the list, Health and Fetch now included.
          expect(await page.$(`${HOST} .srr-feeds-list`)).toBeNull()
-         expect(await page.$eval(`${EDITOR} #f_title`, (e) => (e as HTMLInputElement).value)).toBe("Alpha")
+         expect(await page.$eval(`${EDITOR} #srr-feed-title`, (e) => (e as HTMLInputElement).value)).toBe("Alpha")
          expect(await page.$(`${EDITOR} .card-head .srr-feed-status`)).not.toBeNull()
          expect(await page.$$eval(`${EDITOR} > .row > button`, (bs) => bs.map((b) => b.textContent))).toEqual([
             "Delete",
@@ -119,8 +119,8 @@ describe("browser: Settings › Feeds", () => {
             "Save",
          ])
 
-         await page.$eval(`${EDITOR} #f_title`, (e) => ((e as HTMLInputElement).value = ""))
-         await page.type(`${EDITOR} #f_title`, "Alpha Prime")
+         await page.$eval(`${EDITOR} #srr-feed-title`, (e) => ((e as HTMLInputElement).value = ""))
+         await page.type(`${EDITOR} #srr-feed-title`, "Alpha Prime")
          const at = mark(d)
          await clickButton(page, EDITOR, "Save")
          await waitListShown(page)
@@ -152,13 +152,13 @@ describe("browser: Settings › Feeds", () => {
          await openSettings(page, "feeds")
          await clickButton(page, `${HOST} .srr-feeds-head`, "Add feed…")
          await waitEditor(page, "Add feed")
-         expect(await focused(page, `${EDITOR} #f_url`)).toBe(true)
-         await page.type(`${EDITOR} #f_url`, `${feeds.url}/b.xml`)
+         expect(await focused(page, `${EDITOR} #srr-feed-url`)).toBe(true)
+         await page.type(`${EDITOR} #srr-feed-url`, `${feeds.url}/b.xml`)
          const at = mark(d)
          await page.keyboard.press("Enter")
          await waitLogged(d, at, /^POST \/api\/resolve$/)
          await page.waitForFunction(
-            (sel) => document.querySelector<HTMLInputElement>(`${sel} #f_title`)?.value === "Beta",
+            (sel) => document.querySelector<HTMLInputElement>(`${sel} #srr-feed-title`)?.value === "Beta",
             { timeout: 20_000 },
             EDITOR,
          )
@@ -246,8 +246,8 @@ describe("browser: Settings › Feeds", () => {
          await waitEditor(page, "Edit feed #0")
          await page.click(`${EDITOR} details.adv > summary`)
          const row = await page.$eval(EDITOR, (ed) => {
-            const label = ed.querySelector("label[for=f_title]")!.getBoundingClientRect()
-            const box = ed.querySelector("#f_title")!.getBoundingClientRect()
+            const label = ed.querySelector("label[for=srr-feed-title]")!.getBoundingClientRect()
+            const box = ed.querySelector("#srr-feed-title")!.getBoundingClientRect()
             return { beside: label.right < box.left, level: label.top > box.top && label.bottom < box.bottom }
          })
          expect(row).toEqual({ beside: true, level: true })
@@ -268,7 +268,7 @@ describe("browser: Settings › Feeds", () => {
          // the nearest edge (how Safari and Firefox bring a focused field into
          // view, and how a click's scroll lands: Chrome's focus() centres
          // instead), stops clear of the footer.
-         for (const id of ["f_summarize", "f_expire"]) {
+         for (const id of ["srr-feed-summarize", "srr-feed-expire"]) {
             const clear = await page.$eval(
                EDITOR,
                (ed, i) => {

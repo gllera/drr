@@ -229,6 +229,17 @@ async function reopen(cur: { snap: OverviewView }, next: OverviewView): Promise<
    return openCategories()
 }
 
+// Every id the view creates, and every id a label or an aria reference of it
+// names. Each must carry the reader's srr- prefix, which the sanitizer refuses
+// to article content: an article's id comes earlier in the document, so an
+// unprefixed one would take over a label's or a description's target.
+const ID_REFS = ["for", "aria-describedby", "aria-controls", "aria-labelledby", "aria-activedescendant"]
+const idsOf = (root: Element): string[] =>
+   [...root.querySelectorAll("*")].flatMap((e) => [
+      ...(e.id === "" ? [] : [e.id]),
+      ...ID_REFS.flatMap((a) => (e.getAttribute(a) ?? "").split(/\s+/).filter((t) => t !== "")),
+   ])
+
 let shown: string[]
 
 beforeAll(shimDialog)
@@ -498,7 +509,7 @@ describe("adding and editing (D139)", () => {
       expect(dialogs()).toEqual([page()])
       expect(ed.querySelector("h3")!.textContent).toBe("New branch")
       expect(ed.querySelector(".where")!.textContent).toBe("Under ofertas")
-      expect(ed.querySelector("select:not(#c_tier)")).toBeNull()
+      expect(ed.querySelector("select:not(#srr-cat-tier)")).toBeNull()
       expect(ed.querySelector('[name="parent"]')).toBeNull()
       expect([...ed.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Delete")
       set(field(ed, "name"), "  zapatos ")
@@ -570,14 +581,14 @@ describe("adding and editing (D139)", () => {
       const ed = editor()
       expect(ed.querySelector("h3")!.textContent).toBe("Edit branch")
       expect(field(ed, "name").value).toBe("ofertas")
-      const desc = ed.querySelector<HTMLTextAreaElement>("#c_desc")!
+      const desc = ed.querySelector<HTMLTextAreaElement>("#srr-cat-desc")!
       expect(desc.tagName).toBe("TEXTAREA")
       expect(desc.value).toBe("deals and offers")
       expect(Number(desc.rows)).toBeGreaterThan(1)
-      expect(ed.querySelector('label[for="c_desc"]')).not.toBeNull()
+      expect(ed.querySelector('label[for="srr-cat-desc"]')).not.toBeNull()
       expect(ed.querySelector(".desc-hint")!.textContent).toContain("Claude reads")
       expect(button(ed, "Delete")).toBeTruthy()
-      expect(ed.querySelector("select:not(#c_tier)")).toBeNull()
+      expect(ed.querySelector("select:not(#srr-cat-tier)")).toBeNull()
       set(field(ed, "name"), "deals")
       set(field(ed, "description"), "bargains")
       button(ed, "Save").click()
@@ -721,6 +732,27 @@ describe("adding and editing (D139)", () => {
       await settle()
       expect(ed.querySelector(".formerr")!.textContent).toContain("600")
       expect(writes(calls)).toEqual([])
+   })
+})
+
+describe("ids", () => {
+   it("every id the view creates or names is srr- prefixed: the top, Edit, Add and Sources", async () => {
+      stubFetch({ snap: snap(TREE) })
+      const d = await openCategories()
+      const all: string[] = idsOf(d)
+      nameBtn(row(d, "tech")).click()
+      all.push(...idsOf(sec()))
+      key(field(editor(), "name"), "Escape")
+      addBtn(row(d, "tech")).click()
+      all.push(...idsOf(sec()))
+      key(field(editor(), "name"), "Escape")
+      sourcesBtn(row(d, "tech")).click()
+      set(search(picker()), "o")
+      all.push(...idsOf(sec()))
+      expect(all).toEqual(
+         expect.arrayContaining(["srr-cat-profile", "srr-cat-name", "srr-cat-desc-hint", "srr-cat-closed-hint"]),
+      )
+      expect(all.filter((id) => !id.startsWith("srr-"))).toEqual([])
    })
 })
 
@@ -1215,7 +1247,7 @@ describe("relevance in the Categories section (D189)", () => {
          d.querySelector(".sorting-status")!.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy()
       expect(box.compareDocumentPosition(d.querySelector(".cat-tree")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(d.querySelector<HTMLTextAreaElement>("#c_profile")!.value).toBe("I follow example things")
+      expect(d.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!.value).toBe("I follow example things")
       expect(box.textContent).toContain(
          "What you follow, and your situation, so the model can tell what affects you. Saving a new profile re-scores the last 7 days; clearing it keeps the scores.",
       )
@@ -1225,7 +1257,7 @@ describe("relevance in the Categories section (D189)", () => {
       const cur = { snap: snap(TREE) }
       const calls = stubFetch(cur, () => json(200, { profile: "I live in Example City", changed: true }))
       const d = await openCategories()
-      const ta = d.querySelector<HTMLTextAreaElement>("#c_profile")!
+      const ta = d.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!
       ta.value = "  I live in Example City \n"
       cur.snap = snap(
          TREE,
@@ -1248,7 +1280,7 @@ describe("relevance in the Categories section (D189)", () => {
       const cur: Store = { snap: snap(TREE) }
       stubFetch(cur, () => json(200, { profile: "p", changed: true }))
       const d = await openCategories()
-      d.querySelector<HTMLTextAreaElement>("#c_profile")!.value = "p"
+      d.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!.value = "p"
       cur.down = true
       button(d.querySelector(".profile-box")!, "Save").click()
       await settle()
@@ -1258,7 +1290,7 @@ describe("relevance in the Categories section (D189)", () => {
    it("refuses over 2,000 code points without a request, counting an emoji once", async () => {
       const calls = stubFetch({ snap: snap(TREE) })
       const d = await openCategories()
-      const ta = d.querySelector<HTMLTextAreaElement>("#c_profile")!
+      const ta = d.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!
       ta.value = "😀".repeat(2000)
       button(d.querySelector(".profile-box")!, "Save").click()
       await settle()
@@ -1274,7 +1306,7 @@ describe("relevance in the Categories section (D189)", () => {
    it("shows a server refusal as the section shows its other errors", async () => {
       stubFetch({ snap: snap(TREE) }, () => json(400, { error: "profile is over 2000 characters" }))
       const d = await openCategories()
-      d.querySelector<HTMLTextAreaElement>("#c_profile")!.value = "x"
+      d.querySelector<HTMLTextAreaElement>("#srr-cat-profile")!.value = "x"
       button(d.querySelector(".profile-box")!, "Save").click()
       await settle()
       expect(d.querySelector(".profile-box .formerr")!.textContent).toBe("profile is over 2000 characters")
@@ -1285,7 +1317,7 @@ describe("relevance in the Categories section (D189)", () => {
       const calls = stubFetch({ snap: snap(tree) })
       const d = await openCategories()
       nameBtn(row(d, "ofertas")).click()
-      const sel = editor().querySelector<HTMLSelectElement>("select#c_tier")!
+      const sel = editor().querySelector<HTMLSelectElement>("select#srr-cat-tier")!
       expect([...sel.options].map((o) => [o.value, o.textContent])).toEqual([
          ["none", "None"],
          ["skip", "Skip"],
@@ -1300,7 +1332,7 @@ describe("relevance in the Categories section (D189)", () => {
 
       calls.length = 0
       nameBtn(row(d, "ofertas")).click()
-      const sel2 = editor().querySelector<HTMLSelectElement>("select#c_tier")!
+      const sel2 = editor().querySelector<HTMLSelectElement>("select#srr-cat-tier")!
       sel2.value = "must"
       sel2.dispatchEvent(new Event("change", { bubbles: true }))
       button(editor(), "Save").click()
@@ -1314,7 +1346,7 @@ describe("relevance in the Categories section (D189)", () => {
       const tree = [cat(1, -1, "ofertas", 0, 512, "deals", [], [], false, "skip")]
       const calls = stubFetch({ snap: snap(tree) })
       nameBtn(row(await openCategories(), "ofertas")).click()
-      const sel = editor().querySelector<HTMLSelectElement>("select#c_tier")!
+      const sel = editor().querySelector<HTMLSelectElement>("select#srr-cat-tier")!
       expect(sel.value).toBe("skip")
       sel.value = "none"
       button(editor(), "Save").click()
@@ -1325,9 +1357,9 @@ describe("relevance in the Categories section (D189)", () => {
    it("a new branch sends tier only when one is chosen", async () => {
       const calls = stubFetch({ snap: snap(TREE) }, () => json(200, { id: 5 }))
       addBtn(row(await openCategories(), "Whole tree")).click()
-      expect(editor().querySelector<HTMLSelectElement>("select#c_tier")!.value).toBe("none")
+      expect(editor().querySelector<HTMLSelectElement>("select#srr-cat-tier")!.value).toBe("none")
       set(field(editor(), "name"), "cine")
-      editor().querySelector<HTMLSelectElement>("select#c_tier")!.value = "maybe"
+      editor().querySelector<HTMLSelectElement>("select#srr-cat-tier")!.value = "maybe"
       button(editor(), "Save").click()
       await settle()
       expect((writes(calls)[0].body as { tier: string }).tier).toBe("maybe")

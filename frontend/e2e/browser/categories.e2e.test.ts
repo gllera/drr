@@ -477,7 +477,7 @@ describe("browser: a branch's sources in Settings › Categories", () => {
 
          await clickCatRow(p, "Whole tree", "add-btn")
          await waitOpen(p, EDITOR)
-         expect(await p.$(`${EDITOR} select:not(#c_tier)`)).toBeNull()
+         expect(await p.$(`${EDITOR} select:not(#srr-cat-tier)`)).toBeNull()
          await p.type(`${EDITOR} input[name=name]`, "ofertas")
          await p.type(`${EDITOR} textarea[name=description]`, "Offers and bargains")
          await clickIn(p, EDITOR, "Save")
@@ -786,7 +786,7 @@ describe("browser: the relevance profile in Settings › Categories", () => {
       const [p, close] = await openPage(browser, `${d.baseUrl}#`, { wait: waitList })
       try {
          await openCategories(p)
-         await p.type(`${CATS} #c_profile`, "I follow example things")
+         await p.type(`${CATS} #srr-cat-profile`, "I follow example things")
          await clickIn(p, `${CATS} .profile-box`, "Save")
          await waitState<StateLike & { rprof?: boolean }>(d, "profiled", (s) => s.rprof === true)
          await p.waitForFunction(

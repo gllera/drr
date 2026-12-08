@@ -332,7 +332,12 @@ function tierMark(c: CategoryView): HTMLElement[] {
 // Built once per view, so a redraw never eats what is being typed; counts
 // code points as the server does and shows the server's refusal as the forms do.
 function profileBox(initial: string): HTMLElement {
-   const ta = h("textarea", { id: "c_profile", name: "profile", rows: "4", "aria-describedby": "c_profile_hint" })
+   const ta = h("textarea", {
+      id: "srr-cat-profile",
+      name: "profile",
+      rows: "4",
+      "aria-describedby": "srr-cat-profile-hint",
+   })
    ta.value = initial
    const err = h("div", { class: "formerr" })
    const save = h(
@@ -361,9 +366,9 @@ function profileBox(initial: string): HTMLElement {
    return h(
       "div",
       { class: "profile-box" },
-      h("label", { for: "c_profile" }, "Profile"),
+      h("label", { for: "srr-cat-profile" }, "Profile"),
       ta,
-      h("p", { class: "hint", id: "c_profile_hint" }, PROFILE_HINT),
+      h("p", { class: "hint", id: "srr-cat-profile-hint" }, PROFILE_HINT),
       err,
       h("div", { class: "row" }, save),
    )
@@ -557,16 +562,21 @@ function branchForm(
    onDelete: (() => Promise<boolean>) | null,
 ): Form {
    const under = places(snap).get(parent)
-   const nameIn = h("input", { id: "c_name", name: "name", value: c?.name ?? "", maxlength: "200" })
+   const nameIn = h("input", { id: "srr-cat-name", name: "name", value: c?.name ?? "", maxlength: "200" })
    // Up to DESCRIPTION_MAX characters of instructions to the sorter: a few
    // lines of text, not a one-line field.
-   const descIn = h("textarea", { id: "c_desc", name: "description", rows: "4", "aria-describedby": "c_desc_hint" })
+   const descIn = h("textarea", {
+      id: "srr-cat-desc",
+      name: "description",
+      rows: "4",
+      "aria-describedby": "srr-cat-desc-hint",
+   })
    descIn.value = c?.description ?? ""
    // The branch's fixed relevance tier (D189); sent only when changed. Skip
    // is a tier like the others: "none" alone means no fixed tier.
    const tierSel = h(
       "select",
-      { id: "c_tier", name: "tier" },
+      { id: "srr-cat-tier", name: "tier" },
       ...TIER_OPTIONS.map(([v, label]) => h("option", { value: v }, label)),
    )
    const tierWas = c?.tier ?? "none"
@@ -612,12 +622,12 @@ function branchForm(
       { class: "category-editor" },
       h("h3", {}, c !== null ? "Edit branch" : "New branch"),
       ...(c !== null ? [] : [h("p", { class: "hint where" }, where)]),
-      h("label", { for: "c_name" }, "Name"),
+      h("label", { for: "srr-cat-name" }, "Name"),
       nameIn,
-      h("label", { for: "c_desc" }, "Description"),
+      h("label", { for: "srr-cat-desc" }, "Description"),
       descIn,
-      h("p", { class: "hint desc-hint", id: "c_desc_hint" }, DESC_HINT),
-      h("label", { for: "c_tier" }, "Relevance tier"),
+      h("p", { class: "hint desc-hint", id: "srr-cat-desc-hint" }, DESC_HINT),
+      h("label", { for: "srr-cat-tier" }, "Relevance tier"),
       tierSel,
       h("p", { class: "hint tier-hint" }, TIER_HINT),
       err,
@@ -896,8 +906,8 @@ function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer, 
    const closedBox = h("input", {
       type: "checkbox",
       class: "closed-box",
-      id: "c_closed",
-      "aria-describedby": "c_closed_hint",
+      id: "srr-cat-closed",
+      "aria-describedby": "srr-cat-closed-hint",
    })
    closedBox.checked = c?.closed === true
    const err = h("div", { class: "formerr" })
@@ -943,8 +953,8 @@ function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer, 
       ...(c === null
          ? []
          : [
-              h("label", { class: "check closed-label", for: "c_closed" }, closedBox, CLOSED_LABEL),
-              h("p", { class: "hint closed-hint", id: "c_closed_hint" }, CLOSED_HINT),
+              h("label", { class: "check closed-label", for: "srr-cat-closed" }, closedBox, CLOSED_LABEL),
+              h("p", { class: "hint closed-hint", id: "srr-cat-closed-hint" }, CLOSED_HINT),
            ]),
       err,
       dialogRow(leave, save),

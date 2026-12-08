@@ -149,8 +149,10 @@ export interface FeedEditor {
 // paste a site or feed URL and checkURL reads the wire's own label (POST
 // /api/resolve). Edit mode keeps the familiar title-first order; the same
 // probe runs on a repointed URL. Tags and recipes come from overview(), so
-// the host loads the snapshot first. Field ids are admin's (f_title, f_url,
-// f_tag, …). `leave` is the kit's Closer the form leaves by: Cancel, a landed
+// the host loads the snapshot first. Field ids carry the reader's `srr-`
+// prefix (srr-feed-title, srr-feed-url, …), which the sanitizer refuses to
+// article content: an article's id, earlier in the document, would otherwise
+// take over a label's target. `leave` is the kit's Closer the form leaves by: Cancel, a landed
 // Save and a confirmed Delete call it, once each (the Feeds section's
 // ctx.closer()). `onSaved`, when given, hears the
 // saved feed's id just before a Save leaves: an add learns its new id from
@@ -170,8 +172,12 @@ export function buildFeedEditor(
    const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
    const recipeList = recipeNames(snap?.recipes ?? {})
    const v: FeedFields = f ?? { title: "", url: "" }
-   const title = h("input", { id: "f_title", value: v.title, placeholder: isEdit ? null : "auto-filled from the feed" })
-   const url = h("input", { id: "f_url", value: v.url, placeholder: "https://example.com/ — site or feed URL" })
+   const title = h("input", {
+      id: "srr-feed-title",
+      value: v.title,
+      placeholder: isEdit ? null : "auto-filled from the feed",
+   })
+   const url = h("input", { id: "srr-feed-url", value: v.url, placeholder: "https://example.com/ — site or feed URL" })
    // The tag is picked from chips: "untagged" first, then the existing
    // vocabulary, then a bare "+" (accessible name "New tag"), which opens the box for a name that
    // is not a chip yet (the box is hidden otherwise, so a chip tap never
@@ -179,7 +185,12 @@ export function buildFeedEditor(
    // tag the snapshot does not list opens with the box up and that name in it.
    let tagVal = v.tag || ""
    let minting = tagVal !== "" && !tagNames.includes(tagVal)
-   const tag = h("input", { id: "f_tag", value: minting ? tagVal : "", placeholder: "new tag name", hidden: !minting })
+   const tag = h("input", {
+      id: "srr-feed-tag",
+      value: minting ? tagVal : "",
+      placeholder: "new tag name",
+      hidden: !minting,
+   })
    const tagChips = h("div", { class: "tag-chips", role: "group", "aria-label": "Tag" })
    function drawTagChips(): void {
       tagChips.replaceChildren()
@@ -261,7 +272,11 @@ export function buildFeedEditor(
    )
    // Feed-level {ingest, pipe} overrides: rarely used, but they must round-trip
    // — the save body is full-replace, so omitting them would wipe an override.
-   const ingestIn = h("input", { id: "f_ingest", value: v.ingest || "", placeholder: "inherits the recipe's ingest" })
+   const ingestIn = h("input", {
+      id: "srr-feed-ingest",
+      value: v.ingest || "",
+      placeholder: "inherits the recipe's ingest",
+   })
    const pipeSteps = [...(v.pipe || [])]
    const pipeBox = stepsEditor(pipeSteps, {
       placeholder: "#sanitize or a shell command",
@@ -272,14 +287,14 @@ export function buildFeedEditor(
    // secrets section, comma-separated). Round-trips like ingest/pipe — the
    // save body is full-replace, so omitting it would wipe the grant.
    const secretsIn = h("input", {
-      id: "f_secrets",
+      id: "srr-feed-secrets",
       value: (v.secrets || []).join(", "),
       placeholder: "inherits the recipe's grant",
    })
-   const noTitle = h("input", { id: "f_notitle", type: "checkbox" })
+   const noTitle = h("input", { id: "srr-feed-notitle", type: "checkbox" })
    noTitle.checked = !!v.no_title
    const expire = h("input", {
-      id: "f_expire",
+      id: "srr-feed-expire",
       type: "number",
       min: "0",
       max: "36500",
@@ -290,7 +305,7 @@ export function buildFeedEditor(
    // Dedup pool overrides. dedup_days: 0 inherits the store default, a
    // positive N sets this feed's horizon, -1 disables the pool for it.
    const dedupDays = h("input", {
-      id: "f_dedup",
+      id: "srr-feed-dedup",
       type: "number",
       min: "-1",
       max: "36500",
@@ -298,10 +313,10 @@ export function buildFeedEditor(
       value: v.dedup_days ? String(v.dedup_days) : "",
       placeholder: "0",
    })
-   const summarize = h("input", { id: "f_summarize", type: "checkbox" })
+   const summarize = h("input", { id: "srr-feed-summarize", type: "checkbox" })
    summarize.checked = !!v.summarize // D156
    summarize.addEventListener("change", () => drawAdvChips())
-   const dedupTitle = h("input", { id: "f_deduptitle", type: "checkbox" })
+   const dedupTitle = h("input", { id: "srr-feed-deduptitle", type: "checkbox" })
    dedupTitle.checked = !!v.dedup_title
    // Clamped; empty/NaN → 0 (inherit). Shared by save + the summary chips. The
    // two ranges differ deliberately (expiry has no "off" below zero).
@@ -484,9 +499,13 @@ export function buildFeedEditor(
             checkChips,
             hint("drr decides is the usual schedule. Fetch all and Fetch now still check at once."),
          ),
-         field(h("label", { for: "f_ingest" }, "Ingest"), ingestIn, hint("Only this feed. #feed or a shell command.")),
          field(
-            h("label", { for: "f_secrets" }, "Secret scopes"),
+            h("label", { for: "srr-feed-ingest" }, "Ingest"),
+            ingestIn,
+            hint("Only this feed. #feed or a shell command."),
+         ),
+         field(
+            h("label", { for: "srr-feed-secrets" }, "Secret scopes"),
             secretsIn,
             hint("Only this feed. drr.yaml scopes its external commands may see."),
          ),
@@ -529,15 +548,15 @@ export function buildFeedEditor(
 
    // One field per setting, Tag and Recipe included: the page is wide enough
    // for each to have its own row (D208).
-   const urlField = field(h("label", { for: "f_url" }, "URL"), url, status)
-   const titleField = field(h("label", { for: "f_title" }, "Title"), title)
+   const urlField = field(h("label", { for: "srr-feed-url" }, "URL"), url, status)
+   const titleField = field(h("label", { for: "srr-feed-title" }, "Title"), title)
    const el = h(
       "div",
       { class: "feed-editor" },
       head,
       ...readouts,
       ...(isEdit ? [titleField, urlField] : [urlField, titleField]),
-      field(h("label", { for: "f_tag" }, "Tag"), tagChips, tag),
+      field(h("label", { for: "srr-feed-tag" }, "Tag"), tagChips, tag),
       field(h("label", {}, "Recipe"), recipeChips),
       adv,
       err,
