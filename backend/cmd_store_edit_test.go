@@ -664,3 +664,33 @@ func TestStoreEditStoreMovedAsksAgain(t *testing.T) {
 	}
 	wantNoEditFiles(t, tmp)
 }
+
+// D224: through the editor loop, a conflict of the merge's own and
+// a grant conflict come together, and the text the operator resolves them in
+// keeps the operator's URL under its note. The plan made from that text names
+// the URL's change back and the grant on the operator's host, never the
+// grant on the store's.
+func TestStoreEditGrantConflictBesideMergeConflict(t *testing.T) {
+	ids := grantStore(t)
+	tmp := useEditor(t, sedIn(`s/^    title: Ride$/    title: Ride M/; s|^    url: https://good.example.com/feed$|&\n    secrets:\n      - tg|`))
+	if out, err := runStoreEdit(t, &StoreEditCmd{}, strings.NewReader("q\n")); err != nil {
+		t.Fatal(err, out)
+	}
+	path := keptFile(t, tmp)
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+	remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.Title = "Ride S" })
+
+	_, dir := roundEditor(t, ":", ":")
+	out, err := runStoreEdit(t, &StoreEditCmd{Resume: path}, strings.NewReader("e\nq\n"))
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out)
+	}
+	run := `gives "cmd-g" secret scope "tg" on https://evil.example.org`
+	if !strings.Contains(out, "drr store edit: 2 conflicts\n") || strings.Count(out, run) != 1 ||
+		!strings.Contains(out, `gives "cmd-g" secret scope "tg" on https://good.example.com`) {
+		t.Errorf("output:\n%s\nwant two conflicts, the URL's naming the run, then the grant on the operator's host", out)
+	}
+	if merged := []byte(readFile(t, filepath.Join(dir, "in2"))); !runNoteAbove(merged, `"https://evil.example.org/feed"`, run, "url: https://good.example.com/feed") {
+		t.Errorf("the text the conflicts are resolved in:\n%s", merged)
+	}
+}

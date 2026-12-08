@@ -858,3 +858,150 @@ func TestApplyKicksSorter(t *testing.T) {
 		})
 	}
 }
+
+// The apply session judges each write again, live, over HTTP (D114, D200,
+// D202), and its refusal names the command that makes what it refuses, as
+// the plan's check does: drr feed add or drr feed upd for a feed, drr recipe
+// set for a recipe, with the axis's flag for a command. drr store edit has
+// no -i or -p.
+func TestApplyLiveRefusalNamesTheCommand(t *testing.T) {
+	db, _ := setupTestDB(t)
+	storeGrant(t, "granted", []string{"tg"}, "cmd-g")
+	seedFeed(t, db, &Feed{Title: "Held", URL: "https://g.example.com/feed", Recipe: "granted"})
+	a := &Feed{Title: "A", URL: "https://a.example.com/feed", Ingest: "cmd-a"}
+	seedFeed(t, db, a)
+	added := func(d *configDoc, f docFeed) { d.Feeds = append(d.Feeds, f) }
+	for _, tc := range []struct {
+		name, msg, cli string
+		edit           func(d *configDoc)
+	}{
+		{"a stored feed's new ingest", `ingest "zz-new" is a new shell command`, "(drr feed upd -i)", func(d *configDoc) {
+			docFeedOf(d, a.id).Ingest = "zz-new"
+		}},
+		{"a new feed's new pipe step", `pipe step "zz-step" is a new shell command`, "(drr feed add -p)", func(d *configDoc) {
+			added(d, docFeed{feedConfig: feedConfig{
+				FeedSource:  engine.FeedSource{Title: "N", URL: "https://n.example.com/feed"},
+				FeedOptions: engine.FeedOptions{Pipe: []string{"#sanitize", "zz-step"}},
+			}})
+		}},
+		{"a recipe's new ingest", `ingest "zz-new" is a new shell command`, "(drr recipe set -i)", func(d *configDoc) {
+			r := d.Recipes["granted"]
+			r.Ingest = "zz-new"
+			d.Recipes["granted"] = r
+		}},
+		{"a stored feed's new grant", `secret scope "tg" is a new grant for the shell command "cmd-a"`, "(drr feed upd)", func(d *configDoc) {
+			docFeedOf(d, a.id).Secrets = []string{"tg"}
+		}},
+		{"a new feed's new host", `is new for the host "n.example.com" over https`, "(drr feed add)", func(d *configDoc) {
+			added(d, docFeed{feedConfig: feedConfig{
+				FeedSource:  engine.FeedSource{Title: "N", URL: "https://n.example.com/feed"},
+				FeedOptions: engine.FeedOptions{Recipe: "granted"},
+			}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := withDBCtx(withRemoteCaller(context.Background()), true, func(ctx context.Context, db *DB) error {
+				store, _, err := readConfigDoc(ctx, db, true)
+				if err != nil {
+					return err
+				}
+				merged := cloneDoc(t, &store)
+				tc.edit(&merged)
+				cs, err := diffDocs(&store, &merged)
+				if err != nil {
+					return err
+				}
+				return newEditWriter(db, &merged).write(ctx, cs)
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.msg) || !strings.Contains(err.Error(), tc.cli) {
+				t.Fatalf("the write = %v\nwant the refusal %q naming %q", err, tc.msg, tc.cli)
+			}
+		})
+	}
+}
+
+// D224: the plan made again after step 2's deletions judges the
+// grants before the end state's errors. A writer that moves the granted feed
+// and makes the end state invalid while the deletions run hands back the
+// grant conflict, whose merged text keeps the operator's URL under its note,
+// never the errors over a text that took the store's URL with no word.
+func TestApplyMovedAfterDeletionsGrantConflict(t *testing.T) {
+	ids := grantStore(t)
+	ride, err := reopenDB(t).FeedByID(ids["Ride"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	putArticles(t, &Item{Feed: ride, Title: "a1"}, &Item{Feed: ride, Title: "a2"})
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	mine.Feeds = slices.DeleteFunc(mine.Feeds, func(f docFeed) bool { return *f.ID == ids["Ride"] })
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+	mine.Feeds = append(mine.Feeds, newFeed(nil, "Gamma", "https://c.example.com/feed"))
+	p := confirm(t, &base, &mine)
+	moved := false
+	withFeedBatches(t, 1, func() {
+		if !moved {
+			moved = true
+			remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+			seedFeed(t, reopenDB(t), &Feed{Title: "C", URL: "https://c.example.com/feed"})
+		}
+	})
+
+	res, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint)
+	var ces configErrors
+	if !errors.Is(err, errPlanMoved) || errors.As(err, &ces) || res.Plan == nil {
+		t.Fatalf("applyConfigPlan = %+v, %v; want errPlanMoved with the plan, and no errors yet", res, err)
+	}
+	run := `gives "cmd-g" secret scope "tg" on https://evil.example.org`
+	if cs := res.Plan.Conflicts; len(cs) != 1 || cs[0].Field != "url" || cs[0].Run != run {
+		t.Fatalf("conflicts %+v; want the URL's, naming the run", cs)
+	}
+	y, err := mergedYAML(res.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runNoteAbove(y, `"https://evil.example.org/feed"`, run, "url: https://good.example.com/feed") {
+		t.Errorf("the merged text has no note above the operator's URL:\n%s", y)
+	}
+	if f := docFeedOf(new(storeDoc(t)), ids["Mine"]); f == nil || len(f.Secrets) != 0 {
+		t.Errorf("Mine = %+v; want it as the other writer left it, without the grant", f)
+	}
+}
+
+// D224: the plan made again after step 2's deletions judges a
+// grant conflict's revert again, as the first plan does. While the deletion
+// runs, a writer moves Ride to the recipe other and gives the recipe plain
+// other's command: the plan handed back holds Ride's recipe and then plain's
+// ingest, each naming the run, and writes nothing of the grant.
+func TestApplyMovedAfterDeletionsRevertConflict(t *testing.T) {
+	ids := grantStore(t)
+	gone := &Feed{Title: "Gone", URL: "https://gone.example.com/feed"}
+	seedFeed(t, reopenDB(t), gone)
+	putArticles(t, &Item{Feed: gone, Title: "a1"}, &Item{Feed: gone, Title: "a2"})
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	mine.Feeds = slices.DeleteFunc(mine.Feeds, func(f docFeed) bool { return *f.ID == gone.id })
+	docFeedOf(&mine, ids["Ride"]).Secrets = []string{"tg"}
+	p := confirm(t, &base, &mine)
+	moved := false
+	withFeedBatches(t, 1, func() {
+		if !moved {
+			moved = true
+			remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.Recipe = "other" })
+			remoteRecipeWrite(t, "plain", "cmd-o")
+		}
+	})
+
+	res, err := applyConfigPlan(ctx, &base, &mine, p.Fingerprint)
+	if !errors.Is(err, errPlanMoved) || res.Plan == nil || len(res.Deleted) != 1 {
+		t.Fatalf("applyConfigPlan = %+v, %v; want Gone deleted, then errPlanMoved with the plan", res, err)
+	}
+	run := `gives "cmd-o" secret scope "tg" on https://ride.example.com`
+	if cs := res.Plan.Conflicts; len(cs) != 2 || cs[0].Field != "recipe" || cs[0].Run != run ||
+		cs[1].Key != "plain" || cs[1].Field != "ingest" || cs[1].Run != run {
+		t.Fatalf("conflicts %+v; want Ride's recipe, then plain's ingest, each naming the run", cs)
+	}
+	if f := docFeedOf(new(storeDoc(t)), ids["Ride"]); f == nil || len(f.Secrets) != 0 {
+		t.Errorf("Ride = %+v; want it as the other writer left it, without the grant", f)
+	}
+}

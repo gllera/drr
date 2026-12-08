@@ -246,7 +246,7 @@ func TestMergeDocs(t *testing.T) {
 					edit.fn(edit.doc)
 				}
 			}
-			merged, conflicts, err := mergeDocs(&base, &mine, &store)
+			merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -266,7 +266,7 @@ func TestMergeDocs(t *testing.T) {
 func TestMergeDocsUnchangedIsMine(t *testing.T) {
 	base, mine, store := mergeBase(), mergeBase(), mergeBase()
 	mine.Feeds = append(mine.Feeds, newFeed(nil, "New", "https://n.example.com/feed"))
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil || conflicts != nil {
 		t.Fatalf("mergeDocs = %v, %v", conflicts, err)
 	}
@@ -275,6 +275,43 @@ func TestMergeDocsUnchangedIsMine(t *testing.T) {
 		merged.RelevanceProfile == nil || *merged.RelevanceProfile != "Go and security" ||
 		!maps.EqualFunc(merged.Recipes, mine.Recipes, func(a, b Recipe) bool { return slices.Equal(a.Pipe, b.Pipe) }) {
 		t.Fatalf("merged = %+v", merged)
+	}
+}
+
+// D224: the merge reports what it took from the store alone, a
+// field only the store changed and an item only the store added, and nothing
+// mine changed or both sides set alike, so a local plan can tell a grant that
+// would run on the store's change (grantConflicts).
+func TestMergeDocsTakenFromStore(t *testing.T) {
+	base, mine, store := mergeBase(), mergeBase(), mergeBase()
+	store.Feeds[1].URL = "https://b2.example.com/feed"
+	mine.Feeds[1].Secrets = []string{"tg"}
+	mine.Feeds[0].Tag, store.Feeds[0].Tag = "both", "both"
+	store.Feeds = append(store.Feeds, newFeed(new(13), "Gamma", "https://c.example.com/feed"))
+	store.Recipes["read"] = Recipe{Ingest: "cmd-r", Pipe: store.Recipes["read"].Pipe}
+	merged, conflicts, taken, err := mergeDocs(&base, &mine, &store)
+	if err != nil || conflicts != nil {
+		t.Fatalf("mergeDocs = %v, %v", conflicts, err)
+	}
+	want := []configConflict{
+		{Kind: "recipe", Key: "read", Label: "read", Field: "ingest", Store: `"cmd-r"`},
+		{Kind: "feed", Key: "12", Label: "Beta", Field: "url", Mine: `"https://b.example.com/feed"`, Store: `"https://b2.example.com/feed"`},
+		{Kind: "feed", Key: "13", Label: "Gamma", Store: `{"id":13,"title":"Gamma","url":"https://c.example.com/feed"}`},
+	}
+	if !slices.Equal(taken, want) {
+		t.Errorf("taken = %+v\nwant    %+v", taken, want)
+	}
+	if merged.Feeds[1].URL != "https://b2.example.com/feed" || len(merged.Feeds) != 3 || merged.Recipes["read"].Ingest != "cmd-r" {
+		t.Errorf("merged = %+v", merged)
+	}
+	// withMine puts mine's value back on each field and keeps an added item.
+	back, err := withMine(&merged, taken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Feeds[1].URL != "https://b.example.com/feed" || !slices.Equal(back.Feeds[1].Secrets, []string{"tg"}) ||
+		len(back.Feeds) != 3 || back.Recipes["read"].Ingest != "" || back.Feeds[0].Tag != "both" {
+		t.Errorf("withMine = %+v", back)
 	}
 }
 
@@ -298,7 +335,7 @@ func TestMergeExplicitDefaults(t *testing.T) {
 		t.Fatalf("diffDocs(base, mine) = %v, %v; want no change:\n%s", got, err, changesText(got))
 	}
 	store.Categories[0].Closed = new(true) // the store closes the branch mine wrote open
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil || conflicts != nil {
 		t.Fatalf("mergeDocs = %+v, %v; want no conflict", conflicts, err)
 	}
@@ -325,7 +362,7 @@ func TestMergeDocsRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base, mine, store := mergeBase(), mergeBase(), mergeBase()
 			tc.edit(&base, &mine, &store)
-			_, _, err := mergeDocs(&base, &mine, &store)
+			_, _, _, err := mergeDocs(&base, &mine, &store)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, errValidation) != tc.validation {
 				t.Fatalf("mergeDocs = %v, want an error naming %q (a validation error: %v)", err, tc.want, tc.validation)
 			}
@@ -342,7 +379,7 @@ func TestMergeDocsRefusesAnIDTwice(t *testing.T) {
 	mine.Feeds[1].ID = new(0)
 	mine.Categories[2].ID = new(int64(4))
 	mine.Feeds = append(mine.Feeds, newFeed(new(0), "Gamma", "https://c.example.com/feed"))
-	_, _, err := mergeDocs(&base, &mine, &store)
+	_, _, _, err := mergeDocs(&base, &mine, &store)
 	var ces configErrors
 	if !errors.As(err, &ces) || !errors.Is(err, errValidation) {
 		t.Fatalf("mergeDocs = %v, want configErrors", err)
@@ -507,7 +544,7 @@ func TestDiffDocsRefusesNewEntryInFrom(t *testing.T) {
 func TestMergeCaseOnlyRename(t *testing.T) {
 	base, mine, store := mergeBase(), mergeBase(), mergeBase()
 	mine.Categories[0].Path, mine.Categories[1].Path = "AI", "AI/agents"
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil || conflicts != nil {
 		t.Fatalf("mergeDocs = %v, %v", conflicts, err)
 	}

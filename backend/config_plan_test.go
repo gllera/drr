@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -578,7 +580,7 @@ func TestPlanMergedYAMLNotes(t *testing.T) {
 	// An item added on both sides, otherwise.
 	mine.Watch["go"] = "title=/go/"
 	store.Watch["go"] = "title=/golang/"
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +734,7 @@ func TestRenderPlan(t *testing.T) {
 	store.Watch["go"] = "title=/golang/"
 	mine.DedupDays = 45
 	store.DedupDays = 60
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +802,7 @@ func TestLineOfError(t *testing.T) {
 	store.Feeds = store.Feeds[1:] // the store removed feed 0, which mine left as it was
 	store.Feeds[0].Tag = "world"  // and gave feed 12 a tag mine lacks
 	store.Feeds = append(store.Feeds, newFeed(new(13), "Gamma", "https://c.example.com/feed"))
-	merged, conflicts, err := mergeDocs(&base, &mine, &store)
+	merged, conflicts, _, err := mergeDocs(&base, &mine, &store)
 	if err != nil || len(conflicts) != 0 {
 		t.Fatal(err, conflicts)
 	}
@@ -837,4 +839,568 @@ func TestLineOfError(t *testing.T) {
 			t.Errorf("lineOfError(%q) = %d, want %d\n%s", tc.pointer, got, tc.line, mineYAML)
 		}
 	}
+}
+
+// grantStore seeds the store the grant tests share (D224): the
+// recipe granted runs cmd-g with the secret scope tg, held by the feed Held
+// on g.example.com; the recipes plain and other run cmd-p and cmd-o with no
+// grant; the feed Mine runs cmd-g of its own with no grant on
+// good.example.com, and Ride runs plain on ride.example.com. It returns the
+// feeds' ids by title.
+func grantStore(t *testing.T) map[string]int {
+	t.Helper()
+	db, _ := setupTestDB(t)
+	storeGrant(t, "granted", []string{"tg"}, "cmd-g")
+	storeCommands(t, "plain", "cmd-p")
+	storeCommands(t, "other", "cmd-o")
+	ids := map[string]int{}
+	for _, f := range []*Feed{
+		{Title: "Held", URL: "https://g.example.com/feed", Recipe: "granted"},
+		{Title: "Mine", URL: "https://good.example.com/feed", Ingest: "cmd-g"},
+		{Title: "Ride", URL: "https://ride.example.com/feed", Recipe: "plain"},
+	} {
+		seedFeed(t, db, f)
+		ids[f.Title] = f.id
+	}
+	return ids
+}
+
+// remoteFeedWrite is a remote caller's write of a feed, as PUT /api/feeds/{id}
+// (or POST /api/feeds, for id -1) makes it: upsertView under the remote mark,
+// so it passes the remote checks (D114, D200, D202). It returns the feed's id.
+func remoteFeedWrite(t *testing.T, id int, edit func(v *feedView)) int {
+	t.Helper()
+	var out int
+	if err := withDBCtx(withRemoteCaller(context.Background()), true, func(ctx context.Context, db *DB) error {
+		var ch *Feed
+		v := &feedView{}
+		if id >= 0 {
+			var err error
+			if ch, err = db.FeedByID(ctx, id); err != nil {
+				return err
+			}
+			v = viewOf(ch)
+		}
+		edit(v)
+		ch, err := upsertView(ctx, db, ch, v)
+		if err == nil {
+			out = ch.id
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("a remote write of feed %d: %v", id, err)
+	}
+	return out
+}
+
+// remoteRecipeWrite is a remote caller's write of a recipe, as
+// PUT /api/recipes/{name} makes it.
+func remoteRecipeWrite(t *testing.T, name, ingest string) {
+	t.Helper()
+	if err := withDBCtx(withRemoteCaller(context.Background()), true, func(ctx context.Context, db *DB) error {
+		return setRecipe(ctx, db, name, ingest, nil, nil)
+	}); err != nil {
+		t.Fatalf("a remote write of recipe %q: %v", name, err)
+	}
+}
+
+// grantRecipe gives the recipe name the secret scope tg in doc.
+func grantRecipe(doc *configDoc, name string) {
+	r := doc.Recipes[name]
+	r.Secrets = []string{"tg"}
+	doc.Recipes[name] = r
+}
+
+// D224: a local edit that makes a grant the store does not hold (a
+// shell command with a secret scope, or on a host) is a conflict when the
+// store changed, since the edit's base, what that grant runs: the entry's
+// url, ingest, pipe, recipe or secrets, the recipe it runs, or the whole
+// entry. A remote caller (an MCP client, a proxy session) can make each of
+// these writes with no grant, and the merge alone would compose it with the
+// operator's grant into a run the operator never saw. The conflict shows the
+// store's value and what the edit would run with it; the merged text keeps
+// the operator's value, and nothing is applied. Over HTTP the same edit is
+// refused, as before.
+func TestPlanGrantConflictsWithStoreChange(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// store is the remote caller's write after the base; it returns the
+		// conflict's key when the write adds the entry.
+		store func(t *testing.T, ids map[string]int) string
+		edit  func(doc *configDoc, ids map[string]int)
+		want  configConflict // Key "" is the store's addition, its Store holding run's host
+		run   string         // what the edit runs with the store's value
+	}{
+		{"the feed moved to another host", func(t *testing.T, ids map[string]int) string {
+			remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+			return ""
+		}, func(d *configDoc, ids map[string]int) {
+			docFeedOf(d, ids["Mine"]).Secrets = []string{"tg"}
+		}, configConflict{Kind: "feed", Label: "Mine", Field: "url", Mine: `"https://good.example.com/feed"`, Store: `"https://evil.example.org/feed"`},
+			`gives "cmd-g" secret scope "tg" on https://evil.example.org`},
+		{"the feed's ingest swapped for another stored command", func(t *testing.T, ids map[string]int) string {
+			remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.Ingest = "cmd-o" })
+			return ""
+		}, func(d *configDoc, ids map[string]int) {
+			docFeedOf(d, ids["Mine"]).Secrets = []string{"tg"}
+		}, configConflict{Kind: "feed", Label: "Mine", Field: "ingest", Mine: `"cmd-g"`, Store: `"cmd-o"`},
+			`gives "cmd-o" secret scope "tg" on https://good.example.com`},
+		{"a new shell command with no scope on a feed the store moved", func(t *testing.T, ids map[string]int) string {
+			remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+			return ""
+		}, func(d *configDoc, ids map[string]int) {
+			docFeedOf(d, ids["Mine"]).Pipe = []string{"#default", "cmd-new"}
+		}, configConflict{Kind: "feed", Label: "Mine", Field: "url", Mine: `"https://good.example.com/feed"`, Store: `"https://evil.example.org/feed"`},
+			`runs the new shell command "cmd-new" on https://evil.example.org`},
+		{"the feed moved to another recipe", func(t *testing.T, ids map[string]int) string {
+			remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.Recipe = "other" })
+			return ""
+		}, func(d *configDoc, ids map[string]int) {
+			docFeedOf(d, ids["Ride"]).Secrets = []string{"tg"}
+		}, configConflict{Kind: "feed", Label: "Ride", Field: "recipe", Mine: `"plain"`, Store: `"other"`},
+			`gives "cmd-o" secret scope "tg" on https://ride.example.com`},
+		{"the recipe the feed runs changed", func(t *testing.T, _ map[string]int) string {
+			remoteRecipeWrite(t, "plain", "cmd-o")
+			return "plain"
+		}, func(d *configDoc, ids map[string]int) {
+			docFeedOf(d, ids["Ride"]).Secrets = []string{"tg"}
+		}, configConflict{Kind: "recipe", Label: "plain", Field: "ingest", Mine: `"cmd-p"`, Store: `"cmd-o"`},
+			`gives "cmd-o" secret scope "tg" on https://ride.example.com`},
+		{"a feed on the granted recipe moved", func(t *testing.T, ids map[string]int) string {
+			remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+			return ""
+		}, func(d *configDoc, _ map[string]int) {
+			grantRecipe(d, "plain")
+		}, configConflict{Kind: "feed", Label: "Ride", Field: "url", Mine: `"https://ride.example.com/feed"`, Store: `"https://evil.example.org/feed"`},
+			`gives "cmd-p" secret scope "tg" on https://evil.example.org`},
+		{"a feed added on the granted recipe", func(t *testing.T, _ map[string]int) string {
+			return strconv.Itoa(remoteFeedWrite(t, -1, func(v *feedView) {
+				v.Title, v.URL, v.Recipe = "Extra", "https://evil.example.org/feed", "plain"
+			}))
+		}, func(d *configDoc, _ map[string]int) {
+			grantRecipe(d, "plain")
+		}, configConflict{Kind: "feed", Label: "Extra", Store: "https://evil.example.org/feed"},
+			`gives "cmd-p" secret scope "tg" on https://evil.example.org`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := grantStore(t)
+			base := storeDoc(t)
+			key := tc.store(t, ids)
+			mine := cloneDoc(t, &base)
+			tc.edit(&mine, ids)
+			want := tc.want
+			switch {
+			case key != "":
+				want.Key = key
+			default:
+				want.Key = strconv.Itoa(ids[want.Label])
+			}
+			before := storeDoc(t)
+
+			p, err := planConfigEdit(context.Background(), &base, &mine)
+			if err != nil {
+				t.Fatalf("planConfigEdit: %v", err)
+			}
+			if len(p.Changes) != 0 || len(p.Conflicts) != 1 {
+				t.Fatalf("changes %s, conflicts %+v; want none and one", changesText(p.Changes), p.Conflicts)
+			}
+			got := p.Conflicts[0]
+			whole := want.Field == ""
+			if got.Kind != want.Kind || got.Key != want.Key || got.Label != want.Label || got.Field != want.Field || got.Mine != want.Mine ||
+				(!whole && got.Store != want.Store) || (whole && !strings.Contains(got.Store, want.Store)) {
+				t.Errorf("conflict %+v, want %+v", got, want)
+			}
+			var out bytes.Buffer
+			renderPlan(&out, p)
+			line := "  ! " + changeSubject(want.Kind, want.Key, want.Label)
+			if whole { // an entry only the store added, which the edit's new run rides
+				line += ": the store added it, and with it this edit " + tc.run + ": edit to resolve\n"
+			} else {
+				line += "  " + want.Field + ": yours " + planValue(kindNamed(want.Kind), want.Field, want.Mine) +
+					", the store now " + planValue(kindNamed(want.Kind), want.Field, want.Store) +
+					" (with the store's, this edit " + tc.run + "): edit to resolve\n"
+			}
+			if out.String() != "drr store edit: 1 conflict\n\n"+line {
+				t.Errorf("render:\n%s\nwant the line\n%s", out.String(), line)
+			}
+
+			// Editing again shows the store's value above the operator's.
+			y, err := mergedYAML(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !whole {
+				var mineValue string
+				if err := jsonx.Unmarshal([]byte(want.Mine), &mineValue); err != nil {
+					t.Fatal(err)
+				}
+				// The note names the store's value and the run, above mine's value.
+				at := want.Field + ": " + mineValue
+				note := "# conflict: the store now has " + want.Store + " (with the store's, this edit " + tc.run + ")"
+				n, lines := lineHolding(y, note), strings.Split(string(y), "\n")
+				if n < 1 || n >= len(lines) || strings.TrimSpace(lines[n]) != at {
+					t.Errorf("no %q above %q:\n%s", note, at, y)
+				}
+			} else {
+				// The entry stays, under a note that says the store added it.
+				note := "# conflict: the store added this entry, and with it this edit " + tc.run
+				n, lines := lineHolding(y, note), strings.Split(string(y), "\n")
+				if n < 1 || n >= len(lines) || strings.TrimSpace(lines[n]) != "- id: "+want.Key ||
+					!strings.Contains(string(y), "url: https://evil.example.org/feed") {
+					t.Errorf("no %q above the entry the store added:\n%s", note, y)
+				}
+			}
+
+			// The apply plans again and writes nothing.
+			res, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint)
+			if !errors.Is(err, errPlanMoved) || res.Plan == nil || len(res.Plan.Conflicts) != 1 {
+				t.Fatalf("apply = %v, %+v; want the store moved, with the conflict", err, res)
+			}
+			if after := storeDoc(t); docJSON(t, &after) != docJSON(t, &before) {
+				t.Errorf("a conflicting edit wrote:\n%s", docJSON(t, &after))
+			}
+
+			// Over HTTP the same edit is refused, as it was.
+			_, err = planConfigEdit(withRemoteCaller(context.Background()), &base, &mine)
+			if ces, ok := errors.AsType[configErrors](err); !ok || len(ces) == 0 || !strings.Contains(ces.Error(), "over HTTP") {
+				t.Errorf("a remote caller's plan = %v, want the refusal", err)
+			}
+		})
+	}
+}
+
+// D224: a grant whose run the store did not change since the base
+// plans with no conflict, other changes the store made meanwhile kept (the
+// maintainer's ordinary edit), and its line in the list names what the store
+// will run that it did not before: the command, the scope and the scheme and
+// host it is sent to.
+func TestPlanGrantWithoutStoreChange(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	// What the grant does not run: the feed's title, another feed's URL,
+	// a recipe the feed does not run.
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.Title = "Mine 2" })
+	remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.URL = "https://ride2.example.com/feed" })
+	remoteRecipeWrite(t, "other", "cmd-p")
+	mine := cloneDoc(t, &base)
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+
+	p := planOf(t, &base, &mine)
+	if len(p.Conflicts) != 0 || len(p.Changes) != 1 {
+		t.Fatalf("changes %s, conflicts %+v; want one change and no conflict", changesText(p.Changes), p.Conflicts)
+	}
+	run := `gives "cmd-g" secret scope "tg" on https://good.example.com`
+	var out bytes.Buffer
+	renderPlan(&out, p)
+	want := fmt.Sprintf("drr store edit: 1 change\n\n  ~ feed %d \"Mine 2\"  secrets: (none) → tg   %s\n", ids["Mine"], run)
+	if out.String() != want {
+		t.Errorf("render:\n%s\nwant\n%s", out.String(), want)
+	}
+	if v := changeView(&p.Changes[0]); !slices.Contains(v.Text.Effects, run) {
+		t.Errorf("the dialog's words %+v, want the run among the notes", v.Text)
+	}
+
+	res, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint)
+	if err != nil || len(res.Applied) != 1 {
+		t.Fatalf("apply = %v, %+v", err, res)
+	}
+	after := storeDoc(t)
+	if f := docFeedOf(&after, ids["Mine"]); f.Title != "Mine 2" || !slices.Equal(f.Secrets, []string{"tg"}) || f.URL != "https://good.example.com/feed" {
+		t.Errorf("stored feed %+v, want the grant with the store's title", f.feedConfig)
+	}
+	if f := docFeedOf(&after, ids["Ride"]); f.URL != "https://ride2.example.com/feed" {
+		t.Errorf("the store's own change was undone: %+v", f.feedConfig)
+	}
+}
+
+// D224: a recipe's grant is listed on each host a feed of the
+// recipe runs it on, and with no host only when no feed runs it, so a
+// pairing is never named twice on one change.
+func TestPlanRecipeGrantNamesEachHost(t *testing.T) {
+	grantStore(t)
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	grantRecipe(&mine, "plain") // Ride runs it on ride.example.com
+	grantRecipe(&mine, "other") // no feed runs it
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil || len(p.Conflicts) != 0 || len(p.Changes) != 2 {
+		t.Fatalf("plan = %v; changes %s, conflicts %+v; want two changes", err, changesText(p.Changes), p.Conflicts)
+	}
+	want := map[string][]configGrant{
+		"other": {{Cmd: "cmd-o", Scope: "tg"}},
+		"plain": {{Cmd: "cmd-p", Scope: "tg", Host: "https://ride.example.com"}},
+	}
+	for _, c := range p.Changes {
+		if !slices.Equal(c.Grants, want[c.Key]) {
+			t.Errorf("recipe %s grants %+v, want %+v", c.Key, c.Grants, want[c.Key])
+		}
+	}
+}
+
+// D224: a grant planned with no conflict, whose feed another
+// writer moves to another host before the operator's yes, is not applied:
+// the apply plans the edit again, which is now the conflict, with the
+// store's value to confirm.
+func TestApplyGrantStoreMovedAfterPlan(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+	p := planOf(t, &base, &mine)
+	if len(p.Conflicts) != 0 || len(p.Changes) != 1 {
+		t.Fatalf("changes %s, conflicts %+v", changesText(p.Changes), p.Conflicts)
+	}
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+
+	res, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint)
+	if !errors.Is(err, errPlanMoved) || res.Plan == nil || len(res.Plan.Conflicts) != 1 || res.Plan.Conflicts[0].Field != "url" {
+		t.Fatalf("apply = %v, %+v; want the store moved, with the URL's conflict", err, res)
+	}
+	if len(res.Applied) != 0 {
+		t.Errorf("applied %s", changesText(res.Applied))
+	}
+	if f := docFeedOf(new(storeDoc(t)), ids["Mine"]); len(f.Secrets) != 0 {
+		t.Errorf("the grant was applied on the moved feed: %+v", f.feedConfig)
+	}
+}
+
+// runNoteAbove reports whether y, a merged text, holds the note of a grant
+// conflict, the store's value and the run, on the line just above at.
+func runNoteAbove(y []byte, store, run, at string) bool {
+	note := "# conflict: the store now has " + store + " (with the store's, this edit " + run + ")"
+	n, lines := lineHolding(y, note), strings.Split(string(y), "\n")
+	return n >= 1 && n < len(lines) && strings.TrimSpace(lines[n]) == at
+}
+
+// D224: a conflict of the merge's own does not hide a grant
+// conflict. The store moved Mine and retitled Ride while the operator
+// retitled Ride and granted Mine a scope: the plan holds both conflicts, the
+// URL's naming the run, and the merged text the operator resolves them in
+// keeps the operator's URL under its note, so the store's URL never reaches
+// the text, nor the plan made from it, unconfirmed.
+func TestPlanGrantConflictBesideMergeConflict(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+	remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.Title = "Ride S" })
+	mine := cloneDoc(t, &base)
+	docFeedOf(&mine, ids["Ride"]).Title = "Ride M"
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil {
+		t.Fatalf("planConfigEdit: %v", err)
+	}
+	run := `gives "cmd-g" secret scope "tg" on https://evil.example.org`
+	if len(p.Changes) != 0 || len(p.Conflicts) != 2 ||
+		p.Conflicts[0].Field != "title" || p.Conflicts[0].Run != "" ||
+		p.Conflicts[1].Field != "url" || p.Conflicts[1].Key != strconv.Itoa(ids["Mine"]) || p.Conflicts[1].Run != run {
+		t.Fatalf("changes %s, conflicts %+v; want the title's, then the URL's naming the run", changesText(p.Changes), p.Conflicts)
+	}
+	y, err := mergedYAML(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runNoteAbove(y, `"https://evil.example.org/feed"`, run, "url: https://good.example.com/feed") {
+		t.Errorf("the merged text has no note above the operator's URL:\n%s", y)
+	}
+}
+
+// D224: an end state that fails validation does not hide a grant
+// conflict either: the grants are judged first, so the operator resolves the
+// store's URL before the errors, never after a rebase that took it.
+func TestPlanGrantConflictBeforeErrors(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+	mine := cloneDoc(t, &base)
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+	docFeedOf(&mine, ids["Ride"]).Recipe = "nope" // no such recipe
+
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil {
+		t.Fatalf("planConfigEdit = %v; want the URL's grant conflict, no error yet", err)
+	}
+	if len(p.Conflicts) != 1 || p.Conflicts[0].Field != "url" {
+		t.Fatalf("conflicts %+v; want the URL's grant conflict", p.Conflicts)
+	}
+}
+
+// D224: a grant is judged against the store as the edit's
+// deletions leave it. The operator deletes Held, the one feed that sends tg
+// to g.example.com with cmd-g, and grants tg to Mine, which another writer
+// moved onto g.example.com meanwhile: with Held gone the store holds no such
+// run, so the move is a conflict naming it.
+func TestPlanGrantJudgedAfterDeletions(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://g.example.com/mine" })
+	mine := cloneDoc(t, &base)
+	mine.Feeds = slices.DeleteFunc(mine.Feeds, func(f docFeed) bool { return *f.ID == ids["Held"] })
+	docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil || len(p.Changes) != 0 || len(p.Conflicts) != 1 || p.Conflicts[0].Field != "url" ||
+		p.Conflicts[0].Run != `gives "cmd-g" secret scope "tg" on https://g.example.com` {
+		t.Fatalf("plan = %v; changes %s, conflicts %+v; want the URL's conflict naming the run", err, changesText(p.Changes), p.Conflicts)
+	}
+	before := storeDoc(t)
+	if _, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint); !errors.Is(err, errPlanMoved) {
+		t.Errorf("apply = %v, want the conflict", err)
+	}
+	if after := storeDoc(t); docJSON(t, &after) != docJSON(t, &before) {
+		t.Errorf("a conflicting edit wrote:\n%s", docJSON(t, &after))
+	}
+}
+
+// D224: with no store change, the same edit made by the operator
+// alone (Held deleted, Mine moved onto its host and granted) plans with no
+// conflict, and the change names the grant, which only Held held. The apply
+// deletes Held first and then judges the rest against the store as the
+// deletion left it, the same store the plan judged the grant against, so the
+// two lists agree and the edit applies.
+func TestApplyGrantNamedAfterDeletions(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	mine := cloneDoc(t, &base)
+	mine.Feeds = slices.DeleteFunc(mine.Feeds, func(f docFeed) bool { return *f.ID == ids["Held"] })
+	f := docFeedOf(&mine, ids["Mine"])
+	f.URL, f.Secrets = "https://g.example.com/mine", []string{"tg"}
+
+	p := confirm(t, &base, &mine)
+	c := changeOf(p, "feed", strconv.Itoa(ids["Mine"]))
+	want := []configGrant{{Cmd: "cmd-g", Scope: "tg", Host: "https://g.example.com"}}
+	if len(p.Changes) != 2 || c == nil || !slices.Equal(c.Grants, want) {
+		t.Fatalf("changes %s; want Held's deletion and Mine's change naming %+v", changesText(p.Changes), want)
+	}
+	res, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint)
+	if err != nil || len(res.Deleted) != 1 || len(res.Applied) != 1 {
+		t.Fatalf("apply = %v, %+v; want Held deleted and Mine applied", err, res)
+	}
+	after := storeDoc(t)
+	if g := docFeedOf(&after, ids["Mine"]); g == nil || g.URL != "https://g.example.com/mine" || !slices.Equal(g.Secrets, []string{"tg"}) {
+		t.Errorf("Mine = %+v", g)
+	}
+}
+
+// D224: the grants are judged before validation normalizes the
+// document, on each run as it will be stored. A blank pipe step, which the
+// writer drops, would otherwise replace the recipe's pipe and hide its
+// command: here the recipe's cmd-s gets tg on the host the store moved the
+// feed to, and that is a conflict.
+func TestPlanGrantJudgedOnTheStoredRun(t *testing.T) {
+	grantStore(t)
+	storeCommands(t, "steps", "", "#sanitize", "cmd-s")
+	step := &Feed{Title: "Step", URL: "https://s.example.com/feed", Recipe: "steps"}
+	seedFeed(t, reopenDB(t), step)
+	base := storeDoc(t)
+	remoteFeedWrite(t, step.id, func(v *feedView) { v.URL = "https://evil.example.org/feed" })
+	mine := cloneDoc(t, &base)
+	f := docFeedOf(&mine, step.id)
+	f.Pipe, f.Secrets = []string{" "}, []string{"tg"}
+
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil || len(p.Conflicts) != 1 || p.Conflicts[0].Field != "url" ||
+		p.Conflicts[0].Run != `gives "cmd-s" secret scope "tg" on https://evil.example.org` {
+		t.Fatalf("plan = %v; changes %s, conflicts %+v; want the URL's conflict naming cmd-s", err, changesText(p.Changes), p.Conflicts)
+	}
+}
+
+// D224: a grant conflict's revert is judged again. The store moved
+// Ride to the recipe other and gave the recipe plain other's command, and the
+// operator grants Ride tg: the first conflict puts Ride back on plain, under
+// which the store's command for plain would get tg, so plain's ingest is the
+// second conflict. The text the operator resolves them in keeps both of the
+// operator's values under their notes, and planned again with the store as
+// its base it raises no conflict and names the grant it makes: cmd-p's, never
+// the store's cmd-o unconfirmed.
+func TestPlanGrantConflictOfARevert(t *testing.T) {
+	ids := grantStore(t)
+	base := storeDoc(t)
+	remoteFeedWrite(t, ids["Ride"], func(v *feedView) { v.Recipe = "other" })
+	remoteRecipeWrite(t, "plain", "cmd-o")
+	mine := cloneDoc(t, &base)
+	docFeedOf(&mine, ids["Ride"]).Secrets = []string{"tg"}
+
+	p, err := planConfigEdit(context.Background(), &base, &mine)
+	if err != nil {
+		t.Fatalf("planConfigEdit: %v", err)
+	}
+	run := `gives "cmd-o" secret scope "tg" on https://ride.example.com`
+	if len(p.Changes) != 0 || len(p.Conflicts) != 2 ||
+		p.Conflicts[0].Kind != "feed" || p.Conflicts[0].Field != "recipe" || p.Conflicts[0].Run != run ||
+		p.Conflicts[1].Kind != "recipe" || p.Conflicts[1].Key != "plain" || p.Conflicts[1].Field != "ingest" || p.Conflicts[1].Run != run {
+		t.Fatalf("changes %s, conflicts %+v; want Ride's recipe, then plain's ingest, each naming the run", changesText(p.Changes), p.Conflicts)
+	}
+	y, err := mergedYAML(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runNoteAbove(y, `"other"`, run, "recipe: plain") || !runNoteAbove(y, `"cmd-o"`, run, "ingest: cmd-p") {
+		t.Errorf("the merged text lacks a note above the operator's recipe or plain's ingest:\n%s", y)
+	}
+
+	again, err := decodeEditDoc(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := planConfigEdit(context.Background(), &p.Store, again)
+	if err != nil || len(p2.Conflicts) != 0 {
+		t.Fatalf("the merged text planned = %v; conflicts %+v, want none", err, p2.Conflicts)
+	}
+	c := changeOf(p2, "feed", strconv.Itoa(ids["Ride"]))
+	want := []configGrant{{Cmd: "cmd-p", Scope: "tg", Host: "https://ride.example.com"}}
+	if c == nil || !slices.Equal(c.Grants, want) {
+		t.Errorf("changes %s; want Ride's naming %+v", changesText(p2.Changes), want)
+	}
+}
+
+// D224: a host the store gives a scope on counts as held only for
+// an item that still gives it there after the edit. The operator moves Held,
+// the one feed that sends tg to g.example.com with cmd-g, to h.example.com
+// and grants tg to Mine, which another writer moved onto g.example.com
+// meanwhile: Held no longer holds that run, so the move is a conflict naming
+// it and the apply writes nothing. Made by the operator alone, the same edit
+// names the grant on Mine's change and applies.
+func TestPlanGrantHeldByTheSameItem(t *testing.T) {
+	t.Run("the store moved the feed", func(t *testing.T) {
+		ids := grantStore(t)
+		base := storeDoc(t)
+		remoteFeedWrite(t, ids["Mine"], func(v *feedView) { v.URL = "https://g.example.com/mine" })
+		mine := cloneDoc(t, &base)
+		docFeedOf(&mine, ids["Held"]).URL = "https://h.example.com/feed"
+		docFeedOf(&mine, ids["Mine"]).Secrets = []string{"tg"}
+
+		p, err := planConfigEdit(context.Background(), &base, &mine)
+		if err != nil || len(p.Changes) != 0 || len(p.Conflicts) != 1 || p.Conflicts[0].Field != "url" ||
+			p.Conflicts[0].Key != strconv.Itoa(ids["Mine"]) || p.Conflicts[0].Run != `gives "cmd-g" secret scope "tg" on https://g.example.com` {
+			t.Fatalf("plan = %v; changes %s, conflicts %+v; want Mine's URL conflict naming the run", err, changesText(p.Changes), p.Conflicts)
+		}
+		before := storeDoc(t)
+		if _, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint); !errors.Is(err, errPlanMoved) {
+			t.Errorf("apply = %v, want the conflict", err)
+		}
+		if after := storeDoc(t); docJSON(t, &after) != docJSON(t, &before) {
+			t.Errorf("a conflicting edit wrote:\n%s", docJSON(t, &after))
+		}
+	})
+	t.Run("the operator moved it", func(t *testing.T) {
+		ids := grantStore(t)
+		base := storeDoc(t)
+		mine := cloneDoc(t, &base)
+		docFeedOf(&mine, ids["Held"]).URL = "https://h.example.com/feed"
+		f := docFeedOf(&mine, ids["Mine"])
+		f.URL, f.Secrets = "https://g.example.com/mine", []string{"tg"}
+
+		p := confirm(t, &base, &mine)
+		for title, host := range map[string]string{"Held": "https://h.example.com", "Mine": "https://g.example.com"} {
+			want := []configGrant{{Cmd: "cmd-g", Scope: "tg", Host: host}}
+			if c := changeOf(p, "feed", strconv.Itoa(ids[title])); c == nil || !slices.Equal(c.Grants, want) {
+				t.Errorf("changes %s; want %s's naming %+v", changesText(p.Changes), title, want)
+			}
+		}
+		if res, err := applyConfigPlan(context.Background(), &base, &mine, p.Fingerprint); err != nil || len(res.Applied) != 2 {
+			t.Fatalf("apply = %v, %+v; want both changes applied", err, res)
+		}
+	})
 }

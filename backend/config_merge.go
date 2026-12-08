@@ -41,6 +41,9 @@ type configChange struct {
 	Fields  []fieldChange // '~': the fields that change; '+': every set field; '-': none
 	Cost    *deleteCost   // what a '-' feed or branch takes with it, which the plan fills
 	Effects []string      // the side effects the plan names: "resort", "watch-restart", "seen-kept"
+	// Grants are the grants a feed's or a recipe's change makes that the
+	// store does not hold, which the plan fills (setGrants, D224).
+	Grants []configGrant `json:",omitempty"`
 }
 
 // fieldChange is one field of a change: the compact JSON of each value, ""
@@ -50,7 +53,12 @@ type fieldChange struct{ Name, Before, After string }
 // configConflict is an item mine and the store both changed, differently: a
 // field of it, or with Field "" the whole item, which one side removed. Mine
 // and Store are the compact JSON of each side's value, "" when absent.
-type configConflict struct{ Kind, Key, Label, Field, Mine, Store string }
+//
+// A local plan also makes one of a field, or an item, that only the store
+// changed, when a run the edit makes new depends on it (grantConflicts,
+// D224). Run then says what the edit runs with the store's value,
+// as the list words it; it is "" for every conflict of the merge.
+type configConflict struct{ Kind, Key, Label, Field, Mine, Store, Run string }
 
 // deleteCost is what removing a feed (Articles, Saved) or a branch (Branches,
 // the sub-branches that go with it, and Filed) loses.
@@ -413,101 +421,111 @@ func (d *docItems) doc() (configDoc, error) {
 // An id mine lists twice is configErrors whose pointers are into mine (no
 // merged document exists yet); one the base lists twice is a refusal that
 // names the base, at no line of the operator's text.
-func mergeDocs(base, mine, store *configDoc) (merged configDoc, conflicts []configConflict, err error) {
+//
+// taken is what merged takes from the store alone (D224), each
+// shaped as a conflict, in the order conflicts come: a field the store
+// changed since base and mine left as base has it (Mine base's value, Store
+// the store's), and, with Field "", an item the store added (Store its
+// value). A local plan makes a conflict of one that a new grant of the edit
+// runs on (grantConflicts).
+func mergeDocs(base, mine, store *configDoc) (merged configDoc, conflicts, taken []configConflict, err error) {
 	b, err := itemsOf(base)
 	if ces, ok := errors.AsType[configErrors](err); ok {
 		// Its pointers are into the base, not the operator's text: no line.
-		return configDoc{}, nil, refuse("the base document: %s", ces.Error())
+		return configDoc{}, nil, nil, refuse("the base document: %s", ces.Error())
 	} else if err != nil {
-		return configDoc{}, nil, err
+		return configDoc{}, nil, nil, err
 	}
 	m, err := itemsOf(mine) // an id listed twice: configErrors into mine
 	if err != nil {
-		return configDoc{}, nil, err
+		return configDoc{}, nil, nil, err
 	}
 	s, err := itemsOf(store)
 	if ces, ok := errors.AsType[configErrors](err); ok {
-		return configDoc{}, nil, fmt.Errorf("config merge: the store's document: %s", ces.Error())
+		return configDoc{}, nil, nil, fmt.Errorf("config merge: the store's document: %s", ces.Error())
 	} else if err != nil {
-		return configDoc{}, nil, err
+		return configDoc{}, nil, nil, err
 	}
 	for _, d := range []struct {
 		which string
 		items *docItems
 	}{{"the base", b}, {"the store's document", s}} {
 		if d.items.fresh != "" {
-			return configDoc{}, nil, fmt.Errorf("config merge: in %s, %s: only the edited document holds new entries", d.which, d.items.fresh)
+			return configDoc{}, nil, nil, fmt.Errorf("config merge: in %s, %s: only the edited document holds new entries", d.which, d.items.fresh)
 		}
 	}
 	out := &docItems{version: m.version, sets: make([]itemSet, len(docKinds))}
 	for i, k := range docKinds {
-		conflicts = append(conflicts, k.merge(&out.sets[i], &b.sets[i], &m.sets[i], &s.sets[i])...)
+		cs, ts := k.merge(&out.sets[i], &b.sets[i], &m.sets[i], &s.sets[i])
+		conflicts, taken = append(conflicts, cs...), append(taken, ts...)
 	}
 	if merged, err = out.doc(); err != nil {
-		return configDoc{}, nil, err
+		return configDoc{}, nil, nil, err
 	}
-	return merged, conflicts, nil
+	return merged, conflicts, taken, nil
 }
 
-// merge fills out with the kind's merged items and returns its conflicts. A
-// list's keys are walked in mine's order, then base's, then the store's: an
-// item of base that mine lacks never stays, so out holds mine's entries in
-// mine's order and then the store's additions in the store's. A named kind's
-// keys are sorted, as the document's maps are.
-func (k docKind) merge(out, b, m, s *itemSet) []configConflict {
+// merge fills out with the kind's merged items and returns its conflicts and
+// what it took from the store alone (mergeDocs's taken). A list's keys are
+// walked in mine's order, then base's, then the store's: an item of base that
+// mine lacks never stays, so out holds mine's entries in mine's order and
+// then the store's additions in the store's. A named kind's keys are sorted,
+// as the document's maps are.
+func (k docKind) merge(out, b, m, s *itemSet) (conflicts, taken []configConflict) {
 	out.items = map[string]*docItem{}
 	keys := slices.Concat(m.keys, b.keys, s.keys)
 	if k.shape == shapeNamedText || k.shape == shapeNamedObject {
 		slices.Sort(keys)
 	}
-	var conflicts []configConflict
 	done := map[string]bool{}
 	for _, key := range keys {
 		if done[key] {
 			continue
 		}
 		done[key] = true
-		it, cs := k.mergeItem(key, b.items[key], m.items[key], s.items[key])
-		conflicts = append(conflicts, cs...)
+		it, cs, ts := k.mergeItem(key, b.items[key], m.items[key], s.items[key])
+		conflicts, taken = append(conflicts, cs...), append(taken, ts...)
 		if it != nil {
 			out.add(key, it)
 		}
 	}
-	return conflicts
+	return conflicts, taken
 }
 
-// mergeItem is one item's merge: nil when it goes.
-func (k docKind) mergeItem(key string, b, m, s *docItem) (*docItem, []configConflict) {
+// mergeItem is one item's merge: nil when it goes, its conflicts, and what it
+// took from the store alone.
+func (k docKind) mergeItem(key string, b, m, s *docItem) (*docItem, []configConflict, []configConflict) {
 	switch {
 	case m == nil && s == nil:
-		return nil, nil
+		return nil, nil, nil
 	case m == nil && b == nil: // the store added it
-		return s, nil
+		return s, nil, []configConflict{{Kind: k.name, Key: key, Label: s.label, Store: k.value(s)}}
 	case s == nil && b == nil: // mine added it
-		return m, nil
+		return m, nil, nil
 	case b == nil: // both sides added it: one item when they agree, else mine's
 		if maps.Equal(m.fields, s.fields) {
-			return m, nil
+			return m, nil, nil
 		}
-		return m, []configConflict{{Kind: k.name, Key: key, Label: m.label, Mine: k.value(m), Store: k.value(s)}}
+		return m, []configConflict{{Kind: k.name, Key: key, Label: m.label, Mine: k.value(m), Store: k.value(s)}}, nil
 	case m == nil: // mine removed it
 		if maps.Equal(b.fields, s.fields) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, []configConflict{{Kind: k.name, Key: key, Label: s.label, Store: k.value(s)}}
+		return nil, []configConflict{{Kind: k.name, Key: key, Label: s.label, Store: k.value(s)}}, nil
 	case s == nil: // the store removed it
 		if maps.Equal(b.fields, m.fields) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return m, []configConflict{{Kind: k.name, Key: key, Label: m.label, Mine: k.value(m)}}
+		return m, []configConflict{{Kind: k.name, Key: key, Label: m.label, Mine: k.value(m)}}, nil
 	}
 	out := &docItem{id: m.id, label: m.label, fields: map[string]string{}}
-	var conflicts []configConflict
+	var conflicts, taken []configConflict
 	for _, name := range k.fields {
 		was, v, theirs := b.fields[name], m.fields[name], s.fields[name]
 		switch {
 		case v == theirs, theirs == was: // one value, or only mine changed it
 		case v == was: // only the store changed it
+			taken = append(taken, configConflict{Kind: k.name, Key: key, Field: name, Mine: v, Store: theirs})
 			v = theirs
 		default:
 			conflicts = append(conflicts, configConflict{Kind: k.name, Key: key, Field: name, Mine: v, Store: theirs})
@@ -519,10 +537,39 @@ func (k docKind) mergeItem(key string, b, m, s *docItem) (*docItem, []configConf
 	if k.shape == shapeList {
 		out.label = k.labelOf(out.fields)
 	}
-	for i := range conflicts {
-		conflicts[i].Label = out.label
+	for _, cs := range [][]configConflict{conflicts, taken} {
+		for i := range cs {
+			cs[i].Label = out.label
+		}
 	}
-	return out, conflicts
+	return out, conflicts, taken
+}
+
+// withMine is doc with the field of each of cs set back to mine's value
+// (Mine, absent when ""): a conflict keeps mine's value in the merged
+// document (mergedYAML), the store's in its note. An item whole (Field "")
+// is left as doc has it: one the store added stays, so an edit resumed on the
+// merged text never deletes what the operator did not see.
+func withMine(doc *configDoc, cs []configConflict) (configDoc, error) {
+	d, err := itemsOf(doc)
+	if err != nil {
+		return configDoc{}, err
+	}
+	for _, c := range cs {
+		ki := slices.IndexFunc(docKinds, func(k docKind) bool { return k.name == c.Kind })
+		if ki < 0 || c.Field == "" {
+			continue
+		}
+		it := d.sets[ki].items[c.Key]
+		switch {
+		case it == nil:
+		case c.Mine == "":
+			delete(it.fields, c.Field)
+		default:
+			it.fields[c.Field] = c.Mine
+		}
+	}
+	return d.doc()
 }
 
 // diffDocs lists what changes from from to to, in apply order: the removals

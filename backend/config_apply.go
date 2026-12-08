@@ -34,10 +34,6 @@ import (
 // writes nothing of step 3, and hands back the edit planned again, which
 // lists what is left.
 
-// storeEditCLI is the cli the edit's recipe and feed writes pass to
-// storeRecipe and storeFeed, whose command checks name it in a refusal.
-const storeEditCLI = "drr store edit"
-
 // errPlanMoved is a store that is no longer the one the confirmed list was
 // made against: the list, or what is left of it, is not applied, and
 // configApplied.Plan is the edit planned again, to be shown and confirmed.
@@ -411,7 +407,9 @@ func (w *editWriter) apply(ctx context.Context, c configChange) error {
 			return err
 		}
 		w.refs = nil
-		return storeRecipe(ctx, db, storeEditCLI, c.Key, r)
+		// The command a refusal names is the item's own, as the plan's
+		// check names it (checkAuthority): store edit has no -i or -p.
+		return storeRecipe(ctx, db, "drr recipe set", c.Key, r)
 	case "watch":
 		if c.Op == '-' {
 			return removeWatchRule(ctx, db, c.Key)
@@ -516,7 +514,8 @@ func (w *editWriter) branch(ctx context.Context, c configChange) error {
 // feed adds a feed or writes a stored one's configuration, as upsertView
 // does: the URL claimed (a changed URL keeps the feed's id, articles and seen
 // rows, D92), the fields written and normalized, then storeFeed, whose checks
-// over HTTP judge the write live.
+// over HTTP judge the write live and name the feed's own command in a
+// refusal (feedCLI), as upsertView's do.
 func (w *editWriter) feed(ctx context.Context, c configChange) error {
 	f := entryOf(c.Key, w.merged.Feeds, func(f docFeed) string { return idText(f.ID) })
 	if f == nil {
@@ -543,7 +542,7 @@ func (w *editWriter) feed(ctx context.Context, c configChange) error {
 	if err := normalizeFeed(ch, refs); err != nil {
 		return err
 	}
-	return storeFeed(ctx, w.db, storeEditCLI, base, ch)
+	return storeFeed(ctx, w.db, feedCLI(base == nil), base, ch)
 }
 
 // setSources sets, once, the source lists the edit changes: store import's

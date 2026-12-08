@@ -44,7 +44,7 @@ type configPlan struct {
 	Store       configDoc        // the store as this plan read it: the next base
 	Merged      configDoc        // what the store becomes; once valid, as the writers store it (validateEndState)
 	Changes     []configChange   // none while Conflicts holds one
-	Conflicts   []configConflict // fields, or whole items, mine and the store changed differently
+	Conflicts   []configConflict // fields, or whole items, mine and the store changed differently; a local plan's grant conflicts (grantConflicts)
 	Fingerprint string           // changesFingerprint(Changes)
 }
 
@@ -63,6 +63,19 @@ type configPlan struct {
 // each error at the operator's text (lineOfError); so is an id mine lists
 // twice, which the merge refuses, with Merged mine itself. Any other error
 // comes alone.
+//
+// A local caller's plan has one more kind of conflict (D224): a
+// field the store alone changed since base, under a run the edit makes new,
+// judged again after each such field is set back to the operator's value
+// until a round finds none (grantConflicts). The merge would take the
+// store's value and compose it with the operator's grant into a run nobody
+// confirmed. Over HTTP the end state's check refuses every new run
+// (checkAuthority); the CLI's admits them, so the operator decides instead.
+// They are judged beside the merge's own conflicts and before validation: a
+// plan with conflicts or errors is edited again on Merged against the store
+// (cmd_store_edit.go's rebase, after a conflict or a re-plan after the
+// deletions), and with the store as the base no later plan sees the store's
+// change as one.
 func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, error) {
 	var p *configPlan
 	err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) error {
@@ -70,7 +83,7 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 		if err != nil {
 			return err
 		}
-		merged, conflicts, err := mergeDocs(base, mine, &store)
+		merged, conflicts, taken, err := mergeDocs(base, mine, &store)
 		if errors.As(err, new(configErrors)) {
 			// An id mine lists twice: the pointers are into mine.
 			p = &configPlan{Store: store, Merged: *mine}
@@ -80,7 +93,14 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 			return err
 		}
 		p = &configPlan{Store: store, Merged: merged, Conflicts: conflicts}
-		if len(conflicts) > 0 {
+		if !isRemoteCaller(ctx) {
+			var cs []configConflict
+			if p.Merged, cs, err = grantConflicts(&p.Store, &p.Merged, taken); err != nil {
+				return err
+			}
+			p.Conflicts = append(p.Conflicts, cs...)
+		}
+		if len(p.Conflicts) > 0 {
 			return nil
 		}
 		if p.Changes, err = validateEndState(ctx, reads, &p.Store, &p.Merged); err != nil {
@@ -98,13 +118,15 @@ func planConfigEdit(ctx context.Context, base, mine *configDoc) (*configPlan, er
 
 // annotateChanges fills each change of cs, the list diffDocs made from the
 // document from, the store's as a session read it (reads, readConfigDoc's),
-// to the document to, with what the plan shows beside it: its side effects
-// and, for a removal, its cost. The plan annotates its list with it, and the apply annotates the
+// to the document to, with what the plan shows beside it: its side effects,
+// the grants it makes that the store does not hold and, for a removal, its
+// cost. The plan annotates its list with it, and the apply annotates the
 // list it computes again before comparing the two fingerprints, so the two
 // lists are made alike. A store that lacks a removed feed or branch is an
 // error.
 func annotateChanges(reads *storeReads, from, to *configDoc, cs []configChange) error {
 	setEffects(cs, from, to)
+	setGrants(cs, from, to)
 	return setCosts(reads, cs)
 }
 
@@ -404,7 +426,7 @@ type listedChange struct {
 	Subject string   // the item (changeSubject); "" for a kind whose one field is the item (shapeValue): its fields lead the line
 	Fields  []string // each field's values (fieldValues), an addition's naming field left to the subject, then each long text's name
 	Cost    string   // a removal's cost (costText), "" for none
-	Effects []string // the side effects (effectText)
+	Effects []string // the side effects (effectText), then each grant the store does not hold (grantText)
 }
 
 // listChange is c as the list words it, and the line diff (textChange) of
@@ -433,6 +455,9 @@ func listChange(c *configChange) (listedChange, []string) {
 	}
 	for _, e := range c.Effects {
 		t.Effects = append(t.Effects, effectText(e))
+	}
+	for _, g := range c.Grants {
+		t.Effects = append(t.Effects, grantText(g))
 	}
 	return t, diffs
 }
@@ -473,18 +498,24 @@ func writeConflict(b *strings.Builder, c configConflict) {
 // conflictText is a conflict as the list words it after its "!", in the
 // terminal's list and the dialog's: the field's two values, or for a whole
 // item (removed on one side and changed on the other, or added on both)
-// that the two differ.
+// that the two differ, then, for a grant conflict, the run the edit would
+// make with the store's value (runNote, D224). A grant conflict
+// on a whole item is one only the store added.
 func conflictText(c configConflict) string {
 	k := kindNamed(c.Kind)
 	subject := changeSubject(c.Kind, c.Key, c.Label)
-	if c.Field == "" {
-		return subject + ": yours and the store's differ: edit to resolve"
+	end := runNote(c) + ": edit to resolve"
+	switch {
+	case c.Field == "" && c.Run != "":
+		return subject + ": the store added it" + end
+	case c.Field == "":
+		return subject + ": yours and the store's differ" + end
 	}
 	values := "yours " + planValue(k, c.Field, c.Mine) + ", the store now " + planValue(k, c.Field, c.Store)
 	if k.shape == shapeValue { // the one field is the item
-		return c.Field + ": " + values + ": edit to resolve"
+		return c.Field + ": " + values + end
 	}
-	return subject + "  " + c.Field + ": " + values + ": edit to resolve"
+	return subject + "  " + c.Field + ": " + values + end
 }
 
 // kindNamed is the docKinds entry named name.
@@ -707,6 +738,7 @@ func mergedYAML(p *configPlan) ([]byte, error) {
 	notes := map[string][]string{}
 	for _, c := range p.Conflicts {
 		ptr, note := items.conflictNote(c)
+		note += runNote(c)
 		if ptr == "" {
 			header = append(header, note)
 		} else {
@@ -728,6 +760,8 @@ func (d *docItems) conflictNote(c configConflict) (pointer jsontext.Pointer, not
 	k, set := docKinds[ki], &d.sets[ki]
 	has := "the store now has " + readableJSON(c.Store)
 	switch def, ok := k.defaults[c.Field]; {
+	case c.Field == "" && c.Run != "": // a grant conflict's: an entry only the store added
+		has = "the store added this entry"
 	case c.Store != "":
 	case c.Field == "":
 		has = "the store removed this entry"

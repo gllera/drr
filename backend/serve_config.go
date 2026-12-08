@@ -100,7 +100,8 @@ type configChangeView struct {
 // configChangeTextView is a change as the terminal's list words it
 // (listedChange): the subject, absent for a kind whose one field is the item
 // (its fields then lead the line), the fields shown on the line, a removal's
-// cost and the side effects.
+// cost and the side effects, with each grant the store does not hold, which
+// only a local plan can list: over HTTP the end state's check refuses one.
 type configChangeTextView struct {
 	Subject string   `json:"subject,omitempty"`
 	Fields  []string `json:"fields,omitempty"`
