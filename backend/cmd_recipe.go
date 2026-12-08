@@ -141,6 +141,11 @@ func setRecipe(ctx context.Context, db *DB, name, ingest string, pipe, secrets [
 	if err := stripOnePerRecipe(name, staged, feeds, nil); err != nil {
 		return err
 	}
+	// The recipe's ingest is its feeds' ingest: a write that moves one onto or
+	// off #digest must leave it a valid feed, as normalizeFeed would (D159).
+	if err := digestFeedsOnRecipes(refs.recipes, staged, feeds, nil, refs.transforms); err != nil {
+		return fmt.Errorf("recipe %q: %w", name, err)
+	}
 	// Over HTTP, only a command the store already holds (D114), run with
 	// only the scopes the store already grants it (D200), on the hosts its
 	// feeds already fetch with them (D202).

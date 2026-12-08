@@ -362,6 +362,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		return err
 	}
 	recipes := refs.recipes
+	storedRecipes := maps.Clone(recipes) // before the document's: digestFeedsOnRecipes
 	// The document's transforms count too: they are stored before the
 	// recipes and feeds that name them (D140).
 	for name, spec := range doc.Transforms {
@@ -447,6 +448,11 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if err := stripOnePerRecipe(name, recipes, storedFeeds, stagedURLs); err != nil {
 			return badRequest{err}
 		}
+	}
+	// A stored feed the document leaves may not be moved onto or off #digest
+	// by a recipe the document changes (D159).
+	if err := digestFeedsOnRecipes(storedRecipes, recipes, storedFeeds, stagedURLs, refs.transforms); err != nil {
+		return badRequest{err}
 	}
 	for _, name := range slices.Sorted(maps.Keys(parsed)) {
 		if err := checkAIUse(name, parsed[name].Use, storedFeeds, recipes, stagedURLs, doc.Recipes); err != nil {

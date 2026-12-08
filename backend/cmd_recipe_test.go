@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+
+	"drr/ingest"
 )
 
 // recipeSet runs `drr recipe set` against the test store.
@@ -207,5 +212,81 @@ func TestValidatePipeDefaultTakesNoParameters(t *testing.T) {
 	}
 	if err := validatePipe([]string{"#readability", "#default"}, true); err != nil {
 		t.Fatalf("validatePipe(#readability, #default) = %v, want nil", err)
+	}
+}
+
+// D159: a recipe's ingest is its feeds' ingest. A recipe write that would
+// move a feed onto #digest with a web URL, or off it with a digest URL, is
+// refused naming the feed, as normalizeFeed refuses the feed itself: through
+// `drr recipe set`, PUT /api/recipes/{name}, drr_set_recipe and a store
+// import's recipes (for the stored feeds the document leaves). A feed the
+// write leaves on its side is not judged again: its own ingest wins, an
+// unrelated edit passes beside a feed an older drr left broken, and moving
+// that feed back repairs it.
+func TestRecipeWriteKeepsTheDigestRule(t *testing.T) {
+	d, _ := setupTestDB(t)
+	seedDigestTransform(t, "digest", digestSpec)
+	putRecipe := func(name string, r Recipe) {
+		t.Helper()
+		if err := withDB(true, func(ctx context.Context, db *DB) error { return db.PutRecipe(ctx, name, r) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putRecipe("web", Recipe{Pipe: []string{"#sanitize"}})
+	putRecipe("dg", Recipe{Ingest: ingest.Digest})
+	putRecipe("own", Recipe{Pipe: []string{"#sanitize"}})
+	putRecipe("old", Recipe{Ingest: ingest.Digest})
+	plain := &Feed{Title: "Plain", URL: "https://example.com/plain.xml"} // runs default
+	web := &Feed{Title: "Web", URL: "https://example.com/web.xml", Recipe: "web"}
+	daily := &Feed{Title: "Daily", URL: "digest:news?lang=English", Recipe: "dg"}
+	own := &Feed{Title: "Own", URL: "https://example.com/own.xml", Recipe: "own", Ingest: ingest.Builtin}
+	// The seam writes no check: the shape this bug left in a store.
+	broken := &Feed{Title: "Broken", URL: "https://example.com/broken.xml", Recipe: "old"}
+	for _, f := range []*Feed{plain, web, daily, own, broken} {
+		seedFeed(t, d, f)
+	}
+	onto := func(f *Feed) string { return fmt.Sprintf(`feed %d %q would run ingest "#digest"`, f.id, f.Title) }
+	cs := mcpSessionWith(t, addConfigTools)
+	mux := newMux()
+
+	refusals := []struct{ name, ingest, want string }{
+		{"web", ingest.Digest, onto(web)},
+		{"default", ingest.Digest, onto(plain)}, // every feed that inherits it
+		{"dg", "", fmt.Sprintf(`feed %d "Daily" would run ingest "#feed": url "digest:news?lang=English" is a digest feed's`, daily.id)},
+	}
+	for _, c := range refusals {
+		if err := recipeSet(t, c.name, c.ingest, "#sanitize"); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("recipe set %s -i %q: err = %v, want %s", c.name, c.ingest, err, c.want)
+		}
+		body := fmt.Sprintf(`{"ingest":%q,"pipe":["#sanitize"]}`, c.ingest)
+		rec := doReq(t, mux, "PUT", "/api/recipes/"+c.name, body)
+		if wantJSON := strings.ReplaceAll(c.want, `"`, `\"`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), wantJSON) {
+			t.Errorf("PUT /api/recipes/%s %s = %d %s, want 400 with %s", c.name, body, rec.Code, rec.Body, c.want)
+		}
+		args := map[string]any{"name": c.name, "ingest": c.ingest, "pipe": []string{"#sanitize"}}
+		if e := callConfig(t, cs, "drr_set_recipe", args, nil); !strings.Contains(e, c.want) {
+			t.Errorf("drr_set_recipe %v = %q, want %s", args, e, c.want)
+		}
+	}
+	doc := &configDoc{Recipes: map[string]Recipe{"web": {Ingest: ingest.Digest}}}
+	err := withDB(true, func(ctx context.Context, db *DB) error { return applyConfigDoc(ctx, db, doc) })
+	if err == nil || !strings.Contains(err.Error(), onto(web)) {
+		t.Errorf("store import moving web onto #digest: err = %v, want %s", err, onto(web))
+	}
+	stored := reopenDB(t).Recipes()
+	if stored["web"].Ingest != "" || stored["dg"].Ingest != ingest.Digest || stored[defaultRecipeName].Ingest != "" {
+		t.Fatalf("a refused write was stored: %+v", stored)
+	}
+
+	// Its own ingest keeps a feed where it is, and a write that moves no
+	// feed passes beside the broken one.
+	if err := recipeSet(t, "own", ingest.Digest, "#sanitize"); err != nil {
+		t.Errorf("recipe set own -i #digest (its one feed has its own ingest): %v", err)
+	}
+	if err := recipeSet(t, "web", "", "#readability", "#sanitize"); err != nil {
+		t.Errorf("recipe set web without an ingest change: %v", err)
+	}
+	if err := recipeSet(t, "old", "", "#sanitize"); err != nil {
+		t.Errorf("recipe set old -i \"\" (moves the broken feed back): %v", err)
 	}
 }

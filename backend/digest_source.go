@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -455,6 +456,31 @@ func validateDigestFeed(ch *Feed, refs pipeRefs) error {
 	}
 	if t.Use != aitx.UseDigest {
 		return fmt.Errorf("digest feed: transform %q has use %q; #digest runs only %s transforms", p.Transform, t.Use, aitx.UseDigest)
+	}
+	return nil
+}
+
+// digestFeedsOnRecipes re-judges, with validateDigestFeed, every feed that a
+// recipe write moves onto or off #digest (D159): before and after are the
+// recipes without and with the write, and a feed whose URL is in skip (a
+// document about to replace it, judged by normalizeFeed) is left out. Only the
+// effective ingest of a feed moves with its recipe, so a feed it leaves on the
+// same side keeps the verdict it was stored with, and a store a rule predates
+// refuses no unrelated recipe edit; moving a feed back repairs it.
+func digestFeedsOnRecipes(before, after map[string]Recipe, feeds map[int]*Feed, skip map[string]bool, transforms map[string]string) error {
+	refs := pipeRefs{recipes: after, transforms: transforms}
+	for _, id := range slices.Sorted(maps.Keys(feeds)) {
+		f := feeds[id]
+		if skip[f.URL] {
+			continue
+		}
+		now := f.effective(after).Ingest
+		if (f.effective(before).Ingest == ingest.Digest) == (now == ingest.Digest) {
+			continue
+		}
+		if err := validateDigestFeed(f, refs); err != nil {
+			return fmt.Errorf("feed %d %q would run ingest %q: %w", id, f.Title, now, err)
+		}
 	}
 	return nil
 }
