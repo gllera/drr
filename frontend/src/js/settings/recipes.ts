@@ -98,7 +98,7 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
          // Leaving the editor returns the focus to where it came from.
          pending ??= editing
          before = editing === null ? new Set(Object.keys(recipes)) : null
-         const kids = recipeEditorKids(editing, editing === null ? null : recipes[editing], closer)
+         const kids = recipeEditorKids(editing, recipes, closer)
          const ed = h("div", { class: "recipe-editor" }, ...kids)
          host.replaceChildren(ed)
          ed.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus()

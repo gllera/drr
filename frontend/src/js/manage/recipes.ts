@@ -71,14 +71,17 @@ async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
 }
 
 // recipeEditorKids builds the recipe editor's form: on `name` and its recipe
-// (the name read-only), or, with name null, the New recipe form. Save PUTs the
-// full-replace body {ingest, pipe, secrets} — the secret grant always ships
-// as an array, or a save would wipe it — and leaves through `closer` alone;
-// Delete (every recipe but `default`) confirms, DELETEs and leaves the same
-// way. The Settings section draws the kids in place (closer = its
-// ctx.closer()).
-export function recipeEditorKids(name: string | null, rcp: Recipe | null, closer: Closer): Node[] {
+// in `recipes`, the snapshot's map (the name read-only), or, with name null,
+// the New recipe form. Save PUTs the full-replace body {ingest, pipe,
+// secrets} — the secret grant always ships as an array, or a save would wipe
+// it — and leaves through `closer` alone; Delete (every recipe but `default`)
+// confirms, DELETEs and leaves the same way. The PUT creates and replaces
+// alike, so the New form refuses a name `recipes` already has: saving it
+// would replace that recipe for every feed on it. The Settings section draws
+// the kids in place (closer = its ctx.closer()).
+export function recipeEditorKids(name: string | null, recipes: Record<string, Recipe>, closer: Closer): Node[] {
    const isEdit = name !== null
+   const rcp = isEdit ? recipes[name] : null
    const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
    const ingestIn = h("input", {
       id: "r_ingest",
@@ -112,6 +115,10 @@ export function recipeEditorKids(name: string | null, rcp: Recipe | null, closer
             const nm = (name ?? nameIn.value).trim()
             if (!nm) {
                err.textContent = "name required"
+               return
+            }
+            if (!isEdit && Object.hasOwn(recipes, nm)) {
+               err.textContent = `recipe ${nm} already exists: edit that recipe instead`
                return
             }
             const body = {

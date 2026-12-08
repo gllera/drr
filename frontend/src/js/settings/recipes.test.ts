@@ -343,6 +343,33 @@ describe("the Recipes section", () => {
       expect(shown).toEqual([])
    })
 
+   // The PUT is a full replace that creates or overwrites alike: a New recipe
+   // named after one the table lists would replace it for every feed on it.
+   it("New recipe refuses a name the table already lists, sending nothing", async () => {
+      const calls = stubFetch({ snap: snap(RECIPES) })
+      start()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      for (const name of ["default", " alpha "]) {
+         type(inputs().name, name)
+         button("Save").click()
+         expect(host.querySelector(".formerr")!.textContent).toBe(
+            `recipe ${name.trim()} already exists: edit that recipe instead`,
+         )
+      }
+      expect(calls.filter((c) => c.method === "PUT")).toEqual([])
+      expect(place).toBe("new")
+      expect(shown).toEqual([])
+
+      // A name the table lacks is created as before.
+      type(inputs().name, "fresh")
+      button("Save").click()
+      await tableUp()
+      expect(calls.filter((c) => c.method === "PUT").map((c) => c.path)).toEqual(["/api/recipes/fresh"])
+      expect(shown).toEqual(["Created recipe fresh"])
+   })
+
    it("Save trims the ingest and the steps and splits the secrets into an array", async () => {
       const calls = stubFetch({ snap: snap(RECIPES) })
       start("alpha")
