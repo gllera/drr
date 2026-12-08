@@ -39,6 +39,11 @@ html {
    background: var(--bg);
    color: var(--fg);
    color-scheme: light dark;
+   /* No UA tap highlight (the translucent box a mobile browser flashes over a
+      tapped control): a tap answers the way a click does, with the controls'
+      own :active press (the tactile dip below, the toolbar's dim). Inherited,
+      so this one declaration covers the whole document. */
+   -webkit-tap-highlight-color: transparent;
 }
 
 body {
