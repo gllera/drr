@@ -40,7 +40,9 @@
 // picks live in the picker until Save, which sends both full lists (and, for a
 // branch, its closed checkbox, D141) (`PUT
 // /api/categories/{id}` for a branch, `PUT /api/category-sources` for the
-// tree); Cancel discards them.
+// tree); Cancel discards them. Save first re-reads the snapshot and sends
+// nothing when the row's sources changed since the picker opened; the picks
+// stay, and Reload draws the picker again (D231).
 //
 // After recipes.ts's shape: read from the lazily loaded overview snapshot,
 // every write through mapi and the kit's saveDialog / confirmDelete (each
@@ -66,6 +68,7 @@ import {
    saveDialog,
    settle,
    type Closer,
+   unchangedSince,
 } from "./kit"
 import { loadOverview, overview, watch } from "./overview"
 import type { CategoryView, OverviewView, SortingView } from "./types"
@@ -452,7 +455,7 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
       }
       const leave = nav.closer()
       let form: Form
-      if (t.kind === "sources") form = sourcesForm(snap, c, leave)
+      if (t.kind === "sources") form = sourcesForm(snap, c, leave, () => view.show(sub))
       else if (t.kind === "new") form = branchForm(snap, c === null ? -1 : c.id, null, leave, null)
       else if (c !== null) form = branchForm(snap, c.parent, c, leave, () => deleteBranch(c, leave))
       else return showTop(snap, null)
@@ -508,7 +511,7 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
       if (snap !== null) draw(snap)
    })
 
-   return {
+   const view: SectionView = {
       show: (sub) => {
          if (!live) return
          const left = at
@@ -528,6 +531,7 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
          unwatch()
       },
    }
+   return view
 }
 
 // The pre-check: a message for what the server would refuse, "" when fine.
@@ -845,11 +849,29 @@ function sourcesPicker(
    }
 }
 
+// What the Sources picker of `c` (null: the tree) sends, as `snap` holds it:
+// the stale check's comparison (D231). Undefined when the
+// snapshot no longer has the branch.
+function claimsOf(
+   snap: OverviewView,
+   c: CategoryView | null,
+): { tags: string[]; feeds: number[]; closed?: boolean } | undefined {
+   if (c === null) {
+      const t = snap.tree_sources ?? { tags: [], feeds: [] }
+      return { tags: t.tags, feeds: t.feeds }
+   }
+   const now = snap.categories.find((x) => x.id === c.id)
+   return now === undefined ? undefined : { tags: now.tags, feeds: now.feeds, closed: now.closed }
+}
+
 // sourcesForm is the Sources picker of a branch, or of the whole tree with
 // null (D138): what a source of another holder is, the picker over a copy of
 // the row's lists, and Save sending both lists whole. Save and Cancel leave
-// by `leave`.
-function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer): Form {
+// by `leave`. Since the lists go whole, Save first re-reads the snapshot and
+// sends nothing when the row's sources (or a branch's closed flag) changed
+// since the picker opened (D231): the picks stay, and
+// `reload` draws the picker again from the store.
+function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer, reload: () => void): Form {
    const cats = snap.categories
    const at = places(snap)
    // The branch's path; `c` and every `x` below come from this snapshot
@@ -888,6 +910,18 @@ function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer):
             const body = { tags: [...tags], feeds: [...feeds] }
             // A branch sends its closed flag with both lists (D141).
             const put = c === null ? body : { ...body, closed: closedBox.checked }
+            const fresh = await unchangedSince(
+               err,
+               "the sources of " + what,
+               claimsOf(snap, c),
+               (now) => claimsOf(now, c),
+               {
+                  changed: "These sources changed since you opened them.",
+                  gone: "This branch was deleted since you opened its sources.",
+               },
+               reload,
+            )
+            if (!fresh) return
             await saveDialog(
                leave,
                err,

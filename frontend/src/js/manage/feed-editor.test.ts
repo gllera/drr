@@ -125,6 +125,19 @@ function sent(f: ReturnType<typeof stubFetch>, n: number): Sent {
    }
 }
 
+// The Save's request: an edit's PUT, or an add's POST /api/feeds. An edit's
+// Save first re-reads the overview (D231), so it is not
+// the call after the first read.
+function saved(f: ReturnType<typeof stubFetch>): Sent {
+   const i = f.mock.calls.findIndex(
+      ([input, init]) =>
+         init?.method === "PUT" ||
+         (init?.method === "POST" && new URL(input, "http://localhost").pathname === "/api/feeds"),
+   )
+   expect(i).toBeGreaterThan(0)
+   return sent(f, i)
+}
+
 // The probe's wire shape: a POST with a JSON body and nothing on the query
 // string (the server answers a GET of the route with 405).
 function expectProbe(f: ReturnType<typeof stubFetch>, n: number, path: string): Record<string, unknown> {
@@ -241,7 +254,8 @@ describe("save", () => {
       expect($(".formerr")?.textContent).toContain("store busy")
       expect(leave).not.toHaveBeenCalled()
       expect(saved).not.toHaveBeenCalled()
-      const s = sent(f, 1)
+      const s = sent(f, 2)
+      expect(sent(f, 1)).toMatchObject({ method: "GET", path: "/api/overview" })
       expect(s.path).toBe("/api/feeds/7")
       expect(s.method).toBe("PUT")
       expect(s.contentType).toBe("application/json")
@@ -267,6 +281,38 @@ describe("save", () => {
       expect(leave).not.toHaveBeenCalled()
    })
 
+   // The body is every field: a feed changed or deleted since the editor
+   // opened is not overwritten (D231). The editor keeps what
+   // was typed, and Reload is the host's.
+   it("an edit's Save re-reads first and sends nothing over a feed changed or deleted meanwhile", async () => {
+      stubFetch(snapshot([FEED]))
+      await loadOverview()
+      const reload = vi.fn()
+      const leave = vi.fn()
+      const ed = buildFeedEditor(FEED, leave, undefined, reload)
+      document.body.append(ed.el)
+      input("f_title").value = "Mine"
+      const f = stubFetch(snapshot([{ ...FEED, secrets: ["tg"] }]))
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect($(".formerr")?.textContent).toBe("This feed changed since you opened it. Reload"))
+      expect(f.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"])
+      expect(input("f_title").value).toBe("Mine")
+      expect(leave).not.toHaveBeenCalled()
+      $<HTMLButtonElement>(".formerr button.stale-reload")!.click()
+      expect(reload).toHaveBeenCalledTimes(1)
+
+      stubFetch(snapshot([]))
+      buttonByText("Save").click()
+      await vi.waitFor(() =>
+         expect($(".formerr")?.textContent).toBe("This feed was deleted since you opened it. Reload"),
+      )
+      // Unchanged, it saves as before.
+      const g = stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(200, { ok: true }) })
+      buttonByText("Save").click()
+      await vi.waitFor(() => expect(leave).toHaveBeenCalledTimes(1))
+      expect(saved(g).body).toMatchObject({ title: "Mine" })
+   })
+
    it('a feed storing recipe "default" lights the default chip and saves it back unchanged', async () => {
       const stored = { ...FEED, recipe: "default" }
       const f = stubFetch(snapshot([stored]), { "/api/feeds/7": () => json(200, { ok: true }) })
@@ -277,8 +323,8 @@ describe("save", () => {
       ]
       expect(chips().map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"])
       buttonByText("Save").click()
-      await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(2))
-      expect(sent(f, 1).body).toMatchObject({ recipe: "default" })
+      await vi.waitFor(() => expect(f.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true))
+      expect(saved(f).body).toMatchObject({ recipe: "default" })
    })
 
    it('a feed storing recipe "default" sends the picked chip', async () => {
@@ -791,7 +837,7 @@ describe("check at most every", () => {
       expect(pressed().map((b) => b.textContent)).toEqual(["45 min"])
       buttonByText("Save").click()
       await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
-      expect(sent(fx, 1).body.check_minutes).toBe(45)
+      expect(saved(fx).body.check_minutes).toBe(45)
    })
 
    it("picking 6 h sends 360 and drops the extra chip", async () => {
@@ -804,7 +850,7 @@ describe("check at most every", () => {
       expect(pressed().map((b) => b.textContent)).toEqual(["6 h"])
       buttonByText("Save").click()
       await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
-      expect(sent(fx, 1).body.check_minutes).toBe(360)
+      expect(saved(fx).body.check_minutes).toBe(360)
    })
 
    it("drr decides sends 0, in edit and in add mode", async () => {
@@ -815,7 +861,7 @@ describe("check at most every", () => {
       chip("drr decides").click()
       buttonByText("Save").click()
       await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
-      expect(sent(fx, 1).body.check_minutes).toBe(0)
+      expect(saved(fx).body.check_minutes).toBe(0)
 
       document.body.replaceChildren()
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })
@@ -859,7 +905,7 @@ describe("summarize (D156)", () => {
       box().click()
       buttonByText("Save").click()
       await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
-      expect(sent(fx, 1).body.summarize).toBe(true)
+      expect(saved(fx).body.summarize).toBe(true)
    })
 
    it("an untouched feed keeps its setting: stored on stays on, off stays off", async () => {
@@ -871,7 +917,7 @@ describe("summarize (D156)", () => {
       expect($<HTMLDetailsElement>("details.adv")!.open).toBe(true)
       buttonByText("Save").click()
       await vi.waitFor(() => expect(ed.leave).toHaveBeenCalledTimes(1))
-      expect(sent(fx, 1).body.summarize).toBe(true)
+      expect(saved(fx).body.summarize).toBe(true)
 
       document.body.replaceChildren()
       const g = stubFetch(snapshot([]), { "/api/feeds": () => json(200, { id: 0 }) })

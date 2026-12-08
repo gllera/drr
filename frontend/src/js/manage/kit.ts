@@ -290,6 +290,53 @@ export async function saveDialog(
    return true
 }
 
+// unchangedSince guards a Save that sends every field of an item from the
+// snapshot its form opened on (D231): a change made
+// meanwhile (another tab, MCP, the configuration editor) would be silently
+// reverted. It re-reads the snapshot, as the form loaded it, and reads the
+// item there with `read` (undefined: the store no longer has it). True when
+// that equals `opened`, what `read` gave on the snapshot the form opened on,
+// so the Save may go. Else nothing is sent: the form keeps what was typed and
+// its box says what moved (`says.changed`, or `says.gone` for an item gone),
+// with a Reload that draws the form again from the new snapshot, dropping
+// the edits, when the host gives `reload`. A failed re-read fails the Save.
+// A form the operator has left meanwhile is noticed, naming `what`, as
+// saveDialog does.
+//
+// What remains: the re-read and the write are two requests, so a change
+// landing between them is still overwritten. Closing that window takes a
+// base the server checks on the write, as the configuration's apply has
+// (D204), which the item routes do not take.
+export async function unchangedSince<T>(
+   errBox: HTMLElement,
+   what: string,
+   opened: T,
+   read: (snap: OverviewView) => T | undefined,
+   says: { changed: string; gone?: string },
+   reload?: () => void,
+): Promise<boolean> {
+   let why: string
+   let moved = false
+   try {
+      const now = read(await loadOverview())
+      if (JSON.stringify(now) === JSON.stringify(opened)) return true
+      moved = true
+      why = now === undefined && says.gone !== undefined ? says.gone : says.changed
+   } catch (e) {
+      why = errText(e)
+   }
+   if (!errBox.isConnected) {
+      notice.show(`Could not save ${what}: ${why.charAt(0).toLowerCase()}${why.slice(1)}`)
+      return false
+   }
+   errBox.replaceChildren(why)
+   if (moved && reload !== undefined) {
+      const title = "Draw the form again as the store has it now, dropping your edits"
+      errBox.append(" ", h("button", { type: "button", class: "btn stale-reload", title, onclick: reload }, "Reload"))
+   }
+   return false
+}
+
 // After a write landed: the refresh request and the re-read, then the notice.
 // A failed re-read (a blip after the write) is not a failed write — reporting
 // it as one would invite a second Save that duplicates an add or trips over

@@ -670,6 +670,9 @@ dialog.srr-mdlg {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
    }
+   & .formerr .stale-reload {
+      margin-left: 0.4em;
+   }
    & .resolve-status {
       display: flex;
       align-items: center;

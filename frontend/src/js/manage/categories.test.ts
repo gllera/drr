@@ -119,8 +119,16 @@ interface Call {
 }
 
 // `current.down` makes the overview read fail (a re-read that misses after a write landed).
+// `current.after` is what a write changes: it is applied once the write is
+// asked, so the reads before it (the Sources picker re-reads before its Save,
+// D231) still see the store the form opened on.
+interface Store {
+   snap: OverviewView
+   down?: boolean
+   after?: { snap?: OverviewView; down?: boolean }
+}
 function stubFetch(
-   current: { snap: OverviewView; down?: boolean },
+   current: Store,
    write: () => Response | Promise<Response> = () => json(200, { status: "ok" }),
 ): Call[] {
    const calls: Call[] = []
@@ -135,6 +143,8 @@ function stubFetch(
          })
          if (init?.method === "GET" && u.pathname === "/api/overview")
             return current.down ? json(500, { error: "overview down" }) : json(200, current.snap)
+         Object.assign(current, current.after)
+         current.after = undefined
          return write()
       }),
    )
@@ -375,7 +385,7 @@ describe("the list (D139)", () => {
    })
 
    it("with the snapshot dropped, a failed read notices and opens no editor", async () => {
-      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      const cur: Store = { snap: snap(TREE) }
       stubFetch(cur)
       const d = await openCategories()
       cur.down = true
@@ -757,7 +767,7 @@ describe("the Sources picker (D139)", () => {
       chipX(pop, "Gizmo Daily").click()
       expect(chips(pop)).toEqual(["ofertas"])
 
-      cur.snap = snap([TREE[0], TREE[1], held(TREE[2], ["ofertas"], [])])
+      cur.after = { snap: snap([TREE[0], TREE[1], held(TREE[2], ["ofertas"], [])]) }
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
@@ -917,7 +927,7 @@ describe("the Sources picker (D139)", () => {
       expect(option(pop, "Zeroth").querySelector(".meta")!.textContent).toBe("feed")
       key(search(pop), "Enter")
       expect(chips(pop)).toEqual(["Zeroth"])
-      cur.snap = zero([TREE[0], TREE[1], held(TREE[2], [], [0])])
+      cur.after = { snap: zero([TREE[0], TREE[1], held(TREE[2], [], [0])]) }
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
@@ -992,14 +1002,14 @@ describe("the Sources picker (D139)", () => {
    })
 
    it("a save whose re-read fails keeps the list it had, and the notice says the write landed", async () => {
-      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      const cur: Store = { snap: snap(TREE) }
       stubFetch(cur)
       const d = await openCategories()
       sourcesBtn(row(d, "tech")).click()
       const pop = picker()
       set(search(pop), "ofer")
       key(search(pop), "Enter")
-      cur.down = true
+      cur.after = { down: true }
       button(pop, "Save").click()
       await settle()
       expect(pop.isConnected).toBe(false)
@@ -1022,6 +1032,7 @@ describe("the Sources picker (D139)", () => {
       button(picker(), "Save").click()
       key(search(picker()), "Escape")
       expect(sec().querySelector(".category-sources")).toBeNull()
+      await vi.waitFor(() => expect(answer).toBeDefined())
       answer(json(400, { error: "tag ofertas is a source of ropa" }))
       await settle()
       expect(pageNotice()).toBe("Could not save the sources of tech: tag ofertas is a source of ropa")
@@ -1034,6 +1045,53 @@ describe("the Sources picker (D139)", () => {
       answer(json(400, { error: "a sibling is named gear" }))
       await settle()
       expect(pageNotice()).toBe("Could not save branch gear: a sibling is named gear")
+   })
+
+   // Save sends both lists whole: sources changed since the picker opened are
+   // not overwritten. The picks stay until Reload draws the picker from the
+   // store (D231).
+   it("Save over sources changed since the picker opened sends nothing; Reload draws them as stored", async () => {
+      const cur: Store = { snap: snap(TREE) }
+      const calls = stubFetch(cur)
+      const d = await openCategories()
+      sourcesBtn(row(d, "tech")).click()
+      set(search(picker()), "ofer")
+      key(search(picker()), "Enter")
+      cur.snap = snap([TREE[0], TREE[1], held(TREE[2], ["gadgets"], [])])
+      button(picker(), "Save").click()
+      await settle()
+      const err = () => picker().querySelector(".formerr")!
+      expect(err().textContent).toBe("These sources changed since you opened them. Reload")
+      expect(writes(calls)).toEqual([])
+      expect(chips(picker())).toEqual(["ofertas"])
+
+      err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
+      await settle()
+      expect(chips(picker())).toEqual(["gadgets"])
+      expect(err().textContent).toBe("")
+
+      // A closed flag set elsewhere counts too, and so does the branch's deletion.
+      cur.snap = snap([TREE[0], TREE[1], { ...held(TREE[2], ["gadgets"], []), closed: true }])
+      button(picker(), "Save").click()
+      await settle()
+      expect(err().textContent).toBe("These sources changed since you opened them. Reload")
+      cur.snap = snap([TREE[0], TREE[1]])
+      button(picker(), "Save").click()
+      await settle()
+      expect(err().textContent).toBe("This branch was deleted since you opened its sources. Reload")
+      expect(writes(calls)).toEqual([])
+
+      // The tree's own sources.
+      key(search(picker()), "Escape")
+      cur.snap = snap(TREE)
+      invalidate()
+      await settle()
+      sourcesBtn(row(d, "Whole tree")).click()
+      cur.snap = snap(TREE, {}, { tags: ["gadgets"], feeds: [] })
+      button(picker(), "Save").click()
+      await settle()
+      expect(err().textContent).toBe("These sources changed since you opened them. Reload")
+      expect(writes(calls)).toEqual([])
    })
 
    it("a refused save shows the server's message in the picker and keeps it open", async () => {
@@ -1077,7 +1135,7 @@ describe("closed branches (D141)", () => {
       set(search(pop), "giz")
       key(search(pop), "Enter")
       pop.querySelector<HTMLInputElement>("input.closed-box")!.click()
-      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "", [], [9], true)])
+      cur.after = { snap: snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "", [], [9], true)]) }
       button(pop, "Save").click()
       await settle()
       expect(writes(calls)).toEqual([
@@ -1187,7 +1245,7 @@ describe("relevance in the Categories section (D189)", () => {
    })
 
    it("a Save whose re-read fails says the write landed, in the words every form uses", async () => {
-      const cur: { snap: OverviewView; down?: boolean } = { snap: snap(TREE) }
+      const cur: Store = { snap: snap(TREE) }
       stubFetch(cur, () => json(200, { profile: "p", changed: true }))
       const d = await openCategories()
       d.querySelector<HTMLTextAreaElement>("#c_profile")!.value = "p"

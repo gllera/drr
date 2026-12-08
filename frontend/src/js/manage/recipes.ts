@@ -26,6 +26,7 @@ import {
    saveDialog,
    splitScopes,
    stepsEditor,
+   unchangedSince,
 } from "./kit"
 import { previewState, renderPreviewInto } from "./preview"
 import type { Recipe } from "./types"
@@ -65,6 +66,12 @@ async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
    return confirmDelete(`Delete recipe "${name}"?`, "/api/recipes/" + encodeURIComponent(name), "recipe " + name, from)
 }
 
+// A recipe as a Save sends it, absent fields at their defaults: what the
+// stale check compares (D231).
+function recipeFields(r: Recipe): Required<Recipe> {
+   return { ingest: r.ingest ?? "", pipe: r.pipe ?? [], secrets: r.secrets ?? [] }
+}
+
 // recipeEditorKids builds the recipe editor's form: on `name` and its recipe
 // in `recipes`, the snapshot's map (the name read-only), or, with name null,
 // the New recipe form. Save PUTs the full-replace body {ingest, pipe,
@@ -72,9 +79,18 @@ async function deleteRecipe(name: string, from: Closer): Promise<boolean> {
 // it — and leaves through `closer` alone; Delete (every recipe but `default`)
 // confirms, DELETEs and leaves the same way. The PUT creates and replaces
 // alike, so the New form refuses a name `recipes` already has: saving it
-// would replace that recipe for every feed on it. The Settings section draws
-// the kids in place (closer = its ctx.closer()).
-export function recipeEditorKids(name: string | null, recipes: Record<string, Recipe>, closer: Closer): Node[] {
+// would replace that recipe for every feed on it. Save first re-reads the
+// snapshot and sends nothing over a recipe changed or deleted since the form
+// opened, or, for New, one created meanwhile (D231): the form
+// keeps what was typed, and an edit's offers `reload`, the host's way to draw
+// it again from the store. The Settings section draws the kids in place
+// (closer = its ctx.closer()).
+export function recipeEditorKids(
+   name: string | null,
+   recipes: Record<string, Recipe>,
+   closer: Closer,
+   reload?: () => void,
+): Node[] {
    const isEdit = name !== null
    const rcp = isEdit ? recipes[name] : null
    const nameIn = h("input", { id: "r_name", name: "name", value: name ?? "", disabled: isEdit })
@@ -112,10 +128,25 @@ export function recipeEditorKids(name: string | null, recipes: Record<string, Re
                err.textContent = "name required"
                return
             }
+            const exists = `recipe ${nm} already exists: edit that recipe instead`
             if (!isEdit && Object.hasOwn(recipes, nm)) {
-               err.textContent = `recipe ${nm} already exists: edit that recipe instead`
+               err.textContent = exists
                return
             }
+            const fresh = await unchangedSince(
+               err,
+               "recipe " + nm,
+               rcp === null ? undefined : recipeFields(rcp),
+               (snap) => (Object.hasOwn(snap.recipes, nm) ? recipeFields(snap.recipes[nm]) : undefined),
+               isEdit
+                  ? {
+                       changed: "This recipe changed since you opened it.",
+                       gone: "This recipe was deleted since you opened it.",
+                    }
+                  : { changed: exists },
+               isEdit ? reload : undefined,
+            )
+            if (!fresh) return
             const body = {
                ingest: ingestIn.value.trim(),
                pipe: steps.map((s) => s.trim()).filter(Boolean),

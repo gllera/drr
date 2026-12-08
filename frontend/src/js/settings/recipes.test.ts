@@ -44,7 +44,14 @@ interface Call {
    body?: unknown
 }
 
-function stubFetch(current: { snap: OverviewView }, writeStatus = 200, writeBody: unknown = {}): Call[] {
+// `current.after`, when set, is the snapshot a write leaves: it replaces
+// `snap` once the write is asked, so the re-read before a Save
+// (D231) still sees the store the form opened on.
+function stubFetch(
+   current: { snap: OverviewView; after?: OverviewView },
+   writeStatus = 200,
+   writeBody: unknown = {},
+): Call[] {
    const calls: Call[] = []
    vi.stubGlobal(
       "fetch",
@@ -56,6 +63,8 @@ function stubFetch(current: { snap: OverviewView }, writeStatus = 200, writeBody
             body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
          })
          if (init?.method === "GET" && u.pathname === "/api/overview") return json(200, current.snap)
+         if (current.after !== undefined) current.snap = current.after
+         current.after = undefined
          return json(writeStatus, writeBody)
       }),
    )
@@ -206,10 +215,11 @@ describe("the Recipes section", () => {
       await tableUp()
       expect(calls.map((c) => [c.path, c.method])).toEqual([
          ["/api/overview", "GET"],
+         ["/api/overview", "GET"],
          ["/api/recipes/alpha", "PUT"],
          ["/api/overview", "GET"],
       ])
-      expect(calls[1].body).toEqual({ ingest: "srr-x", pipe: [], secrets: ["tg", "alerts"] })
+      expect(calls[2].body).toEqual({ ingest: "srr-x", pipe: [], secrets: ["tg", "alerts"] })
       expect(place).toBeNull()
       expect(shown).toEqual(["Updated recipe alpha"])
       await vi.waitFor(() => expect(document.activeElement).toBe(editBtn(1)))
@@ -223,7 +233,7 @@ describe("the Recipes section", () => {
       button("+ New recipe").click()
       await editorUp("New recipe")
       type(inputs().name, "fresh")
-      current.snap = snap({ default: {}, fresh: {} })
+      current.after = snap({ default: {}, fresh: {} })
       button("Save").click()
       await vi.waitFor(() => expect(names()).toEqual(["default", "fresh"]))
       await vi.waitFor(() => expect(document.activeElement).toBe(editBtn(1)))
@@ -301,6 +311,46 @@ describe("the Recipes section", () => {
          ]),
       )
       expect(place).toBe("zeta")
+   })
+
+   // The PUT replaces the whole recipe: one changed, deleted or (for New)
+   // created since the form opened is not overwritten. The form keeps what
+   // was typed; an edit's Reload draws it from the store (D231).
+   it("Save over a recipe changed, deleted or created since the form opened sends nothing", async () => {
+      const current = { snap: snap(RECIPES) }
+      const calls = stubFetch(current)
+      start("alpha")
+      await editorUp("Edit recipe")
+      type(inputs().ingest, "mine")
+      current.snap = snap({ ...RECIPES, alpha: { ingest: "theirs", secrets: ["tg"] } })
+      button("Save").click()
+      const err = () => host.querySelector(".formerr")!
+      await vi.waitFor(() => expect(err().textContent).toBe("This recipe changed since you opened it. Reload"))
+      expect(calls.filter((c) => c.method === "PUT")).toEqual([])
+      expect(inputs().ingest.value).toBe("mine")
+      expect(place).toBe("alpha")
+
+      err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
+      await vi.waitFor(() => expect(inputs().ingest.value).toBe("theirs"))
+      expect(inputs().secrets.value).toBe("tg")
+      expect(err().textContent).toBe("")
+
+      const rest = { default: RECIPES.default, zeta: RECIPES.zeta }
+      current.snap = snap(rest)
+      button("Save").click()
+      await vi.waitFor(() => expect(err().textContent).toBe("This recipe was deleted since you opened it. Reload"))
+      expect(calls.filter((c) => c.method === "PUT")).toEqual([])
+
+      button("Cancel").click()
+      await tableUp()
+      button("+ New recipe").click()
+      await editorUp("New recipe")
+      type(inputs().name, "fresh")
+      current.snap = snap({ ...rest, fresh: {} })
+      button("Save").click()
+      await vi.waitFor(() => expect(err().textContent).toBe("recipe fresh already exists: edit that recipe instead"))
+      expect(err().querySelector("button")).toBeNull()
+      expect(calls.filter((c) => c.method === "PUT")).toEqual([])
    })
 
    it("the table redraws on adopted without losing the preview inputs", async () => {

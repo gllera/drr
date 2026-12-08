@@ -10,7 +10,9 @@
 // buttons write it; any other sub is the name itself). An unknown name shows
 // the table and a notice. The editor opens with its first field focused. The table redraws whenever
 // a snapshot is adopted, and only the table: the preview panel keeps its
-// inputs (previewState holds the url and the recipe).
+// inputs (previewState holds the url and the recipe). A Save over a recipe
+// changed since the editor opened sends nothing; the editor's Reload draws
+// its sub-view again from the snapshot the check read (D231).
 
 import { h, loadOverviewOrNotice, notice } from "../manage/kit"
 import { overview, watch } from "../manage/overview"
@@ -98,7 +100,7 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
          // Leaving the editor returns the focus to where it came from.
          pending ??= editing
          before = editing === null ? new Set(Object.keys(recipes)) : null
-         const kids = recipeEditorKids(editing, recipes, closer)
+         const kids = recipeEditorKids(editing, recipes, closer, () => void show(sub))
          const ed = h("div", { class: "recipe-editor" }, ...kids)
          host.replaceChildren(ed)
          ed.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus()

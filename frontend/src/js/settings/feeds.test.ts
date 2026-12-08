@@ -361,6 +361,32 @@ describe("Settings › Feeds", () => {
       expect(document.activeElement).toBe(row(9))
    })
 
+   // The save body is every field: a feed changed elsewhere since the editor
+   // opened is not overwritten. The editor keeps what was typed until the
+   // operator reloads it from the store (D231).
+   it("Save over a feed changed since the editor opened sends nothing; Reload draws it as stored", async () => {
+      const f = stubFetch({ "PUT /api/feeds/1": () => json(200, { id: 1 }) })
+      openSettings("feeds")
+      row(1).click()
+      await waitEditor("Edit feed #1")
+      // Another tab renames it.
+      data.db.feeds[1] = { ...data.db.feeds[1], title: "Alpha (renamed elsewhere)" }
+      input("f_title").value = "Mine"
+      button("Save").click()
+      const err = () => host()!.querySelector(".feed-editor .formerr")!
+      await vi.waitFor(() => expect(err().textContent).toContain("This feed changed since you opened it."))
+      expect(calls(f, "PUT /api/feeds/1")).toHaveLength(0)
+      expect(input("f_title").value).toBe("Mine")
+      expect(editorTitle()).toBe("Edit feed #1")
+
+      err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
+      await vi.waitFor(() => expect(input("f_title").value).toBe("Alpha (renamed elsewhere)"))
+      expect(err().textContent).toBe("")
+      button("Save").click()
+      await waitList()
+      expect(calls(f, "PUT /api/feeds/1")).toHaveLength(1)
+   })
+
    it('sub new opens Add feed; sub tag:<tag> opens the tag rollup; an unknown id shows the list and the notice "No feed with id N"', async () => {
       stubFetch()
       openSettings("feeds", "new")

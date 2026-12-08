@@ -33,7 +33,9 @@
 // refresh lists it, unless the operator has moved the focus meanwhile. Moving
 // on, however it happens, disposes the editor, which aborts a "Fetch now" in
 // flight, as closing the dialog did. Feed editors have no leave check:
-// leaving one discards its form, as Escape on the dialog did.
+// leaving one discards its form, as Escape on the dialog did. An edit's Save
+// over a feed changed since the editor opened sends nothing, and the editor's
+// Reload draws this sub-view again from a new read (D231).
 //
 // Nothing here writes a model atom.
 
@@ -242,7 +244,14 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
          }
       }
       spot = f === null ? "add" : { feed: f.id }
-      editor = buildFeedEditor(f, leave, (id) => (spot = { feed: id }))
+      // Reload, offered when the feed changed since the editor opened
+      // (D231), draws this sub-view again from a new read.
+      editor = buildFeedEditor(
+         f,
+         leave,
+         (id) => (spot = { feed: id }),
+         () => view.show(sub),
+      )
       host.replaceChildren(editor.el)
       editor.focus()
    }
@@ -264,7 +273,7 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
       back.focus()
    }
 
-   return {
+   const view: SectionView = {
       show(sub) {
          const my = ++seq
          leaveEditor()
@@ -285,4 +294,5 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
          stop()
       },
    }
+   return view
 }

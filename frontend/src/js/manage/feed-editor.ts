@@ -19,7 +19,7 @@
 import * as data from "../data"
 import { errText, mapi, PROBE_TIMEOUT_MS } from "./api"
 import { buildFeedContent, buildFeedHealth } from "./feed-health"
-import { confirmDelete, dialogRow, h, recipeNames, saveDialog, splitScopes, stepsEditor } from "./kit"
+import { confirmDelete, dialogRow, h, recipeNames, saveDialog, splitScopes, stepsEditor, unchangedSince } from "./kit"
 import { overview } from "./overview"
 import { openPreviewDialog } from "./preview"
 import type { FeedListView, ResolveResult } from "./types"
@@ -53,6 +53,26 @@ interface FeedFields {
    dedup_title?: boolean
    check_minutes?: number
    summarize?: boolean
+}
+
+// The fields a Save sends, as a snapshot's row holds them, absent ones at
+// their defaults: what the stale check compares (D231).
+function savedFields(f: FeedListView): Required<FeedFields> {
+   return {
+      title: f.title,
+      url: f.url,
+      tag: f.tag ?? "",
+      recipe: f.recipe ?? "",
+      ingest: f.ingest ?? "",
+      pipe: f.pipe ?? [],
+      secrets: f.secrets ?? [],
+      no_title: f.no_title ?? false,
+      expire_days: f.expire_days ?? 0,
+      dedup_days: f.dedup_days ?? 0,
+      dedup_title: f.dedup_title ?? false,
+      check_minutes: f.check_minutes ?? 0,
+      summarize: f.summarize ?? false,
+   }
 }
 
 // checkLabel names a "Check at most every" gap for its chip: whole hours as
@@ -134,8 +154,17 @@ export interface FeedEditor {
 // Save and a confirmed Delete call it, once each (the Feeds section's
 // ctx.closer()). `onSaved`, when given, hears the
 // saved feed's id just before a Save leaves: an add learns its new id from
-// the answer, so its host can find the new row (D206).
-export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSaved?: (id: number) => void): FeedEditor {
+// the answer, so its host can find the new row (D206). The save body is every
+// field, so an edit's Save first re-reads the snapshot and sends nothing when
+// the feed changed since the editor opened (D231): the
+// editor keeps what was typed and offers `reload`, the host's way to draw it
+// again from the store.
+export function buildFeedEditor(
+   f: FeedListView | null,
+   leave: () => void,
+   onSaved?: (id: number) => void,
+   reload?: () => void,
+): FeedEditor {
    const isEdit = f !== null
    const snap = overview()
    const tagNames = (snap?.tags ?? []).map((t) => t.tag).filter((t) => t !== "")
@@ -381,14 +410,25 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
                const r = await mapi<Partial<FeedListView> | null>("POST", "/api/feeds", body)
                if (typeof r?.id === "number") onSaved?.(r.id)
             }
+            const what = "feed " + (body.title || body.url)
             try {
-               await saveDialog(
-                  leave,
-                  err,
-                  put,
-                  (f ? "Updated " : "Added ") + body.title,
-                  "feed " + (body.title || body.url),
-               )
+               const fresh =
+                  f === null ||
+                  (await unchangedSince(
+                     err,
+                     what,
+                     savedFields(f),
+                     (snap) => {
+                        const now = snap.feeds.find((x) => x.id === f.id)
+                        return now === undefined ? undefined : savedFields(now)
+                     },
+                     {
+                        changed: "This feed changed since you opened it.",
+                        gone: "This feed was deleted since you opened it.",
+                     },
+                     reload,
+                  ))
+               if (fresh) await saveDialog(leave, err, put, (f ? "Updated " : "Added ") + body.title, what)
             } finally {
                save.disabled = false
             }
