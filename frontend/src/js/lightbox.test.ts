@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { shimDialog } from "./testkit/dialog"
 
 // lightbox.ts is the reader's image viewer (RDR7): ONE delegated click listener
 // on the content host claims bare content images and opens a focus-trapped
@@ -259,6 +260,32 @@ describe("image lightbox", () => {
          } finally {
             document.removeEventListener("keydown", underneath)
          }
+      })
+
+      // A dialog shown over the viewer (the session prompt an outbox flush
+      // raises, an error popup) is on top (D127): its keys are its own, and
+      // dialog.ts keeps them from the surfaces.
+      describe("under a dialog", () => {
+         beforeAll(shimDialog)
+
+         it("leaves a dialog shown over it its keys", async () => {
+            const { openDialog, topDialog } = await import("./dialog")
+            seed(`<img src="http://cdn.test/pic.png">`).click()
+            const ok = document.createElement("button")
+            const d = openDialog("srr-test", [ok])
+            ok.focus()
+            const heard = vi.fn()
+            d.addEventListener("keydown", (e) => heard(e.key))
+            key("Enter", ok)
+            key("Tab", ok)
+            expect(heard.mock.calls).toEqual([["Enter"], ["Tab"]])
+            expect(document.activeElement).toBe(ok) // Tab is not wrapped into the viewer
+            key("Escape", ok)
+            expect(topDialog()).toBeNull() // the dialog's Escape dismissed it…
+            expect(lightbox.isOpen()).toBe(true) // …and not the viewer beneath
+            key("Escape")
+            expect(lightbox.isOpen()).toBe(false)
+         })
       })
 
       it("traps Tab between the ✕ and the stage", () => {

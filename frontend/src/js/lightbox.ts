@@ -1,3 +1,4 @@
+import { topDialog } from "./dialog"
 import { btn, svgIcon, wrapTabFocus } from "./dropdown"
 import { plainClickLink } from "./sanitize"
 
@@ -602,7 +603,11 @@ function onResize(): void {
 // keeps Escape from ALSO toggling the surface underneath and the arrow keys
 // from walking articles behind the image. A modal owns the keyboard for as
 // long as it is up, so every key is swallowed, not just the ones handled here.
+// Unless a dialog is shown over it (the session prompt an outbox flush raises,
+// an error popup): that dialog is on top, its keys are its own, and dialog.ts
+// already keeps them from the surfaces, so the viewer stands down.
 function onKey(e: KeyboardEvent): void {
+   if (topDialog() !== null) return
    e.stopPropagation()
    // A key is a new activation (Enter on the stage), unless a gesture is still
    // in progress: its release's click is yet to come.
