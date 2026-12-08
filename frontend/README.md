@@ -1,6 +1,6 @@
 # drr frontend
 
-The reader of drr, its feed-management dialogs included: a single-page app with zero runtime dependencies (TypeScript,
+The reader of drr, with its Settings page: a single-page app with zero runtime dependencies (TypeScript,
 Parcel, plain CSS). It is built into `dist/drrf/` and embedded in the `drr` binary, which serves
 it, the read API and the self-hosted media from one origin. The reader reads only through the API
 (`GET /api/state`, `/api/list`, `/api/article/{id}`; marks and saves through `POST /api/read`,
@@ -64,7 +64,7 @@ make build-be         # dist/drr, with dist/drrf/ embedded
 ```
 
 The reader resolves everything against its own origin, so the built bundle needs no configuration.
-`VERSION` (the release tag in CI, else `dev`) labels the build in the settings menu's footer and the Settings page's header.
+`VERSION` (`make build-fe`'s `git describe`, the tag in a release build, else `dev`) labels the build in Settings › Store & data › About.
 
 ## Features
 
@@ -76,15 +76,16 @@ The reader resolves everything against its own origin, so the built bundle needs
 - **Categories**: with category mode on (the lane sheet's tags|tree switch, per device), the sheet lists
   the topic tree instead of tags and feeds, plus "No category".
 - **Relevance threshold**: once a relevance profile is set, a per-device threshold (the lane sheet's
-  threshold button, or `t`) keeps the lanes, their counts and mark all read to the articles scored
-  at or above `maybe`, `read` or `must`. ★ Saved ignores it.
+  threshold button, or `t`, which steps it, and `1`–`4`, which set it, most relevant first) keeps
+  the lanes, their counts and mark all read to the articles scored at or above `maybe`, `read` or
+  `must`. ★ Saved ignores it.
 - **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle on
   the kicker line (or `r`) shows the full text. A digest edition's stories open in place, and one
   action marks the articles it covered read.
 - **Settings**: one full-page view (the `···` menu's Settings…) holding every setting but the lane
-  sheet's list filters (Show read, the relevance threshold, the tags|tree switch): Reading
-  and Shortcuts for this device, then Feeds (the feed editor, with a preview and the feed's
-  health), Categories, Recipes, Store & data and Configuration for the server. Each place has an
+  sheet's list filters (Show read, the relevance threshold, the tags|tree switch): Feeds (the feed
+  editor, with a preview and the feed's health), Categories, Recipes, Store & data and
+  Configuration for the server, then Reading and Shortcuts for this device. Each place has an
   address (`#settings/<section>`), so Back, a bookmark and a reload work. There is no separate
   admin page.
 - **Light offline** (a service worker): the app shell, the responses already viewed, and the

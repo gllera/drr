@@ -1,7 +1,7 @@
 # Contributing
 
 drr is a monorepo: `backend/` (the Go binary: the fetch pipeline, the SQLite store, the APIs,
-the CLI) and `frontend/` (TypeScript: the reader, its management dialogs included, embedded in the binary).
+the CLI) and `frontend/` (TypeScript: the reader, with its Settings page, embedded in the binary).
 
 The CLAUDE.md files are the code maps, for people as well as coding agents: the commands, the file
 maps and the invariants a change must keep. Start at [`CLAUDE.md`](CLAUDE.md), then
@@ -32,11 +32,13 @@ contributor is not expected to run it. `make gate PERF=0` is the rest of the mer
 command.
 
 - The read API's wire types are generated, never hand-mirrored: change the Go declarations in
-  `backend/api_dto.go` and run `make generate`; `make verify` fails if
-  `frontend/src/js/format.gen.ts` is stale.
+  `backend/api_dto.go` (the wire types) or `backend/config_schema.go` (the configuration editor's
+  schema) and run `make generate`; `make verify` fails if `frontend/src/js/format.gen.ts` or
+  `frontend/src/js/config-schema.gen.ts` is stale.
 - [`docs/DRR-DESIGN.md`](docs/DRR-DESIGN.md) is the design record, frozen in October 2026: read its
   storage engine (§3) and API (§4) sections before touching the write path, a query or a route.
-  "Spec §n" in the docs and in code comments is its section n.
+  "Spec §n" in the docs and in code comments is its section n, unless it follows a feature's
+  `D<n>`, when it names that feature's own design.
 - A `D<n>` in the docs and in code comments names an entry of the maintainer's decision log; an
   `RDR-<n>`, a `SEC<n>` or another review id a finding of an earlier review; and a step or feature
   design (`step-5 design §8.5`, `the categories design`) or a path under `docs/superpowers/` one of

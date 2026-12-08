@@ -68,7 +68,10 @@ static files; drr moved every read behind one server API.
   while it runs, an integrity check that repairs what a recount can, a notify hook for failing
   feeds, OPML and JSON import and export, and a flight recorder that replays a past fetch through a
   candidate pipe without making a request.
-- **Three surfaces, one implementation.** The CLI, the reader's management dialogs and the MCP
+- **One configuration document.** Feeds, recipes, watch rules, transforms and the category tree as
+  one YAML document, edited with `drr store edit` or in Settings › Configuration; every change is
+  listed before it is applied.
+- **Three surfaces, one implementation.** The CLI, the reader's Settings page and the MCP
   tools call the same functions.
 
 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) covers the setup of each.
@@ -96,6 +99,11 @@ dist/drr -o /tmp/drr serve --interval 30m       # http://127.0.0.1:8089/
 On a server, forward the port first (`ssh -L 8089:127.0.0.1:8089 <server>`), then open
 http://localhost:8089/.
 
+`go install` is not supported: the reader is built by Parcel and embedded by `make`.
+
+In the reader, the `···` menu's Settings… holds feed management (Settings › Feeds › Add feed…)
+and every setting; `?` lists the keyboard shortcuts.
+
 `drr serve` accepts only loopback `Host` headers and has no login of its own. To use it from
 anywhere but the machine itself, put it behind a reverse proxy that authenticates:
 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) is a worked Caddy + Authelia setup, with the systemd
@@ -106,7 +114,7 @@ unit, the backups and their restore. The CLI is documented in
 
 `drr` exposes its store to MCP clients (Claude Code, Claude Desktop, …) as a set of tools, so an
 assistant can read the store and manage subscriptions without shelling out. The tools wrap the
-same functions the CLI and the reader's management dialogs call, so the three surfaces cannot drift.
+same functions the CLI and the reader's Settings page call, so the three surfaces cannot drift.
 
 | Tool | What it does | Network | Store |
 |---|---|---|---|
@@ -116,7 +124,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 | `drr_mark_lane_read` | Mark a lane read (`all`, `f:<id>`, `t:<tag>`, `w:<rule>`, `c:<category id>`, `c:none`) up to an article id, as the reader's mark-all does. | no | write |
 | `drr_save` | Save or unsave an article, as the reader's save button does. | no | write |
 | `drr_overview` | Whole-store snapshot: every feed with its config and health, the tags, the recipes, the store counters. Start here. | no | read |
-| `drr_feed_health` | The feeds that are failing or stale, graded like the reader's feed manager (`include_healthy` lists all), with counts per status and the count of articles the category sorter gave up on. | no | read |
+| `drr_feed_health` | The feeds that are failing or stale, graded like the reader's Settings › Feeds (`include_healthy` lists all), with counts per status and the count of articles the category sorter gave up on. | no | read |
 | `drr_preview_feed` | Dry-run a URL through the ingest and processing pipeline; nothing is stored. With `summarize`, also writes the summary each article would get, which spends AI API calls (one per article past the minimum length). | yes | read |
 | `drr_resolve_feed` | Probe a URL for its canonical feed URL, title and item count. | yes | none |
 | `drr_add_feed` | Subscribe to a new feed (a homepage folds to the feed it advertises). | yes | write |
@@ -145,7 +153,7 @@ same functions the CLI and the reader's management dialogs call, so the three su
 MCP has two transports. **stdio:** the client spawns the process (`drr mcp`). **HTTPS:** `drr serve`
 answers the same tools at `/mcp` when started with `--mcp-token-file`, behind a bearer token drr
 checks itself ([`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) §5). Over HTTPS, as in the reader's
-management dialogs, a tool may use a shell command (an ingest or pipe step not starting with `#`)
+Settings page, a tool may use a shell command (an ingest or pipe step not starting with `#`)
 only when the store already holds it, and it runs with only the secret scopes the store already pairs it with, on a host a stored feed already fetches with them; stdio, like the CLI, may add a new one (D114, D200, D202).
 
 ```bash
@@ -174,7 +182,7 @@ claude mcp add drr -- ssh <host> /opt/drr/bin/drr -o /srv/drr mcp
 | Component | Stack | Details |
 |---|---|---|
 | [`backend/`](backend/) | Go, SQLite (pure-Go driver), kong | The binary: pipeline, store, APIs, CLI, MCP |
-| [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader, its management dialogs included; zero runtime dependencies |
+| [`frontend/`](frontend/) | TypeScript, Parcel, plain CSS | The reader, with its Settings page; zero runtime dependencies |
 | [`docs/`](docs/) | | The design record and the deployment guide |
 | [`scripts/`](scripts/) | bash | The deploy and update scripts of the deployment guide, and the gates' own scripts |
 | [`tools/`](tools/) | Python | `sumeval`, the harness that compares summary prompts and models |

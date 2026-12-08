@@ -70,8 +70,9 @@ drr <command> [flags]
 | `category ls` / `add` / `set` / `rm` / `sources` / `profile` / `sort` | The topic tree `drr serve` sorts articles into with the Claude API, the tags and feeds it claims, and the relevance profile the tiers are scored against ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 9) |
 | `transform ls` / `show` / `set` / `rm` | AI transforms: the stored specs an `#ai` pipe step, a feed's summaries and the daily digest run ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) "AI transforms") |
 | `trace ls` / `show` / `replay` / `keep` / `export` / `stats` | The flight recorder: what `drr serve`'s fetches took in, replayed through a candidate pipe with no request ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 13) |
-| `store export` / `import` | The whole configuration as JSON (feeds, recipes, watch rules, AI transforms, the category tree with its sources and the relevance profile, the dedup default) |
-| `store dedup` | Print or set the store-wide dedup horizon |
+| `store edit` | Edit the whole configuration as one YAML document in `$VISUAL`/`$EDITOR`; every change is listed, deletions with their cost, and applied only once confirmed (`--resume FILE` reopens a kept edit; [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 5) |
+| `store export` / `import` | The whole configuration as JSON, or YAML with `-f yaml` (`import` reads either): feeds, recipes, watch rules, AI transforms, the category tree with its sources and the relevance profile, the default duplicate window |
+| `store dedup` | Print or set the store-wide default duplicate window |
 | `store migrate` | Create or migrate `drr.db` to this binary's schema |
 | `store check` | Check `drr.db`'s integrity, the title index, every counter and asset reference; `--repair` rewrites what a recount can fix |
 | `store backup DIR` | Write a consistent copy of `drr.db` into `DIR` while drr runs; `--assets` also links the assets it references |
@@ -174,8 +175,8 @@ relevance tiers, section 9; on `serve`, `category sort` and `config`), `--ai-*` 
 `--ai-key-file`) none of them calls anything.
 
 A feed's own settings are flags of `feed add` and `feed upd`: `-e/--expire-days` (delete its
-articles after N days; 0 keeps them), `--dedup-days` (its dedup horizon; 0 is the store's default,
--1 turns the pool off), `--dedup-title` (also dedup by title, for a post served again under a new
+articles after N days; 0 keeps them), `--dedup-days` (its duplicate window; 0 is the store's default,
+-1 turns it off), `--dedup-title` (also dedup by title, for a post served again under a new
 GUID), `--check-minutes` and `--summarize`.
 
 `fetch` and `serve` also take `-g/--tag` and `-i/--feed` (fetch only those feeds) and
@@ -246,7 +247,7 @@ An *ingest strategy* is the I/O + parse step that turns a subscription URL into 
 
 The effective strategy is resolved per feed. Each feed names one recipe (`-r/--recipe` at add/upd/import time; empty or absent ⇒ `default`) and may carry its own feed-level override (`-i/--ingest` on `feed add`/`upd`; `-i ""` clears it). First non-empty wins: the feed's own `ingest`, then its recipe's, then the `default` recipe's; if all are empty, the built-in `#feed` is used. Recipes are managed with `drr recipe`.
 
-Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 12). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's management dialogs, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114), and a command runs only with the secret scopes the store already pairs it with (D200), on a host a stored feed already fetches with that command and scope (D202).
+Built-in strategy names start with `#`: `#feed`, and `#digest`, the daily digest's ([`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md) section 12). **Any value that does not start with `#` is run as a shell command** via `/bin/sh -c`. Only a local process — the CLI or stdio `drr mcp` — can introduce one: over HTTP (the reader's Settings page, the admin API, `/mcp`) a write or a preview may only use an ingest or pipe step the store already holds verbatim on a feed or recipe, and a new one is refused (D114), and a command runs only with the secret scopes the store already pairs it with (D200), on a host a stored feed already fetches with that command and scope (D202).
 
 ```bash
 # Create a recipe that uses an external ingest command
@@ -556,7 +557,7 @@ For example, with `default` pipe `[#sanitize, #minify]` and a recipe `[#default,
 
 - `/` and the hashed bundle files: the embedded reader (`index.html`);
 - `/api/*`: the read API (`GET /api/state`, `/api/list`, `/api/article/{id}`; `POST /api/read`,
-  `/api/read/lane`, `/api/saved`) and the admin API the reader's management dialogs call;
+  `/api/read/lane`, `/api/saved`) and the admin API the reader's Settings page calls;
 - `/assets/<key>`: the self-hosted media, with a Content-Type from a fixed extension table, a
   `sandbox` CSP and immutable caching.
 
@@ -596,9 +597,10 @@ spec §4 and §2.6.
   an asset key) and books its new size; `--create` allows a key that does not exist,
   `-n/--dry-run` reports the old and new size and the type `/assets/` serves it as. Readers that
   already cached the old bytes keep them until their cache drops the entry.
-- `drr store export` / `drr store import` are the configuration backup: feeds (matched by URL on
+- `drr store export` / `drr store import` are the configuration backup, as JSON or (`-f yaml`, the
+  form `drr store edit` writes; `import` reads either): feeds (matched by URL on
   import), recipes, watch rules, AI transforms, the category tree with its sources and the
-  relevance profile, and the dedup default — no articles, fetch state or read state
+  relevance profile, and the default duplicate window — no articles, fetch state or read state
   (`drr store backup` copies those). An srr export imports too; its syndication slots are ignored
   with a warning.
 - `drr feed rm` refuses a feed that still has articles unless `--force`, because its articles,
