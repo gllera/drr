@@ -601,7 +601,7 @@ describe("robustness", () => {
       }
    })
    it("a line of thousands of dashes reads without recursing", () => {
-      // 5,000 overflowed a recursion per dash on the reviewer's stack; 50,000 overflows it on any.
+      // 5,000 overflowed a recursion per dash on a small stack; 50,000 overflows it on any.
       for (const n of [5000, 50000]) {
          const deep = "- ".repeat(n) + "x"
          expect(broken(deep)).toBe("")

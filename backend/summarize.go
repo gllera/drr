@@ -19,13 +19,13 @@ import (
 	"drr/mod"
 )
 
-// The summaries a fetch writes (D156, spec §4.2). Every new article
+// The summaries a fetch writes (D156, the summaries design §4.2). Every new article
 // of a feed with Summarize ticked is summarized at fetch time, by the feed's
 // worker after its fetch (so after its pipe, the seen-pool dedup and its
 // uploads: a duplicate costs no call, and a self-hosted picture is already
 // its asset key) and before its write session prepares the members, so the
 // calls run outside every transaction and the summary is stored once, with
-// the body, as the member's "s" (spec §4.4).
+// the body, as the member's "s" (the summaries design §4.4).
 //
 // A feed that does not summarize never waits on them within a cycle (spec
 // §4.2): the worker gives back both of the feed's fetch slots before the calls,
@@ -620,7 +620,7 @@ func (r *summaryRun) cached(it *Item) bool {
 // summaryCard is the card a summary result stores as "s", "" for none: a
 // rewritten result's card, sanitized like article content (mod.Sanitize):
 // the sanitizer takes out whatever the template wrote that article content
-// may not hold (spec §4.4), and a card with no text left is no summary,
+// may not hold (the summaries design §4.4), and a card with no text left is no summary,
 // whatever markup wraps the nothing (D157, emptiness on text). The live
 // fetch and the batcher (D158) both store it.
 func summaryCard(res aitx.Result) string {

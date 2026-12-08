@@ -48,7 +48,7 @@ import (
 // nothing. The base is beside the file from the start and follows every
 // rebase, and the path is printed once before the first question, so an
 // edit killed at a prompt (Ctrl-C), which runs no quit, can be resumed too
-// (D204, fix wave F6). With no terminal on stdin it refuses: a
+// (D204). With no terminal on stdin it refuses: a
 // person confirms the list.
 
 // StoreEditCmd edits the store's whole configuration as one YAML document.
@@ -183,7 +183,7 @@ func (s *editSession) resume(path string) error {
 	return nil
 }
 
-// edit runs the editor on the file (Review Focus 5): an editor that fails
+// edit runs the editor on the file: an editor that fails
 // writes nothing and keeps the operator's text with its base; a file the
 // editor removed leaves nothing to keep, and its base goes too.
 func (s *editSession) edit() error {
@@ -234,7 +234,7 @@ func (s *editSession) review(ctx context.Context) (bool, error) {
 // unchanged reports whether mine makes no change of base, judged on the
 // parsed documents (diffDocs's items, which read an absent member and its
 // default alike) and never on the bytes, so an editor's CRLF, byte-order mark
-// or missing final line break is no change (Review Focus 2).
+// or missing final line break is no change.
 func unchanged(base, mine *configDoc) bool {
 	cs, err := diffDocs(base, mine)
 	return err == nil && len(cs) == 0 && mine.Version == base.Version

@@ -150,7 +150,7 @@ type docItems struct {
 // mistake: every entry that repeats an earlier one's id is an error of its
 // own, configErrors with its pointer into doc (/<member>/<i>/id), so a
 // caller that cut the operator's document points each at its line
-// (D204, fix wave F7). A member the edit does not know, srr's
+// (D204). A member the edit does not know, srr's
 // "out" for one, is the operator's mistake too (errValidation): it would
 // otherwise be dropped in silence.
 //

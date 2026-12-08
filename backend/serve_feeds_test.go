@@ -656,7 +656,7 @@ func TestServeFeedSaveSummarize(t *testing.T) {
 	}
 }
 
-// A title of only spaces is no title either (D218 B6).
+// A title of only spaces is no title either (D218).
 func TestCreateFeedRefusesBlankTitle(t *testing.T) {
 	setupTestDB(t)
 	stubPassthroughResolve(t)

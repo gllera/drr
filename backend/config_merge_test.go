@@ -333,7 +333,7 @@ func TestMergeDocsRefuses(t *testing.T) {
 	}
 }
 
-// D204 (fix wave F7): an id mine lists twice is refused before
+// D204: an id mine lists twice is refused before
 // the merge, each later entry as an error of its own whose pointer is into
 // mine (configErrors, errValidation), so the caller points it at the
 // operator's line: the second entry's, named by its own title.

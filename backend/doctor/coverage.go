@@ -106,7 +106,7 @@ func holdsAny(sentences []string, set map[string]struct{}) bool {
 // parsed, or holds no block with a stored sentence.
 //
 // The story span is the set of page blocks holding a sentence of
-// go-readability's extraction of the page (D176, replay I3): the page
+// go-readability's extraction of the page (D176): the page
 // itself says where its story ends, which a teaser cannot (it holds only the
 // start), and no container rule reads every layout (a wrapper per paragraph,
 // a body cut by ad slots, a key-points list, comments inside the story's

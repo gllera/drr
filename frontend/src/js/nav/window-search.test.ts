@@ -180,7 +180,7 @@ describe("search over the ordered window (D88)", () => {
       held.release()
    })
 
-   it("a later page's 503 is a page error like any lane's: the view is unchanged and a retry pages (F15)", async () => {
+   it("a later page's 503 is a page error like any lane's: the view is unchanged and a retry pages", async () => {
       const v = await win.openSearch(wire(), search("apple"), signal())
       fake.failNext(/before=/, { status: 503, body: JSON.stringify({ error: "timeout" }) })
       await expect(v.step(APPLES[99], "forward")).rejects.toMatchObject({ status: 503, error: "timeout" })
@@ -198,7 +198,7 @@ describe("search over the ordered window (D88)", () => {
       expect(column(second)).toEqual(APPLES.slice(0, 100))
    })
 
-   it("a superseded query's late page changes nothing, in the old view or the new (Review Focus 3)", async () => {
+   it("a superseded query's late page changes nothing, in the old view or the new", async () => {
       const d = deaf() // the old page's answer outruns the abort
       const old = await lanes.openSearchLane(d, search("apple"))
       const held = fake.hold(/before=/)

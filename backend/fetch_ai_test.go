@@ -32,7 +32,7 @@ import (
 // D140: the #ai step in the fetch cycle and in preview, through whole
 // cycles over a real store, real feed servers and an httptest.Server standing
 // in for the Claude API (tests never reach the real one); and the keyless
-// process, which skips every #ai feed with no fetch state moved (spec §5.5).
+// process, which skips every #ai feed with no fetch state moved (the AI-transforms design §5.5).
 
 // aiTestSpec is an invented deals transform: one card per offer, with its
 // price and its buy link.
@@ -251,7 +251,7 @@ func TestAIFetchRewritesItems(t *testing.T) {
 	if strings.Contains(lamp.Content, "the shop") {
 		t.Errorf("the lamp post kept its original body: %s", lamp.Content)
 	}
-	// Ruling R8: the card's hooks survive #default's #sanitize (the data-drr
+	// The card's hooks survive #default's #sanitize (the data-drr
 	// allowlist) and its minifier, which drops the quotes: parsed, the body
 	// holds the card, its price and its buy link on their elements.
 	hooks := drrHooks(t, lamp.Content)
@@ -303,7 +303,7 @@ func TestAIFetchTitlesItems(t *testing.T) {
 	}
 }
 
-// A failed call keeps the post (spec §5.4): with the API answering 500, both
+// A failed call keeps the post (the AI-transforms design §5.4): with the API answering 500, both
 // posts are stored exactly as a feed without #ai stores them, none dropped,
 // and the WARN names the feed, the post's link, the transform and "api".
 func TestAIFetchFailureKeepsItem(t *testing.T) {
@@ -339,7 +339,7 @@ func TestAIFetchFailureKeepsItem(t *testing.T) {
 }
 
 // A process with no ai-key-file never fetches an #ai feed and moves none of
-// its fetch state (spec §5.5): feed A, fetched once with the key, then with a
+// its fetch state (the AI-transforms design §5.5): feed A, fetched once with the key, then with a
 // new post on its server, is skipped by a keyless cycle — its server sees no
 // request, and its validators, watermark, streak, error, seen rows and
 // articles are exactly as before — while the plain feed B is fetched; the
@@ -408,7 +408,7 @@ func TestNoKeySkipsAIFeed(t *testing.T) {
 }
 
 // The skip WARN is said once per process for a reason and a set of feeds
-// (spec §5.5, "once per run"): the same pair again is silent, a changed set
+// (the AI-transforms design §5.5, "once per run"): the same pair again is silent, a changed set
 // or reason is said again (D140).
 func TestAISkipWarnsOncePerReasonAndSet(t *testing.T) {
 	testGlobals(t, Globals{})
@@ -517,7 +517,7 @@ func TestAIConfigErrorSkipsUntilRestart(t *testing.T) {
 	}
 }
 
-// Review focus 2: a feed whose own pipe is empty and whose recipe has #ai is
+// A feed whose own pipe is empty and whose recipe has #ai is
 // skipped the same way.
 func TestNoKeySkipsAIFeedViaRecipe(t *testing.T) {
 	db, _ := setupTestDB(t)
@@ -559,7 +559,7 @@ func TestNoKeySkipsAIFeedViaRecipe(t *testing.T) {
 }
 
 // drr_fetch naming a feed a keyless process skips reports it as skipped, not
-// fetched, and is no error (spec §5.5).
+// fetched, and is no error (the AI-transforms design §5.5).
 func TestNoKeyExplicitFetchReportsSkip(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -591,7 +591,7 @@ func TestNoKeyExplicitFetchReportsSkip(t *testing.T) {
 	}
 }
 
-// The reader's Fetch now of an #ai feed in a keyless serve (spec §5.5):
+// The reader's Fetch now of an #ai feed in a keyless serve (the AI-transforms design §5.5):
 // POST /api/fetch?id=A requests nothing, streams no feed frame and ends with
 // a done frame naming A in skipped; a stream that skipped nothing has a done
 // frame without skipped.
@@ -693,7 +693,7 @@ func TestUnknownTransformFailsFeed(t *testing.T) {
 	}
 }
 
-// Review focus 4: a shutdown during a call cuts the feed (D102). The API
+// A shutdown during a call cuts the feed (D102). The API
 // holds the call until the cycle's context is cancelled (the shutdown's grace
 // running out); the feed is counted cancelled, nothing of it is stored, not
 // even without its card, and no "kept the article" WARN is logged.
@@ -786,7 +786,7 @@ func parseWithConfig(t *testing.T, src string, args ...string) *CLI {
 }
 
 // The AI flags are top-level drr.yaml keys read by every command that runs a
-// pipe (spec §6), printed by drr config under their kebab names; a key file
+// pipe (the AI-transforms design §6), printed by drr config under their kebab names; a key file
 // others can read fails drr fetch at startup.
 func TestAIFlagsReachEveryPipeCommand(t *testing.T) {
 	for _, env := range []string{"DRR_AI_KEY_FILE", "DRR_AI_MODEL", "DRR_AI_EFFORT", "DRR_AI_THINKING", "DRR_AI_TIMEOUT",

@@ -150,7 +150,7 @@ func TestReplayingTransport(t *testing.T) {
 	}
 }
 
-// A redirect's Location can carry a password in its userinfo (recorder M8):
+// A redirect's Location can carry a password in its userinfo:
 // the recording keeps the URL without it.
 func TestRecordingRedactsLocation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

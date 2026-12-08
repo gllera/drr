@@ -55,7 +55,7 @@ func listViewOf(ch *Feed) feedListView {
 // another feed holds (D4) before any field is written. Returns the stored
 // *Feed for echo-back; the session commits it when its function returns.
 func saveFeed(ctx context.Context, db *DB, existing *Feed, v *feedView, requireTitle bool) (*Feed, error) {
-	if requireTitle && strings.TrimSpace(v.Title) == "" { // D218 B6
+	if requireTitle && strings.TrimSpace(v.Title) == "" { // D218
 		return nil, fmt.Errorf("title required")
 	}
 	if !validFeedURL(v.URL) {

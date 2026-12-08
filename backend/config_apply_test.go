@@ -786,7 +786,7 @@ func cutSpain(t *testing.T) (base, mine configDoc, p *configPlan, release func()
 	return base, mine, p, func() { release() }
 }
 
-// D204 (fix wave F5): a branch deletion cut after its first
+// D204: a branch deletion cut after its first
 // session leaves the branch marked gone, so the document no longer shows it,
 // with hits left. The apply says so (Cut), and its hint names the command
 // that finishes it, which does.

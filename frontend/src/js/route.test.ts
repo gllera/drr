@@ -180,8 +180,7 @@ describe("laneOf — hash tokens to a lane (§7.1, RDR-24)", () => {
    // A category lane (D136) is spelled in the hash as the API
    // spells it, c:<id> or c:none, like a watch lane. laneOf takes no mode: a
    // live branch opens its lane whether the device shows categories or tags,
-   // and a deleted one lands on all, as a dead feed does (the categories
-   // plan's Review Focus 5; nav's suite drives it through a hash).
+   // and a deleted one lands on all, as a dead feed does (nav's suite drives it through a hash).
    it("maps a category token to itself when known, whatever the category mode, and a dead one to all", () => {
       expect(CATEGORY_PREFIX).toBe("c:")
       expect(laneOf(["c:3"], known)).toEqual({ kind: "ordered", token: "c:3" })

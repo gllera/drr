@@ -4,7 +4,7 @@
 // the host's `leave` (a spy here). The delete question states what goes with
 // the feed (D26); the /api/resolve probe carries the feed's secret grant and
 // re-probes when the grant is edited (admin/preview.test.ts's cases, over
-// mapi); a 409 on Save stays in the editor (Review Focus 2); a landed Save
+// mapi); a 409 on Save stays in the editor; a landed Save
 // and a confirmed Delete leave it once, and an add hears its new id (feed 0
 // included, D5, D42). Each setting is one div.field, and the Advanced
 // fold's are grouped in four stages, Fetching to Showing (D208). In edit mode
@@ -520,7 +520,7 @@ describe("the editor", () => {
 // (`.srr-status-notes`: the error box, "N new articles") precede the fields,
 // and "Fetch now" is a footer button right after Preview — all built from the
 // resident state's feed; add mode and a feed the state does not list have
-// none of it; dispose() aborts a "Fetch now" in flight (Review Focus 2), and
+// none of it; dispose() aborts a "Fetch now" in flight, and
 // so does the dialog wrapper's Escape.
 describe("the status block, the content line and the notes", () => {
    const head = () => editor()!.querySelector<HTMLElement>(":scope > div.card-head")

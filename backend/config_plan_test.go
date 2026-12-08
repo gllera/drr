@@ -299,15 +299,15 @@ func TestProfileResorts(t *testing.T) {
 	}
 }
 
-// D204 (fix wave F2(b), ruling R28): "resort" mirrors what the
+// D204: "resort" mirrors what the
 // engine does to the tree's version (ctv), which is what makes the sorter
 // sort the window again, paid. A holder's sources move it only when its set
 // of tags and feed ids changes (setSources), and a branch only when its own
 // name, description, closed flag or tier does (UpdateCategory); a deleted
-// feed's claim goes with its row and moves nothing. So the spec's headline
+// feed's claim goes with its row and moves nothing. So the design's headline
 // edit, a claimed feed's URL changed and written in both places, lists no
 // paid note and applies; so do a claimed feed deleted with its source, and a
-// sub-branch whose path changes only because its parent was renamed (F4).
+// sub-branch whose path changes only because its parent was renamed.
 // A feed re-added on the URL a deleted feed held, while a branch claims it,
 // re-claims it in step 3, which moves ctv: the note is on the new feed. In
 // every case ctv moves, and the sorter is asked for a round, exactly when
@@ -630,7 +630,7 @@ func TestPlanRefusesInvalid(t *testing.T) {
 // profile ending in a line break is listed trimmed (validateProfile), a
 // feed's pipe with a padded step and a blank one as normalizeFeed stores it,
 // and a branch's padded description and unordered tags as storedBranch
-// writes them, which is what the store reads back (fix wave F10). Once
+// writes them, which is what the store reads back. Once
 // applied, the same text planned against the new base lists nothing: a
 // value the writers rewrite is not listed again on every plan.
 func TestPlanShowsStoredForm(t *testing.T) {

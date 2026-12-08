@@ -50,7 +50,7 @@ import (
 // replayCandidate is what a replay runs instead of the recording's own ingest
 // and pipe. Set false replays the recorded ones. Set, it resolves exactly as
 // drr_update_feed (and drr feed upd) with the same fields would apply it to
-// the recording's feed as drr.db holds it now (D176, replay I1): the
+// the recording's feed as drr.db holds it now (D176): the
 // feed's new recipe, own pipe and own ingest are the candidate's where set,
 // else the feed's (FeedRecipe, FeedPipe, FeedIngest), and the ingest and pipe
 // it runs are effectiveRecipe's over them, as the fetch after the update
@@ -316,7 +316,7 @@ func readabilityRequests(pipe []string) []readabilityRequest {
 // its pages with other request settings (ua, timeout) than the
 // recorded run's step at the same position: its n-th fetching #readability
 // against the recorded pipe's n-th, so a step moved by one put before it is
-// the same step (D176, replay M1). An exchange is recorded by method and URL
+// the same step (D176). An exchange is recorded by method and URL
 // alone, so its answer is the old request's: a timeout that a longer one would
 // not have hit, a refusal another ua might not have met. A step with no
 // recorded counterpart is not compared: what it reads is not recorded, or is
@@ -433,7 +433,7 @@ func checkCandidate(cand replayCandidate, feeds []replayFeed, recipes map[string
 // results follow the ingest's order; a GUID asked for that the recording does
 // not hold, or that the replayed ingest did not yield, closes the list with
 // an Err. A candidate whose ingest is not the recorded one ends every item
-// "not recorded: ingest ‹ingest›" with nothing run (replay I1); the recorded
+// "not recorded: ingest ‹ingest›" with nothing run; the recorded
 // ingest's input missing fails the whole replay (errors.Is
 // mod.ErrNotRecorded). recipes and transforms are the store's,
 // read by the caller; ai is "recorded" (or empty) or "live", which needs the
@@ -469,7 +469,7 @@ func replayFetch(ctx context.Context, rec *trace.Recording, fetchID int64, cand 
 	}
 	if eff.Ingest != rec.Ingest {
 		// The recording holds the output of the ingest its fetch ran, and
-		// nothing of another (replay I1): the candidate's items are unknown.
+		// nothing of another: the candidate's items are unknown.
 		return unreplayed(recorded, fetchID, want, map[uint32]bool{}, mod.NotRecorded("ingest "+eff.Ingest).Error()), nil
 	}
 
@@ -571,7 +571,7 @@ func replayItem(ctx context.Context, tape *replayTape, rec *trace.Recording, ri 
 	}
 	r := replayResult{GUID: i.GUID, Article: ri.Article, Unrecorded: acct.unrecorded, Reference: acct.referenced}
 	if acct.missing != "" {
-		// Ruling: a missing input ends the item, whatever a fail-open step
+		// A missing input ends the item, whatever a fail-open step
 		// made of the refusal.
 		r.Title, r.Err = ri.Title, mod.NotRecorded(acct.missing).Error()
 		return r, nil
@@ -591,7 +591,7 @@ func replayItem(ctx context.Context, tape *replayTape, rec *trace.Recording, ri 
 	}
 	// A page fetched after the recording, read past the part the recording
 	// holds or under other request settings, and an AI answer from the live
-	// engine, are no recorded input: nothing to compare (replay M1, M4).
+	// engine, are no recorded input: nothing to compare.
 	if compare && !acct.referenced && !acct.partial && !acct.otherwise && !acct.live {
 		same := r.Hash == ri.Hash && r.Dropped == ri.Dropped
 		r.Same = &same
@@ -735,7 +735,7 @@ func (t *replayTape) Shell(token string, input [32]byte) ([]byte, bool) {
 	return q.take().Body, true
 }
 
-// IngestStdout answers only the command the recording ran (Ruling 3): a
+// IngestStdout answers only the command the recording ran: a
 // candidate's other command is missing.
 func (t *replayTape) IngestStdout() ([]byte, bool) {
 	if t.ingest == nil || t.ingest.Key != t.command {
@@ -941,7 +941,7 @@ func (t *replayTape) end() tapeAccount {
 // (the tape's aiAnswer), applied through feedRewriter's settle, so a kept or
 // failed call leaves the same notes it left in the fetch. With no recorded
 // answer, live calls the engine (the API, the one request a replay may make)
-// and tells the tape (liveAnswer), so the item claims no Same (replay M4),
+// and tells the tape (liveAnswer), so the item claims no Same,
 // else the item's replay ends at the tape's Missing("ai ‹name›"). label is
 // what its logs name.
 type tapeRewriter struct {

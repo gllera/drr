@@ -175,7 +175,7 @@ func TestTracesStepScoresNoCoverage(t *testing.T) {
 	}
 }
 
-// D176 (recorder M3): replay scores its pages through scoreCoverage,
+// D176: replay scores its pages through scoreCoverage,
 // whose recover holds a panic. drr_replay's handler runs on the MCP library's
 // goroutine, which has no recover, so without it the process would end; with
 // it the article comes back without a coverage and the next call is answered.
@@ -348,7 +348,7 @@ func TestReplayAcceptsSecondReadability(t *testing.T) {
 	}
 }
 
-// I2's mismatch in reverse (D176): a recipe-only candidate runs under
+// The reverse of the mismatch above (D176): a recipe-only candidate runs under
 // the feed's own pipe, which drr_update_feed {recipe} keeps. On a feed with
 // its own ["#embed", "#enclosure", "#default"] the replayed pipe keeps both
 // steps over the recipe's, and on one whose own pipe leaves #default out the
@@ -429,7 +429,7 @@ func TestTracesReplayThenApplyRecipeKeepsTheOwnPipe(t *testing.T) {
 	}
 }
 
-// Replay I1 in the ThenApply family (D176): a recipe candidate
+// D176, in the ThenApply family: a recipe candidate
 // carries its ingest, or drops the feed's recipe's, exactly as
 // drr_update_feed {recipe} applies it, so the replayed ingest and pipe are
 // the applied ones. An ingest the recording did not run ends every item
@@ -630,7 +630,7 @@ func TestReplayThenApplyClears(t *testing.T) {
 	}
 }
 
-// Replay M6 (D176): an article's unrecorded list stops at 20 and the
+// D176: an article's unrecorded list stops at 20 and the
 // failed recordings at 50, each with a count of the rest.
 func TestReplayCaps(t *testing.T) {
 	var imgs strings.Builder

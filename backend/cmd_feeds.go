@@ -217,7 +217,7 @@ func validateTag(tag string) error {
 	if tag == "" {
 		return nil
 	}
-	// D218 B5: its own messages. normalizeGroupName's are written for
+	// D218: its own messages. normalizeGroupName's are written for
 	// an OPML import ("use -g to override tag") and mean nothing in the editor.
 	for seg := range strings.SplitSeq(tag, "/") {
 		switch {
@@ -257,7 +257,7 @@ type AddCmd struct {
 }
 
 func (o *AddCmd) Run() error {
-	if strings.TrimSpace(o.Title) == "" { // D218 B6
+	if strings.TrimSpace(o.Title) == "" { // D218
 		return fmt.Errorf("title is required")
 	}
 	if o.URL == "" {
@@ -642,7 +642,7 @@ func applyViews(ctx context.Context, db *DB, views []*feedView) error {
 		if v == nil {
 			return fmt.Errorf("feed #%d: null entry", i)
 		}
-		if strings.TrimSpace(v.Title) == "" { // D218 B6
+		if strings.TrimSpace(v.Title) == "" { // D218
 			return fmt.Errorf("feed #%d: title required", i)
 		}
 		if v.URL == "" {

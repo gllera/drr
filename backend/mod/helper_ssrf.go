@@ -17,7 +17,8 @@ import (
 // --allow-private-fetch flag / DRR_ALLOW_PRIVATE_FETCH env; main sets this from
 // the resolved global after parsing. Defaults false (guard on). The flag is
 // atomic because a dial that outlives its caller (a step's timeout returns
-// first) still reads it while the next test or reload writes it.
+// first) may still read it while tests set and restore it; production sets it
+// once, in main.
 var allowPrivateFetch atomic.Bool
 
 // AllowPrivateFetch reports whether the SSRF guard is disabled.

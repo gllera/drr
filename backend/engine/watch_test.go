@@ -242,7 +242,7 @@ func TestInsertTakesThePreMatchOfAnUnchangedRule(t *testing.T) {
 	requireClean(t, s)
 }
 
-// D77, Review Focus 3: a rule edited, added or removed between the pre-match
+// D77: a rule edited, added or removed between the pre-match
 // and the session is never decided by a stale verdict. The session matches
 // with the rules live in its transaction: the edited rule under its new spec
 // and the new rule now, the removed rule not at all, and the unchanged rule

@@ -1,6 +1,6 @@
 // The reader's module surfaces once the strangler is done (step-5 design §7.8,
 // §11): nav, the data facade, saved, route and pin-ui export none of the compat
-// shims wave 3 left behind, and keep what design §7.8 and decisions 5f-a/5f-b
+// shims an earlier refactor left behind, and keep what design §7.8 and decisions 5f-a/5f-b
 // kept. A runtime check over the real modules' namespaces, so a shim brought
 // back by a merge fails here even where nothing calls it (tsc only catches a
 // caller). Types and parameters are tsc's to check.

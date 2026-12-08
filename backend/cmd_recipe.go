@@ -255,7 +255,7 @@ func validatePipe(steps []string, allowDefault bool) error {
 			if !allowDefault {
 				return fmt.Errorf("%q is not valid inside the %q recipe (it is the default)", pipeDefault, defaultRecipeName)
 			}
-			// D218 B1: the fetch expands only the exact token
+			// D218: the fetch expands only the exact token
 			// (feed.go), so "#default x=1" would save and then fail every fetch.
 			if len(fields) > 1 {
 				return fmt.Errorf("%s takes no parameters", pipeDefault)

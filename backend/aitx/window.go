@@ -1,5 +1,5 @@
 // D159: window.go lays out the numbered window of articles a
-// digest reads (spec §5.3): the model answers with an article's number, and
+// digest reads (the digest design §5.3): the model answers with an article's number, and
 // drr resolves it here, so ids and links never come from the model.
 package aitx
 

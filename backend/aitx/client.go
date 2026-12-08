@@ -103,7 +103,7 @@ const (
 
 // ConfigFailure classifies an SDK call's error by the API's status, with
 // errors.As into the SDK's error type, or by its cause, never by its message
-// (spec §5.1, D136): 402 (billing) and 404 join spec §5.1's 401 and 403, and
+// (the AI-transforms design §5.1, D136): 402 (billing) and 404 join the AI-transforms design §5.1's 401 and 403, and
 // a transport failure no retry mends joins them. The sorter stops its round
 // on one and the Engine stops for good (D140); every other failure is
 // NotConfig, for the caller to split.

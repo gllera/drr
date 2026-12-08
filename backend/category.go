@@ -19,10 +19,10 @@ import (
 // API (backend/CLAUDE.md's invariants).
 
 // sortExcerptChars is how much of an article's plain text the model sees
-// (spec §4: the spike measured about 300 characters).
+// (the categories design §4: the spike measured about 300 characters).
 const sortExcerptChars = 300
 
-// sortArticles is what the model sees of each id (spec §4), in ids' order:
+// sortArticles is what the model sees of each id (the categories design §4), in ids' order:
 // the article's title, its feed's title and tag, and the first
 // sortExcerptChars characters of its plain text. An id whose article is gone
 // is left out. It decodes each body, so it runs in a read session, never in a

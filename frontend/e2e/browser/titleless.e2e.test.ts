@@ -170,7 +170,7 @@ describe("browser: titleless feeds (reader hides the duplicate heading)", () => 
       }
    })
 
-   // Review focus 2 (D97): an article's last line scrolls fully clear of the
+   // D97: an article's last line scrolls fully clear of the
    // floating capsules — on the phone, where the window scrolls the reader
    // under the whole row (back · lane · Next), and in split, under the
    // reading group. The wall is taller than either viewport, so its end is

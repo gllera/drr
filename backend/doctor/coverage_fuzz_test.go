@@ -7,8 +7,8 @@ import "testing"
 // parse and go-readability's extraction, on drr serve's goroutines, behind
 // one recover (the main package's scoreCoverage) that no real input is known
 // to reach: this target is what looks for one. A score it gives is a share in
-// (0, 1] over a span of words. Its seeds are replay I3's probe shapes and
-// replay M3's charset pages.
+// (0, 1] over a span of words. Its seeds are the probe shapes and the
+// charset pages of D176's replay.
 func FuzzCoverageOf(f *testing.F) {
 	for _, c := range coverageShapes() {
 		f.Add([]byte(c.page), "text/html; charset=utf-8", covLink, c.stored)

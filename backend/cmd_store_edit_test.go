@@ -173,7 +173,7 @@ func TestStoreEditNoChange(t *testing.T) {
 	wantNoEditFiles(t, tmp)
 }
 
-// Review Focus 2: an editor that saves CRLF line endings, a byte-order mark
+// An editor that saves CRLF line endings, a byte-order mark
 // and no final line break saves no change. The comparison is of the parsed
 // documents, never of the bytes.
 func TestStoreEditNoiseIsNoChange(t *testing.T) {
@@ -235,7 +235,7 @@ func TestStoreEditAppliesOnYes(t *testing.T) {
 	wantNoEditFiles(t, tmp)
 }
 
-// D204 (fix wave F6): the base is beside the file, 0600, from the
+// D204: the base is beside the file, 0600, from the
 // moment the editor opens it, and the file's path is printed once, before
 // the first question: an edit killed at a prompt (Ctrl-C), which runs no
 // quit, leaves a pair --resume merges, at a path the operator was shown.
@@ -412,7 +412,7 @@ func TestStoreEditWarnsWhenRemovalFails(t *testing.T) {
 		t.Fatalf("Run = %v, output:\n%s\nwant no changes", err, out)
 	}
 	path := keptFile(t, tmp)
-	// The base, beside the file since it was opened (fix wave F6), too.
+	// The base, beside the file since it was opened, too.
 	lines := strings.Split(strings.TrimSuffix(errOut.String(), "\n"), "\n")
 	for i, p := range []string{path, path + ".base"} {
 		want := "drr store edit: warning: " + p + " was not removed and may hold tokens: "
@@ -422,7 +422,7 @@ func TestStoreEditWarnsWhenRemovalFails(t *testing.T) {
 	}
 }
 
-// D204 (fix wave F5): a branch deletion cut partway leaves the
+// D204: a branch deletion cut partway leaves the
 // branch out of the document with hits left; after "not applied:" the edit
 // says how to finish it.
 func TestStoreEditCutBranchDeletion(t *testing.T) {
@@ -468,7 +468,7 @@ func TestStoreEditErrorReopens(t *testing.T) {
 			{"path: AI/Agents", 1, `category 1 "AI/Agents": feed 1 "Beta" now has URL not-a-url: write it in this branch's feeds too (sources name feeds by URL)`},
 			{"url: not-a-url", 0, `feed 1 "Beta": invalid url "not-a-url"`},
 		}},
-		// Fix wave F7: the merge refuses an id listed twice, at the second
+		// The merge refuses an id listed twice, at the second
 		// entry's line.
 		{"an id twice", sedIn(`/^feeds:$/,$ s/^  - id: 1$/  - id: 0/`), []wantErr{
 			{"title: Beta", 1, `feed 0 "Beta": id 0 is listed twice`},
@@ -544,7 +544,7 @@ func TestStoreEditConflictNoYes(t *testing.T) {
 		t.Errorf("above the conflicting tag: %q", above)
 	}
 	// The base beside the merged text, while the editor ran, is the store
-	// as read for the merge (fix wave F6): the two are a pair on disk.
+	// as read for the merge: the two are a pair on disk.
 	if b, err := decodeEditDoc([]byte(readFile(t, filepath.Join(dir, "base2")))); err != nil || docJSON(t, b) != docJSON(t, &store) {
 		t.Errorf("the base beside the merged text (%v):\n%s\nwant the store's:\n%s", err, readFile(t, filepath.Join(dir, "base2")), docJSON(t, &store))
 	}
@@ -554,7 +554,7 @@ func TestStoreEditConflictNoYes(t *testing.T) {
 	}
 }
 
-// Review Focus 5: an editor that fails (vim's :cq) or deletes the file
+// An editor that fails (vim's :cq) or deletes the file
 // writes nothing, prints the path and exits non-zero; a failed editor's text
 // is kept with its base.
 func TestStoreEditEditorFails(t *testing.T) {

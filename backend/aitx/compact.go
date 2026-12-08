@@ -1,5 +1,5 @@
 // D140: compact.go turns article HTML into the compact text the model
-// reads, with links and images as ids (spec §5.2), and code blocks with their
+// reads, with links and images as ids (the AI-transforms design §5.2), and code blocks with their
 // lines for a summary (D156).
 package aitx
 
@@ -17,7 +17,7 @@ import (
 )
 
 // ErrTooLarge reports a compact article over the caller's byte cap; the article
-// is not sent (spec §5.2, never truncated silently).
+// is not sent (the AI-transforms design §5.2, never truncated silently).
 var ErrTooLarge = errors.New("aitx: compact article over the size cap")
 
 // Doc is an article in compact form. Text is what the model reads: the title,

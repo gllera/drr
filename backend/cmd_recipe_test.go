@@ -197,7 +197,7 @@ func TestValidatePipeChecksParameters(t *testing.T) {
 	}
 }
 
-// #default takes no parameters (D218 B1): the save check read only a
+// #default takes no parameters (D218): the save check read only a
 // step's first word, while the fetch expands the exact token, so
 // '#default x=1' saved and then failed every fetch of the feed.
 func TestValidatePipeDefaultTakesNoParameters(t *testing.T) {

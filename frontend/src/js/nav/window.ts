@@ -536,7 +536,7 @@ class OrderedWindow implements LaneView {
 
    // A page answered after the view's signal aborted is never absorbed: its
    // query was superseded, and an answer can outrun the abort — the boot's
-   // memoized request carries no signal (Review Focus 3, D88). It rejects with
+   // memoized request carries no signal (D88). It rejects with
    // the abort's reason. nav turns a rejection of a landing whose lane a newer
    // entry replaced into SupersededLanding (nav.ts ofLanding), which app's
    // guard drops; a background page's (ensureMargin, pageNewer) is caught.

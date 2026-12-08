@@ -32,7 +32,7 @@
 // parsed as markup. A successful apply ends in overview.mutated() through the
 // kit's settle; this module writes no model atom.
 //
-// Nothing leaves edited text without asking (ruling R26). The editor's leave
+// Nothing leaves edited text without asking. The editor's leave
 // check is asked before its host goes (D206: the Settings page
 // asks it before every move, and shows the page again and asks when the
 // browser closes it on its own). It writes an open value back first, so the
@@ -131,7 +131,7 @@ const CONFLICT_NOTE = /^ *# conflict: /m
 
 // The editor drawn into a host, as its owner sees it.
 export interface ConfigEditor {
-   // Asked before the host goes (R26): false at once while an Apply is in
+   // Asked before the host goes: false at once while an Apply is in
    // flight; else, an open value written back first, true at once while
    // nothing would be lost, and while the text is edited the question "Discard
    // your changes?" in the host, answered by the operator (Keep editing:
@@ -221,7 +221,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    // Above both panes: the deletions an apply ran before the store moved,
    // until the next review or apply.
    const deletedLine = h("p", { class: "srr-config-deleted", role: "status", hidden: true })
-   // The leave check's question, above both panes too (R26).
+   // The leave check's question, above both panes too.
    const keepBtn = h("button", { class: "btn" }, "Keep editing")
    const discardBtn = h("button", { class: "btn danger" }, "Discard")
    const discardBar = h(
@@ -363,7 +363,7 @@ export function drawConfig(host: HTMLElement, opened: string, o: ConfigEditorOpt
    // A reload, a closed tab or a navigation away would lose the edited text,
    // or the outcome of an Apply in flight (the apply itself runs on, on the
    // server): while the editor is on the page with either, the browser asks
-   // first (fix wave F3). The guard goes once the text is discarded or
+   // first. The guard goes once the text is discarded or
    // applied, or the host goes (dispose); a host the page tore down guards
    // nothing and removes it here.
    function onBeforeUnload(e: BeforeUnloadEvent): void {

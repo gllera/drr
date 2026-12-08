@@ -108,7 +108,7 @@ func TestFNV32MatchesFNVBasis(t *testing.T) {
 // false, window → the zero fingerprint, oldestDay → none, load, stamp and
 // setWindow → no-op. The fetch tests build fetchRun{…}
 // literals with no pool, so an unconditional run.seen.has(...) would nil-panic
-// every existing feed test (plan §5 B1, T10).
+// every existing feed test (the seen-pool plan's nil-safety case).
 func TestSeenPoolNilSafe(t *testing.T) {
 	var p *seenPool
 	if p.has(1, 2) {

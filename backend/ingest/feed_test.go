@@ -790,7 +790,7 @@ func TestParseNamedTimezoneNotTreatedAsUTC(t *testing.T) {
 }
 
 func TestParseRawHTMLMixedContent(t *testing.T) {
-	// B1: inner-element text in raw-HTML feed fields must be preserved.
+	// Inner-element text in raw-HTML feed fields must be preserved.
 	// <description>Hello <b>world</b> foo</description> is a mixed-content
 	// element: "Hello " is CharData, <b> is a child StartElement whose CharData
 	// "world" was previously stashed in f.Chld and never folded back into f.Txt.

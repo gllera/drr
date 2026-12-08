@@ -64,7 +64,7 @@ func sanitizeGap(steps []string, isDefault bool) string {
 		case !strings.HasPrefix(name, "#"):
 			return fmt.Sprintf("external step %q runs after %s, so what it writes is stored unsanitized", s, after)
 		case name == "#ai":
-			// D218 B7: #ai fetches no page; what it writes is the card.
+			// D218: #ai fetches no page; what it writes is the card.
 			return fmt.Sprintf("%s runs after %s, so what it writes is stored unsanitized", name, after)
 		case mod.RemoteMarkup(name):
 			return fmt.Sprintf("%s runs after %s, so the page it fetches is stored unsanitized", name, after)

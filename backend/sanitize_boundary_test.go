@@ -52,7 +52,7 @@ func TestSanitizeGap(t *testing.T) {
 	}
 }
 
-// The ruling on H14's first item: WARN, never refuse. The browser suite's
+// The rule for a post-sanitize step: WARN, never refuse. The browser suite's
 // attack corpus adds a `-p "#minify"` feed so the reader's own sanitizer meets
 // raw markup, and a post-sanitize external step is a legitimate pipe.
 func TestValidatePipeAcceptsSanitizerGaps(t *testing.T) {
@@ -226,7 +226,7 @@ func TestSanitizeGapWarnsForAI(t *testing.T) {
 }
 
 // #ai fetches no page: its reason says what it writes is stored unsanitized,
-// while #readability's stays about the page it fetches (D218 B7).
+// while #readability's stays about the page it fetches (D218).
 func TestSanitizeGapReasonByStep(t *testing.T) {
 	got := sanitizeGap([]string{"#sanitize", "#ai name=x"}, false)
 	if want := "#ai runs after #sanitize, so what it writes is stored unsanitized"; got != want {

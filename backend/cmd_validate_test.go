@@ -11,7 +11,7 @@ func TestValidateTagRejectsNumeric(t *testing.T) {
 			t.Errorf("validateTag(%q) = %v, want nil", ok, err)
 		}
 	}
-	// "tech-2024" now rejected: dash → underscore on OPML import (B2).
+	// "tech-2024" now rejected: dash → underscore on OPML import.
 	for _, bad := range []string{"2024", "5", "007", "tech-2024"} {
 		if err := validateTag(bad); err == nil {
 			t.Errorf("validateTag(%q) = nil, want error (numeric-only or would be mutated by import)", bad)
@@ -36,7 +36,7 @@ func TestValidatePipe(t *testing.T) {
 	}
 }
 
-// validateTag gives its own messages (D218 B5): they used to wrap
+// validateTag gives its own messages (D218): they used to wrap
 // normalizeGroupName's, which tell an OPML importer to "use -g".
 func TestValidateTagMessages(t *testing.T) {
 	for _, tc := range []struct{ tag, want string }{

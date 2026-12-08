@@ -1,6 +1,6 @@
 package main
 
-// The classifier's tests (D136, spec §5.1): a real HTTP exchange
+// The classifier's tests (D136, the categories design §5.1): a real HTTP exchange
 // with an httptest.Server that answers like the Messages API, never the real
 // API. fakeMessages and its replies are shared with the sorting rounds' tests.
 
@@ -141,7 +141,7 @@ func newTestClassifier(t *testing.T, f categorizeFlags) *classifier {
 }
 
 // testCategoryTree is an invented tree, depth first as Tx.Categories orders
-// it, with a "home" under two parents (Review Focus 2), descriptions that
+// it, with a "home" under two parents, descriptions that
 // carry line breaks, and a branch without a description.
 func testCategoryTree() []engine.Category {
 	return []engine.Category{
@@ -406,7 +406,7 @@ func TestClassifyRequest(t *testing.T) {
 		got, _ := jsonEncode(format["schema"])
 		t.Fatalf("schema = %s", got)
 	}
-	// Review Focus 2: both homes are distinct paths in the enum.
+	// Both homes are distinct paths in the enum.
 	for _, p := range []string{"offers/home", "automations/home"} {
 		if !strings.Contains(string(r.body), `"`+p+`"`) {
 			t.Errorf("the request does not offer %q", p)
@@ -558,7 +558,7 @@ func TestClassifyMakesNoCallWithoutWork(t *testing.T) {
 }
 
 // TestClassifyFailures pins the three classes of a failed call by status
-// and cause, never by message (spec §5.1, D136): a configuration
+// and cause, never by message (the categories design §5.1, D136): a configuration
 // error (401, 402, 403, 404) stops sorting; a temporary one (408, 409, 429,
 // 5xx with 529, a dropped connection or body, the call's own timeout), after
 // the SDK's retries, ends a round like an outage and never counts against an

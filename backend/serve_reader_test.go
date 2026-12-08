@@ -275,10 +275,10 @@ func TestStateETagAnd304(t *testing.T) {
 	}
 }
 
-// The state's ETag carries whether this process sorts (D136,
-// ruling R30): csort is in the body, so a restart that adds or removes the
-// key file over the same store answers a reader holding the other tag in
-// full, with the new csort, instead of a 304 that keeps the old one.
+// The state's ETag carries whether this process sorts (D136): csort is in
+// the body, so a restart that adds or removes the key file over the same
+// store answers a reader holding the other tag in full, with the new csort,
+// instead of a 304 that keeps the old one.
 func TestStateETagCarriesCsort(t *testing.T) {
 	setupTestDB(t)
 	inst := storeInstance(t)
@@ -302,8 +302,8 @@ func TestStateETagCarriesCsort(t *testing.T) {
 
 // TestProcStateReachesTheETagAndTheBody: every field of procState, the
 // process's part of the state, moves both the ETag's process part and the
-// body, so a field added to it cannot reach one and miss the other (ruling
-// R30). The zero value and Sorting keep R30's spelling, .0 and .1.
+// body, so a field added to it cannot reach one and miss the other.
+// The zero value and Sorting keep the spelling .0 and .1.
 func TestProcStateReachesTheETagAndTheBody(t *testing.T) {
 	body := func(p procState) string {
 		t.Helper()
@@ -315,7 +315,7 @@ func TestProcStateReachesTheETagAndTheBody(t *testing.T) {
 	}
 	var zero procState
 	if got, sorting := zero.etagPart(), (procState{Sorting: true}).etagPart(); got != ".0" || sorting != ".1" {
-		t.Fatalf("etagPart = %q without a sorter, %q with one; want R30's .0 and .1", got, sorting)
+		t.Fatalf("etagPart = %q without a sorter, %q with one; want .0 and .1", got, sorting)
 	}
 	rt := reflect.TypeFor[procState]()
 	for i := range rt.NumField() {

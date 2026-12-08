@@ -70,7 +70,7 @@ func TestTraceReplayAllListsChanges(t *testing.T) {
 	}
 }
 
-// D176 (the final review's case): `drr trace replay --all -r toolbox`,
+// D176: `drr trace replay --all -r toolbox`,
 // a recipe whose ingest is a command, over the recordings of a live #feed feed
 // and of a feed since deleted. The recipe's ingest applies to both, as for any
 // feed, so every item is not recorded: the deleted feed's RSS items do not

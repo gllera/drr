@@ -15,7 +15,7 @@ import (
 var dayUsageMu sync.Mutex
 
 // syncSummaryUsage adds the engine's unflushed tokens to the store's day and
-// sets the engine's day to the store's total (D158, spec §5.6). A
+// sets the engine's day to the store's total (D158, the batch-summaries design §5.6). A
 // failed write WARNs and costs those tokens their persistence, not their
 // place in the in-memory count. A nil eng does nothing. Calls are serialized
 // (dayUsageMu); none runs inside a session.

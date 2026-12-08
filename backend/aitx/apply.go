@@ -1,5 +1,5 @@
 // D140: apply.go checks a model's answer against the declared fields and
-// renders it (spec §5.3); a code value is checked exactly, and a summary
+// renders it (the AI-transforms design §5.3); a code value is checked exactly, and a summary
 // drops a value that fails its check instead of the answer (D156).
 package aitx
 
@@ -51,7 +51,7 @@ type Card struct {
 // answer that renders to nothing is the failure "empty", never a blank body.
 //
 // A rewrite fails on any value that fails its check (D140). A summary
-// (D156, spec §4.3) loses only that value: one that fails its link,
+// (D156, the AI-transforms design §4.3) loses only that value: one that fails its link,
 // image, verbatim or code check is nulled when optional, and takes its list
 // item with it when required, as a blank required text in an item does
 // (D157, emptiness on text); only a required top-level value that

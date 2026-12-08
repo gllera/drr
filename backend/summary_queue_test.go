@@ -244,7 +244,7 @@ func TestLiveCycleSavesSummaryUsage(t *testing.T) {
 }
 
 // A preview that summarizes saves its tokens, and one in a process whose store
-// is already at the cap makes no call (spec §5.6).
+// is already at the cap makes no call (the batch-summaries design §5.6).
 func TestPreviewSyncsSummaryUsage(t *testing.T) {
 	setupTestDB(t)
 	allowLoopback(t)

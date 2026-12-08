@@ -272,7 +272,7 @@ func TestCoverageCharsetFromMeta(t *testing.T) {
 }
 
 // storyPara is paragraph n of a probe story, about words words long, every
-// sentence distinct (replay I3's probe shapes).
+// sentence distinct (D176's probe shapes).
 func storyPara(n, words int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Paragraph %d opens the point it makes.", n)
@@ -289,7 +289,7 @@ type coverageShape struct {
 	min, max           float64
 }
 
-// coverageShapes are replay I3's probe shapes, the pages the container
+// coverageShapes are D176's probe shapes, the pages the container
 // heuristic scored far off both ways; stored is the first 2 of 10 paragraphs
 // unless the case says otherwise. FuzzCoverageOf seeds from them too.
 func coverageShapes() []coverageShape {
@@ -339,8 +339,7 @@ func coverageShapes() []coverageShape {
 	}
 }
 
-// The story is readability's extraction of the page (D176, replay
-// I3), whatever its layout.
+// The story is readability's extraction of the page (D176), whatever its layout.
 func TestCoverageShapes(t *testing.T) {
 	for _, c := range coverageShapes() {
 		cov, ok := CoverageOf([]byte(c.page), "text/html; charset=utf-8", covLink, c.stored)
@@ -385,7 +384,7 @@ func TestCoverageNothingExtractedHeldTakesThePlainSpan(t *testing.T) {
 }
 
 // m3Story is a story whose every sentence has a non-ASCII letter, so a page
-// of it read in the wrong charset holds none of them (replay M3).
+// of it read in the wrong charset holds none of them.
 const m3Story = `<p>El Banco de España publicó el miércoles un informe sobre la evolución de los depósitos en otoño.</p>` +
 	`<p>Según el documento, la rentabilidad media subió por tercer mes consecutivo en casi todas las entidades.</p>`
 
@@ -396,7 +395,7 @@ func m3Page(meta string) []byte {
 
 // A UTF-8 page served under a Latin-1 header (a common server default): the
 // header gives way, as a meta naming Latin-1 does, since the bytes contradict
-// both (D176, replay M3; D188), as #readability reads it. A page
+// both (D176; D188), as #readability reads it. A page
 // whose bytes are not UTF-8 keeps the header's reading (mod.ParsePage's
 // rule, TestParsePageLatin1HeaderGivesWayToUTF8).
 func TestCoverageMetaUTF8UnderLatin1Header(t *testing.T) {

@@ -730,7 +730,7 @@ describe("browser: split pane width + visibility", () => {
       expect(parseFloat(pad)).toBeGreaterThan(60)
    })
 
-   // Review focus 2: the pane's last row — and the end-of-wire marker under it,
+   // The pane's last row — and the end-of-wire marker under it,
    // the list's lowest paint — scrolls fully clear of the pane's own capsules.
    // Scrolled to the end, the controls are full size again (the last stretch
    // restores them), so this is the band at its tallest. Without the pane's
@@ -783,7 +783,7 @@ describe("browser: split pane width + visibility", () => {
       expect(walk, `Read after the lane (${walk.join(" → ")})`).toContain("read")
    })
 
-   // Review focus 2 on the phone: the window scrolls the list, and its last row
+   // On the phone, the window scrolls the list, and its last row
    // and the end-of-wire marker under it clear the capsules floating over it.
    it("last row clears the capsules: the phone list, scrolled to its end", async () => {
       const last = await scrollToEnd(page, "window")

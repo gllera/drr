@@ -117,8 +117,7 @@ function release(token: number): void {
 // BUSY_STUCK_MS never reaches its finally, so acquire()'s stale reclaim clears
 // every hold taken before the mutex went stale. A depth count could only leak
 // there, stranding `rendering` true and silencing every effect that waits it
-// out (the self-heal the Layout plan's render generation gave guard(), L20,
-// kept for every holder).
+// out (the self-heal guard()'s render generation gave, kept for every holder).
 const renderingHolds = new Map<symbol, number>() // hold → Date.now() when taken
 function beginRendering(): symbol {
    const hold = Symbol("rendering")

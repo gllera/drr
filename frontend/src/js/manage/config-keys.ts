@@ -20,8 +20,7 @@
 //     list, the line left at one level less, the dash gone. At a folded line's end the new line
 //     goes after its hidden lines, as its next sibling (its indentation, its dash), and the line
 //     folds again. The end row (the empty row under a hidden last line) is a line after the text:
-//     Enter starts one more, as the box's own line break does there. Inside a line (the ruling of
-//     D216), Enter splits it, replacing a selection: the moved text goes on a new line
+//     Enter starts one more, as the box's own line break does there. Inside a line (D216), Enter splits it, replacing a selection: the moved text goes on a new line
 //     at the indentation before the caret, no dash continued and no block opened.
 //   - Tab. A selection over more than one line, or over a whole line, indents each line it touches
 //     by 2 spaces (a blank one gains nothing); its start at a line's start stays there, so the

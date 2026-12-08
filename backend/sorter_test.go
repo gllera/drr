@@ -508,7 +508,7 @@ func TestRoundIgnoresOlderThanTheWindow(t *testing.T) {
 	wantSorted(t, 4, 3)
 }
 
-// Review Focus 4: a key configured but an empty tree makes no API call and
+// A key configured but an empty tree makes no API call and
 // marks nothing sorted, so the first branch added gets the week sorted.
 func TestRoundWithEmptyTreeMakesNoCall(t *testing.T) {
 	sortFixture(t, 3)
@@ -598,7 +598,7 @@ func TestRoundIsolatesABadArticle(t *testing.T) {
 
 // A failure the batch could cause (here a 400 on every call, which no SDK
 // retry repeats) is isolated, and both halves failing too is an outage: the
-// round stops and marks nothing (spec §4).
+// round stops and marks nothing (the categories design §4).
 func TestRoundTreatsBothHalvesFailingAsOutage(t *testing.T) {
 	sortFixture(t, 4, "offers")
 	fake := newFakeMessages(t, replyAPIError(http.StatusBadRequest, "invalid_request_error", "bad request"))
@@ -1181,7 +1181,7 @@ func TestTitlelessArticleIsSentWithText(t *testing.T) {
 }
 
 // The serving process's fetch cycles kick the sorter at their end, so a
-// cycle's articles reach their lanes after one round (spec §5.2).
+// cycle's articles reach their lanes after one round (the categories design §5.2).
 func TestRunFetchKicksTheSorter(t *testing.T) {
 	db, _ := setupTestDB(t)
 	allowLoopback(t)
@@ -1350,7 +1350,7 @@ func TestRoundTwoBadArticlesDoNotStall(t *testing.T) {
 	}
 }
 
-// R4: the state's csort says whether this process sorts (D136).
+// The state's csort says whether this process sorts (D136).
 func TestStateCarriesCsortWithASorter(t *testing.T) {
 	setupTestDB(t)
 	setProcSorter(t, newTestSorter(t, "http://127.0.0.1:1", 10))
@@ -1364,7 +1364,7 @@ func TestStateCarriesCsortWithASorter(t *testing.T) {
 	}
 }
 
-// Ruling R19: a round needs room for its probe and a split's two calls, so
+// A round needs room for its probe and a split's two calls, so
 // the budget is at least 3; with less, a bad article's batch-mates would wait
 // unsplit for as long as articles keep arriving, and every round would report
 // success (D136).
@@ -1393,7 +1393,7 @@ func TestNewSorterRefusesABudgetBelowThree(t *testing.T) {
 // and each round splits the failing group once more and sorts its good
 // half, so half the batch is sorted in the first round, three quarters by
 // the second, and all of it by the time the bad article is found alone
-// (D136, ruling R19).
+// (D136).
 func TestRoundIsolatesWithTheSmallestBudget(t *testing.T) {
 	const x = 95
 	f, _ := sortFixture(t, 100, "offers")
@@ -1442,7 +1442,7 @@ func TestRoundIsolatesWithTheSmallestBudget(t *testing.T) {
 
 // An article the answer leaves out is no failure: it is counted a miss and
 // batched with the others again (no call of its own), and three answers
-// without it make it unsortable, with one WARN naming it (spec §4).
+// without it make it unsortable, with one WARN naming it (the categories design §4).
 func TestRoundCountsAnArticleLeftOutOfTheAnswer(t *testing.T) {
 	const x = 1
 	f, br := sortFixture(t, 3, "offers")
@@ -1482,7 +1482,7 @@ func TestRoundCountsAnArticleLeftOutOfTheAnswer(t *testing.T) {
 	}
 }
 
-// run logs a failed round once, whatever its calls (spec §4), and a
+// run logs a failed round once, whatever its calls (the categories design §4), and a
 // configuration error once, after which kicks do nothing.
 func TestRunWarnsOncePerFailedRound(t *testing.T) {
 	for _, c := range []struct {
@@ -1623,7 +1623,7 @@ func TestKickSorterNeverBlocks(t *testing.T) {
 
 // serve builds its sorter before the store opens, as it reads the MCP token
 // (D91): a bad key file or budget fails the start before drr.db is created
-// or anything listens (D136, rulings R13 and R19).
+// or anything listens (D136).
 func TestServeRefusesABadCategorizeConfigBeforeTheStore(t *testing.T) {
 	cases := []struct {
 		name string
@@ -2208,7 +2208,7 @@ func TestSortCarriedGroupIsRepartitionedByScope(t *testing.T) {
 	}
 }
 
-// D137 (ruling R1: in this file, through CategorySortCmd): `drr
+// D137 (in this file, through CategorySortCmd): `drr
 // category sort --again` sorts by scope as a round does. Its budget leaves
 // part of each plan's batches unsent, and the scopes' batches interleave in
 // id, so the run's cursor must still send every callable article exactly
@@ -2357,7 +2357,7 @@ func storeSettings(t *testing.T) engine.Settings {
 	return st
 }
 
-// D137 (review R5): articles placed by code are written in sessions
+// D137: articles placed by code are written in sessions
 // of at most sortBatch verdicts, ascending by id, so no placement holds the
 // write lock longer than a call's write does, however large --calls is. 250
 // leaf-scoped articles take three sessions, each moving gen once. ApplySorts
@@ -3124,7 +3124,7 @@ func TestClosedBranchNeverOfferedToOthers(t *testing.T) {
 	}
 }
 
-// D141 (review focus 1): a scope whose subtree holds a closed
+// D141: a scope whose subtree holds a closed
 // branch never offers it, though that branch claims sources of its own and
 // has children. With no other child, the scope's articles are placed at the
 // scope by code, with no call; once it has an open child, their call offers
@@ -3187,7 +3187,7 @@ func TestClosedDescendantHiddenFromAncestorScope(t *testing.T) {
 	}
 }
 
-// D141 (review focus 2): a scope inside a closed branch, here a
+// D141: a scope inside a closed branch, here a
 // feed offers/clothes claims under closed offers, sees its own subtree:
 // offers' closure fences others out, never its own.
 func TestScopeInsideClosedBranchSeesItsSubtree(t *testing.T) {
@@ -3220,7 +3220,7 @@ func TestScopeInsideClosedBranchSeesItsSubtree(t *testing.T) {
 	}
 }
 
-// D141 (review focus 3, the anti-goal): closing a branch is a tree
+// D141: closing a branch is a tree
 // edit, so the window's claimed articles are sorted again, and a
 // tree-claimed article that sat in it leaves it: the whole tree's call no
 // longer offers it, and the stand-in, which picks offers whenever it is
@@ -3275,7 +3275,7 @@ func TestClosingABranchMovesOthersOut(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D141 (review focus 4): when every top-level branch is closed, a
+// D141: when every top-level branch is closed, a
 // tree-claimed article's whole-tree call would offer nothing, so it is
 // placed on No category by code: no request, sorted, and counted there.
 func TestAllTopLevelClosedPlacesOnNoCategory(t *testing.T) {

@@ -131,7 +131,7 @@ describe("the view", () => {
       expect(hint(2)!.querySelector(".srr-config-fold-name")!.textContent).toBe("x".repeat(79) + "…")
    })
 
-   // Final review I3 (D209): the margin and the overlay are aria-hidden, so a screen
+   // D209: the margin and the overlay are aria-hidden, so a screen
    // reader learns that lines are hidden, and the keys, from the box's description.
    it("the box is described by a visually hidden note on the folding and its keys, one id per editor", () => {
       const id = ed.box.getAttribute("aria-describedby")!
@@ -363,7 +363,7 @@ describe("editing through folds", () => {
       inv()
    })
 
-   // The controller's rule (D209, extending spec §4): a word or line deletion from a
+   // D209, extending the folding design §4: a word or line deletion from a
    // collapsed caret never crosses a fold. The browser's range is unknown at beforeinput (a
    // textarea's getTargetRanges() is empty), so the input is undone from the model instead.
    for (const cancelable of [true, false]) {
@@ -403,7 +403,7 @@ describe("editing through folds", () => {
       })
    }
 
-   // Final review I1 (D209): an input from a collapsed caret never removes a hidden run,
+   // D209: an input from a collapsed caret never removes a hidden run,
    // whatever its inputType. Nothing is applied or recorded: the box is rendered back from the model,
    // the caret stays, and the crossed fold opens. typedBefore leaves one step in the history, so a
    // single undo after the refused input proves it recorded nothing.
@@ -726,7 +726,7 @@ describe("undo and redo", () => {
       inv()
    })
 
-   // Final review M8 (D209): on macOS Ctrl+Y is the text system's yank, so it is redo off
+   // D209: on macOS Ctrl+Y is the text system's yank, so it is redo off
    // macOS only; Cmd+Shift+Z redoes there.
    it("Ctrl+Y redoes off macOS only; on a Mac it is left to the browser, and Cmd+Shift+Z redoes", () => {
       caret(rowEnd(3))
@@ -780,7 +780,7 @@ describe("the error anchor", () => {
       inv()
    })
 
-   // Final review M7 (D209): the line's start is in view, whatever the sideways scroll.
+   // D209: the line's start is in view, whatever the sideways scroll.
    it("scrolls back to the line's start: the horizontal scroll goes to 0", () => {
       ed.box.scrollLeft = 50
       ed.anchor(39)(true)
@@ -921,7 +921,7 @@ describe("layout", () => {
       inv()
    })
 
-   // Final review I2 (D209, spec §3 "the box does not jump"): a fold operation keeps
+   // D209 (the folding design §3, "the box does not jump"): a fold operation keeps
    // the document line on top of the view, not the pixel scroll.
    // The document line (1-based) of the row on top of the view, read through the margin.
    const topLine = (): number => {
@@ -1137,7 +1137,7 @@ describe("layout", () => {
       inv()
    })
 
-   // Final review M5 (D209): a browser's find may scroll the margin or the overlay; each
+   // D209: a browser's find may scroll the margin or the overlay; each
    // placement puts them back.
    it("keeps the margin and the overlay unscrolled", () => {
       const margin = ed.el.querySelector<HTMLElement>(".srr-config-margin")!
@@ -1157,7 +1157,7 @@ describe("layout", () => {
       expect(overlay.scrollTop).toBe(0)
    })
 
-   // Final review M4 (D209): a hidden box (the edit pane during a Review) draws no row,
+   // D209: a hidden box (the edit pane during a Review) draws no row,
    // where it used to draw every one; the ResizeObserver redraws when the box gets its size back.
    it("draws no row while the box has no height under a ResizeObserver, and redraws at its size", () => {
       let resized = (): void => {}
@@ -1398,7 +1398,7 @@ describe("the hooks (D214)", () => {
       inv()
    })
 
-   // Review I2 (D216): apply also opens a fold whose region no longer ends where its run
+   // D216: apply also opens a fold whose region no longer ends where its run
    // did, here Tab pulling the line after a blank into it; the undo closes it again.
    it("edit's undo closes a fold the change opened past its run", () => {
       const t = "a:\n  x: 1\n\nb: 2\n"

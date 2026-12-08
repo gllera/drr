@@ -1,7 +1,7 @@
 // @vitest-environment node
 // The 3-letter rule's shared vectors: backend/engine/testdata/search-vectors.json
 // is the table the Go side (engine.TestBuildMatchVectors) checks BuildMatch
-// against (spec §4.3; step-3 design §8, Review Focus #6; D68 fixes its shape).
+// against (spec §4.3; step-3 design §8; D68 fixes its shape).
 // A row whose match is null is a query the server refuses with a 400, which the
 // reader must never send. A match ending in `*` is one whose last word the index
 // matches as a prefix, which is the word the list highlights as a prefix. The

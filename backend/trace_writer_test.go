@@ -154,8 +154,7 @@ func TestSamplingKeepsAboutOnePerDay(t *testing.T) {
 	f := newTW(t)
 	// 10 feeds the file covers for the week (each feed's first fetch 10 days
 	// old), each with 600 items in it over the week, about 100 a day: a day's
-	// 100 more, in fetches of 10, draw 7/(600+n) each, about one a feed
-	// (recorder M5).
+	// 100 more, in fetches of 10, draw 7/(600+n) each, about one a feed.
 	const feeds = 10
 	var hist []tcItem
 	for i := range 600 {
@@ -540,7 +539,7 @@ func TestNewTraceWriterUnwritable(t *testing.T) {
 	}
 }
 
-// D176 (recorder M5): the draw is min(1, d/n), d the days the file
+// D176: the draw is min(1, d/n), d the days the file
 // covers of the feed (now minus its first fetch, clamped to [1, 7]; 1 for a
 // feed the file does not hold) and n the feed's items in it over the last 7
 // days, the batch included. A
@@ -576,7 +575,7 @@ func TestSamplingOnAFreshFile(t *testing.T) {
 	}
 }
 
-// D176 (recorder M5): d is the days the file covers of the feed, not
+// D176: d is the days the file covers of the feed, not
 // of the file. A feed new to a file that another feed has filled for 10 days
 // draws 1/n on its first batch, as on a fresh file, not 7/n: 40 first batches
 // of 100 items sample about one each, not seven (and send as many reference
@@ -619,8 +618,7 @@ func firstBatches(t *testing.T, f *twFixture, feeds int) int {
 }
 
 // writeRecordings writes n recordings of feed 1 (a 200 KB page each) into
-// dir's traces.db and closes it, folding the WAL into the main file
-// (recorder I1's probe).
+// dir's traces.db and closes it, folding the WAL into the main file.
 func writeRecordings(t *testing.T, dir string, n int) {
 	t.Helper()
 	st, err := trace.Open(ctx, dir, true)
@@ -675,7 +673,7 @@ func brokenFiles(t *testing.T, dir string, sets bool) []string {
 	return out
 }
 
-// D176 (recorder I1): a file damaged while serve runs, with a CLI
+// D176: a file damaged while serve runs, with a CLI
 // reader holding it open. The capture that meets the damage sets the file
 // aside (one WARN) and is written to a fresh one; the reader errors or reads
 // the old file, and the writer carries on.
@@ -733,7 +731,7 @@ func TestWriterSetsAsideACorruptStoreAtRuntime(t *testing.T) {
 	}
 }
 
-// D176 (recorder I1): a file damaged before serve starts passes the
+// D176: a file damaged before serve starts passes the
 // open (its header is sound); the writer's QuickCheck sets it aside before
 // the first write. The damage is to the inputs table and its key, which no
 // statement the writer runs before such a write reads (the counts, Stats,
@@ -758,7 +756,7 @@ func TestWriterQuickCheckAtStart(t *testing.T) {
 	}
 }
 
-// D176 (recorder M6): at start the writer deletes every set-aside set
+// D176: at start the writer deletes every set-aside set
 // (traces.db.broken-<unix> with its -wal and -shm) but the newest, by its
 // number; a name that is no set is left alone.
 func TestWriterKeepsOnlyTheNewestBrokenSet(t *testing.T) {
@@ -783,7 +781,7 @@ func TestWriterKeepsOnlyTheNewestBrokenSet(t *testing.T) {
 	}
 }
 
-// D176 (recorder M3): a panic while the writer scores a capture's page
+// D176: a panic while the writer scores a capture's page
 // or a reference page is that score's alone (scoreCoverage): the capture is
 // written and the reference stored, each without a coverage, nothing is
 // counted as dropped, and the writer goes on with the next. No real input is
@@ -848,7 +846,7 @@ func TestWriterRecoversFromAPanic(t *testing.T) {
 	}
 }
 
-// D176 (recorder M7): the queue holds at most maxQueuedBytes of what
+// D176: the queue holds at most maxQueuedBytes of what
 // its captures hold, besides traceQueueCap of them; a capture past it is
 // dropped and counted, and a capture the writer takes off frees its share.
 func TestQueueByteBudget(t *testing.T) {
@@ -878,7 +876,7 @@ func TestQueueByteBudget(t *testing.T) {
 	}
 }
 
-// D176 (recorder M4): a reference page is fetched for a sampled
+// D176: a reference page is fetched for a sampled
 // article only: a sample a step dropped, or one the session did not store,
 // costs the site no request.
 func TestReferenceOnlyForStoredArticles(t *testing.T) {
@@ -1107,7 +1105,7 @@ func TestDroppedCountStoredAtShutdown(t *testing.T) {
 	}
 }
 
-// D176 (recorder M9): a store that fails every write for a reason
+// D176: a store that fails every write for a reason
 // other than damage (a full disk, a read-only file system, EIO; here a
 // closed store, "sql: database is closed") WARNs at its first failure, then
 // at most once an hour with the failures since the last WARN; a write that

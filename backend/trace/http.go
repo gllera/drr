@@ -88,8 +88,8 @@ func capType(v string) string {
 }
 
 // Redact is raw with any password in its userinfo hidden, as KeyOf does for
-// the request URL: a feed URL, an item's link or a Location header (recorder
-// M8). The client turns that userinfo into an Authorization header, which is
+// the request URL: a feed URL, an item's link or a Location header. The
+// client turns that userinfo into an Authorization header, which is
 // never recorded. One that does not parse is "", not recorded: it cannot be
 // followed either.
 func Redact(raw string) string {
@@ -199,7 +199,7 @@ func (b *recordingBody) Close() error {
 			// request's context deadline, which ends the read with
 			// context.DeadlineExceeded: class timeout. So is the feed
 			// client's Timeout, which the main package's tracedClient leaves
-			// to that deadline alone (recorder M2).
+			// to that deadline alone.
 			b.meta["bodyclass"] = errClass(b.err)
 		}
 		b.t.report(Input{Kind: "http", Key: b.key, Meta: b.meta, Body: b.buf.Bytes()})

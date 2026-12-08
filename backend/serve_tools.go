@@ -132,7 +132,7 @@ func handleExport(w http.ResponseWriter, r *http.Request) {
 }
 
 // storeCheckResult is POST /api/store/check's answer (D25): the shape of srr's
-// /api/inspect, which the reader's Maintenance dialog reads.
+// /api/inspect, which Settings › Store & data reads.
 type storeCheckResult struct {
 	Report string `json:"report"`
 	OK     bool   `json:"ok"`

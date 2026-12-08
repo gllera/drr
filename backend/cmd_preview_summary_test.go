@@ -10,7 +10,7 @@ import (
 	"drr/mod"
 )
 
-// D156 (spec §4.7): drr preview shows the summaries a feed would get.
+// D156 (the summaries design §4.7): drr preview shows the summaries a feed would get.
 
 // --summarize on a URL that is no stored feed summarizes each long post; the
 // short one costs no call. The page and the text output show the card.

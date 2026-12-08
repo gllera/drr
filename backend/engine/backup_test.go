@@ -208,7 +208,7 @@ func TestBackupToRotatesTheInstance(t *testing.T) {
 	}
 }
 
-// Review Focus 3: a backup taken while another process commits is one
+// A backup taken while another process commits is one
 // consistent database. A second Store on the same dir (another process's
 // pools) commits 20 transactions of 5 articles while BackupTo copies; the
 // copy holds the seeded articles plus exactly the first k transactions, for
@@ -304,7 +304,7 @@ func TestBackupToDuringWritesIsConsistent(t *testing.T) {
 	}
 }
 
-// Review Focus 3, deterministically: the copy takes no write lock. Another
+// Deterministically: the copy takes no write lock. Another
 // process (a second Store) holds BEGIN IMMEDIATE with five rows appended and
 // not committed; BackupTo finishes regardless, at timeouts short enough that
 // a wait on the lock would fail it, and the copy holds none of the five.
@@ -360,7 +360,7 @@ func TestBackupToFinishesUnderAnotherProcesssWriteLock(t *testing.T) {
 	}
 }
 
-// Review Focus 3: BackupTo never overwrites. An existing target — a file
+// BackupTo never overwrites. An existing target — a file
 // with bytes, and an empty one, which SQLite's VACUUM INTO itself would
 // accept — is refused with fs.ErrExist before any work and left as it was,
 // with nothing written beside it.
@@ -446,7 +446,7 @@ func holdWriteConn(t *testing.T, s *Store) (release func()) {
 	return release
 }
 
-// Review Focus 3, the publish: a target that appears after BackupTo checked
+// The publish: a target that appears after BackupTo checked
 // for one (another backup into the same DIR, say) is refused when the copy is
 // published, on a filesystem with hard links (the link never replaces a
 // file) and on one without (the rename's check). It keeps its bytes, and the

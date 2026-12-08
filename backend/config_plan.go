@@ -114,7 +114,7 @@ func annotateChanges(reads *storeReads, from, to *configDoc, cs []configChange) 
 //   - "resort" for a change that moves the tree's version (ctv) or the
 //     relevance profile, so the sorter sorts and scores its window again,
 //     paid (D136, D137, D189). It says exactly what the engine does
-//     (D204, fix wave F2(b)), and never a paid re-sort that does
+//     (D204), and never a paid re-sort that does
 //     not happen: a branch added or removed; a branch whose own name (its
 //     path's last name: a sub-branch whose path changes only with its
 //     parent's rename keeps its own), description, closed flag or tier

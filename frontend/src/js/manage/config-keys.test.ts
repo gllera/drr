@@ -102,7 +102,7 @@ describe("Enter", () => {
       expect(e.fold).toEqual([1])
    })
 
-   // The ruling (D216): inside a line Enter splits it, the moved text at the line's
+   // The rule (D216): inside a line Enter splits it, the moved text at the line's
    // indentation; a dash is continued, and a block opened, only at the line's end.
    it("Enter inside a line splits it at the line's indentation", () => {
       const t = "  - title: Alpha Beta"
@@ -538,7 +538,7 @@ describe("editingKeys", () => {
       expect(said().textContent).toBe("")
    })
 
-   // The final review's F4: the end row (the row under a hidden last line) is no hidden line, so an
+   // The end row (the row under a hidden last line) is no hidden line, so an
    // undo or a redo that puts the caret back there opens no fold over it.
    it("an undo of Enter on the end row leaves the last entry folded (D216)", () => {
       mount()
@@ -578,7 +578,7 @@ describe("editingKeys", () => {
       onEndRow()
    })
 
-   // The final review's F6: a screen reader hears the mode where it hears the keys.
+   // A screen reader hears the mode where it hears the keys.
    it("the box's description says Tab moves the focus while it does (D216)", () => {
       localStorage.setItem("drr-config-tab", "focus")
       mount()
@@ -589,7 +589,7 @@ describe("editingKeys", () => {
       expect(description(ed)).toContain("Tab moves focus (Ctrl+M)")
    })
 
-   // The final review's F1: mount() puts the same keys on another editor (an opened spec's), with
+   // Mount() puts the same keys on another editor (an opened spec's), with
    // one Tab mode and one note.
    it("mount() gives another editor the keys, one Tab mode for both (D216)", () => {
       mount()

@@ -18,7 +18,7 @@ import (
 	"drr/mod"
 )
 
-// The #digest feed's fetch (D159, spec §5.2, §5.3, §5.5): only drr
+// The #digest feed's fetch (D159, the digest design §5.2, §5.3, §5.5): only drr
 // serve makes editions; any other process leaves the #digest feeds out of its
 // cycles (skipDigestFeeds), so none of their state moves there. A feed's
 // first fetch there, with no checkpoint, sends nothing: it seeds the

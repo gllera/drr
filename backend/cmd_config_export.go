@@ -328,7 +328,7 @@ func checkDocVersion(v int) error {
 }
 
 // checkDedupDefault refuses a store-wide dedup default outside [0, maxDedupDays], the rule
-// validateStoreDedupDays holds for `drr store dedup` and PUT /api/dedup (D218, B3).
+// validateStoreDedupDays holds for `drr store dedup` and PUT /api/dedup (D218).
 // Store import and the config editor's end state share it (D204).
 func checkDedupDefault(days int) error {
 	if days < 0 || days > maxDedupDays {
@@ -380,7 +380,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 	seen := map[string]bool{}
 	for i := range doc.Feeds {
 		f := &doc.Feeds[i].feedConfig
-		if strings.TrimSpace(f.Title) == "" { // D218 B6
+		if strings.TrimSpace(f.Title) == "" { // D218
 			return fmt.Errorf("feed %d: title is required", i)
 		}
 		if !validFeedURL(f.URL) {
@@ -460,7 +460,7 @@ func applyConfigDoc(ctx context.Context, db *DB, doc *configDoc) error {
 		if err := checkDigestUse(name, parsed[name].Use, storedFeeds, recipes, stagedURLs); err != nil {
 			return badRequest{err}
 		}
-		if err := checkSummaryName(name, parsed[name].Use); err != nil { // D218 B2
+		if err := checkSummaryName(name, parsed[name].Use); err != nil { // D218
 			return badRequest{err}
 		}
 	}

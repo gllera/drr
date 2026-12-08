@@ -267,7 +267,7 @@ func dirNames(t *testing.T, dir string) []string {
 	return names
 }
 
-// Review Focus 1: on the same binary, the recorded pipe over the recorded
+// On the same binary, the recorded pipe over the recorded
 // inputs reproduces every item's post-pipe hash, its notes and its drop, with
 // every server closed; and the recording as traces.db gives it back replays
 // the same.
@@ -434,7 +434,7 @@ func TestReplayAIRecordedStops(t *testing.T) {
 	}
 }
 
-// Review Focus 5: the feed is deleted while its recording lives. Listing and
+// The feed is deleted while its recording lives. Listing and
 // replay work from traces.db alone; the stored-article diff says the article
 // is gone.
 func TestReplayAfterFeedDeleted(t *testing.T) {
@@ -552,7 +552,7 @@ func TestReplayTimeoutNote(t *testing.T) {
 	}
 }
 
-// Replay M1 (D176): an exchange is keyed by method and URL alone, so a
+// D176: an exchange is keyed by method and URL alone, so a
 // candidate #readability that asks with another ua or timeout than the
 // recorded one at the same position (its n-th #readability against the
 // recording's n-th) is answered with the answer to the old request: each page
@@ -602,7 +602,7 @@ func TestReplayRequestSettingsChanged(t *testing.T) {
 	}
 }
 
-// Every parameter #readability takes is classified (D176, replay M1):
+// Every parameter #readability takes is classified (D176):
 // one that changes the request is compared (readabilityRequest), any other
 // says why not. A parameter added to the step later fails here until it is
 // placed.
@@ -651,7 +651,7 @@ func TestReplayComparesOnlyTheStepsThatFetch(t *testing.T) {
 	}
 }
 
-// Replay M4 (D176): a replay of the recorded pipe under ai live calls
+// D176: a replay of the recorded pipe under ai live calls
 // the API for an input with no recorded answer, and an item whose answer came
 // that way claims no Same: the live answer is not the recorded one, so a
 // mismatch would be no bug. An item answered from the recording still
@@ -683,8 +683,8 @@ func TestReplayLiveAnswerClaimsNoSame(t *testing.T) {
 	}
 }
 
-// Ruling 3: an ingest command's stdout answers only the command that was
-// run; another command is not recorded, and every item ends so (replay I1).
+// An ingest command's stdout answers only the command that was
+// run; another command is not recorded, and every item ends so.
 func TestReplayIngestCommand(t *testing.T) {
 	db, _ := setupTestDB(t)
 	sink := useFakeSink(t)
@@ -762,7 +762,7 @@ func TestReplayDeletedFeedKeepsTheRecordedIngest(t *testing.T) {
 	notRecorded(t, `recipe ""`, candidateOf(new(""), nil, nil), "#feed")
 }
 
-// Ruling 8: a #digest ingest reads the store, and replays nothing.
+// 8: a #digest ingest reads the store, and replays nothing.
 func TestReplayRefusesStoreIngests(t *testing.T) {
 	setupTestDB(t)
 	for _, tc := range []struct {
@@ -913,7 +913,7 @@ func TestReplayReportsAPageReadPastItsRecordedPart(t *testing.T) {
 }
 
 // A candidate resolves as drr_update_feed with the same fields would apply it
-// to the feed as drr.db holds it now (D176, replay I1): its recipe,
+// to the feed as drr.db holds it now (D176): its recipe,
 // own pipe and own ingest where set, else the feed's (FeedRecipe, FeedPipe,
 // FeedIngest), and effectiveRecipe over them, so #default expands against the
 // recipe the update leaves, a recipe alone runs under the feed's own pipe and
@@ -1047,10 +1047,10 @@ func toolboxJSON(t *testing.T) string {
 	return "cat " + path
 }
 
-// Replay I1 (D176, Review Focus 4): an ingest the recording did not
+// D176: an ingest the recording did not
 // run is never answered with the recording's input. A recipe candidate takes
-// the recipe's ingest as drr_update_feed {recipe} would (B1: a recipe without
-// one moves a toolbox feed to #feed; B2: a recipe with a command moves an RSS
+// the recipe's ingest as drr_update_feed {recipe} would (a recipe without
+// one moves a toolbox feed to #feed; a recipe with a command moves an RSS
 // feed to it), an ingest-only candidate is the feed's own ingest, and a feed
 // whose ingest changed since the recording runs its current one: each time
 // every item ends "not recorded: ingest ‹ingest›". An ingest-only candidate
@@ -1069,7 +1069,7 @@ func TestReplayCandidateWithAnotherIngestIsNotRecorded(t *testing.T) {
 			}
 		}
 	}
-	t.Run("B1 a recipe without an ingest on a toolbox feed", func(t *testing.T) {
+	t.Run("a recipe without an ingest on a toolbox feed", func(t *testing.T) {
 		var cmd string
 		f := recordReplayWith(t, nil, replayPosts[:1], false, nil, func(f *Feed) {
 			cmd = toolboxJSON(t)
@@ -1090,7 +1090,7 @@ func TestReplayCandidateWithAnotherIngestIsNotRecorded(t *testing.T) {
 		c := cpCaller{t, mcpSessionWith(t, addTraceTools)}
 		notRecorded(t, c.ok("drr_replay", map[string]any{"fetch_ids": []int64{id}, "recipe": "clean"}), "#feed")
 	})
-	t.Run("B2 a recipe with a command on an RSS feed", func(t *testing.T) {
+	t.Run("a recipe with a command on an RSS feed", func(t *testing.T) {
 		var cmd string
 		f := recordReplayWith(t, []string{"#default"}, replayPosts[:2], false, nil, func(*Feed) {
 			cmd = toolboxJSON(t)
@@ -1155,7 +1155,7 @@ func TestReplayStoredDropped(t *testing.T) {
 	}
 }
 
-// The controller's ruling: a sampled item's reference page answers a
+// A sampled item's reference page answers a
 // replayed GET of its link, which a Summarize feed without #readability never
 // recorded, so a candidate adding #readability can be tried on the item. An
 // item the writer did not sample, and one whose reference is media, stay not
@@ -1173,7 +1173,7 @@ func TestReplayReadabilityFromReferencePage(t *testing.T) {
 	// The real writer takes the references: the first item spends a keep, so
 	// it is not sampled, and the other two are. The file covers a week of
 	// the feed (its fetch of 8 days ago, out of the week's count), so a
-	// 3-item batch draws min(1, 7/3) (recorder M5).
+	// 3-item batch draws min(1, 7/3).
 	tw := newTW(t)
 	tw.w.refBase = http.DefaultTransport
 	if err := tw.w.st.Keep(ctx, f.feed.id, 1); err != nil {

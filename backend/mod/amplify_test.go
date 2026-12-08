@@ -131,7 +131,7 @@ and <code>code()</code>.</p><figure><img src="https://example.com/i.jpg" alt="i"
 }
 
 // TestAmplifiesFlagsTheRepros pins D110's guard on each measured shape and
-// on the ways around a plain count D94 R6 found: self-closing tags, an end
+// on the ways around a plain count D94 found: self-closing tags, an end
 // tag a table cell keeps from its element, one past the adoption agency's
 // rounds, markup the parser reads inside svg raw text, and the rest.
 func TestAmplifiesFlagsTheRepros(t *testing.T) {

@@ -51,8 +51,7 @@ const firstFetchSQL = "SELECT MIN(at) FROM fetches WHERE feed = ?"
 
 // FirstFetch is the at of a feed's oldest fetch in the file, and false when
 // the file holds none of the feed's: the start of what the file covers of
-// that feed, which serve's sampling counts its days from (D176,
-// recorder M5).
+// that feed, which serve's sampling counts its days from (D176).
 func (s *Store) FirstFetch(ctx context.Context, feed int) (at int64, ok bool, err error) {
 	var v sql.Null[int64]
 	if err := s.db.QueryRowContext(ctx, firstFetchSQL, feed).Scan(&v); err != nil {

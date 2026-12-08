@@ -352,7 +352,7 @@ template: '<pre>{{.cmd}}</pre>{{range .steps}}{{.step}}{{end}}'
 		t.Fatalf("card %+v err %v, want the code without its trailing line break", card, err)
 	}
 	// In a list, an optional code that fails is dropped, not the step or
-	// the summary (spec §4.3).
+	// the summary (the AI-transforms design §4.3).
 	t.Run("in a list", func(t *testing.T) {
 		step := func(code any) []any { return []any{map[string]any{"step": "s", "code": code}} }
 		if card, err := applyCard(keepPre, "rm -rf /tmp/x", nil, step("if x:\n    y()")); err != nil || card.Dropped != 0 {
@@ -378,7 +378,7 @@ template: '<pre>{{.cmd}}</pre>{{range .steps}}{{.step}}{{end}}'
 	}
 }
 
-// dropSpec is a summary's shape (spec §4.3) with a checked value of every
+// dropSpec is a summary's shape (the AI-transforms design §4.3) with a checked value of every
 // kind, optional and required, at the top and in lists; %s is its use.
 const dropSpec = `use: %s
 prompt: p
@@ -416,7 +416,7 @@ func dropAnswer() map[string]any {
 	}
 }
 
-// D156 (spec §4.3): a summary drops a value whose link, image,
+// D156 (the AI-transforms design §4.3): a summary drops a value whose link, image,
 // verbatim or code check fails, not the summary: an optional value is
 // nulled, a required one takes its list item with it, and Dropped counts
 // each. A required top-level value that fails, or an empty lead, is no

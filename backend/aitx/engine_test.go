@@ -697,7 +697,7 @@ func TestEngineSummaryKeepsPre(t *testing.T) {
 	}
 
 	// The same answer's code, collapsed, is not in the article: the step
-	// stays without it, and Dropped counts it (spec §4.3).
+	// stays without it, and Dropped counts it (the AI-transforms design §4.3).
 	collapsedAnswer := strings.Replace(answer, `if x:\n    y()`, `if x: y()`, 1)
 	fake = newFakeMessages(t, replyMessage("end_turn", collapsedAnswer, 10, 5, 0, 0))
 	res = newTestEngine(t, testConfig(t, fake.srv.URL)).Rewrite(context.Background(), summary, "Title", body)

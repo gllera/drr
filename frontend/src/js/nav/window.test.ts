@@ -114,7 +114,7 @@ describe("absorbing a page (§6.2)", () => {
       expect([flat.tier, flat.inLane(5, 0), requests.at(-1)?.tier]).toEqual([0, true, undefined])
    })
 
-   it("never replaces a resident card: an unread view stays frozen (Review Focus #1)", async () => {
+   it("never replaces a resident card: an unread view stays frozen", async () => {
       const fake = store(10)
       // The overlay as readstate keeps it: an acknowledged flag beats a page
       // whose rgen is below the acknowledgement's.
@@ -203,7 +203,7 @@ describe("the at-card (spec §4.2)", () => {
 })
 
 describe("merging ranges (§6.2, D66-rdr-28)", () => {
-   it("merges only by the incoming page's coverage, never by a resident range's stale flag (Review Focus #2)", async () => {
+   it("merges only by the incoming page's coverage, never by a resident range's stale flag", async () => {
       const fake = store(50) // 0..49
       const { deps, requests } = wire(fake, 100)
       const v = await openOrdered(deps, ALL, false, "newest")

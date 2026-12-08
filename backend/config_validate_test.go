@@ -274,7 +274,7 @@ func TestValidateEndStateUnknownID(t *testing.T) {
 	}
 }
 
-// Review focus 3: two feeds trading URLs, or two sibling branches trading
+// Two feeds trading URLs, or two sibling branches trading
 // names, leave a valid end state whose writes collide mid-session, so the
 // edit is refused and the message says to make it in two. A URL or a name
 // that a deletion in the same edit frees is free: deletions run first.
@@ -357,7 +357,7 @@ func TestValidateEndStateRefusesMove(t *testing.T) {
 			d.Categories[1].Path = "Fresh/Agents"
 			d.Categories = append(d.Categories, categoryConfig{Path: "Fresh"})
 		}},
-		// Fix wave F4: the parent kept its id and changed its name, so the
+		// The parent kept its id and changed its name, so the
 		// error says the path to write, not a move.
 		{"a renamed parent left behind", "/categories/1/path", `category 1 "AI/Agents": its parent, category 0, is now "ML": write its path as ML/Agents`, func(d *configDoc) {
 			d.Categories[0].Path = "ML"
@@ -549,7 +549,7 @@ func TestValidateEndStateRefuses(t *testing.T) {
 	}
 }
 
-// D204 (fix wave F2(a), ruling R28): sources name feeds by URL,
+// D204: sources name feeds by URL,
 // and a feed by its id. A source left on the stored URL of a feed the edit
 // keeps under a new URL, or deletes, is refused with what to write: the new
 // URL in the holder's feeds too, or the source gone with its feed. A
@@ -760,7 +760,7 @@ func TestStagedStoreKeepsCommandsIn(t *testing.T) {
 	none.putRecipe("r", Recipe{})
 }
 
-// The editor refuses "#default x=1" in a feed pipe, at the feed entry as every normalizeFeed error is (D218 B1).
+// The editor refuses "#default x=1" in a feed pipe, at the feed entry as every normalizeFeed error is (D218).
 func TestValidateEndStateRefusesDefaultWithParameters(t *testing.T) {
 	seedConfigFixture(t)
 	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Feeds[0].Pipe = []string{"#default x=1"} }))
@@ -769,7 +769,7 @@ func TestValidateEndStateRefusesDefaultWithParameters(t *testing.T) {
 	}
 }
 
-// A transform named summary must have use: summary (D218 B2): the
+// A transform named summary must have use: summary (D218): the
 // summary engine looks it up by name and, with another use, every summary
 // stops with only a log warning.
 func TestCheckSummaryName(t *testing.T) {
@@ -804,7 +804,7 @@ func TestValidateEndStateRefusesSummaryWithAnotherUse(t *testing.T) {
 	}
 }
 
-// A title of only spaces is no title (D218 B6).
+// A title of only spaces is no title (D218).
 func TestValidateEndStateRefusesBlankTitle(t *testing.T) {
 	seedConfigFixture(t)
 	ces := endErrors(t, endState(t, false, func(d *configDoc) { d.Feeds[0].Title = "   " }))

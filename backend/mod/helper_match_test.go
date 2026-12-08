@@ -138,7 +138,7 @@ func TestMatchNilNeverClaims(t *testing.T) {
 	}
 }
 
-// Each caller's error names its own parameter (D218 B4): a watch
+// Each caller's error names its own parameter (D218): a watch
 // rule's lang= used to say keep_lang=, which that spec does not contain.
 func TestLangErrorsNameTheirParameter(t *testing.T) {
 	_, err := ParseMatch("lang=xx")

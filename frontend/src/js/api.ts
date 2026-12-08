@@ -26,7 +26,7 @@ export class ApiError extends Error {
    readonly kind: ApiErrorKind
    readonly status: number // 0 when no response arrived
    readonly error?: string // the {error} field of a JSON error body
-   // A non-2xx answer's JSON body, whole: the Configuration dialog's 400 lists
+   // A non-2xx answer's JSON body, whole: Settings › Configuration's 400 lists
    // every error with its line, and its 409 the new change list (D204).
    readonly body?: unknown
 

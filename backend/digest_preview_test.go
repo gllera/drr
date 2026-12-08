@@ -16,7 +16,7 @@ import (
 	"drr/internal/jsonx"
 )
 
-// D159: previewing a digest edition (spec §5.6). A preview makes one
+// D159: previewing a digest edition (the digest design §5.6). A preview makes one
 // live Messages call over the current window, in any process, and writes
 // nothing: no ledger row, checkpoint, attempts row or article.
 

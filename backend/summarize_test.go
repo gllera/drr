@@ -20,7 +20,7 @@ import (
 	"drr/mod"
 )
 
-// D156 (spec §4.2): a fetch summarizes the new articles of the feeds
+// D156 (the summaries design §4.2): a fetch summarizes the new articles of the feeds
 // with Summarize ticked, best effort, through whole cycles over a real store,
 // real feed servers and an httptest.Server standing in for the Claude API
 // (the hidden summary-base-url; tests never reach the real one).
@@ -230,7 +230,7 @@ func TestSummarySkipsShortArticles(t *testing.T) {
 	}
 }
 
-// Best effort (spec §4.2): the API failing for one article stores that
+// Best effort (the summaries design §4.2): the API failing for one article stores that
 // article without "s", as does the model keeping another (no summary), and
 // the others with it; the feed's fetch did not fail.
 func TestSummaryBestEffort(t *testing.T) {
@@ -304,7 +304,7 @@ func TestSummaryWithoutAIEngine(t *testing.T) {
 	}
 }
 
-// Review Focus 1: a ticked feed with nothing to summarize with (no
+// A ticked feed with nothing to summarize with (no
 // ai-key-file, no stored "summary" transform, or a "summary" that is a
 // rewrite transform) is fetched and stored as an unticked one, with no call
 // and no fetch error, and the cycle says why in exactly one WARN, however
@@ -320,8 +320,8 @@ func TestSummaryNothingToSummarizeWith(t *testing.T) {
 			useSummaryWith(t, baseURL, nil)
 		}},
 		{"rewrite transform", `transform \"summary\" has use \"rewrite\"`, func(t *testing.T, baseURL string) {
-			// Written past setTransform, which now refuses it (D218
-			// B2): a store from before that check may hold one.
+			// Written past setTransform, which now refuses it (D218):
+			// a store from before that check may hold one.
 			if err := withDB(true, func(ctx context.Context, db *DB) error {
 				_, err := db.PutTransform(ctx, "summary", strings.Replace(summarizeSpec, "use: summary", "use: rewrite", 1))
 				return err
@@ -430,7 +430,7 @@ func TestSummaryOffWarnsOncePerReason(t *testing.T) {
 	}
 }
 
-// Review Focus 2: the cycle cancelled during a feed's summaries (a
+// The cycle cancelled during a feed's summaries (a
 // shutdown, a closed fetch card) starts no further call, and the articles
 // the fetch already got still go to the feed's write session, the ones not
 // summarized without "s": the feed is not cut. With one call at a time, the
@@ -495,7 +495,7 @@ func TestSummaryCancelledMidFeed(t *testing.T) {
 	}
 }
 
-// Review Focus 3: the daily cap reached mid-feed stores the later articles
+// The daily cap reached mid-feed stores the later articles
 // without "s", with no call, and counts daily-cap in the feed's line instead
 // of logging each article. Each fake answer spends 1,708 tokens, so a 1,000
 // token cap lets only the first call through; one call at a time keeps the
@@ -604,7 +604,7 @@ func TestSummaryConcurrencyBound(t *testing.T) {
 	}
 }
 
-// Review Focus 5: a feed that self-hosts its pictures has them as asset keys
+// A feed that self-hosts its pictures has them as asset keys
 // by the time its articles are summarized (after the uploads), and a summary
 // that shows the article's picture takes that key: its "s" references only
 // keys of the article's own content, so the member's keys (AssetKeys of the
@@ -655,7 +655,7 @@ func TestSummaryImageUsesArticleAsset(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D156 (the gate slot is given back; spec §4.2, "a feed that does not summarize
+// D156 (the gate slot is given back; the summaries design §4.2, "a feed that does not summarize
 // never waits on them"): a feed gives its gate slot back before its summaries,
 // so a feed of the same host fetches while they run. Ticked T1 and T2 and
 // unticked U share one feed server, so one host and its 2 slots (perHostConns).
@@ -734,7 +734,7 @@ func TestSummaryGivesBackGateSlot(t *testing.T) {
 	}
 }
 
-// D157 (the worker slot is given back; spec §4.2, "a feed that does
+// D157 (the worker slot is given back; the summaries design §4.2, "a feed that does
 // not summarize never waits on them"): a feed gives its worker slot back before
 // its summaries too, and its write session needs none, so with every worker
 // taken by feeds whose calls hang an unticked feed still fetches and commits in

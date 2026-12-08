@@ -1,6 +1,6 @@
 // D159: digest.go checks and renders a digest's answer over its
 // window, and makes the digest's calls: its batch request, its batch
-// answer and the live call a preview makes (spec §5.3, §5.5).
+// answer and the live call a preview makes (the digest design §5.3, §5.5).
 package aitx
 
 import (

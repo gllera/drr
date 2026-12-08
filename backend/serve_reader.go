@@ -160,12 +160,11 @@ func getState(w http.ResponseWriter, r *http.Request) {
 }
 
 // stateETag is spec §4.1's `"<instance>.<gen>.<rgen>.<fetched_at>"` followed
-// by the process's part, p.etagPart() (today `.<0|1>` for csort; D136, ruling
-// R30): it moves on every state-visible change because every such writer
-// bumps gen (D43, D44) or rgen (D52), or moves fetched_at, and the process's
-// part of the body changes only with the process, which a restart that adds
-// or removes the key file does over the same store. The reader treats the tag
-// as opaque.
+// by the process's part, p.etagPart() (today `.<0|1>` for csort; D136): it
+// moves on every state-visible change because every such writer bumps gen
+// (D43, D44) or rgen (D52), or moves fetched_at, and the process's part of the
+// body changes only with the process, which a restart that adds or removes
+// the key file does over the same store. The reader treats the tag as opaque.
 func stateETag(s engine.Settings, p procState) string {
 	return `"` + s.Instance + "." + strconv.FormatInt(s.Gen, 10) + "." + strconv.FormatInt(s.RGen, 10) + "." +
 		strconv.FormatInt(s.FetchedAt, 10) + p.etagPart() + `"`
@@ -173,7 +172,7 @@ func stateETag(s engine.Settings, p procState) string {
 
 // procState is the part of GET /api/state's body that belongs to this
 // process rather than to its store: no store counter moves when it changes,
-// so the ETag carries it as parts of its own (ruling R30). getState reads it
+// so the ETag carries it as parts of its own. getState reads it
 // once and makes both the ETag (etagPart) and the body (stateWireOf) from that
 // value, so a field added here must reach both, which
 // TestProcStateReachesTheETagAndTheBody checks field by field.
@@ -185,7 +184,7 @@ type procState struct {
 // installed at startup (procSorter).
 func currentProcState() procState { return procState{Sorting: sortingEnabled()} }
 
-// etagPart is the ETag's process part: `.<0|1>` for Sorting, R30's spelling.
+// etagPart is the ETag's process part: `.<0|1>` for Sorting.
 func (p procState) etagPart() string {
 	if p.Sorting {
 		return ".1"

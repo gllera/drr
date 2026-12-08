@@ -446,7 +446,7 @@ func TestListArticlesWindowWithCursorAndFeeds(t *testing.T) {
 		[]*int64{nil, new(int64(0)), new(int64(1)), new(int64(13)), new(int64(1000))})
 }
 
-// D76, Review Focus 1: fetched_at is non-decreasing in id (D1), but an
+// D76: fetched_at is non-decreasing in id (D1), but an
 // imported store may dip. A window is evaluated on fetched_at itself, never as an id
 // range, so it returns exactly the rows whose fetched_at lies in it.
 func TestListArticlesExactUnderAFetchedAtDip(t *testing.T) {

@@ -190,7 +190,7 @@ func stripBody(ctx context.Context, i *RawItem, body *html.Node, sel cascadia.Se
 // never kept, and a loose run (its parts, consecutive in matches) is one
 // removal. It runs before the removal. The removal that holds story text is the
 // one worth listing, so a run of short labels before it must not crowd it out
-// (D177, final review I2).
+// (D177).
 func keepRemoved(matches []*html.Node, words []int, inRun map[*html.Node]bool) []string {
 	type removal struct {
 		nodes []*html.Node
@@ -233,7 +233,7 @@ func keepRemoved(matches []*html.Node, words []int, inRun map[*html.Node]bool) [
 }
 
 // keptCopy is n as Stripped keeps it, nil for a node it leaves out
-// (D177, final review I2): without inline SVG, script, style,
+// (D177): without inline SVG, script, style,
 // noscript, template and comments, which hold no story text and can
 // fill StripKeepBytes before any (a container opening on a 5.6 KB SVG kept
 // none), and without the attributes but an alt and an href: the replay lists
@@ -411,7 +411,7 @@ func keepsWhenEmpty(a atom.Atom) bool {
 }
 
 // pruner removes what a strip's removals left empty, in time linear in the
-// article (D174, final review I1). full holds the nodes found to hold
+// article (D174). full holds the nodes found to hold
 // content: removing a node that holds none (an emptied wrapper, an <hr>)
 // never changes an ancestor that does, so a climb stops at the first
 // ancestor known to hold content, and no scan walks a subtree found full

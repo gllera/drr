@@ -993,7 +993,7 @@ func TestFeedEditFeedNotFound(t *testing.T) {
 
 // TestValidateTag verifies that validateTag only accepts tags that survive
 // normalizeGroupName unchanged on every /-segment — ensuring export→import -a
-// is identity (B2).
+// is identity.
 func TestValidateTag(t *testing.T) {
 	// Tags that should be REJECTED (import would mutate or error on them).
 	bad := []string{
@@ -1441,7 +1441,7 @@ func TestFeedSetSummarizeNegatable(t *testing.T) {
 }
 
 // A partial update refuses a title of only spaces, like an empty one
-// (D218 B6).
+// (D218).
 func TestUpdFeedRefusesBlankTitle(t *testing.T) {
 	setupFeedsTestDB(t)
 	wantErr(t, (&UpdCmd{ID: 0, Title: new("   ")}).Run(), "title cannot be empty")

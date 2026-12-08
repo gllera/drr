@@ -209,8 +209,7 @@ func TestConfigRoutesRoundTrip(t *testing.T) {
 	}
 
 	// Feed 0's tag edited in the text; feed 1 removed, with the branch claim
-	// that names it, which goes with the feed's row and re-sorts nothing
-	// (fix wave F2(b)); the profile given a second line.
+	// that names it, which goes with the feed's row and re-sorts nothing; the profile given a second line.
 	edited := routeEdit(t, replaceOnce(t, y, "tag: news", "tag: world"), func(d *configDoc) {
 		d.Feeds = slices.DeleteFunc(d.Feeds, func(f docFeed) bool { return *f.ID == 1 })
 		docBranchOf(d, 1).Feeds = nil
@@ -467,7 +466,7 @@ func postApply(t *testing.T, rctx context.Context, base, mine, plan string) *htt
 	return rec
 }
 
-// D204 (fix wave F1, D50's precedent): the apply outlives its
+// D204 (D50's precedent): the apply outlives its
 // request. A request cancelled between two batches of the second feed's
 // deletion (a reload, a closed tab, a proxy's read timeout) cuts nothing:
 // the deletion finishes and step 3 writes the rest, so no deletion stands
@@ -498,7 +497,7 @@ func TestConfigRoutesApplyOutlivesRequest(t *testing.T) {
 	}
 }
 
-// D204 (fix wave F5): a branch deletion cut partway leaves the
+// D204: a branch deletion cut partway leaves the
 // branch out of the document with hits left; the failure's error, and its
 // WARN line, say how to finish it.
 func TestConfigRoutesApplyCutBranchDeletion(t *testing.T) {
@@ -668,7 +667,7 @@ func TestConfigRoutesErrorsCarryLines(t *testing.T) {
 		{"every validation error", replaceOnce(t, replaceOnce(t, y, "recipe: read", "recipe: nope"), "dedup_days: 45", "dedup_days: -5"),
 			[]wantErr{{at("dedup_days: -5"), "dedup_days -5 is invalid"}, {feedAt("0"), `feed 0 "Alpha & Co": recipe "nope" does not exist`}}},
 		// The merge refuses it before the end state is judged, at the
-		// second entry's line (fix wave F7).
+		// second entry's line.
 		{"an id twice", routeEdit(t, y, func(d *configDoc) { docFeedOf(d, 1).ID = new(0) }), []wantErr{{func(text string) int { return at("title: Beta")(text) - 1 }, `feed 0 "Beta": id 0 is listed twice`}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -807,7 +806,7 @@ func TestConfigRoutesRefuseNewCommand(t *testing.T) {
 	}
 }
 
-// D204 (Review Focus 4): the YAML arrives over HTTP, so a
+// D204: the YAML arrives over HTTP, so a
 // document with aliases (a billion laughs), a merge key, a non-string key or
 // nesting past 64 levels is refused before anything is expanded, as yaml or
 // as base, from the plan and from the apply: a fast 400, the operator's text's

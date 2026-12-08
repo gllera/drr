@@ -41,7 +41,7 @@ func pageCount(t *testing.T) (int64, error) {
 	return n, err
 }
 
-// Review Focus 4: after a deletion of 5,000 articles, store vacuum gives the
+// After a deletion of 5,000 articles, store vacuum gives the
 // pages back to the filesystem. The sizes it prints are os.Stat's, before and
 // after, and the file shrank; the store checks clean. A read transaction
 // open from before the VACUUM until the VACUUM has committed (a reader of

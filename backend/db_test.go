@@ -587,7 +587,7 @@ func TestRemoveFeedRunsBudgetedSessions(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D77, Review Focus 2: a fetch's session that appends to the feed between two
+// D77: a fetch's session that appends to the feed between two
 // of removeFeed's sessions does not end the loop early. Four articles at a
 // budget of 2 would take two sessions; the append after the first makes it
 // three, the confirmation counts the late article, and nothing of the feed is
@@ -620,7 +620,7 @@ func TestRemoveFeedAppendBetweenSessionsExtendsTheLoop(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D77, Review Focus 2: removeFeed interrupted between sessions (here its
+// D77: removeFeed interrupted between sessions (here its
 // context cancelled after the first, as a client that went away or a Ctrl-C)
 // returns the interruption and leaves the feed with fewer articles, exact
 // counters and a clean store check; the next removeFeed finishes it,
@@ -842,7 +842,7 @@ func searchIDs(t *testing.T, q string) []int64 {
 	return ids
 }
 
-// D78, Review Focus 2: 200 titles indexed in 200 write sessions with no merge
+// D78: 200 titles indexed in 200 write sessions with no merge
 // round between them (automerge off: each session flushes its own segment,
 // and only crisismerge merges inside a COMMIT) are merged by one call's
 // rounds within the cap, the last round reporting no more work; the index
@@ -972,7 +972,7 @@ func TestRemoveFeedMergesAfterDone(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// D78, Review Focus 1, through the commands: `drr art`, `store check`
+// D78, through the commands: `drr art`, `store check`
 // without --repair and the MCP reads open the store and read it, and never
 // write the FTS5 config, even on a store whose config differs from drr's:
 // drr.db's bytes and mtime are unchanged, the WAL holds no frame while the

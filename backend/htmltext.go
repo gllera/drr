@@ -32,7 +32,7 @@ import (
 //
 // It renders from the tokenizer alone (tokens), never from html.Parse's tree,
 // so its time and allocation are linear in src and no body can grow a tree it
-// does not build (D111, which extends D94 R5's rule for excerpts to every
+// does not build (D111, which extends D94's rule for excerpts to every
 // render). The tags are read as they come rather than placed as a browser
 // would: one link is open at a time, the list indent is clamped and a div
 // inside an open p ends a line where a browser would end the paragraph.

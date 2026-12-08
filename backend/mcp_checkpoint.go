@@ -15,8 +15,7 @@ import (
 // mcpToolErr. Setting one bumps neither gen nor rgen, so read state is
 // untouched. Nothing here writes to stdout.
 //
-// The descriptions state the one workflow that skips nothing (R7, final
-// review): read last_id L before listing, bound every listing with
+// The descriptions state the one workflow that skips nothing: read last_id L before listing, bound every listing with
 // before=L+1, page each to its end, then set the checkpoint to L. Ids are
 // allocated inside SQLite's one write transaction at a time, so every id up
 // to L is committed when L is read, and anything ingested meanwhile is above
@@ -79,7 +78,7 @@ func mcpGetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in getCheckpo
 func mcpSetCheckpoint(ctx context.Context, _ *mcp.CallToolRequest, in setCheckpointIn) (*mcp.CallToolResult, setCheckpointOut, error) {
 	// A bad name is refused before the write session, so a fetch cycle
 	// holding the store lock cannot turn it into "store busy". The engine
-	// checks it again; its message is the one text (M4).
+	// checks it again; its message is the one text.
 	if err := engine.ValidCheckpointName(in.Name); err != nil {
 		return nil, setCheckpointOut{}, rawToolErr(err)
 	}

@@ -22,7 +22,7 @@ import (
 	"drr/internal/jsonx"
 )
 
-// D159: the #digest feed's fetch in drr serve (spec §5.2, §5.3,
+// D159: the #digest feed's fetch in drr serve (the digest design §5.2, §5.3,
 // §5.5). At its due time a cycle sends one Message Batches request over the
 // feed's window and records it in the ledger; the next cycles poll it, and the
 // one that finds it ended stores the edition and moves the feed's checkpoint
@@ -627,7 +627,7 @@ func TestDigestPublishesWhenEnded(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// Review Focus 1: a new process with the same store holds the open batch's
+// A new process with the same store holds the open batch's
 // reservation from its first cycle on, sends no second batch and publishes
 // the first when it ends.
 func TestDigestResumesOpenBatchAfterRestart(t *testing.T) {
@@ -659,7 +659,7 @@ func TestDigestResumesOpenBatchAfterRestart(t *testing.T) {
 	}
 }
 
-// Review Focus 2: two digest feeds due at the same minute, the same
+// Two digest feeds due at the same minute, the same
 // transform over different tags, each get their own batch, edition and
 // checkpoint, with no story of the other's window.
 func TestDigestTwoFeedsSameMinute(t *testing.T) {
@@ -743,7 +743,7 @@ func TestDigestTwoFeedsSameMinute(t *testing.T) {
 	}
 }
 
-// Review Focus 5: an answer whose ref is not the number of one of the
+// An answer whose ref is not the number of one of the
 // window's articles (0, above N, negative, a string) stores no edition,
 // fails the fetch, counts its usage and one attempt, and closes the batch;
 // the next cycle sends a second one.
@@ -946,7 +946,7 @@ func TestDigestEmptyWindowIsError(t *testing.T) {
 	}
 }
 
-// Review Focus 4: an article of the window deleted between the send and the
+// An article of the window deleted between the send and the
 // receive still renders its story from the window recorded at the send,
 // linked to its id as any story is.
 func TestDigestRendersExpiredRef(t *testing.T) {

@@ -353,7 +353,7 @@ describe("design fixture data dir", () => {
          const summaryPos = idOf(first.cards, SUMMARY_TITLE)
          expect(summaryPos).toBeTypeOf("number")
          // The card shows the article's own picture by its self-hosted key, as
-         // a summary of a #selfhost feed does (the plan's Review Focus 5).
+         // a summary of a #selfhost feed does.
          const sumKey = (await api<{ c: string }>(d, `api/article/${summaryPos}?i=${first.i}`)).c.match(
             /src="(assets\/[0-9a-f]{2}\/[0-9a-f]{16}\.png)"/,
          )?.[1]

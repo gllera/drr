@@ -409,7 +409,7 @@ func (c *Feed) Fetch(ctx context.Context, run *fetchRun, buf []byte) {
 		c.fail(err.Error())
 		return
 	}
-	// The #ai steps' transforms resolve where the pipe does (spec §5.1,
+	// The #ai steps' transforms resolve where the pipe does (the AI-transforms design §5.1,
 	// D140): one the store no longer holds, or holds but cannot parse,
 	// is a configuration error like a bad token, before any request. run.ai
 	// is nil only in a process with no usable engine, whose snapshot never

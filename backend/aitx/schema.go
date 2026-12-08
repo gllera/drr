@@ -1,5 +1,5 @@
 // D140: schema.go builds the strict JSON schema from the declaration
-// (spec §4.2).
+// (the AI-transforms design §4.2).
 package aitx
 
 // Schema is the answer's JSON schema, a fresh copy each call so a caller

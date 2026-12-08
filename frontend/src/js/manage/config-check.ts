@@ -39,7 +39,7 @@
 // changes made elsewhere: Review to resolve`, or `Not checked: <reason>`. Its text changes only
 // when the state or the count does: an edit or a mark moving writes nothing to it, and a state is
 // written once, not again while it holds. It is no live region: only a change in the error count
-// is announced (the spec), by a visually hidden p.srr-config-announce[aria-live=polite] in the
+// is announced (the assists design), by a visually hidden p.srr-config-announce[aria-live=polite] in the
 // editor beside its own description, which says `N errors`, `1 error` or `No errors` (an answer
 // with none, conflicts included, or the text back to the opened one after errors) when the count
 // differs from the one it said last; never `Checking…`, the change count or a check that failed.

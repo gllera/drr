@@ -173,7 +173,7 @@ func TestExportImportRoundTrip(t *testing.T) {
 }
 
 // TestExportImportRoundTripTagIdentity verifies that export → import -a
-// preserves tags byte-for-byte, covering the B2 fix: only already-normalized
+// preserves tags byte-for-byte, covering the tag-normalization fix: only already-normalized
 // tags are storable, so the import side cannot mutate them.
 func TestExportImportRoundTripTagIdentity(t *testing.T) {
 	orig := []*Feed{

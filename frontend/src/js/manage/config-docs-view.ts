@@ -63,7 +63,7 @@ export interface DocsView {
    dispose(): void
 }
 
-// The hover delay (spec §5).
+// The hover delay (the folding design §5).
 const REST_MS = 500
 // The least room beside the popup, in characters of the box's font; the gap between the list and the card.
 const MIN_CH = 24

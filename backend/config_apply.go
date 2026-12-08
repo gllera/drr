@@ -56,7 +56,7 @@ type configApplied struct {
 }
 
 // cutHint is what to do about c, a branch deletion cut partway
-// (configApplied.Cut; D204, fix wave F5): the document no longer
+// (configApplied.Cut; D204): the document no longer
 // shows the branch, so editing again cannot finish it, and deleting it again
 // does (removeCategory).
 func cutHint(c configChange) string {

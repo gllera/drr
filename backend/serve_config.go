@@ -12,7 +12,7 @@ import (
 )
 
 // The configuration editor's routes (D204; the config editor
-// design's "Part 2"), the server half of the reader's Configuration dialog:
+// design's "Part 2"), the server half of Settings › Configuration:
 //
 //   - GET /api/config: the store's configuration as the editor's YAML
 //     document (ids, the header), which the client keeps as its base.

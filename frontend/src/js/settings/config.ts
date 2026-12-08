@@ -13,7 +13,7 @@
 // through, so it never draws over text the operator kept. A failed read says
 // why, with Try again.
 //
-// The leave check is the editor's (R26): with the text unchanged it lets the
+// The leave check is the editor's: with the text unchanged it lets the
 // page move at once; edited, it asks "Discard your changes?" in the section
 // (Keep editing stays, the text and the place kept; Discard goes); with an
 // Apply in flight it stays. The page asks it before every move and shows

@@ -1555,7 +1555,7 @@ dialog.srr-mdlg {
    & .srr-config-deleted {
       border: 1px solid color-mix(in srgb, var(--err) 45%, transparent);
    }
-   /* The leave check's question (R26): a bar above the panes, its two buttons
+   /* The leave check's question: a bar above the panes, its two buttons
       on its own line, right-aligned like every footer. */
    & .srr-config-discard {
       display: flex;

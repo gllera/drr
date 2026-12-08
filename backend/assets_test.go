@@ -721,7 +721,7 @@ func failMidWritePut(writeOK int64) func(context.Context, string, io.Reader) err
 
 var errMidWrite = io.ErrUnexpectedEOF
 
-// TestUploadCacheRefNoPartialFileOnAssetPutFailure is the B6 regression test:
+// TestUploadCacheRefNoPartialFileOnAssetPutFailure is a regression test:
 // a mid-upload failure must leave no partial object at the immutable
 // content-hash key.  With AssetPut the write goes to a .tmp file; on failure
 // the tmp is abandoned and the final key is never created, so the next

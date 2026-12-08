@@ -370,7 +370,7 @@ describe("the summary and original panes (D156, D168)", () => {
       }
    })
 
-   it("every build opens on Summary, whatever the last one was left on (Review Focus 4)", () => {
+   it("every build opens on Summary, whatever the last one was left on", () => {
       // The pager pre-renders a neighbour while the reader shows Original:
       // nothing about the panes outlives the nodes they were built into.
       const first = build(summarized)

@@ -470,7 +470,7 @@ describe("apiRequest", () => {
       expect(model.sessionExpired()).toBe(false)
    })
 
-   // The Configuration dialog's 400 carries every error with its line, and its
+   // Settings › Configuration's 400 carries every error with its line, and its
    // 409 the new change list (D204): a non-2xx JSON body rides the
    // error whole, beside the {error} it is named by.
    it("keeps a non-2xx JSON body whole on the error; a non-JSON one leaves it undefined", async () => {

@@ -1,6 +1,6 @@
 // Package aitx is the AI transform: an operator-written prompt, a field
 // declaration and a Go html/template that rewrite one article at fetch time
-// (D140, spec §4), or, for a transform whose use is summary, make the summary
+// (D140, the AI-transforms design §4), or, for a transform whose use is summary, make the summary
 // card stored beside it (D156).
 //
 // Parse turns a transform's YAML spec into a *Transform whose declaration has

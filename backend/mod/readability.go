@@ -555,7 +555,7 @@ var softHyphen = &unicode.RangeTable{R16: []unicode.Range16{{Lo: 0xad, Hi: 0xad,
 // read a short UTF-8 page with three accented letters as Latin-1.
 //
 // A declared charset the bytes contradict is skipped for the next source
-// (D176, replay M3; D188): windows-1252 (ISO-8859-1, latin1 …,
+// (D176; D188): windows-1252 (ISO-8859-1, latin1 …,
 // a common server default) over UTF-8 text, and UTF-8 over bytes that are
 // not, as textOf tells them; a browser would show the one as mojibake and the
 // other as U+FFFD. Another charset stands: a few legacy letters can pair into

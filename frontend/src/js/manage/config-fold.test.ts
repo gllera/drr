@@ -306,7 +306,7 @@ describe("edits through folds", () => {
       expect(x.folded(30)).toBe(false)
    })
 
-   // Folds that must be KEPT (final review, D209): a removal ending at S1, the folded
+   // Folds that must be KEPT (D209): a removal ending at S1, the folded
    // line's line break, does not touch the fold.
    it("a Backspace at the end of a folded line's text keeps the fold", () => {
       const x = entries()

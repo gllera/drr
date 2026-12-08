@@ -20,7 +20,7 @@ import (
 	"drr/internal/jsonx"
 )
 
-// The classifier behind categories (D136, spec §5.1): one call to
+// The classifier behind categories (D136, the categories design §5.1): one call to
 // the Claude API's Messages endpoint sorts a batch of articles into the tree.
 // The system prompt (Appendix B), the tree and, when one is set, the
 // relevance profile (D189) are the stable prefix, cached for an hour;
@@ -38,7 +38,7 @@ import (
 // (scopedFlagNamesList), so drr.yaml's top-level keys configure every command
 // that embeds it; the struct is read directly, so it needs no AfterApply.
 // Configuration only: none of it is in the store or settable over /api/* or
-// /mcp (spec §5.1).
+// /mcp (the categories design §5.1).
 type categorizeFlags struct {
 	CategorizeKeyFile string        `name:"categorize-key-file" env:"DRR_CATEGORIZE_KEY_FILE" type:"path" help:"File holding the Claude API key that sorts articles into categories (not readable or writable by others; surrounding whitespace is trimmed). Unset, categories are not sorted. The key is read from this file only, never from ANTHROPIC_* variables or an ant profile."`
 	CategorizeModel   string        `name:"categorize-model" default:"claude-haiku-5-5" env:"DRR_CATEGORIZE_MODEL" help:"Claude model that sorts articles into categories."`
@@ -48,7 +48,7 @@ type categorizeFlags struct {
 	CategorizeBaseURL string        `name:"categorize-base-url" hidden:"" env:"DRR_CATEGORIZE_BASE_URL"`
 }
 
-// categorizeMaxTokens covers 100 verdicts plus adaptive thinking (spec §5.1).
+// categorizeMaxTokens covers 100 verdicts plus adaptive thinking (the categories design §5.1).
 const categorizeMaxTokens = 16000
 
 // categorizeSystemPrompt is the design's Appendix B with neutral example
@@ -62,7 +62,7 @@ const categorizeSystemPrompt = `You sort RSS articles into a fixed topic tree. E
 // not serve (404), or a transport failure no retry mends (a certificate
 // that does not verify, expired ones aside, a URL the transport cannot send
 // to; aitx.ConfigFailure, D136). A round stops on it
-// and marks nothing unsortable (spec §4).
+// and marks nothing unsortable (the categories design §4).
 var errCategorizeConfig = errors.New("categorize: configuration")
 
 // errCategorizeTransient marks a call that failed for a reason of the moment,
@@ -93,7 +93,7 @@ func treePaths(cats []engine.Category) []treePath {
 	return out
 }
 
-// sortArticle is what the model sees of one article (spec §4).
+// sortArticle is what the model sees of one article (the categories design §4).
 type sortArticle struct {
 	ID    int64  `json:"id"`
 	Feed  string `json:"feed"`
@@ -177,7 +177,7 @@ type classifyUsage struct {
 // the one before relevance, and every verdict's Tier is nil.
 //
 // Any error is a failed call: one
-// wrapping errCategorizeConfig is the operator's to fix (spec §4), one
+// wrapping errCategorizeConfig is the operator's to fix (the categories design §4), one
 // wrapping errCategorizeTransient is of the moment, and any other may be the
 // batch's. The usage
 // is the response's whenever one arrived, a failed call's (a refusal, a
@@ -245,7 +245,7 @@ func (c *classifier) classify(ctx context.Context, tree []treePath, scope *treeP
 	case anthropic.StopReasonEndTurn:
 	case anthropic.StopReasonRefusal:
 		// No server-side fallback on Haiku 5.5: the split isolation of
-		// spec §4 finds the article behind it.
+		// the categories design §4 finds the article behind it.
 		return nil, use, aitx.RefusalError("categorize: the model refused the batch", msg)
 	default:
 		// max_tokens leaves the JSON cut short; nothing else ends a call with

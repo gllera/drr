@@ -47,7 +47,7 @@
 // break after it (or with that end row), boxToDoc maps [0, projection.length] into [from, to], and
 // docToBox clamps an offset before the span to 0 and one after it to projection.length.
 //
-// Edits through folds (spec §4). diffText finds the box change an input made: the
+// Edits through folds (the folding design §4). diffText finds the box change an input made: the
 // common prefix and suffix of the old and new box values, bounded by the selection
 // the input replaced; a backward deletion takes the suffix first, so a repeated
 // character goes where the caret was. boxChange maps it to a document change:
@@ -88,7 +88,7 @@
 // mapPos moves a document offset through a change: one before the change stays,
 // one at or after its end moves by the delta (an insertion at the offset moves it
 // after the inserted text), one inside a removal goes to its start. The editor
-// keeps its followed positions (an error link's line, spec §7) with it.
+// keeps its followed positions (an error link's line, the folding design §7) with it.
 //
 // Lines are 0-based here. The caches (hidden lines, rows, row starts, the
 // projection) are rebuilt lazily after a fold, a load, an apply or a scope set or
@@ -349,7 +349,7 @@ export class FoldModel {
       return [...this.#folded].filter((l) => l < a || l > b)
    }
 
-   // The open state (spec §3 "On open"): every region starting at the first
+   // The open state (the folding design §3 "On open"): every region starting at the first
    // indent inside a top-level section.
    foldEntries(): void {
       const out: number[] = []

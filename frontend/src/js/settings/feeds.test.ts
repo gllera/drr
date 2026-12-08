@@ -246,8 +246,7 @@ describe("Settings › Feeds", () => {
       expect(empty.hidden).toBe(true)
    })
 
-   // The lane sheet's Manage face's rules, kept by the list (D82; Review Focus
-   // 1 and 3): every feed whatever Show read says, so a never-fetched or
+   // The lane sheet's Manage face's rules, kept by the list (D82): every feed whatever Show read says, so a never-fetched or
    // fully-read feed is there to manage, with no unread badge; a caption only
    // for a tag with a member, and "Untagged" only beside a tag; a URL that
    // does not parse shown raw.

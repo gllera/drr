@@ -413,7 +413,7 @@ func TestSearchPageAtAnchor(t *testing.T) {
 	}
 }
 
-// Review Focus 2: at=<id> on an article the query does not match carries
+// At=<id> on an article the query does not match carries
 // that article's card in at — the reader inserts it at its id position — with
 // the matches split around its id, and no card of the page is it.
 func TestSearchPageAtNonMemberCarriesItsCard(t *testing.T) {
@@ -432,7 +432,7 @@ func TestSearchPageAtNonMemberCarriesItsCard(t *testing.T) {
 	}
 }
 
-// Review Focus 1 (spec §4.2, D56): a scope token naming no feed, tag or rule
+// D56 (spec §4.2): a scope token naming no feed, tag or rule
 // is an empty lane — no cards, at null, no more either way — under every
 // cursor, at=<an existing id> included, never an error. A real tag with no
 // match is empty too, but its at=<id> carries that article's card, as any
@@ -508,7 +508,7 @@ func ageStore(t *testing.T) (s *Store, in, out int) {
 	return s, in, out
 }
 
-// Review Focus 5: a narrow scope whose matches are all older than the
+// A narrow scope whose matches are all older than the
 // unscoped search's first pages still pages them from its newest — the scope
 // is inside the statement, before the cut — for every scope kind; unscoped,
 // the first page is feed out's newest.
@@ -537,7 +537,7 @@ func TestSearchScopeIsInsideTheStatement(t *testing.T) {
 	}
 }
 
-// Review Focus 4: an orphan FTS row — corruption only, store check reports
+// An orphan FTS row — corruption only, store check reports
 // it — is never a card and never makes a page fail, in every scope kind (a
 // w: or c: scope holds one through its watch_hits or category_hits row): the
 // page over it lists the three articles, its newer_unread counts articles

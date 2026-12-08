@@ -172,7 +172,7 @@ func totalChanges(t *testing.T, tx *Tx) int64 {
 	return n
 }
 
-// D78, Review Focus 1: a process that only reads — `drr art`, `store check`
+// D78: a process that only reads — `drr art`, `store check`
 // without --repair, MCP reads, all an Open in Existing mode followed by read
 // transactions — never writes the FTS5 config, even on a store whose config
 // differs from the constants: drr.db's bytes and mtime are unchanged, its

@@ -885,7 +885,7 @@ describe("the scoped saved lane (D84)", () => {
       expect([nav.savedScope(), nav.filterLabel(nav.SAVED_TOKEN)]).toEqual(["", "★ Saved"]) // not a saved lane
    })
 
-   it("a save made from the feed's lane is in its scoped saved set and count at once (Review Focus 1)", async () => {
+   it("a save made from the feed's lane is in its scoped saved set and count at once", async () => {
       await saved()
       await nav.switchFilter("2") // feed 2 "Mid": 2, 5, 8, 11; no saves yet
       expect(nav.savedCountOf(2)).toBe(0)
@@ -1431,7 +1431,7 @@ describe("category lanes reopen on a cgen move (D136)", () => {
       expect(nav.laneToken()).toBe("all")
    })
 
-   // The categories plan's Review Focus 5: a bookmarked #!c:<id> opens its lane
+   // A bookmarked #!c:<id> opens its lane
    // whatever the device's category mode says (its storage key, read at boot
    // once the mode exists), and lands on all once the branch is deleted.
    it("a #!c:<id> hash opens its lane with the category mode off or on; a deleted branch lands on all", async () => {

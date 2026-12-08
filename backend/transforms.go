@@ -71,7 +71,7 @@ func setTransform(ctx context.Context, db *DB, name string, spec []byte) error {
 }
 
 // checkSummaryName refuses the transform named summaryTransform with a use
-// other than summary (D218 B2): the summary engine looks it up by
+// other than summary (D218): the summary engine looks it up by
 // name and, finding another use, stops every summary with only a log warning.
 // A use: summary transform under another name stays allowed: it never runs,
 // but it is a draft to swap in by renaming.

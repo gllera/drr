@@ -86,7 +86,7 @@ func TestTransformCLI(t *testing.T) {
 	}
 }
 
-// Review Focus 2: a pipe names a transform directly, through a recipe's own
+// A pipe names a transform directly, through a recipe's own
 // pipe, or by inheriting that recipe, and any of them blocks its removal. The
 // pipes are seeded below validatePipe, which refuses #ai until the step is
 // registered.

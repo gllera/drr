@@ -421,7 +421,7 @@ func TestRepairRefusesWithADamagedBody(t *testing.T) {
 const refusedLine = "repair refused: integrity_check failed, a body is damaged or an article has no body; nothing was written"
 
 // An article without its body row refuses the repair as a damaged body does
-// (D77, Review Focus 1): the body is the article's source of truth (spec
+// (D77): the body is the article's source of truth (spec
 // §3.2) and nothing can recreate it, and the cb a repair recounts sums an
 // isize no member vouches for any more. Nothing is written, not the drift it
 // would otherwise fix, not gen or rgen; the report is the refusal and the
@@ -452,7 +452,7 @@ func TestRepairRefusesOverABodilessArticle(t *testing.T) {
 }
 
 // A body row whose article does not exist is an error, and the repair deletes
-// it (D77, Review Focus 1): a delete removes an article's body in its own
+// it (D77): a delete removes an article's body in its own
 // transaction, so an orphan body is drift, never a pending state, and no
 // counter sums it. The re-check is clean and the live bodies are untouched.
 func TestRepairDeletesAnOrphanBody(t *testing.T) {

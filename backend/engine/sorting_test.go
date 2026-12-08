@@ -235,8 +235,7 @@ func TestApplySortsStaleTree(t *testing.T) {
 	}
 }
 
-// An article deleted between a round's read and its write (the categories
-// plan's Review Focus 3, D136): no orphan hit or sorts row.
+// An article deleted between a round's read and its write (D136): no orphan hit or sorts row.
 func TestApplySortsSkipsDeletedArticles(t *testing.T) {
 	s, _ := sortStore(t, 1)
 	other := addFeed(t, s, "https://sort.example/2")
@@ -1279,7 +1278,7 @@ func retagFeed(t *testing.T, s *Store, f int64, tag string) {
 	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, int(f), FeedPatch{Tag: &tag}) })
 }
 
-// D138 (Ruling R2): a tag change marks a release (crel) and moves no
+// D138: a tag change marks a release (crel) and moves no
 // ctv. Feed 2 (tag english, claimed by the branch spain) retagged spanish is
 // claimed nowhere, so one batch deletes its hits and sorts rows, the
 // counters exact; feed 1's stay.
@@ -1329,7 +1328,7 @@ func TestRetagReleasesUnclaimedFeed(t *testing.T) {
 	requireClean(t, s)
 }
 
-// D138 (Ruling R2): a retag that keeps the feed claimed (another
+// D138: a retag that keeps the feed claimed (another
 // holder claims it by id) releases nothing.
 func TestRetagKeepsClaimedFeed(t *testing.T) {
 	r := releaseStore(t, 3)
@@ -1443,7 +1442,7 @@ func TestApplySortsFixedTierWins(t *testing.T) {
 	wantTier(t, s, 2, tierOf(TierRead), "after the refused writes")
 }
 
-// D189 (Review Focus 3): an unread article whose tier changes
+// D189: an unread article whose tier changes
 // moves its old bucket down and its new one up on its feed, on every rule it
 // hits and on every branch of its new hit set, unread untouched, whether its
 // hits stay or change; a read article's change moves no counter. gen moves

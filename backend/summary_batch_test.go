@@ -26,7 +26,7 @@ import (
 // Batches and writes each summary into its article's body when its batch
 // ends, through real SQLite and an httptest.Server that answers like the
 // Message Batches API (tests never reach the real one). The articles are ids
-// 0 and up, so article 0's custom_id a0 round-trips (Review Focus 3).
+// 0 and up, so article 0's custom_id a0 round-trips.
 
 // batchAPI is the Message Batches API: a create gets the next id
 // (msgbatch_1, msgbatch_2, …) and starts in_progress; a test sets a batch's
@@ -444,7 +444,7 @@ func TestSummaryBatchSendsAndReceives(t *testing.T) {
 	}
 }
 
-// Review Focus 1: a results read cut part-way writes nothing (the stream is
+// A results read cut part-way writes nothing (the stream is
 // read whole or not at all), WARNs and leaves the batch open. A crash after
 // the first chunk was written leaves a0 summarized and a1 in the open batch;
 // the next tick reads every result again, skips a0 before its answer is
@@ -568,7 +568,7 @@ func TestSummaryBatchFailuresRetryOnce(t *testing.T) {
 	assertStoreClean(t)
 }
 
-// Review Focus 4: a batch the API answers 404 for, on its get or on its
+// A batch the API answers 404 for, on its get or on its
 // ended results, is closed: its rows go back to the queue, its reservation
 // leaves the reserved sum and is counted as the day's spend (the API forgets
 // only a batch that ran, D158), and the engine is not stopped (a 404
@@ -701,7 +701,7 @@ func TestSummaryBatchUnreadCountsReservation(t *testing.T) {
 // the next UTC day it goes. The engine's clock is its own (aitx keeps it
 // unexported, and this task adds no seam), so the new day is the store's:
 // the persisted day is set back one, and the next tick's sync starts the
-// count at zero, as a day's turn does (Review Focus 5's store half).
+// count at zero, as a day's turn does.
 func TestSummaryBatchCutToRoom(t *testing.T) {
 	x := newBatchFixture(t, func(s *summaryFlags) { s.SummaryDailyTokens = 0 }, "Alpha", "Bravo")
 	tr := parseSummarySpec(t, summarizeSpec)
@@ -745,7 +745,7 @@ func TestSummaryBatchCutToRoom(t *testing.T) {
 	}
 }
 
-// Ruling R11: a day the cap has filled builds no request (none fails for
+// A day the cap has filled builds no request (none fails for
 // daily-cap, none is counted), and its rows wait unsent; nothing is dropped.
 func TestSummaryBatchFullDayLeavesRowsQueued(t *testing.T) {
 	x := newBatchFixture(t, func(s *summaryFlags) { s.SummaryDailyTokens = 1000 }, "Alpha", "Bravo")
@@ -1044,7 +1044,7 @@ func bodiesCommitTrap(t *testing.T, id int64) func() {
 	}
 }
 
-// Review Focus 1, its real shape: 51 results are two chunks. The first
+// Its real shape: 51 results are two chunks. The first
 // commits; the second's write fails at its COMMIT, so the tick fails and the
 // batch stays open. The next read is cut (nothing written or counted, one
 // WARN), and a restart reads the whole stream again: the 50 summarized
@@ -1261,7 +1261,7 @@ func TestSummaryBatchForeignCustomID(t *testing.T) {
 	}
 }
 
-// Ruling R13: a send the API refuses WARNs once and counts for the pace like
+// A send the API refuses WARNs once and counts for the pace like
 // a sent batch: no attempt 5 minutes on, one at the interval (no second WARN
 // for the same error), and the rows go once the API takes them.
 func TestSummaryBatchSendErrorPaces(t *testing.T) {
@@ -1302,7 +1302,7 @@ func TestSummaryBatchSendErrorPaces(t *testing.T) {
 	}
 }
 
-// Ruling R14: a batch-mode batcher with no engine (no key) and rows waiting
+// A batch-mode batcher with no engine (no key) and rows waiting
 // says once why they are not sent, with their count; in live mode it says
 // nothing.
 func TestSummaryBatchNoEngineWarns(t *testing.T) {
@@ -1332,7 +1332,7 @@ func TestSummaryBatchNoEngineWarns(t *testing.T) {
 	}
 }
 
-// Ruling R14: batch mode with rows waiting and no stored summary transform
+// Batch mode with rows waiting and no stored summary transform
 // sends nothing and says so once, with the count; a send once the transform
 // is back forgets the WARN, so losing it again says so again.
 func TestSummaryBatchNoTransformWarns(t *testing.T) {

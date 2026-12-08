@@ -245,7 +245,7 @@ func seedSortStates(t *testing.T, offers int64) {
 // Without --again a range run sends only the articles not settled under the
 // current tree (here the pending one); with it every article in the range is
 // sent once, whatever its sorting says, and gets a fresh verdict under the
-// current tree, the unsortable one included (spec §4 and §5.4,
+// current tree, the unsortable one included (the categories design §4 and §5.4,
 // D136).
 func TestCategorySortAgainResortsTheRange(t *testing.T) {
 	_, br := sortFixture(t, 5, "offers", "misc")

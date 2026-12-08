@@ -23,7 +23,7 @@ import (
 // these can be a 4xx here), whose message is cycleErrMsg's. A cycle that ends
 // well sends `done`, naming in skipped the feeds it did not fetch because they
 // run #ai and the process runs no #ai step: it has no ai-key-file, or a
-// configuration error stopped its engine (D140, spec §5.5).
+// configuration error stopped its engine (D140, the AI-transforms design §5.5).
 func handleFetch(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {

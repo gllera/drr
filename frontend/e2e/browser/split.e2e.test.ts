@@ -146,8 +146,7 @@ describe("browser: split view (two-pane desktop)", () => {
       // The committed v1 contract (app.ts showList): the pane blanks only
       // BEFORE the session's first open — after it, both panes stay live, so
       // browser-back keeps the article beside the list rather than blanking
-      // it. (The plan's prose "back = undo the open" describes an unbuilt
-      // variant; its own test body asserts only the list. Flip this
+      // it. (A variant where "back = undo the open" is not built. Flip this
       // expectation if that variant ever lands.)
       expect(await page.$eval("article.srr-reader", (e) => (e as HTMLElement).hidden)).toBe(false)
    })

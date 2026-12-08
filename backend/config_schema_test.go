@@ -880,7 +880,7 @@ func TestConfigDocsLimitsFollowTheCode(t *testing.T) {
 }
 
 // TestCheckDedupDefaultCeiling: the editor and `drr store import` hold the store-wide dedup
-// default to the same [0, maxDedupDays] as `drr store dedup` and PUT /api/dedup (B3).
+// default to the same [0, maxDedupDays] as `drr store dedup` and PUT /api/dedup.
 func TestCheckDedupDefaultCeiling(t *testing.T) {
 	if maxDedupDays != 36500 {
 		t.Errorf("maxDedupDays = %d, the cards say 36500", maxDedupDays)

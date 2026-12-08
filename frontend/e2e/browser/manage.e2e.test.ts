@@ -7,7 +7,7 @@
 // refusal to be framed. There is no admin page any more: every management
 // action is a page over the reader, writing through the reader's own
 // transport, and every mutation ends in a refresh — which is how the list
-// learns of a renamed, added or deleted feed, with no reload (Review Focus 5).
+// learns of a renamed, added or deleted feed, with no reload.
 // Settings › Recipes is settings-recipes.e2e.test.ts's.
 //
 // One data dir for the file (D38), so the cases build on each other in order:
@@ -264,7 +264,7 @@ describe("browser: the management dialogs", () => {
    // D82: the feed card is the editor, headed by the title with the status
    // block beside it, the Content line and the notes under them before the
    // fields, and "Fetch now" in the footer after Preview; Settings › Feeds
-   // draws it in place of its list (D206). Review Focus 5: the
+   // draws it in place of its list (D206). The
    // save asks for a refresh, and the list re-titles its row from the new
    // state, as the lane sheet does once Settings closes — no reload, no admin
    // page.
@@ -395,7 +395,7 @@ describe("browser: the management dialogs", () => {
    // title fills in. The list holds every feed, so the never-fetched new row
    // is there to tap: its tap opens that feed's card, which still carries all
    // three readouts (built from the state's feed), and Cancel goes back to
-   // the list (Review Focus 1).
+   // the list.
    it("Settings › Feeds adds a feed from its URL", async () => {
       const [page, close] = await open()
       try {
@@ -538,7 +538,7 @@ describe("browser: the management dialogs", () => {
    // reviewed as one change (POST /api/config/plan) and applied
    // (POST /api/config/apply), the refresh follows (GET /api/state), and the
    // section shows the applied document, read again and folded again
-   // (D209). Escape with the text edited asks first (ruling R26),
+   // (D209). Escape with the text edited asks first,
    // in the real browser's key handling. The default viewport is under the
    // split breakpoint: the phone's layout.
    it("Configuration edits a feed's title in the YAML, reviews it and applies it", async () => {
@@ -662,7 +662,7 @@ describe("browser: the management dialogs", () => {
          await chord(page, ["Control"], "KeyZ")
          expect(await $value(page, BOX)).toBe(unfolded)
 
-         // Review Focus 4: a comment with an emoji and CJK glyphs (fallback
+         // A comment with an emoji and CJK glyphs (fallback
          // fonts) typed on a line of its own at the box's start. Every line
          // keeps the computed line height, that one included: it adds one line
          // height to the box's lines. Comments are not configuration: Review
@@ -988,7 +988,7 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // D209 (spec §7): an error's `line N` link unfolds every fold
+   // D209 (the folding design §7): an error's `line N` link unfolds every fold
    // hiding the line and selects it, while the text is still the one the
    // Review posted.
    it("an error link unfolds down to its line and selects it", async () => {
@@ -1055,7 +1055,7 @@ describe("browser: the management dialogs", () => {
       }
    })
 
-   // D209 (spec §6): the margin's rows stay on the box's lines down
+   // D209 (the folding design §6): the margin's rows stay on the box's lines down
    // a long document. The layout snaps the box's line height (Chrome: 1.45 ×
    // the font size to 1/64 px), so rows placed at the computed line-height
    // would drift about 7 px every 1,000 lines; the editor places them at the

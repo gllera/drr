@@ -25,12 +25,12 @@ import (
 // and for how long, scores each against its page, fetches reference pages for
 // some samples, writes to traces.db and prunes, all off the fetch's path. It
 // never touches drr.db. Its goroutine alone uses the file, so it alone may
-// start a damaged one over (recorder I1).
+// start a damaged one over.
 
 const (
 	traceQueueCap = 64
 	// maxQueuedBytes bounds what the queued captures hold, besides their
-	// count (recorder M7): each holds every exchange body of its fetch (up
+	// count: each holds every exchange body of its fetch (up
 	// to trace.MaxBody apiece), its items and their contents, so 64 of them
 	// could hold gigabytes for a writer stuck on a slow disk.
 	maxQueuedBytes  = 256 << 20
@@ -54,7 +54,7 @@ var testHookCoverage = func() {}
 // replay: the one place a coverage is scored (D176). It parses third
 // parties' pages, go-readability's extraction included, on goroutines nothing
 // else guards: the writer's, and the MCP library's, which runs a tool handler
-// with no recover, so a panic there would end drr serve (recorder M3). A
+// with no recover, so a panic there would end drr serve. A
 // panic is no coverage (ok false), logged once with its stack.
 func scoreCoverage(page []byte, ctype, link, content string) (cov doctor.Coverage, ok bool) {
 	defer func() {
@@ -180,7 +180,7 @@ func startTraceWriter(openCtx, runCtx context.Context, dataDir string, wg *sync.
 }
 
 // submit never blocks: a full queue drops the capture and counts it, as does
-// one whose captures hold maxQueuedBytes (recorder M7). Adding before the
+// one whose captures hold maxQueuedBytes. Adding before the
 // test keeps concurrent submits under the budget.
 func (w *traceWriter) submit(cp *fetchCapture) {
 	n := cp.heldBytes()
@@ -262,8 +262,8 @@ func (w *traceWriter) run(ctx context.Context) {
 
 // checkAtStart makes the checks an open does not, off the fetch's path: a
 // QuickCheck, since an open reads only the file's header and page 1, so a
-// file damaged past them opens and would fail every write (recorder I1), then
-// the removal of every set-aside copy but the newest (recorder M6).
+// file damaged past them opens and would fail every write, then
+// the removal of every set-aside copy but the newest.
 func (w *traceWriter) checkAtStart(ctx context.Context) {
 	if err := w.st.QuickCheck(ctx); err != nil && ctx.Err() == nil && !w.startOver(ctx, err) {
 		w.warn("quick check", err)
@@ -271,8 +271,7 @@ func (w *traceWriter) checkAtStart(ctx context.Context) {
 	w.pruneBroken()
 }
 
-// startOver replaces the file when err says it is damaged (trace.Corrupt,
-// recorder I1): it closes the store, sets the file aside with its -wal and
+// startOver replaces the file when err says it is damaged (trace.Corrupt): it closes the store, sets the file aside with its -wal and
 // -shm (one WARN) and opens a fresh one; when that fails the recorder is
 // off, with one WARN. It reports whether err was such damage.
 func (w *traceWriter) startOver(ctx context.Context, err error) bool {
@@ -337,9 +336,8 @@ func (w *traceWriter) maintain(ctx context.Context, start bool) {
 }
 
 // handle records one capture. When the file turns out damaged on the way it
-// is started over and the capture written to the fresh file, once (recorder
-// I1). The coverage that parses third parties' pages is scoreCoverage's,
-// which recovers a panic (recorder M3). Any other panic drops the capture and
+// is started over and the capture written to the fresh file, once. The coverage that parses third parties' pages is scoreCoverage's,
+// which recovers a panic. Any other panic drops the capture and
 // counts it: a backstop no test reaches, since the recorder must never end
 // drr serve and nothing else guards this goroutine (D176).
 func (w *traceWriter) handle(ctx context.Context, qc queuedCapture) {
@@ -444,7 +442,7 @@ func (w *traceWriter) record(ctx context.Context, cp *fetchCapture, rec trace.Re
 		return nil
 	}
 	for i, it := range rec.Items {
-		// A reference is for a stored article (recorder M4, the
+		// A reference is for a stored article (the
 		// flight-recorder design §9.2): a sample a step dropped or the
 		// session did not store is none, and its page would cost the site a
 		// request for nothing.
@@ -455,7 +453,7 @@ func (w *traceWriter) record(ctx context.Context, cp *fetchCapture, rec trace.Re
 	return nil
 }
 
-// sampleChance is each item's draw of a batch (recorder M5): about one
+// sampleChance is each item's draw of a batch: about one
 // sample per feed per day the file covers of that feed, so neither a fresh
 // or set-aside file nor a feed new to an old file oversamples its first week
 // (a first batch of 20 would otherwise sample about 7 and send as many
@@ -487,7 +485,7 @@ func (w *traceWriter) takeKeep(ctx context.Context, feed int, keepOK *bool, fail
 // warn logs a failure of the store that is not damage (startOver handles
 // that): a full disk, a read-only file system or EIO fails every capture
 // alike, and a WARN per capture would flood the log for as long as it lasts
-// (D176, recorder M9). The first failure WARNs, then at most one an
+// (D176). The first failure WARNs, then at most one an
 // hour, with the failures since the last WARN, this one included; a write
 // that succeeds (wrote) starts that over.
 func (w *traceWriter) warn(what string, err error) {
@@ -635,7 +633,7 @@ func (w *traceWriter) refLoop(ctx context.Context) {
 // reference fetches the page the way #readability would and scores the
 // stored article against it, for the writer to store as the item's
 // reference. ok is false once ctx has ended. A score that panicked
-// (recorder M3: no pipe step parsed this third party's page first) leaves the
+// (no pipe step parsed this third party's page first) leaves the
 // reference without a coverage (scoreCoverage). Any other panic drops the
 // reference (ok false) and leaves this goroutine running: a backstop no test
 // reaches, as in handle (D176).

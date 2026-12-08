@@ -12,8 +12,8 @@ import { api, drain, frames, openPage, sleep, waitFlag } from "./kit"
 // a real serve. The switch is the kicker's Summary toggle (D168),
 // first of the article's actions. A summarized article opens on its summary,
 // the toggle pressed; the toggle (a click, or `r`) shows the original; every
-// article opens on Summary again, the pager's pre-rendered neighbour included
-// (Review Focus 4); an article without a summary shows no toggle; and the
+// article opens on Summary again, the pager's pre-rendered neighbour included;
+// an article without a summary shows no toggle; and the
 // toggle changes nothing else (the landing's mark, ★, Keep unread, ↗). The
 // summaries are written straight into the members (harness setSummary): what
 // writes them is the backend's.
@@ -308,7 +308,7 @@ describe("browser: the Summary | Original switch (D156)", () => {
       }
    })
 
-   it("opens the pager's neighbour on Summary while the article on screen shows Original (Review Focus 4)", async () => {
+   it("opens the pager's neighbour on Summary while the article on screen shows Original", async () => {
       // A touch viewport (set before the load), or nothing here can dispatch a touch.
       const [p, close] = await openPage(browser, `${baseUrl}#`, {
          wait: waitList,

@@ -29,7 +29,7 @@
 // comment after a one-line value is not.
 //
 // writeScalar(value, ctx) is the text for [from, to), the contract being "reads back as the same
-// string" (not docToYAML's exact bytes), the spec's Write-back rule, in this order:
+// string" (not docToYAML's exact bytes), the value editor design's Write-back rule, in this order:
 //   - a value with a line break: a literal block, its chomping (- none, clip one, + more, or a value of
 //     line breaks only) and, when its first non-empty line starts with a space, an indentation indicator;
 //   - prose (ctx.prose) that yamlFoldable admits and that runs past the fold width at ctx.indent: a folded
@@ -477,7 +477,7 @@ const WORDS = /^(?:y|yes|n|no|true|false|on|off|null)$/i
 // A date or a timestamp's start (yaml.v3 tries 2006-1-2, with a time after a T, t or space).
 const DATE = /^\d{4}-\d\d?-\d\d?(?:[Tt ]|$)/
 
-// The conservative plain test (the spec's Write-back rule): a first character that is a letter, a digit
+// The conservative plain test (the value editor design's Write-back rule): a first character that is a letter, a digit
 // or "/", no edge blank, no ": ", " #" or final ":", and nothing YAML could read as a bool, a null, a
 // number or a date (a value led by a digit is plain only with a space in it and no date at its start).
 function plainOK(v: string): boolean {

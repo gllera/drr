@@ -566,7 +566,7 @@ describe("listRows", () => {
    // beside a #pos deep link", the regression this pins at the unit level).
    // model.split is set BEFORE the hold, mirroring app.ts's real order
    // (initSplit() resolves the breakpoint before registerEffects' boot hold
-   // begins) — task 10's split-consistency check (prev[1] === split) means a
+   // begins) — the split-consistency check (prev[1] === split) means a
    // hold that also flips split reads as a crossing, not a #pos landing, and
    // takes the refreshListRows branch, which relayoutPane's own follow covers.
    it("keeps its PRE-hold baseline across a boot hold, so a landing that starts and ends held still reads as moved", () => {

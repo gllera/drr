@@ -804,7 +804,7 @@ func TestParsePageScansTheHeaderDecodedText(t *testing.T) {
 	}
 }
 
-// TestParsePageLatin1HeaderGivesWayToUTF8 (D176, replay M3; D188):
+// TestParsePageLatin1HeaderGivesWayToUTF8 (D176; D188):
 // a charset WHATWG reads as windows-1252, named by the header or a meta,
 // over bytes that are mostly UTF-8 above 0x7F is contradicted by them and
 // gives way to the next source; Latin-1 is a common server default. A meta

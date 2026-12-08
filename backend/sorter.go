@@ -29,7 +29,7 @@ import (
 // A round makes at most its budget of calls, newest articles first, up to
 // sortBatch articles a call; a backlog drains over successive rounds. A
 // split's two calls are always made together, so a round starts one only
-// with two calls left. The budget is at least sortMinCalls (ruling R19), so
+// with two calls left. The budget is at least sortMinCalls, so
 // a round can always follow its probe (below) with a split: with less, a bad
 // article's batch-mates would be carried unsplit for as long as articles
 // keep arriving, while every round's probe sorted the arrivals and reported
@@ -139,13 +139,13 @@ import (
 // is no failure.
 
 // sortWindow is what a serve round covers: articles fetched in the last
-// week (spec §5.2); older ones are sorted only by `drr category sort`.
+// week (the categories design §5.2); older ones are sorted only by `drr category sort`.
 const sortWindow = 7 * 24 * time.Hour
 
-// sortBatch is the most articles one call sorts (spec §5.1).
+// sortBatch is the most articles one call sorts (the categories design §5.1).
 const sortBatch = 100
 
-// sortMinCalls is the smallest budget a round takes (ruling R19): its probe
+// sortMinCalls is the smallest budget a round takes: its probe
 // and one split's two calls.
 const sortMinCalls = 3
 
@@ -560,7 +560,7 @@ func (s *sorter) roundOver(ctx context.Context, sc *sortScope, calls int) (sorte
 
 // record updates the status after a round: a success clears the failures, a
 // failure counts, and a configuration error stops the rounds. A failure is
-// one WARN, logged before the status moves (spec §4: once a round, never per
+// one WARN, logged before the status moves (the categories design §4: once a round, never per
 // article). A round the context cut (a shutdown) changes nothing.
 func (s *sorter) record(ctx context.Context, err error) {
 	if err != nil && ctx.Err() != nil {
@@ -770,7 +770,7 @@ func (r *sortRun) plan(ctx context.Context) (work, placed bool, err error) {
 // in a write session after the read session ends (place), and a tree-claimed
 // one whose top-level branches are all closed on No category; placed is how
 // many there were. An empty tree is no work, and then
-// nothing is called or written (Review Focus 4); so is a tree with no claim
+// nothing is called or written; so is a tree with no claim
 // anywhere, which drops the carry.
 func (r *sortRun) planOnce(ctx context.Context) (placed int, err error) {
 	carried := r.carry
@@ -1427,7 +1427,7 @@ func (r *sortRun) missAlone(ctx context.Context, id int64) error {
 }
 
 // missedAlone records the articles a miss was counted for after failing
-// alone, WARNs once naming those now unsortable (spec §4), and keeps the
+// alone, WARNs once naming those now unsortable (the categories design §4), and keeps the
 // others to try alone first next round, but for those the miss placed at
 // their scope (D137): they are sorted, and an again run, which keeps
 // whatever it carries, would send them again.

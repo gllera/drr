@@ -56,8 +56,7 @@ func transformUnusable(name string, t *aitx.Transform, use aitx.Use) string {
 const batchCancelWait = 30 * time.Second
 
 // reserveBatches holds the open batches of kind's reservations against eng's
-// day cap: the ledger's sum, which survives a restart and a day's turn
-// (Review Focus 5).
+// day cap: the ledger's sum, which survives a restart and a day's turn.
 func reserveBatches(ctx context.Context, eng *aitx.Engine, kind string) error {
 	var reserved int64
 	if err := withDBCtx(ctx, false, func(ctx context.Context, db *DB) (err error) {

@@ -44,7 +44,7 @@ func TestStripLinearTime(t *testing.T) {
 		}
 	}
 
-	// D174 (final review I1): the prune and the edge <hr> trim after a
+	// D174: the prune and the edge <hr> trim after a
 	// removal are linear too. A shape's time at 8n is under 20x its time at
 	// n, n grown until n takes 20 ms: a quadratic step takes about 64x. A
 	// linear one measures 8-10x, more on a busy machine (the gate runs its
@@ -98,7 +98,7 @@ func stripTime(t *testing.T, in string) time.Duration {
 	return best
 }
 
-// D174 (final review I1): the linear edge trim removes what the
+// D174: the linear edge trim removes what the
 // earlier one did: an <hr> first or last, through blank text and comments,
 // down single wrappers, a trim at one end that leaves a wrapper the only
 // content letting the other end's go too; never past text, a second content
@@ -197,8 +197,7 @@ func TestStripRemovesALooseRun(t *testing.T) {
 
 func TestStripRecordsRemovedHTML(t *testing.T) {
 	story := "<p>" + words(300) + "</p>"
-	// A kept removal carries no attribute a check does not read (final
-	// review I2): the class goes.
+	// A kept removal carries no attribute a check does not read (D177): the class goes.
 	footer := `<footer class="f">` + words(10) + `</footer>`
 	item, _ := stripTaped(t, `#strip select=footer.f`, story+footer)
 	if !reflect.DeepEqual(item.Stripped, []string{"<footer>" + words(10) + "</footer>"}) {
@@ -253,7 +252,7 @@ func adLabelsAndBox(n int) (in, box string) {
 	return "<p>" + words(300) + "</p>" + strings.Repeat(`<aside class="ad">Publicidad</aside>`, 9) + box, box
 }
 
-// D177 (final review I2): Stripped keeps the StripKeepMax
+// D177: Stripped keeps the StripKeepMax
 // removals with the most words, ties in document order, in document order:
 // the removal that holds story text is never crowded out by short labels before it.
 func TestStripKeepsTheMostWordedRemovals(t *testing.T) {
@@ -272,7 +271,7 @@ func TestStripKeepsTheMostWordedRemovals(t *testing.T) {
 	}
 }
 
-// D177 (final review I2): a kept removal is rendered without the
+// D177: a kept removal is rendered without the
 // subtrees no check reads (inline SVG, script, style, noscript, template)
 // and without attributes but a link's href and an image's alt, so the text
 // past a 5.6 KB inline SVG fits in StripKeepBytes.

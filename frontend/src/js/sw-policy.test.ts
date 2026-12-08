@@ -251,7 +251,7 @@ describe("eviction", () => {
    })
 })
 
-describe("the ★ Saved pre-cache (Review Focus #11)", () => {
+describe("the ★ Saved pre-cache", () => {
    it("builds the page's own article URL for each saved id not yet stored, once", () => {
       const urls = precacheUrls([7, 0, 7, 3], [abs(articleUrl(3, "a b"))], "a b", ORIGIN)
       expect(urls).toEqual([abs(articleUrl(7, "a b")), abs(articleUrl(0, "a b"))])

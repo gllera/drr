@@ -44,7 +44,7 @@ func effectiveStoreDedup(stored int) int {
 }
 
 // maxDedupDays is the ceiling of a dedup horizon in days: the store-wide default's, one
-// feed's and the configuration editor's alike (D218, B3).
+// feed's and the configuration editor's alike (D218).
 const maxDedupDays = 36500
 
 // maxExpireDays is the ceiling of a feed's retention in days, 100 years.

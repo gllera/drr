@@ -496,7 +496,7 @@ func TestCountSinceEmptyWhyIsAny(t *testing.T) {
 	}
 }
 
-// D176 (recorder M5): FirstFetch is per feed (feed 0 is a feed, and a
+// D176: FirstFetch is per feed (feed 0 is a feed, and a
 // fetch at 0 is a fetch), false for a feed the file does not hold, and one
 // probe of fetches_feed_at.
 func TestFirstFetch(t *testing.T) {
@@ -579,7 +579,7 @@ func TestStatsOldest(t *testing.T) {
 // damagedFile writes 20 recordings into a traces.db in a new dir, closes it
 // (the WAL folded into the main file) and overwrites pages from..to (1-based,
 // 4 KiB) with junk, keeping page 1: the header and the schema stay sound, so
-// a write open admits the file (recorder I1's probe).
+// a write open admits the file.
 func damagedFile(t *testing.T, from, to int) string {
 	t.Helper()
 	s, dir := openW(t)
@@ -604,7 +604,7 @@ func damagedFile(t *testing.T, from, to int) string {
 	return dir
 }
 
-// D176 (recorder I1): a file whose header is sound but whose table
+// D176: a file whose header is sound but whose table
 // pages are damaged passes a write open; QuickCheck finds the damage, and a
 // statement that touches it fails with an error Corrupt reports.
 func TestQuickCheckFindsDamage(t *testing.T) {

@@ -1,5 +1,5 @@
 // D140: render.go compiles a transform's template and its title template
-// (D151), dry-runs them and renders an answer (spec §4.1, §4.3).
+// (D151), dry-runs them and renders an answer (the AI-transforms design §4.1, §4.3).
 package aitx
 
 import (

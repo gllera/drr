@@ -803,7 +803,7 @@ describe("＋ New entry", () => {
       expect(ed.text()).toBe(TEXT)
    })
 
-   // The final review's F2: the undo removes the entry ＋ entered, which drops that scope; the
+   // The undo removes the entry ＋ entered, which drops that scope; the
    // section ＋ was pressed in shows again, as it was.
    it("an undo of ＋ shows the section it was pressed in again, its folds as they were (D216)", () => {
       click(at(17, "feeds", 2))
@@ -826,7 +826,7 @@ describe("＋ New entry", () => {
       for (const f of folds) expect(ed.folded()).toContain(f)
    })
 
-   // The final review's F3: ＋ writes through edit(), so its redo puts the caret where ＋ did.
+   // ＋ writes through edit(), so its redo puts the caret where ＋ did.
    it("a redo of ＋ puts the caret after the first required member again (D216)", () => {
       click(at(17, "feeds", 2))
       add()!.click()
@@ -837,7 +837,7 @@ describe("＋ New entry", () => {
       expect(ed.selection()).toEqual([caret, caret])
    })
 
-   // The final review's F5: a box that takes no write (a spec holding a carriage return opens
+   // A box that takes no write (a spec holding a carriage return opens
    // read-only) shows ＋ disabled, whatever the lock says.
    it("disables ＋ while the box on show is read-only (D216)", () => {
       ed.load('transforms:\n  deals: "prompt: a\\rb\\nfields:\\n  product: text\\n"\n')

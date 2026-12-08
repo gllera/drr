@@ -86,7 +86,7 @@ export function fmtTime(t: number, fallback: string): string {
 
 // The feed's store footprint, articles, the past week's articles and unread,
 // one muted line (D169): the size is cb, the uncompressed text of the
-// articles it stores now (an expiry subtracts it, spec §3.4), plus ab, its
+// articles it stores now (an expiry subtracts it, the AI-transforms design §3.4), plus ab, its
 // live self-hosted assets, with the split in the line's title when there are
 // any. `total` is the live count the server keeps (D36): expired articles are
 // gone. `pastWeek` is the overview's past_week, how many it stored in the past
@@ -210,7 +210,7 @@ function setFresh(rows: HealthRows, text: string): void {
 }
 
 // What a `done` frame naming this feed in skipped says: the server did not
-// fetch it, so the rows stay as they are (D140, spec §5.5).
+// fetch it, so the rows stay as they are (D140, the AI-transforms design §5.5).
 const NOT_FETCHED_AI =
    "Not fetched: this feed uses #ai and the server's AI transforms are off (no ai-key-file, or a configuration error)."
 

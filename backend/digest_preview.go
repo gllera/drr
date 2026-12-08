@@ -11,7 +11,7 @@ import (
 	"drr/mod"
 )
 
-// previewDigest is the #digest ingest of a preview (D159, spec §5.6):
+// previewDigest is the #digest ingest of a preview (D159, the digest design §5.6):
 // the edition the feed would make now, from one live Messages call over the
 // URL's window of the last 24 hours, whatever the feed's checkpoint says: c is
 // a stored feed or only a URL, and a preview reads no checkpoint. With a day

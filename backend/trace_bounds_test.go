@@ -16,7 +16,7 @@ import (
 	"drr/trace"
 )
 
-// D176: the review's round-1 fixes: bounded diffs and lists, the -p
+// D176: bounded diffs and lists, the -p
 // flag keeping commas, drr_replay's hints, a keep never setting a file aside,
 // and a multi-fetch run's failures.
 

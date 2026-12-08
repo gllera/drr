@@ -249,7 +249,7 @@ func (c *cancelAfter) Err() error {
 	return nil
 }
 
-// The page loop checks the context before each article (final review I1), so
+// The page loop checks the context before each article, so
 // a client that went away stops the excerpt work instead of waiting for the
 // whole page.
 func TestMCPListPageStopsWhenTheClientGoesAway(t *testing.T) {

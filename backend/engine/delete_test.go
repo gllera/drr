@@ -80,7 +80,7 @@ func TestExpireKeepsTheExactAge(t *testing.T) {
 	}
 }
 
-// D76, Review Focus 1: fetched_at is non-decreasing in id (D1) but an imported
+// D76: fetched_at is non-decreasing in id (D1) but an imported
 // store may dip. The expiry probe must still be the smallest id among the
 // young rows, never a proxy through fetched_at order: with fetched_at 1000,
 // 3000, 2600 and a cutoff of 2500, only id 0 is old; id 1 (the smallest young
@@ -484,7 +484,7 @@ func TestDeleteFeedCountsFromReturning(t *testing.T) {
 	}
 }
 
-// Review focus 3 (D76): the set release still calls releaseRef once per
+// D76: the set release still calls releaseRef once per
 // returned key. A key that two articles of the deleted feed and one of
 // another feed share drops n 3 → 1, with nothing zeroed and its owner (the
 // other feed) still charged; expiring the last referrer takes n to 0, releases
@@ -746,7 +746,7 @@ func TestDeleteFeedBatchesExactAfterEach(t *testing.T) {
 	requireClean(t, s)
 }
 
-// D77, Review Focus 2: an append to the feed between two batches (a fetch's
+// D77: an append to the feed between two batches (a fetch's
 // session committing while the deletion is between sessions) does not end
 // the loop early. The batch that would have been the last deletes the
 // original rows, finds the late one and is not Done; one more batch takes it
@@ -796,7 +796,7 @@ func TestDeleteFeedBatchAppendBetweenBatchesExtendsTheLoop(t *testing.T) {
 	requireClean(t, s)
 }
 
-// D77, Review Focus 2: a deletion interrupted between batches — the second
+// D77: a deletion interrupted between batches — the second
 // batch's transaction rolled back, as a crash, a cancelled request or a 409
 // leaves it — keeps the first batch's work and nothing of the second. The
 // feed is still there with its highest four rows, its counters exact and the

@@ -46,7 +46,7 @@
 // and the document has changed only by a mapped edit, an undo or a redo. The one exception is a
 // composition: from compositionstart to compositionend no input, fold or render touches the box.
 //
-// The events (spec §4–§5). `prev` is the box value last seen or written; `pending` what the last
+// The events (the folding design §4–§5). `prev` is the box value last seen or written; `pending` what the last
 // beforeinput saw (the box selection, the inputType, `safe`, and the scroll).
 //   - beforeinput (ignored while read-only): historyUndo/historyRedo are cancelled and run by the
 //     editor (when they cannot be cancelled, the browser's step is an ordinary input). A
@@ -67,7 +67,7 @@
 //     folded line takes its first hidden line, the fold opens below it, and the caret goes to the
 //     join, on the folded line's row, which stays where it was on screen. From a Backspace the
 //     caret goes up a row, as when a Backspace joins two lines; the line it left moves down.
-//   - Rule added by the controller (D209, extending spec §4's anti-goal): an input from
+//   - Added rule (D209, extending the folding design §4's anti-goal): an input from
 //     a collapsed caret never removes a hidden run, whatever its inputType (a word or line
 //     deletion, a transpose, a replacement from a stale caret); a browser history step is the
 //     exception, an ordinary edit diffed unbounded. When its box removal holds a run position
@@ -99,7 +99,7 @@
 // never on the click, which a redraw between the press and the release would lose (pressable).
 // Folding (the arrows, the hints, the keys, Expand all, Collapse all, openNotes) keeps the selection
 // in document offsets and the document line on top of the view, at its offset in its row, and the
-// horizontal scroll (spec §3: the box does not jump); when the operation hides that line, the row
+// horizontal scroll (the folding design §3: the box does not jump); when the operation hides that line, the row
 // now holding it goes on top. A selection end a fold hides collapses to the end of the fold's first
 // line, and a caret so moved that was in view is scrolled back into view; a caret out of view stays
 // there, so an arrow click never jumps to it. An error anchor unfolds down to its line, centres its

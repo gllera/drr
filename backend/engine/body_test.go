@@ -50,7 +50,7 @@ func TestBodyFoundGoneMissing(t *testing.T) {
 	}
 }
 
-// D77, Review Focus 1: an article's body row is written in the statement
+// D77: an article's body row is written in the statement
 // right after its articles row, inside the same transaction, so no crash or
 // failure can leave one without the other. A real failure of the body insert
 // — a stray body row already holding the next id, the corruption store check
@@ -98,7 +98,7 @@ func TestBodyRowIsWrittenWithItsArticle(t *testing.T) {
 	requireClean(t, s)
 }
 
-// D77, Review Focus 1: a delete removes the deleted articles' body rows in
+// D77: a delete removes the deleted articles' body rows in
 // its own transaction (dropArticles), for expiry and a feed deletion's batch
 // alike. A deletion that rolls back keeps both the rows and their bodies; one
 // that commits leaves no body row behind, and the survivors' bodies are

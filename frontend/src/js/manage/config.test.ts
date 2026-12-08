@@ -8,7 +8,7 @@
 // its owner's applied() and ends in mutated(). A conflict hides Apply, and
 // Back to editing loads the merged text against the new base; a 400 lists
 // its errors above the text; a 409 on Apply shows the new list. The leave
-// check asks "Discard your changes?" while the text is edited (R26). The
+// check asks "Discard your changes?" while the text is edited. The
 // routes are stubbed (their own tests are Go's): the bodies are
 // serve_config.go's views.
 //
@@ -386,7 +386,7 @@ describe("drawing", () => {
    })
 })
 
-// Ruling R26 (D204): nothing leaves edited text without asking. The leave
+// D204: nothing leaves edited text without asking. The leave
 // check, which the Settings page asks before every move, asks "Discard your
 // changes?" in the host while the text differs from what GET loaded; never a
 // native confirm().
@@ -395,7 +395,7 @@ const escape = (at: Element): void => {
 }
 const discard = (): HTMLElement => root().querySelector<HTMLElement>(".srr-config-discard")!
 
-describe("the leave check (R26)", () => {
+describe("the leave check", () => {
    it("with the text unchanged answers yes at once", async () => {
       draw()
       expect(await now(ed.leaveCheck())).toBe(true)
@@ -478,7 +478,7 @@ describe("the leave check (R26)", () => {
    })
 })
 
-// Fix wave F3 (D204): a reload, a closed tab or a navigation away
+// D204: a reload, a closed tab or a navigation away
 // asks first (beforeunload) while the editor holds edited text or an Apply
 // is in flight, and the guard goes once the text is discarded or applied, or
 // the host goes.
@@ -1428,7 +1428,7 @@ describe("navigation (D215)", () => {
       expect(add().disabled).toBe(false)
    })
 
-   // The final review's F1: a transform's spec, the YAML written most by hand, has the editing keys
+   // A transform's spec, the YAML written most by hand, has the editing keys
    // too, and one Tab mode with the document's box.
    const SPEC_DOC = [
       "transforms:",

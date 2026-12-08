@@ -171,7 +171,7 @@ func hasMinWords(s string, n int) bool {
 // folded through normalizeLang (so "EN", "en-US" and "en" are one entry) and
 // validated against iso6391Codes (helper_lang.go) — the codes detection can
 // produce. param is the parameter's name, so each caller's error names its own
-// (D218 B4): keep_lang for #filter, lang for a watch rule.
+// (D218): keep_lang for #filter, lang for a watch rule.
 func parseKeepLangs(param, val string) (map[string]bool, error) {
 	set := map[string]bool{}
 	for code := range strings.SplitSeq(val, ",") {

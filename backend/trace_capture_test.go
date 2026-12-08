@@ -634,7 +634,7 @@ func TestAIInputHashIsTheSummaryKeys(t *testing.T) {
 	}
 }
 
-// D176 (recorder M2): the recording transport is one net/http does
+// D176: the recording transport is one net/http does
 // not know, for which a client's Timeout takes another path. A feed request
 // that times out, awaiting headers or reading the body, fails with the same
 // text recorded or not, so one outage stores one FetchError, and the

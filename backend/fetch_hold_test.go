@@ -435,7 +435,7 @@ func TestPoolOffHoldSurvivesAStaleCopy(t *testing.T) {
 	}
 }
 
-// The re-review's sequence (D186): pool off, the newest post h
+// The sequence behind D186: pool off, the newest post h
 // fails at every fetch until the last, and a copy without the stored post x
 // comes between, so x leaves the window. The Watermark sits one second past
 // x, so the fresh copy's x is skipped: three articles, as without a hold.

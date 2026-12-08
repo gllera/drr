@@ -143,7 +143,7 @@ func TestHTMLTextBeyondParserDepth(t *testing.T) {
 	}
 }
 
-// The shapes that made the render quadratic (D93 final review): every li of a
+// The shapes that made the render quadratic (D93): every li of a
 // deep nest wrote its whole indent, every unclosed <a> kept its capture open
 // and took each later text run, and a link nested across table cells was
 // copied into every enclosing capture. Each renders in linear size and time,
@@ -334,7 +334,7 @@ func TestHTMLTextUnchangedByBareMode(t *testing.T) {
 	}
 }
 
-// hostileBody is the final review's shape (D94 R5, R6): n formatting
+// hostileBody is the shape D94 found: n formatting
 // elements with distinct ids (so the Noah's Ark clause never merges them)
 // opened inside a <div> whose end pops them off html.Parse's stack of open
 // elements but leaves them in its list of active formatting elements, then
@@ -373,7 +373,7 @@ func bytesAllocated(f func()) int64 {
 // -race (raceEnabled).
 const tokenAllocBound int64 = 6
 
-// htmlExcerpt renders from the tokens alone (R5), so the hostile body costs
+// htmlExcerpt renders from the tokens alone, so the hostile body costs
 // a few times its length instead of html.Parse's ~260 MB.
 func TestHTMLExcerptLinearOnHostileInput(t *testing.T) {
 	for _, cycle := range []string{"<p>x</p>", "<p><img></p>"} {
@@ -391,7 +391,7 @@ func TestHTMLExcerptLinearOnHostileInput(t *testing.T) {
 	}
 }
 
-// attributeHeavyLink is the re-review's shape A (D94 R8): one a whose
+// attributeHeavyLink is a second shape D94 found: one a whose
 // attributes fill half of size bytes, inside a <div> whose end left it in
 // html.Parse's list of active formatting elements, then <p>x</p> cycles,
 // each of which made the parser re-create the a with all its attributes.
@@ -409,7 +409,7 @@ func attributeHeavyLink(size int) string {
 }
 
 // htmlText renders from the tokens alone (D111), so no body grows a tree:
-// the shapes D94 found against html.Parse (R6, R8, R9; 182 MB to 1.1 GB from
+// the shapes D94 found against html.Parse (182 MB to 1.1 GB from
 // 32-64 KiB, and gigabytes from the ~1 MB one) each cost a few times their
 // length.
 func TestHTMLTextLinearOnHostileInput(t *testing.T) {

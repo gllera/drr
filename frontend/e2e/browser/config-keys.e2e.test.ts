@@ -4,8 +4,7 @@
 // and Shift+Tab indent and outdent a two-line selection; Ctrl+/ twice gives the document back byte
 // for byte; Alt+Down on a folded feed swaps it with the next, both staying folded, and the document
 // holds them swapped; Ctrl+M makes Tab move the focus out of the box, a note saying so beside the
-// status line; in an opened transform's spec, Enter keeps the indentation and Tab indents (the
-// final review's F1); and one Ctrl+Z after each key gives the text back.
+// status line; in an opened transform's spec, Enter keeps the indentation and Tab indents; and one Ctrl+Z after each key gives the text back.
 //
 // The document is read whole through the editor's own copy (a copy of every row carries the folded
 // lines too).

@@ -362,7 +362,7 @@ describe("browser: reader swipe pager", () => {
       }
    })
 
-   // The FEB2 regression guard (spec §7) — see the file header for why it can
+   // The FEB2 regression guard (the pager design §7) — see the file header for why it can
    // only live at this layer. One ordered flow, like the case above and like
    // player.e2e.test.ts: "a playing element survived" is a sequence (play → step
    // away → drag back → commit), and each stop's assertions are only meaningful

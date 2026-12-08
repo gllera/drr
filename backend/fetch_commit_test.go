@@ -692,7 +692,7 @@ ORDER BY h.article_id, h.rule`)
 	return out
 }
 
-// D77, Review Focus 3: a feed's articles are pre-matched, before its session,
+// D77: a feed's articles are pre-matched, before its session,
 // against the watch rules the cycle's snapshot read (each verdict rides its
 // Prepared with the rule's name and spec); the session matches a rule edited
 // or added since live and a rule removed since not at all, so the hits are

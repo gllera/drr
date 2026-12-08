@@ -34,7 +34,7 @@ var errDamaged = errors.New("quick_check found traces.db damaged")
 // SQLITE_CORRUPT or SQLITE_NOTADB (any extended code), wrapped or not, or a
 // QuickCheck that found a fault. A write open sets such a file aside, and so
 // does drr serve's writer when one of its statements meets the damage later
-// (D176, recorder I1).
+// (D176).
 func Corrupt(err error) bool {
 	if errors.Is(err, errDamaged) {
 		return true
@@ -50,7 +50,7 @@ func Corrupt(err error) bool {
 	return false
 }
 
-// QuickCheck runs PRAGMA quick_check(1) (D176, recorder I1): nil when
+// QuickCheck runs PRAGMA quick_check(1) (D176): nil when
 // SQLite finds the file sound, else an error Corrupt reports with the first
 // fault, or the error that stopped the check. An open reads only the header
 // and page 1, so a file damaged past them opens and fails later; this reads
@@ -233,8 +233,7 @@ func setAside(path string, why error) error {
 
 // StartOver sets dir's traces.db aside as a write open sets aside a file it
 // refuses (one WARN), and opens a fresh one for writing: drr serve's writer,
-// for a file that Corrupt says turned out damaged once open (D176,
-// recorder I1). The caller has closed its store on the file.
+// for a file that Corrupt says turned out damaged once open (D176). The caller has closed its store on the file.
 func StartOver(ctx context.Context, dir string, why error) (*Store, error) {
 	if err := setAside(filepath.Join(dir, FileName), why); err != nil {
 		return nil, err
@@ -245,7 +244,7 @@ func StartOver(ctx context.Context, dir string, why error) (*Store, error) {
 // PruneBroken deletes every set-aside set in dir (traces.db.broken-<unix>
 // with its -wal and -shm) but the newest, by its <unix>, so the copies that
 // schema bumps, rollbacks across one and damaged files leave do not pile up
-// in the data dir (D176, recorder M6). A name that is no such set is
+// in the data dir (D176). A name that is no such set is
 // left alone. It returns the names it removed and the first error of a file
 // it could not remove.
 func PruneBroken(dir string) (removed []string, err error) {

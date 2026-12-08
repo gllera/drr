@@ -19,7 +19,7 @@ import (
 	"drr/engine"
 )
 
-// The batcher (D158, spec §5.3–§5.6): a goroutine of every drr
+// The batcher (D158, the batch-summaries design §5.3–§5.6): a goroutine of every drr
 // serve that turns the summary queue into Message Batches and their answers
 // into late summaries. A batch-mode fetch stores a ticked feed's new articles
 // without "s" and queues them in their feed's COMMIT; the batcher, every
@@ -30,7 +30,7 @@ import (
 //
 // Without a key it only prunes, so a queue nothing sends is bounded by
 // summaryQueueMaxAge; in batch mode it also says once why the waiting rows
-// are not sent (R14), as it does for a missing summary transform. It
+// are not sent, as it does for a missing summary transform. It
 // receives in either mode whenever the engine is usable, so a switch back to
 // live still collects the batches already sent.
 // Every API call runs outside every session; an answer is checked and
@@ -59,7 +59,7 @@ const (
 	// summaryBatchPoll is how often the batcher ticks.
 	summaryBatchPoll = 5 * time.Minute
 	// summaryQueueMaxAge is how long an unsent row waits before the prune
-	// drops it (spec §5.6, "rows do not pile up"), and how long an open
+	// drops it (the batch-summaries design §5.6, "rows do not pile up"), and how long an open
 	// batch may go unreceived before the batcher abandons it.
 	summaryQueueMaxAge = 72 * time.Hour
 	// summaryMaxSends is how many times a row is sent at most.
@@ -155,7 +155,7 @@ func (b *summaryBatcher) run(ctx context.Context) {
 // receive takes or fails with. An API error WARNs once and leaves its batch
 // or its rows for the next tick; the error returned is the store's (or
 // ctx's) that stopped the round. Batch mode with rows waiting and no usable
-// engine says why once (R14).
+// engine says why once.
 func (b *summaryBatcher) tick(ctx context.Context, now time.Time) error {
 	syncSummaryUsage(context.WithoutCancel(ctx), b.eng)
 	b.prune(ctx, now)
@@ -200,7 +200,7 @@ func (b *summaryBatcher) status() *summaryBatchReport {
 }
 
 // idle WARNs, once per reason until the next send, that batch mode has
-// waiting rows the batcher cannot send, and why (R14: batch mode never goes
+// waiting rows the batcher cannot send, and why (batch mode never goes
 // quiet while rows wait). No rows, no WARN.
 func (b *summaryBatcher) idle(why string, waiting int) {
 	if waiting > 0 {
@@ -285,7 +285,7 @@ type batchAnswer struct {
 // (applied by an earlier read of the same results, or deleted) before its
 // answer is checked or counted. So a read that resumes after a crash, a
 // shutdown or a failed write writes no body twice and counts no token of a
-// committed chunk twice (Review Focus 1); the chunk the failure cut, whose
+// committed chunk twice; the chunk the failure cut, whose
 // answers were checked before its write failed, is checked and counted again:
 // up to summaryApplyChunk answers' tokens counted twice, an over-count, the
 // safe direction for the cap. A results read that fails leaves the batch open
@@ -643,9 +643,9 @@ func (b *summaryBatcher) closeBatch(ctx context.Context, batch string, maxSends 
 }
 
 // send sends the unsent rows as one batch, at most every summary-batch-every
-// counted from the last attempt (R13), and only with a stored summary
+// counted from the last attempt, and only with a stored summary
 // transform (tr, as the tick's receive read it; why says why there is none),
-// whose absence WARNs once while rows wait (R14): oldest first,
+// whose absence WARNs once while rows wait: oldest first,
 // while the estimates fit in what is left of the day (Room) and the batch in
 // summaryBatchMaxRequests and summaryBatchMaxBytes; the rest wait. A row whose
 // request cannot be built for a reason of its own (too large, a body that does
@@ -657,7 +657,7 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Tr
 	if now.Before(b.lastSent.Add(b.cfg.SummaryBatchEvery)) {
 		return nil
 	}
-	// A full day builds nothing (D158, ruling R11): every request
+	// A full day builds nothing (D158): every request
 	// would fail for daily-cap, and count it, on every tick.
 	room := eng.Room()
 	if room <= 0 {
@@ -725,7 +725,7 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Tr
 				reason = f.Reason
 			}
 			// Not the article's failure: every later row would fail the
-			// same way. They wait (R11).
+			// same way. They wait.
 			if reason == "daily-cap" || reason == "config" {
 				break
 			}
@@ -755,7 +755,7 @@ func (b *summaryBatcher) send(ctx context.Context, eng *aitx.Engine, tr *aitx.Tr
 	if len(reqs) == 0 {
 		return nil
 	}
-	// R13: the pace counts every attempt, failed or not, so a failing API
+	// The pace counts every attempt, failed or not, so a failing API
 	// is asked once an interval, not every tick, and a create whose answer
 	// was lost (a timeout, the batch made all the same) is not sent again
 	// for an interval.

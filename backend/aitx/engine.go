@@ -1,5 +1,5 @@
 // D140: engine.go calls the Claude API for one transform and one
-// article, holds the day's token cap and counts usage (spec §5.2, §5.4, §6).
+// article, holds the day's token cap and counts usage (the AI-transforms design §5.2, §5.4, §6).
 package aitx
 
 import (
@@ -20,7 +20,7 @@ import (
 // thinking adaptive, for the thinking.
 const MaxTokens = 16000
 
-// Config is the engine's configuration (spec §6).
+// Config is the engine's configuration (the AI-transforms design §6).
 type Config struct {
 	KeyFile, Model, Effort, Thinking string
 	Timeout                          time.Duration

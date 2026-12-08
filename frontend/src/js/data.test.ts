@@ -161,7 +161,7 @@ describe("groupFeedsByTag", () => {
 
 // The category tree (D136): offers (0) holds clothes (1, holding
 // shoes 4) and home (2); automations (3) holds another home (5). Siblings list
-// by position, then id; the two homes are the categories plan's Review Focus 2.
+// by position, then id; the two homes are the same name under two parents.
 describe("categories (D136)", () => {
    function tree(): FakeServer {
       const f = new FakeServer()
@@ -209,7 +209,7 @@ describe("categories (D136)", () => {
       vi.stubGlobal("fetch", s.fetch)
       await boot()
       expect(data.categoryLabel(2)).toBe("offers › home")
-      expect(data.categoryLabel(5)).toBe("automations › home") // the same name, another lane (Review Focus 2)
+      expect(data.categoryLabel(5)).toBe("automations › home") // the same name, another lane
       expect(data.categoryLabel(0)).toBe("offers") // id 0 is a branch
       expect(data.categoryLabel(4)).toBe("clothes › shoes")
       expect(data.categoryLabel(-1)).toBe("No category")

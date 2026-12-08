@@ -4353,7 +4353,7 @@ describe("the picker's ★ toggle and the saved face's picks (D84)", () => {
       expect(nav.applyFilter).toHaveBeenCalledWith([SAVED])
    })
 
-   // Review Focus 5: ★ on a feed lane, then a row tap on ANOTHER feed in the
+   // ★ on a feed lane, then a row tap on ANOTHER feed in the
    // saved face lands on that feed's saved set with ★ still pressed; the title
    // tap lands on the plain queue.
    it("a pick on the saved face composes [~saved, token]; the title [~saved]; ★ stays pressed", async () => {

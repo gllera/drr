@@ -8,7 +8,7 @@
 // (applyFeedResult); and "Fetch now" over a mocked apiStream — the stream's
 // frames move the rows, a pre-stream failure fills the box, a session error is
 // the model's, every OPENED stream asks for one refresh, and an abort (the
-// host dialog closing) leaves the blocks alone (Review Focus 2).
+// host dialog closing) leaves the blocks alone.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Feed } from "../data"

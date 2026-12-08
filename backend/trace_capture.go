@@ -221,8 +221,7 @@ func (cp *fetchCapture) content(guid uint32) (string, bool) {
 }
 
 // heldBytes is what the capture holds in memory: its inputs' bodies, its
-// items' entries and their post-pipe contents. The writer's queue is bounded by it
-// (recorder M7).
+// items' entries and their post-pipe contents. The writer's queue is bounded by it.
 func (cp *fetchCapture) heldBytes() int64 {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
@@ -334,7 +333,7 @@ func tracedClient(base *http.Client, cp *fetchCapture) *http.Client {
 }
 
 // clientTimeout keeps a client's Timeout what it is with the client's own
-// transport (recorder M2). For a transport net/http does not know, as the
+// transport. For a transport net/http does not know, as the
 // recording one, the client also closes the request's Cancel at its deadline,
 // and the transport below then ends the request as "net/http: request
 // canceled"; and the client's suffix ("Client.Timeout exceeded …") then

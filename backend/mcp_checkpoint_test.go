@@ -14,7 +14,7 @@ import (
 
 // The checkpoint tools (D94): a round trip, the refusals (a bad name while the
 // store is busy included), ids 0 and -1, an empty store, the annotations, read
-// state left alone, and the R7 workflow end to end
+// state left alone, and the checkpoint workflow end to end
 // (TestMCPCheckpointWorkflowSkipsNothing).
 
 type cpCaller struct {
@@ -201,7 +201,7 @@ func TestMCPCheckpointLeavesReadStateAlone(t *testing.T) {
 	}
 }
 
-// A bad name is refused before the write session (M4): with another writer
+// A bad name is refused before the write session: with another writer
 // holding the store, the refusal is still the name's, not "store busy".
 func TestMCPSetCheckpointRefusesABadNameWhileBusy(t *testing.T) {
 	seedMarkStore(t)
@@ -230,7 +230,7 @@ func callAs[T any](t *testing.T, cs *mcp.ClientSession, name string, args map[st
 	return out
 }
 
-// The workflow the checkpoint tools describe (R7, final review), end to end
+// The workflow the checkpoint tools describe, end to end
 // over one MCP session with every tool: a first run with since, two
 // listings with different filters paged through budget-cut excerpt pages,
 // articles of both feeds ingested between the listings, the checkpoint set

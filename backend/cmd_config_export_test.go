@@ -846,7 +846,7 @@ func TestStoreExportYAML(t *testing.T) {
 }
 
 // store import refuses a transform named summary with another use, as
-// setTransform does (D218 B2).
+// setTransform does (D218).
 func TestImportRefusesSummaryNameWithAnotherUse(t *testing.T) {
 	setupTestDB(t)
 	captureCmdStdout(t)

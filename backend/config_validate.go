@@ -353,7 +353,7 @@ func (c *endCheck) checkCategories() {
 					// It names its parent's stored path, and the parent,
 					// kept by id, is renamed: a path names a branch's
 					// whole line, so every descendant's path follows the
-					// rename (fix wave F4).
+					// rename.
 					if now := cats[kept[was]].Path; categoryPathKey(now) != categoryPathKey(storePath[was]) {
 						c.add(ptr+"/path", entry, fmt.Errorf("its parent, category %d, is now %q: write its path as %s/%s", was, now, now, name))
 						continue
@@ -457,7 +457,7 @@ func (c *endCheck) checkFeeds() {
 	for i, f := range feeds {
 		entry, ptr := feedEntry(f), fmt.Sprintf("/feeds/%d", i)
 		self := c.feedKeys[i]
-		if strings.TrimSpace(f.Title) == "" { // D218 B6: spaces are no title
+		if strings.TrimSpace(f.Title) == "" { // D218: spaces are no title
 			c.add(ptr+"/title", entry, errors.New("title is required"))
 		}
 		switch j, dup := seen[f.URL]; {
@@ -511,8 +511,8 @@ func (c *endCheck) checkSources() {
 }
 
 // missingSource says why a holder's feed source names no feed of the end
-// state when its URL is a stored feed's (D204, fix wave F2(a),
-// ruling R28): sources name feeds by URL and the document names a feed by
+// state when its URL is a stored feed's (D204):
+// sources name feeds by URL and the document names a feed by
 // its id, so a feed the edit keeps under a new URL, or removes, leaves its
 // stored URL in the sources that claimed it. tree is whether the holder is
 // the tree. Any other URL is ms as it is.
@@ -565,7 +565,7 @@ func (c *endCheck) checkRemovals() {
 		if err := checkDigestUse(name, use, c.feeds, c.recipes, c.newURLs); err != nil {
 			c.add(ptr, "", err)
 		}
-		if err := checkSummaryName(name, use); err != nil { // D218 B2
+		if err := checkSummaryName(name, use); err != nil { // D218
 			c.add(ptr, "", err)
 		}
 	}

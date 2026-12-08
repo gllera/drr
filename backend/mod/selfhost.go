@@ -217,7 +217,7 @@ func selfhostMarker(rawURL, urlPath string) string {
 }
 
 // selfhostNote is the note's reason for the media #selfhost kept remote:
-// "kept N remote media (R1 ×n1, R2 ×n2)", reasons by count descending, then
+// "kept N remote media (reason1 ×n1, reason2 ×n2)", reasons by count descending, then
 // by name (D172). "" when there is none.
 func selfhostNote(misses map[string]int) string {
 	if len(misses) == 0 {

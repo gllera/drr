@@ -141,9 +141,9 @@ func resolveProbe(ctx context.Context, recipeName, ingestOverride string, secret
 
 // previewPage is a preview's result: the processed posts, and AIOff, why
 // the pipe's #ai steps kept every post when the process runs none (no
-// ai-key-file, or a stopped engine: spec §5.5, D140). Items carry their Summary
+// ai-key-file, or a stopped engine: the AI-transforms design §5.5, D140). Items carry their Summary
 // when the preview summarized, and SummaryOff says why nothing was when it was
-// asked to and could not (D156, spec §4.7): no engine, no stored
+// asked to and could not (D156, the summaries design §4.7): no engine, no stored
 // "summary" transform, the breaker's pause (with the time calls resume) or
 // the daily cap.
 type previewPage struct {
@@ -164,10 +164,10 @@ type previewPage struct {
 // pipe with #ai steps reads the transforms in the same scope: one the store
 // does not hold (or cannot parse) is refused as a fetch refuses it, key or no
 // key. With the process's usable AI engine the steps call it; without one
-// they keep every post and the page says why (spec §5.5, D140). The calls count against the process's
+// they keep every post and the page says why (the AI-transforms design §5.5, D140). The calls count against the process's
 // cap.
 //
-// Summaries (D156, spec §4.7): a preview summarizes only when summarize is set
+// Summaries (D156, the summaries design §4.7): a preview summarizes only when summarize is set
 // (`drr preview --summarize`, drr_preview_feed's summarize); a stored feed's
 // own Summarize tick does not turn it on, and POST /api/preview never asks, so
 // a preview click spends no API call. The calls are the fetch's own
@@ -378,7 +378,7 @@ func (o *PreviewCmd) Run() error {
 		return err
 	}
 	// Every call the preview makes is behind it: report them now, as a CLI
-	// process does when it ends (spec §6), since the page server runs until
+	// process does when it ends (the AI-transforms design §6), since the page server runs until
 	// the operator kills it.
 	logAIUsage()
 

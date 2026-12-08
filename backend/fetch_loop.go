@@ -661,7 +661,7 @@ func (o *FetchCmd) snapshot(ctx context.Context, now int64) (*fetchSnapshot, err
 }
 
 // skipAIFeeds is the rule of a process that runs no #ai step, why says why
-// (spec §5.5, D140): a feed whose effective pipe has an #ai
+// (the AI-transforms design §5.5, D140): a feed whose effective pipe has an #ai
 // step, its own or its recipe's, is never fetched there, so none of its fetch
 // state moves (no request, no attempt, no failure, no validators, no seen
 // rows) and the next process with a working key fetches it as if nothing had
@@ -817,7 +817,7 @@ func (o *FetchCmd) fanOut(ctx context.Context, client *http.Client, now int64, s
 		}
 		// The new items of a feed with Summarize ticked, past the pipe, the
 		// dedup and the uploads, are summarized before the session prepares
-		// their members (D156, spec §4.2). The calls touch neither the
+		// their members (D156, the summaries design §4.2). The calls touch neither the
 		// feed's host nor its ingest command, which has exited, so the gate
 		// slot goes back first (D103 holds), and so does the worker slot
 		// (D157, the worker slot is given back): a feed that does

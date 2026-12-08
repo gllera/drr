@@ -13,7 +13,7 @@ import (
 	"drr/mod"
 )
 
-// The AI transforms in the main package (D140, spec §5, §6): the
+// The AI transforms in the main package (D140, the AI-transforms design §5, §6): the
 // settings, the process's one engine, and what binds it to a fetch or a
 // preview. The engine (aitx) calls the API; the #ai step (mod) runs it
 // through the mod.Rewriter a fetch stamps on its feed's context.
@@ -23,7 +23,7 @@ import (
 // that embeds it: serve, fetch, mcp and preview, which run pipes, and config,
 // which prints them. Read directly, like categorizeFlags, so it needs no
 // AfterApply. Configuration only: none of it is in the store or settable over
-// /api/* or /mcp (spec §6).
+// /api/* or /mcp (the AI-transforms design §6).
 type aiFlags struct {
 	AiKeyFile     string        `name:"ai-key-file" env:"DRR_AI_KEY_FILE" type:"path" help:"File holding the Claude API key the #ai pipe step uses (not readable or writable by others; surrounding whitespace is trimmed). Unset, a fetch skips every feed whose pipe has #ai, and a preview runs #ai as a no-op. The key is read from this file only, never from ANTHROPIC_* variables or an ant profile."`
 	AiModel       string        `name:"ai-model" default:"claude-haiku-5-5" env:"DRR_AI_MODEL" help:"Claude model the #ai pipe step calls."`
@@ -148,7 +148,7 @@ func (s *saidOnce) changed(key string) bool {
 }
 
 // aiSkipWarned is the reason and feed set the skip WARN last named: the
-// process says each pair once (spec §5.5, "once per run"), and again when the
+// process says each pair once (the AI-transforms design §5.5, "once per run"), and again when the
 // set or the reason changes.
 var aiSkipWarned saidOnce
 
@@ -162,7 +162,7 @@ func warnAISkip(why string, ids []int) {
 
 // installAI builds the process's engine from f: none without a key file, and
 // a key file that is set but unusable, or a bad setting, fails the command at
-// startup (spec §6), before the store opens.
+// startup (the AI-transforms design §6), before the store opens.
 func installAI(f aiFlags) error {
 	procAI = nil
 	if f.AiKeyFile == "" {
@@ -265,7 +265,7 @@ func installAIEngines(ai aiFlags, s summaryFlags, d digestFlags) error {
 
 // logAIUsage logs the process's AI usage since it started, one line per
 // transform: what a CLI process (fetch, preview, stdio mcp) reports as it
-// ends (spec §6). Nothing without an engine or before any rewrite.
+// ends (the AI-transforms design §6). Nothing without an engine or before any rewrite.
 func logAIUsage() {
 	logEngineUsage("ai usage", procAI)
 	logEngineUsage("summary usage", procSummary)
@@ -346,7 +346,7 @@ type feedRewriter struct {
 // Rewrite returns the item's card, its title and its dedup key, or ok
 // false when the item stays as it is.
 // A failure is one WARN naming the feed, the item's link, the transform and
-// the reason (spec §5.4); a call the cancellation cut logs nothing, since the
+// the reason (the AI-transforms design §5.4); a call the cancellation cut logs nothing, since the
 // step then cuts the whole fetch (D102).
 func (r feedRewriter) Rewrite(ctx context.Context, name string, i *mod.RawItem) (mod.Card, bool) {
 	res, t := r.rewriteResult(ctx, name, i)

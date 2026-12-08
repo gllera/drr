@@ -158,7 +158,7 @@ export function obsoleteCaches(names: readonly string[], instance: string | null
 
 // The ★ Saved pre-cache: the absolute URL of each saved article not yet in
 // `cached`, built by api-url's articleUrl — the page's own builder — so a
-// later cache-first lookup by the page finds it (Review Focus #11).
+// later cache-first lookup by the page finds it.
 export function precacheUrls(saved: readonly number[], cached: readonly string[], i: string, origin: string): string[] {
    const have = new Set(cached)
    const out: string[] = []

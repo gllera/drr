@@ -1,4 +1,4 @@
-// D140: spec.go parses a transform's YAML spec (spec §4.1, §4.3), its use
+// D140: spec.go parses a transform's YAML spec (the AI-transforms design §4.1, §4.3), its use
 // included (D156).
 package aitx
 
@@ -17,7 +17,7 @@ import (
 )
 
 // The caps keep a transform small enough to read in one screen and to send on
-// every call (D140, spec §4.3). The byte caps are exported: the configuration cards
+// every call (D140, the AI-transforms design §4.3). The byte caps are exported: the configuration cards
 // state them and a test holds each card to its constant (D218).
 const (
 	MaxSpecBytes     = 64 << 10
