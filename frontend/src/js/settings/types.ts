@@ -29,8 +29,10 @@
 // and only closer() is bound to the visit it was made for.
 //
 // Addresses. Every place has one, `#settings/<section>[/<sub>]` (route.ts),
-// and each move writes the browser's history (page.ts). A sub-view that is an
-// action, not a view (Store & data's `fetch`, which starts a Fetch all), calls
+// and each move writes the browser's history (page.ts). A sub-view that can
+// act (Store & data's `fetch`, which can start a Fetch all) acts only on its
+// own section's in-page ask (D221), never on an address alone: a
+// page on another origin can navigate the reader to any address. It calls
 // ctx.settle() once it has acted, so the entry on screen no longer names the
 // action and Back, Forward or a reload never act again.
 
@@ -60,7 +62,7 @@ export interface SectionCtx {
    closer(): () => void
    // Rewrite the entry on screen to this section's `sub` (null = its top)
    // with no move: no leave check, no show(), no new history entry. For an
-   // action address once acted on (above); nothing once the section is gone.
+   // action sub-view once acted on (above); nothing once the section is gone.
    settle(sub: string | null): void
 }
 

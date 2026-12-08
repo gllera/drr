@@ -163,7 +163,8 @@ Leaves: `model.ts` and `signals.ts` (the reactive store), `keys.ts` (every stora
   `keepingSheet`), and Settings never draws them. Every other setting is Settings': the `···` menu's
   Settings… opens it, `?` opens it at Shortcuts, and none lives on the player or a card. A section never
   moves itself but through its `ctx`; an editor drawn in place leaves through `ctx.closer()`; an action
-  address calls `ctx.settle()` once it has acted. The page keeps the reader's `srr-hash` out of its
+  sub-view acts only on its section's own in-page ask, never on an address alone (D221), and
+  calls `ctx.settle()` once it has acted. The page keeps the reader's `srr-hash` out of its
   addresses.
 - **The headline is text**: the reader's masthead row `div.srr-title-row` (kicker and `<h1>`)
   holds no link. The article's permalink is the ↗ `a.srr-open-original` beside Keep unread and ★

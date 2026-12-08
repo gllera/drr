@@ -3,10 +3,10 @@
 // dialogs.
 //
 // The top (sub null): the head — the count, "Fetch all…" (Store & data's
-// `fetch` sub-view, which starts the one run and shows its log: there is no
-// second run here) and "Add feed…" — then the "Find a feed…" box over the
-// Manage face's list (feed-list.ts). The list is drawn from the resident
-// state and drawn again whenever it moves (model.stateRev, the input the lane
+// `fetch` sub-view, where this button alone starts the one run and the log
+// shows: there is no second run here) and "Add feed…" — then the "Find a
+// feed…" box over the Manage face's list (feed-list.ts). The list is drawn
+// from the resident state and drawn again whenever it moves (model.stateRev, the input the lane
 // sheet's rows follow), which is how a saved, added or deleted feed reaches
 // it: a save ends in overview.mutated(), whose refresh the state answers.
 // The redraw keeps the find box's query and the focused row (by its value,
@@ -48,6 +48,7 @@ import * as nav from "../nav"
 import { isPosInt } from "../route"
 import { onChange } from "../signals"
 import { feedRows, findRows } from "./feed-list"
+import { openFetchAll } from "./store"
 import type { SectionCtx, SectionView } from "./types"
 
 // Where the focus goes when the list is next drawn: a feed's row, a tag's
@@ -146,7 +147,7 @@ export function mount(host: HTMLElement, ctx: SectionCtx): SectionView {
       const count = h("span", { class: "srr-feeds-count" })
       const fetchAll = h(
          "button",
-         { type: "button", class: "btn srr-feeds-fetchall", onclick: () => ctx.open("store", "fetch") },
+         { type: "button", class: "btn srr-feeds-fetchall", onclick: () => openFetchAll(ctx) },
          "Fetch all…",
       )
       const add = h(

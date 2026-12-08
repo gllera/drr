@@ -1,7 +1,9 @@
 // Settings › Store & data (D206) in a real browser over a real
 // `drr serve`: Fetch all from the section logs each feed; `#settings/store/fetch`
-// starts one run and is rewritten to `#settings/store`, so a reload starts
-// none; the Duplicate window is set, noticed (over the page's foot, which
+// shows the Fetch all panel and starts nothing, whether loaded cold, set on
+// the location from script (as another window's navigation does) or reloaded
+// (D221); only Feeds' "Fetch all…" starts one run, once, and Back
+// and Forward after it start none; the Duplicate window is set, noticed (over the page's foot, which
 // does not move) and still there after a reload, which reopens the section;
 // and Feeds' "Fetch all…", a move started inside a section, leaves the focus
 // on the page's heading.
@@ -12,7 +14,7 @@ import { startDrr, type DrrServe } from "../drr-serve"
 import { nItems, rssFeed } from "../fixtures"
 import { feedServer, type FeedServer } from "../harness"
 import { launchBrowser, waitList } from "./helpers"
-import { fetchInTurn, openPage, openSettings, sleep, waitSettingsAt } from "./kit"
+import { fetchInTurn, mark, openPage, openSettings, since, sleep, waitSettingsAt } from "./kit"
 
 const SECTION = 'dialog.srr-settings .srr-settings-section[data-section="store"]'
 
@@ -108,27 +110,51 @@ describe("browser: Settings › Store & data", () => {
       }
    })
 
-   it("#settings/store/fetch starts one Fetch all and reads #settings/store after, so a reload starts none", async () => {
+   const FETCH = /^POST \/api\/fetch/
+
+   it("a cold load of #settings/store/fetch shows the Fetch all panel and starts no run, and neither does a reload", async () => {
+      const at = mark(d)
       const [page, close] = await openPage(browser, `${d.baseUrl}/#settings/store/fetch`, {
          viewport: { width: 1280, height: 800 },
       })
       try {
-         await waitSettingsAt(page, "store")
-         await page.waitForFunction(
-            (s) => document.querySelector(`${s} pre.log`)?.textContent?.includes("done."),
-            { timeout: 30_000 },
-            SECTION,
-         )
-         expect(await logOf(page)).toMatch(/#0 Alpha: \d+ new/)
-         expect(await page.evaluate(() => location.hash)).toBe("#settings/store")
-         // The action is gone from history: a reload reopens the section idle.
+         await ready(page)
+         expect(await page.$(`${SECTION} pre.log`)).not.toBeNull()
+         expect(await page.evaluate(() => location.hash)).toBe("#settings/store/fetch")
          await page.reload({ waitUntil: "load" })
          await waitList(page)
-         await waitSettingsAt(page, "store")
          await ready(page)
-         await sleep(500) // a run would have logged by now
+         await sleep(500) // a run would have posted by now
          expect(await logOf(page)).toBe("")
-         expect(await page.evaluate(() => location.hash)).toBe("#settings/store")
+         expect(since(d, at, FETCH)).toHaveLength(0)
+      } finally {
+         await close()
+      }
+   })
+
+   it("setting location.hash to #settings/store/fetch from script, as a page that opened the reader would, starts no run", async () => {
+      const at = mark(d)
+      const [page, close] = await openPage(browser, d.baseUrl, {
+         viewport: { width: 1280, height: 800 },
+         wait: waitList,
+      })
+      try {
+         await page.evaluate(() => {
+            location.hash = "#settings/store/fetch"
+         })
+         await ready(page)
+         await page.evaluate(() => {
+            location.hash = "#settings"
+         })
+         // A different section is mounted, so the next arrival is a fresh mount.
+         await page.waitForSelector('dialog.srr-settings .srr-settings-section[data-section="reading"]')
+         await page.evaluate(() => {
+            location.hash = "#settings/store/fetch"
+         })
+         await ready(page)
+         await sleep(500)
+         expect(await logOf(page)).toBe("")
+         expect(since(d, at, FETCH)).toHaveLength(0)
       } finally {
          await close()
       }
@@ -138,7 +164,8 @@ describe("browser: Settings › Store & data", () => {
    // it leaves, so on a desktop too the page's heading takes the focus, never
    // <body>. Feeds' "Fetch all…" is that control since Reading's profile hint
    // went with its list filters (D207).
-   it("Feeds' Fetch all… opens Store & data with the focus on the page's heading", async () => {
+   it("Feeds' Fetch all… starts one run, shows its log and opens Store & data with the focus on the page's heading", async () => {
+      const at = mark(d)
       const [page, close] = await openPage(browser, d.baseUrl, {
          viewport: { width: 1280, height: 800 },
          wait: waitList,
@@ -159,6 +186,15 @@ describe("browser: Settings › Store & data", () => {
             { timeout: 30_000 },
             SECTION,
          )
+         expect(since(d, at, FETCH)).toHaveLength(1)
+         expect(await logOf(page)).toMatch(/#0 Alpha: \d+ new/)
+         // The entry is settled: Back and Forward over it start no second run.
+         await page.goBack()
+         await waitSettingsAt(page, "feeds")
+         await page.goForward()
+         await waitSettingsAt(page, "store")
+         await sleep(500)
+         expect(since(d, at, FETCH)).toHaveLength(1)
       } finally {
          await close()
       }

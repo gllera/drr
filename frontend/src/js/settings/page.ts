@@ -69,8 +69,9 @@
 // bar) is app.ts's to hand over (showAddress), and so is a reader hash the URL
 // left Settings for (leaveSettings): the page takes the entry as it is. A
 // section may rewrite the entry on screen to another of its sub-views with no
-// move (ctx.settle): an action address (Store & data's `fetch`) is rewritten
-// once acted on, so Back, Forward and a reload never act again.
+// move (ctx.settle): an action sub-view (Store & data's `fetch`, which acts only on
+// its section's own in-page ask, D221) is rewritten once acted on,
+// so Back, Forward and a reload never act again.
 // A desktop has no list level: `#settings` there is Reading.
 //
 // Nothing here writes a model atom: the settings a section holds are stored
