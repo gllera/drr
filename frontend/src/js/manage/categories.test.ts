@@ -600,6 +600,63 @@ describe("adding and editing (D139)", () => {
       expect(refresh.requestRefresh).toHaveBeenCalled()
    })
 
+   // Edit sends both texts whole: a branch renamed, re-described, given
+   // another tier or deleted since the form opened is not overwritten. The
+   // typed texts stay until Reload draws the form from the store; Add has
+   // nothing to compare and is not held (D231).
+   it("Edit's Save over a branch changed or deleted since the form opened sends nothing; Reload draws it as stored", async () => {
+      const cur: Store = { snap: snap(TREE) }
+      const calls = stubFetch(cur)
+      const d = await openCategories()
+      nameBtn(row(d, "tech")).click()
+      set(field(editor(), "name"), "mine")
+      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "theirs")])
+      button(editor(), "Save").click()
+      await settle()
+      const err = () => editor().querySelector(".formerr")!
+      expect(err().textContent).toBe("This branch changed since you opened it. Reload")
+      expect(writes(calls)).toEqual([])
+      expect(field(editor(), "name").value).toBe("mine")
+
+      err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
+      await settle()
+      expect(field(editor(), "name").value).toBe("tech")
+      expect(field(editor(), "description").value).toBe("theirs")
+      expect(err().textContent).toBe("")
+
+      // Another tier counts too, and so does the branch's deletion.
+      cur.snap = snap([TREE[0], TREE[1], cat(3, -1, "tech", 1, 310, "theirs", [], [], false, "must")])
+      button(editor(), "Save").click()
+      await settle()
+      expect(err().textContent).toBe("This branch changed since you opened it. Reload")
+      cur.snap = snap([TREE[0], TREE[1]])
+      button(editor(), "Save").click()
+      await settle()
+      expect(err().textContent).toBe("This branch was deleted since you opened it. Reload")
+      expect(writes(calls)).toEqual([])
+
+      // Reload on a deleted branch shows the tree, which says so.
+      err().querySelector<HTMLButtonElement>("button.stale-reload")!.click()
+      await settle()
+      expect(sec().querySelector(".category-editor")).toBeNull()
+      expect(pageNotice()).toBe("No branch with id 3")
+
+      // Its sources moving elsewhere does not hold a rename: Edit never sends
+      // them. (Up first: the address still names the branch.)
+      key(sec(), "Escape")
+      cur.snap = snap([TREE[0], TREE[1], held(cat(3, -1, "tech", 1, 310, "theirs"), ["gadgets"], [])])
+      invalidate()
+      await settle()
+      nameBtn(row(d, "tech")).click()
+      cur.snap = snap([TREE[0], TREE[1], held(cat(3, -1, "tech", 1, 310, "theirs"), ["ofertas"], [9])])
+      set(field(editor(), "name"), "gear")
+      button(editor(), "Save").click()
+      await settle()
+      expect(writes(calls)).toEqual([
+         { path: "/api/categories/3", method: "PUT", body: { name: "gear", description: "theirs" } },
+      ])
+   })
+
    it("Add carries the same description hint", async () => {
       stubFetch({ snap: snap(TREE) })
       addBtn(row(await openCategories(), "tech")).click()
@@ -1055,8 +1112,9 @@ describe("the Sources picker (D139)", () => {
    // box went with it, so the refusal is noticed on the page, naming whose
    // sources were not saved. A branch's Edit goes the same way.
    it("a refused save after the picker or the editor was left is noticed, naming the item", async () => {
-      let answer!: (r: Response) => void
-      stubFetch({ snap: snap(TREE) }, () => new Promise<Response>((r) => (answer = r)))
+      // Each write waits for its answer; both forms re-read before they write.
+      const answers: Array<(r: Response) => void> = []
+      stubFetch({ snap: snap(TREE) }, () => new Promise<Response>((r) => answers.push(r)))
       const d = await openCategories()
       sourcesBtn(row(d, "tech")).click()
       set(search(picker()), "ofer")
@@ -1064,8 +1122,8 @@ describe("the Sources picker (D139)", () => {
       button(picker(), "Save").click()
       key(search(picker()), "Escape")
       expect(sec().querySelector(".category-sources")).toBeNull()
-      await vi.waitFor(() => expect(answer).toBeDefined())
-      answer(json(400, { error: "tag ofertas is a source of ropa" }))
+      await vi.waitFor(() => expect(answers).toHaveLength(1))
+      answers[0](json(400, { error: "tag ofertas is a source of ropa" }))
       await settle()
       expect(pageNotice()).toBe("Could not save the sources of tech: tag ofertas is a source of ropa")
 
@@ -1074,7 +1132,8 @@ describe("the Sources picker (D139)", () => {
       button(editor(), "Save").click()
       key(field(editor(), "name"), "Escape")
       expect(sec().querySelector(".category-editor")).toBeNull()
-      answer(json(400, { error: "a sibling is named gear" }))
+      await vi.waitFor(() => expect(answers).toHaveLength(2))
+      answers[1](json(400, { error: "a sibling is named gear" }))
       await settle()
       expect(pageNotice()).toBe("Could not save branch gear: a sibling is named gear")
    })

@@ -462,7 +462,15 @@ export function categoriesView(host: HTMLElement, nav: CategoriesNav): SectionVi
       let form: Form
       if (t.kind === "sources") form = sourcesForm(snap, c, leave, () => view.show(sub))
       else if (t.kind === "new") form = branchForm(snap, c === null ? -1 : c.id, null, leave, null)
-      else if (c !== null) form = branchForm(snap, c.parent, c, leave, () => deleteBranch(c, leave))
+      else if (c !== null)
+         form = branchForm(
+            snap,
+            c.parent,
+            c,
+            leave,
+            () => deleteBranch(c, leave),
+            () => view.show(sub),
+         )
       else return showTop(snap, null)
       host.replaceChildren(form.el)
       form.focus()
@@ -549,17 +557,29 @@ function checkName(name: string): string {
    return ""
 }
 
+// What branchForm's Edit may send of `c`, as a snapshot holds it: the stale
+// check's comparison (D231). The tier is in it because the
+// form sends one changed against the tier it opened on.
+function editedFields(c: CategoryView): { name: string; description: string; tier: string | null } {
+   return { name: c.name, description: c.description, tier: c.tier ?? null }
+}
+
 // branchForm is Edit on a branch (name, description, tier, Delete) or, with
 // c null, Add under `parent` (-1 the top level): the same form without
 // Delete, saying where the branch goes. Edit saves the texts (and a changed
-// tier) only; the sources are the Sources picker's. Save, Cancel and a
-// confirmed Delete leave by `leave`.
+// tier) only; the sources are the Sources picker's. Since the texts go whole,
+// Edit's Save first re-reads the snapshot and sends nothing when the branch's
+// name, description or tier changed since the form opened, or the branch is
+// gone (D231): the typed texts stay, and `reload` draws the
+// form again from the store. Save, Cancel and a confirmed Delete leave by
+// `leave`.
 function branchForm(
    snap: OverviewView,
    parent: number,
    c: CategoryView | null,
    leave: Closer,
    onDelete: (() => Promise<boolean>) | null,
+   reload?: () => void,
 ): Form {
    const under = places(snap).get(parent)
    const nameIn = h("input", { id: "srr-cat-name", name: "name", value: c?.name ?? "", maxlength: "200" })
@@ -602,6 +622,23 @@ function branchForm(
                return
             }
             const tier = tierSel.value !== tierWas ? { tier: tierSel.value } : {}
+            if (c !== null) {
+               const fresh = await unchangedSince(
+                  err,
+                  "branch " + name,
+                  editedFields(c),
+                  (now) => {
+                     const x = now.categories.find((b) => b.id === c.id)
+                     return x === undefined ? undefined : editedFields(x)
+                  },
+                  {
+                     changed: "This branch changed since you opened it.",
+                     gone: "This branch was deleted since you opened it.",
+                  },
+                  reload,
+               )
+               if (!fresh) return
+            }
             await saveDialog(
                leave,
                err,
