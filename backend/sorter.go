@@ -93,7 +93,11 @@ import (
 // claims any more; and a call reads the claims again when it reads its
 // articles and leaves out one claimed nowhere, as it does one that is gone,
 // so no request holds an unclaimed article whatever planned it (the
-// anti-goal: no hidden spend). With no claim anywhere a round has no work:
+// anti-goal: no hidden spend). The write session reads them a last time
+// (ApplySorts, RecordMisses): an article whose feed a retag in another
+// process unclaimed while the model ran gets no hit, sorts row or miss,
+// since a retag moves no ctv and that process's release may already have
+// passed it. With no claim anywhere a round has no work:
 // no call and no sorting write (a pending release still writes, below). A
 // claim's removal marks a release (the setting crel), and while it is set a
 // round first runs its batches (releaseUnclaimed): before the plan, one write

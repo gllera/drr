@@ -69,15 +69,25 @@ ORDER BY a.id DESC LIMIT ?5`
 	// a category_sorts probe each (TestPlanCategoryOptIn).
 	sortUnsettledSQL = `SELECT a.id FROM json_each(?1) j JOIN articles a ON a.id = j.value
 WHERE NOT EXISTS (SELECT 1 FROM category_sorts s WHERE s.article_id = a.id AND s.state <> 0 AND s.tv = ?2)`
+	// feedClaimed is a feed f's claim (D138): a category_sources
+	// primary-key probe for the feed's own and one for its tag's, under the
+	// tree or a live branch. An empty tag is never claimed, as the sorter's
+	// scope index has it (D137).
+	feedClaimed = `(EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 'f:' || f.id AND ` + sourceHolderLive + `)
+  OR (f.tag <> '' AND EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 't:' || f.tag AND ` + sourceHolderLive + `)))`
 	// claimedFeedsSQL is the feeds a source claims (D138): one scan of
-	// feeds (~600 rows), each with a category_sources primary-key probe for
-	// its feed's claim and one for its tag's, under the tree or a live
-	// branch. An empty tag is never claimed, as the sorter's scope index has
-	// it (D137).
+	// feeds (~600 rows), each with feedClaimed's probes.
 	claimedFeedsSQL = `SELECT f.id FROM feeds f
-WHERE EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 'f:' || f.id AND ` + sourceHolderLive + `)
-  OR (f.tag <> '' AND EXISTS (SELECT 1 FROM category_sources s WHERE s.src = 't:' || f.tag AND ` + sourceHolderLive + `))
+WHERE ` + feedClaimed + `
 ORDER BY f.id`
+	// feedClaimedSQL is whether feed ?1 is claimed: claimedFeedsSQL's test
+	// for one feed, its row by its primary key, which a sorting write asks
+	// once per distinct feed of its articles (sortStmts.claimed).
+	feedClaimedSQL = `SELECT EXISTS (SELECT 1 FROM feeds f WHERE f.id = ?1 AND ` + feedClaimed + `)`
+	// sourcesHeldSQL is the lowest source key, NULL when the store holds no
+	// source: one end of category_sources' primary key. A sorting write
+	// checks claims only when it is not NULL (prepareSortStmts).
+	sourcesHeldSQL = `SELECT min(src) FROM category_sources`
 	// sortWindowStartSQL is the lowest id fetched at or after ?1: per feed its
 	// first article that recent, by one articles_feed_fetched probe, and the
 	// least of those, with no index on fetched_at alone. As fetched_at is
@@ -99,8 +109,9 @@ ORDER BY f.id`
 JOIN articles a ON a.id = j.value JOIN feeds f ON f.id = a.feed_id`
 
 	// sortArticleReadSQL is an article's read flag, which its hits carry,
-	// and its tier, the bucket their unread counters move in (D189).
-	sortArticleReadSQL = `SELECT read, tier FROM articles WHERE id = ?`
+	// its tier, the bucket their unread counters move in (D189), and
+	// its feed, whose claim a write checks (D138).
+	sortArticleReadSQL = `SELECT read, tier, feed_id FROM articles WHERE id = ?`
 	// sortSetTierSQL writes an article's tier and returns its feed, whose
 	// buckets an unread article's change moves (D189): one
 	// primary-key probe.
@@ -252,7 +263,11 @@ func (t *Tx) UnsortableCount(ctx context.Context) (int64, error) {
 // tv is no longer the store's ctv (the tree changed while the model ran) it
 // writes nothing and reports stale, so no hit names a branch the answer did
 // not see. Otherwise, per verdict whose article still exists (one deleted
-// since the round's read is skipped, leaving no orphan hit or sorts row):
+// since the round's read is skipped, leaving no orphan hit or sorts row) and
+// whose feed a source still claims (one unclaimed since is skipped alike,
+// sortStmts.claimed: a retag moves no ctv, and another process's release may
+// already have passed the article, so a hit written now would never be
+// released, D138):
 // its hits are replaced by the verdict's set — each named live branch with
 // its live ancestors, a gone or unknown id dropped, and the sentinel alone
 // when nothing is left — each carrying the article's read flag, its tier
@@ -439,8 +454,9 @@ func moveTier(r *ruleDelta, from, to *int) {
 // count against the new one nor drop an article's hits. Otherwise the count
 // restarts at 1 when the row was tagged with another version, and the row
 // turns unsortable on reaching SortMissLimit, losing its hits (the
-// sentinel's included) with their counters. An id with no article is
-// skipped. unsortable lists the ids that are unsortable after this call, in
+// sentinel's included) with their counters. An id with no article, or whose
+// feed no source claims any more, is skipped, as ApplySorts skips one.
+// unsortable lists the ids that are unsortable after this call, in
 // input order, for the caller's WARN. An id that reaches the limit and has an
 // entry in fallback is not unsortable: in the same transaction it is sorted as
 // the verdict [fallback[id]], the hits, roll-up and counters ApplySorts writes
@@ -651,12 +667,16 @@ type sortStmts struct {
 	// watchTiers and catTiers its hits' mirror (D203), which
 	// writeVerdicts alone compiles: no other sorting write changes a tier.
 	tier, rules, watchTiers, catTiers *sql.Stmt
+	// claim is feedClaimedSQL, nil when the store holds no source, and
+	// claims its answers by feed (claimed).
+	claim  *sql.Stmt
+	claims map[int64]bool
 }
 
 // prepareSortStmts compiles the shared statements and upsertSQL, the call's
-// sorts-row write.
+// sorts-row write, and the claim check when the store holds a source.
 func (t *Tx) prepareSortStmts(ctx context.Context, upsertSQL string) (*sortStmts, error) {
-	st := &sortStmts{}
+	st := &sortStmts{claims: map[int64]bool{}}
 	for _, p := range []struct {
 		dst **sql.Stmt
 		sql string
@@ -671,11 +691,23 @@ func (t *Tx) prepareSortStmts(ctx context.Context, upsertSQL string) (*sortStmts
 		}
 		*p.dst = s
 	}
+	var held sql.NullString
+	if err := t.tx.QueryRowContext(ctx, sourcesHeldSQL).Scan(&held); err != nil {
+		st.close()
+		return nil, fmt.Errorf("category sources held: %w", err)
+	}
+	if held.Valid {
+		var err error
+		if st.claim, err = t.tx.PrepareContext(ctx, feedClaimedSQL); err != nil {
+			st.close()
+			return nil, fmt.Errorf("prepare sorting statement: %w", err)
+		}
+	}
 	return st, nil
 }
 
 func (st *sortStmts) close() {
-	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert, st.tier, st.rules, st.watchTiers, st.catTiers} {
+	for _, s := range []*sql.Stmt{st.read, st.deleteHits, st.insertHit, st.upsert, st.tier, st.rules, st.watchTiers, st.catTiers, st.claim} {
 		if s != nil {
 			_ = s.Close()
 		}
@@ -708,16 +740,47 @@ func holdsHits(ctx context.Context, hits *sql.Stmt, id int64, set []int64, read 
 }
 
 // articleRead is article id's read flag and its tier (D189); ok
-// is false when it has no row.
+// is false when it has no row, or when no source claims its feed any more
+// (claimed): a sorting write skips both alike.
 func (st *sortStmts) articleRead(ctx context.Context, id int64) (read bool, tier *int, ok bool, err error) {
-	err = st.read.QueryRowContext(ctx, id).Scan(&read, &tier)
+	var feed int64
+	err = st.read.QueryRowContext(ctx, id).Scan(&read, &tier, &feed)
 	switch {
 	case err == nil:
-		return read, tier, true, nil
 	case errors.Is(err, sql.ErrNoRows):
 		return false, nil, false, nil
+	default:
+		return false, nil, false, fmt.Errorf("article %d: %w", id, err)
 	}
-	return false, nil, false, fmt.Errorf("article %d: %w", id, err)
+	if ok, err = st.claimed(ctx, feed); err != nil || !ok {
+		return false, nil, false, err
+	}
+	return read, tier, true, nil
+}
+
+// claimed reports whether a source claims feed (D138), read in the
+// write's own transaction once per feed. The articles a round sends were
+// claimed when it planned them, and a change of the sources moves ctv, which
+// the write checks first, but a feed's retag moves none (UpdateFeed): another
+// process may retag the feed while the model runs and then release its
+// articles, finding none of them with a hit yet, so the claim is read again
+// here. A store that holds no source at all skips the check: no round plans
+// there (D138), and a round that planned under a source finds one here or
+// is stale, since only a change of the sources or the feed's own deletion
+// removes one.
+func (st *sortStmts) claimed(ctx context.Context, feed int64) (bool, error) {
+	if st.claim == nil {
+		return true, nil
+	}
+	if c, ok := st.claims[feed]; ok {
+		return c, nil
+	}
+	var c bool
+	if err := st.claim.QueryRowContext(ctx, feed).Scan(&c); err != nil {
+		return false, fmt.Errorf("feed %d: claim: %w", feed, err)
+	}
+	st.claims[feed] = c
+	return c, nil
 }
 
 // writeTier stores to, a tier, as article id's and as each of its hits'

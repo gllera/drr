@@ -834,6 +834,70 @@ func TestSortCandidatesOnlyClaimedFeeds(t *testing.T) {
 	}
 }
 
+// D138: a sorting write reads its articles' claims again, in its
+// own transaction. A round plans articles of feeds f and g, both claimed
+// through the tree's tag source deals; while the model runs the operator
+// retags f so that nothing claims it, which marks a release and moves no ctv,
+// and another process's release, finding no hit to take, clears it. The
+// round's writes, under the unchanged tree version, then skip f's articles:
+// no hit, no sorts row, no miss and no placement by the miss limit's
+// fallback, so f's articles hold nothing a release would have to take, and
+// none is pending. g's articles, still claimed, are written as before.
+func TestSortWritesSkipFeedsUnclaimedSince(t *testing.T) {
+	s := openT(t, Options{})
+	f := addFeed(t, s, "https://retag.example/f", func(nf *NewFeed) { nf.Tag = "deals" })
+	g := addFeed(t, s, "https://retag.example/g", func(nf *NewFeed) { nf.Tag = "deals" })
+	setRoot(t, s, &[]string{"deals"}, nil)
+	offers := addCat(t, s, TopLevel, "offers")
+	fa := phase(t, s, 1000, f, "f sorted", "f missed").IDs
+	ga := phase(t, s, 1000, g, "g sorted", "g missed").IDs
+	tv := treeVersion(t, s)
+
+	mustWrite(t, s, func(tx *Tx) error { return tx.UpdateFeed(ctx, f, FeedPatch{Tag: new("news")}) })
+	if crelOf(t, s) != 1 || treeVersion(t, s) != tv {
+		t.Fatalf("premise: the retag left crel %d and ctv %d (was %d); want 1 and no move", crelOf(t, s), treeVersion(t, s), tv)
+	}
+	if _, done := releaseBatch(t, s, ExpireBudget); !done || crelOf(t, s) != 0 {
+		t.Fatalf("premise: the other process's release left crel %d", crelOf(t, s))
+	}
+
+	applied, stale := applySorts(t, s, tv,
+		SortVerdict{ID: fa[0], Categories: []int64{offers}}, SortVerdict{ID: ga[0], Categories: []int64{offers}})
+	if applied != 1 || stale {
+		t.Fatalf("ApplySorts = %d, stale %v; want 1 (g's), not stale", applied, stale)
+	}
+	if hits, row := catHits(t, s, fa[0]), sortRowOf(t, s, fa[0]); len(hits) != 0 || row.ok {
+		t.Errorf("f's sorted article: hits %v, sorts row %+v; want none", hits, row)
+	}
+	if hits := catHits(t, s, ga[0]); len(hits) != 1 || !sortRowOf(t, s, ga[0]).ok {
+		t.Errorf("g's sorted article: hits %v; want offers and a sorts row", hits)
+	}
+
+	fallback := map[int64]int64{fa[1]: offers, ga[1]: offers}
+	var placed []int64
+	for range SortMissLimit {
+		mustWrite(t, s, func(tx *Tx) (err error) {
+			_, placed, stale, err = tx.RecordMisses(ctx, tv, []int64{fa[1], ga[1]}, nil, fallback)
+			return err
+		})
+		if stale {
+			t.Fatal("RecordMisses: stale")
+		}
+	}
+	if !slices.Equal(placed, []int64{ga[1]}) {
+		t.Errorf("placed %v at the miss limit, want g's alone", placed)
+	}
+	if hits, row := catHits(t, s, fa[1]), sortRowOf(t, s, fa[1]); len(hits) != 0 || row.ok {
+		t.Errorf("f's missed article: hits %v, sorts row %+v; want none", hits, row)
+	}
+	if feedSorts(t, s, int64(f)) != 0 || len(feedHits(t, s, int64(f))) != 0 || crelOf(t, s) != 0 {
+		t.Errorf("f holds %d sorts rows and hits %v, crel %d; want none and 0", feedSorts(t, s, int64(f)), feedHits(t, s, int64(f)), crelOf(t, s))
+	}
+	requireRecount(t, s, "after the writes")
+	requireSortedHaveHits(t, s, "after the writes")
+	requireClean(t, s)
+}
+
 // releaseFixture is a store for the release (D138): feeds 0 (claimed
 // nowhere, its articles never sorted), 1 and 3 (claimed by the tree, feed
 // id), 2 (tag english, claimed by the branch spain); the branches offers >

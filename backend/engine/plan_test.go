@@ -458,7 +458,10 @@ func TestPlanCategorySources(t *testing.T) {
 // range per feed and a category_sorts probe per article, then sorted, so an
 // unclaimed article is never read, however many are newer (no starvation).
 // The carried articles' check (SortUnsettled) is a rowid probe of articles
-// and one of category_sorts per named id. The release's bounds are the four primary-key ends of category_hits and
+// and one of category_sorts per named id. A sorting write reads each
+// article's feed with its read flag and tier by rowid, whether the store
+// holds a source by one end of category_sources' key, and each distinct
+// feed's claim by its rowid and ClaimedFeeds' probes. The release's bounds are the four primary-key ends of category_hits and
 // category_sorts; its window is one range of articles_id_feed alone; its hit
 // counts and its hit delete are one category_hits primary-key range per named
 // article, so it takes whole articles; its sorts delete is one rowid probe
@@ -481,6 +484,14 @@ func TestPlanCategoryOptIn(t *testing.T) {
 		{"sort candidates, claimed, again", sortClaimedCandidatesSQL, []any{"[0,2]", 0, 300, UnheldTreeVersion, 100}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
 			`SEARCH a USING COVERING INDEX articles_feed \(feed_id=\? AND id>\? AND id<\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`).withTemp()},
+		{"feed claimed", feedClaimedSQL, []any{1}, wantPlan(`SCAN CONSTANT ROW`,
+			`SCALAR SUBQUERY \d+`, `SEARCH f USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING PRIMARY KEY \(src=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING PRIMARY KEY \(src=\?\)`,
+			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH c USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
+		{"sources held", sourcesHeldSQL, nil, wantPlan(`SEARCH category_sources USING PRIMARY KEY`)},
+		{"sort article read", sortArticleReadSQL, []any{1}, wantPlan(`SEARCH articles USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
 		{"sort unsettled", sortUnsettledSQL, []any{"[3,2,1]", 1}, wantPlan(`SCAN j VIRTUAL TABLE INDEX \d+:`,
 			`SEARCH a USING INTEGER PRIMARY KEY \(rowid=\?\)`,
 			`CORRELATED SCALAR SUBQUERY \d+`, `SEARCH s USING INTEGER PRIMARY KEY \(rowid=\?\)`)},
