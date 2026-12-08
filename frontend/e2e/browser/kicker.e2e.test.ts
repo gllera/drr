@@ -19,8 +19,9 @@ import { api, frames, openPage, waitControlsStill } from "./kit"
 // centred on its glyph, from 24px above it down to the headline's top edge,
 // never into it, and the kicker's room for them is theirs to its last pixel.
 // The kicker is the source alone: the dateline is the byline's, under the
-// headline (D225). A titleless feed's targets stop at its byline,
-// which takes the hidden headline's place, above the prose.
+// headline (D225). A titleless feed's targets reach 1rem under the
+// kicker's line, into its byline's, which takes the hidden headline's place
+// and keeps their room, and end above the prose.
 let baseUrl = ""
 
 const HEADLINE =
@@ -149,8 +150,8 @@ describe("browser: the article's actions on a touch screen", () => {
       await feeds?.close()
    })
 
-   const openArticle = async (title: string) => {
-      const [p, close] = await openPage(browser, `${baseUrl}#!`, { viewport: PHONE, wait: waitList })
+   const openArticle = async (title: string, viewport = PHONE) => {
+      const [p, close] = await openPage(browser, `${baseUrl}#!`, { viewport, wait: waitList })
       await clickRow(p, title)
       await waitReader(p)
       await waitControlsStill(p)
@@ -236,29 +237,59 @@ describe("browser: the article's actions on a touch screen", () => {
       }
    })
 
-   it("stops a titleless feed's targets at its byline, above the article's prose", async () => {
-      const [p, close] = await openArticle("micro title 0")
-      try {
-         expect(await p.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-titleless"))).toBe(true)
-         const c = await corner(p)
-         const prose = await p.evaluate(() => {
-            const a = document.querySelector(".srr-content a")!
-            const first = a.getClientRects()[0]
-            return { top: a.getBoundingClientRect().top, right: first.right, mid: (first.top + first.bottom) / 2 }
-         })
-         expect([c.keep.w, c.save.w, c.open.w], "48px wide").toEqual([48, 48, 48])
-         expect(c.open.bottom, "the targets end at the byline").toBeCloseTo(c.bylineTop, 0)
-         expect(c.open.bottom, "the targets end above the prose").toBeLessThanOrEqual(prose.top)
-         const zone = { left: c.keep.left, right: c.open.right, top: c.keep.top, bottom: c.open.bottom }
-         expect((await hitsAt(p, grid(zone))).filter((h) => !ours(h))).toEqual([])
-         // Low taps are the buttons', and the prose's own link right under
-         // them is still the prose's.
-         const low = (g: Pt) => [g.x, g.y + 15] as const
-         expect(await hitsAt(p, [low(c.glyphs.keep), low(c.glyphs.save), low(c.glyphs.open)])).toEqual(["K", "S", "O"])
-         expect(prose.right, "the prose's first line runs under the actions").toBeGreaterThan(c.keep.left)
-         expect(await hitsAt(p, [[prose.right - 4, prose.mid]])).toEqual(["C"])
-      } finally {
-         await close()
-      }
-   })
+   // A titleless feed's targets reach 1rem under the kicker's line, as they did
+   // before the byline (D225): into the right end of the byline's line,
+   // which keeps their columns clear, so its date and dots never run under
+   // them, and above the prose. The widest byline is an old article's full
+   // date and a must read's three dots, painted here as paintMasthead paints
+   // them (this suite has no sorter), down to the narrowest phone.
+   for (const width of [320, 360, PHONE.width]) {
+      it(`reaches a titleless feed's targets 1rem under the kicker's line, clear of its byline and above its prose, at ${width}px`, async () => {
+         const [p, close] = await openArticle("micro title 0", { ...PHONE, width })
+         try {
+            expect(await p.$eval(".srr-reader", (e) => e.classList.contains("srr-reader-titleless"))).toBe(true)
+            const byline = await p.evaluate(() => {
+               const tier = document.querySelector<HTMLElement>(".srr-masthead .srr-byline-tier")!
+               tier.replaceChildren(
+                  ...[0, 1, 2].map(() => Object.assign(document.createElement("i"), { className: "on" })),
+               )
+               tier.hidden = false
+               const date = document.querySelector<HTMLElement>(".srr-masthead .srr-date")!
+               return {
+                  date: date.textContent,
+                  right: Math.max(date.getBoundingClientRect().right, tier.getBoundingClientRect().right),
+                  lines: Math.round(tier.getBoundingClientRect().top - date.getBoundingClientRect().top),
+               }
+            })
+            const c = await corner(p)
+            const prose = await p.evaluate(() => {
+               const a = document.querySelector(".srr-content a")!
+               const first = a.getClientRects()[0]
+               return { top: a.getBoundingClientRect().top, right: first.right, mid: (first.top + first.bottom) / 2 }
+            })
+            expect([c.keep.w, c.save.w, c.open.w], "48px wide").toEqual([48, 48, 48])
+            expect(c.open.bottom - c.kickerBottom, "the targets end 1rem under the kicker's line").toBeCloseTo(16, 0)
+            expect(c.open.bottom, "into the byline's line").toBeGreaterThan(c.bylineTop)
+            expect(c.open.bottom, "the targets end above the prose").toBeLessThanOrEqual(prose.top)
+            expect(byline.date, "the widest dateline, a full date").toMatch(/^\d\d\/\d\d\/\d{4} \d\d:\d\d$/)
+            expect(byline.right, "the byline's date and dots clear of the targets").toBeLessThanOrEqual(c.keep.left)
+            // Its dots go under the date only where the two do not fit beside
+            // the targets (an old article's full date and a tier, at 320px).
+            if (width >= 360) expect(byline.lines, "on one line").toBe(0)
+            const zone = { left: c.keep.left, right: c.open.right, top: c.keep.top, bottom: c.open.bottom }
+            expect((await hitsAt(p, grid(zone))).filter((h) => !ours(h))).toEqual([])
+            // Low taps are the buttons', and the prose's own link right under
+            // them is still the prose's.
+            const low = (g: Pt, dy: number) => [g.x, g.y + dy] as const
+            for (const dy of [15, 22])
+               expect(
+                  await hitsAt(p, [low(c.glyphs.keep, dy), low(c.glyphs.save, dy), low(c.glyphs.open, dy)]),
+               ).toEqual(["K", "S", "O"])
+            expect(prose.right, "the prose's first line runs under the actions").toBeGreaterThan(c.keep.left)
+            expect(await hitsAt(p, [[prose.right - 4, prose.mid]])).toEqual(["C"])
+         } finally {
+            await close()
+         }
+      })
+   }
 })

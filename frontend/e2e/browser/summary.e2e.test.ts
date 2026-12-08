@@ -419,6 +419,7 @@ describe("browser: the Summary | Original switch (D156)", () => {
                      low: [0.25, 1, 2, 3, 4, 5, 6].flatMap((dy) => xs.map((x) => hit(x, open.bottom - dy))),
                      under: xs.map((x) => hit(x, Math.max(open.bottom, toggle.top) + 1)),
                      glyph: Math.abs(mid(r(".srr-summary-toggle-icon")) - mid(r(".srr-masthead .srr-byline"))),
+                     ends: open.bottom - r(".srr-kicker").bottom,
                      titleless: document.querySelector(".srr-reader")!.classList.contains("srr-reader-titleless"),
                   }
                })
@@ -436,6 +437,9 @@ describe("browser: the Summary | Original switch (D156)", () => {
                   )
                   .toEqual([])
                expect.soft(g.glyph, `the toggle's glyph on the byline's line, ${what}`).toBeLessThan(0.5)
+               // A titleless feed's targets reach 1rem under the kicker's line,
+               // but not over a Summary toggle: ↗'s ends --kicker-gap under it.
+               expect.soft(g.ends, `↗'s column ends 0.4rem under the kicker's line, ${what}`).toBeCloseTo(6.4, 0)
             } finally {
                await close()
             }

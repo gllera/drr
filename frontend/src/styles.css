@@ -190,12 +190,24 @@ video {
 
 /* Titleless feeds: the heading is hidden; the kicker stays, the actions on its
    line, and the byline takes the heading's place right under it: the kicker's
-   --kicker-gap is the space between them, where the actions' columns end. */
+   --kicker-gap is the space between them. With no headline to stop at, the
+   actions' columns reach 1rem under the kicker's line (below), into the right
+   end of the byline's line, which then keeps their room as the kicker does,
+   its dots going under its date where the two do not fit beside them (an old
+   article's full date and a tier, on the narrowest phones), so neither ever
+   runs under a target (D225). Not on an article with a summary: its
+   toggle's column starts where the actions' usually end, and the byline keeps
+   that column alone. */
 .srr-reader.srr-reader-titleless {
    --byline-gap: 0px;
 }
 .srr-reader-titleless .srr-title {
    display: none;
+}
+.srr-reader-titleless:not(.srr-reader-summarized) .srr-byline {
+   flex-wrap: wrap;
+   row-gap: 0;
+   padding-right: var(--article-actions-w);
 }
 
 /* The article actions (D97 addendum 2, D132): Keep unread, ★ and ↗ Open
@@ -215,7 +227,9 @@ video {
    own), never into the headline (D97 addendum 3), and a click or a tap that
    lands lower meets text. The kicker's room is exactly theirs, no gap between
    the source and Keep unread; the glyph's own inset in its column is the visual
-   gap. A titleless feed's stop at the same edge, where its byline starts.
+   gap. A titleless feed's reach 1rem under the kicker's line, into the
+   byline's, which keeps their room (above), unless a Summary toggle starts
+   there.
    Square corners, because a rounded box is hit-tested round; the hover tint
    is a 30px circle on the glyph itself (its padding, taken back by its
    margin), clear of the headline. A computer gets 40px columns, 20px above
@@ -254,6 +268,9 @@ video {
    align-items: stretch;
    font-size: 0.72rem;
    height: calc(var(--article-actions-above) + 0.5lh + var(--kicker-gap));
+}
+.srr-reader-titleless:not(.srr-reader-summarized) .srr-article-actions {
+   height: calc(var(--article-actions-above) + 0.5lh + 1rem);
 }
 .srr-article-actions :is(button, a),
 .srr-masthead > .srr-summary-toggle {
