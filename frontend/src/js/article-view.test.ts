@@ -304,7 +304,7 @@ describe("buildContent inert media", () => {
 
 // D156: an article whose member carries "s" (its summary card) opens on
 // the summary; one without "s" is exactly today's article. The switch is the
-// kicker's Summary toggle (D168), outside the content: the content
+// byline's Summary toggle (D168, D225), outside the content: the content
 // holds the two panes and nothing else (D170).
 describe("the summary and original panes (D156, D168)", () => {
    const base = new URL("https://store.example/")

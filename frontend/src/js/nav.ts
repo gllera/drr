@@ -936,7 +936,8 @@ export function isMember(id: number): boolean {
 }
 
 // The relevance tier of the article the reader opened, null when unscored or
-// when no card is known (D189): the kicker's dots read it.
+// when no card is known (D189): the byline's dots read it (D225), on the
+// reader and on the pager's preview.
 export function cardTier(id: number): number | null {
    return knownCard(id)?.tier ?? null
 }

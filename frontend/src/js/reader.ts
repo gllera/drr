@@ -437,7 +437,7 @@ export function render(o: IShowFeed) {
 // over an empty body (with a stray "[DELETED]" source for the synthetic feed 0),
 // show the SAME directed empty state the list uses (empty-state.ts) so both
 // surfaces speak one wire voice — search / caught-up / saved / filtered wording,
-// keyed off the same nav state. The article chrome (source · date · h1) is hidden
+// keyed off the same nav state. The article chrome (kicker · h1 · byline) is hidden
 // via .srr-reader-empty; prev, ★ and Keep unread are disabled (the two through
 // their effects, over readerPainted) — a placeholder has nothing to save or keep
 // unread and no left neighbor. Next follows o.has_right: the dead-end placeholders

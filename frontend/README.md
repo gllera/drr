@@ -79,9 +79,9 @@ The reader resolves everything against its own origin, so the built bundle needs
   threshold button, or `t`, which steps it, and `1`–`4`, which set it, most relevant first) keeps
   the lanes, their counts and mark all read to the articles scored at or above `maybe`, `read` or
   `must`. ★ Saved ignores it.
-- **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle on
-  the kicker line (or `r`) shows the full text. A digest edition's stories open in place, and one
-  action marks the articles it covered read.
+- **Summaries and digests**: an article with an AI summary opens on it, and the Summary toggle at
+  the end of the byline under the headline (or `r`) shows the full text. A digest edition's
+  stories open in place, and one action marks the articles it covered read.
 - **Settings**: one full-page view (the `···` menu's Settings…) holding every setting but the lane
   sheet's list filters (Show read, the relevance threshold, the tags|tree switch): Feeds (the feed
   editor, with a preview and the feed's health), Categories, Recipes, Store & data and

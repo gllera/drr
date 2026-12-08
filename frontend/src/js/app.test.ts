@@ -4646,11 +4646,11 @@ describe("the mark menu — right-click / long-press on the reader's next pill, 
       }
    })
 
-   // D168: the switch is the kicker's Summary toggle, shown (by the
+   // D168: the switch is the byline's Summary toggle (D225), shown (by the
    // root's srr-reader-summarized) only on an article with a summary, pressed
    // while the summary shows; a click flips the panes, as `r` does, and either
    // moves its pressed state.
-   it("the kicker's Summary toggle flips the panes and is pressed while the summary shows", async () => {
+   it("the byline's Summary toggle flips the panes and is pressed while the summary shows", async () => {
       nav.fromHash.mockResolvedValue(
          showFeed({ article: { f: 1, a: 0, p: 0, t: "Title", l: "", c: "<p>body</p>", s: "<p>sum</p>" } }),
       )

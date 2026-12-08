@@ -115,11 +115,13 @@
                      <span class="srr-source"></span>
                   </div>
                   <h1 class="srr-title" tabindex="-1" dir="auto"></h1>
-                  <!-- The byline (D225): the dateline, and at its right
-                       end the article's relevance tier (D189: tier.ts fills it;
-                       hidden when the article is unscored), left of the Summary
-                       toggle's column on an article with a summary. Hidden with
-                       none of the three (article-view.paintMasthead). -->
+                  <!-- The byline (D225): the dateline, then right after it
+                       the article's relevance tier as its filled dots alone
+                       (D189: article-view.paintMasthead fills it; hidden when the
+                       article is unscored or a skip), and over its right end, on
+                       an article with a summary, the Summary toggle's column,
+                       which it keeps clear. Hidden with none of the three
+                       (article-view.paintMasthead). -->
                   <div class="srr-byline">
                      <time class="srr-date"></time>
                      <span class="srr-byline-tier srr-tier" hidden></span>

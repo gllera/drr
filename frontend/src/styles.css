@@ -3822,8 +3822,9 @@ body.srr-split .srr-picker-sheet {
       transform: translateY(0) scale(1);
    }
 }
-/* Reader no-match placeholder: hide the article chrome (source · date · title,
-   and the actions beside them, which have no article to act on) so the shared
+/* Reader no-match placeholder: hide the article chrome (the kicker, the title
+   and the byline, and the actions and the Summary toggle over them, which have
+   no article to act on, D225) so the shared
    .srr-list-empty block centers in the reading column on its own, the same
    directed station the list shows. */
 .srr-reader-empty .srr-masthead {

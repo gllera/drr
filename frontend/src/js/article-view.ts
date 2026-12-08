@@ -307,7 +307,8 @@ function makeMediaInert(root: ParentNode): void {
 
 // The §9.3 compaction tombstone body: an expired article whose payload `srr
 // compact` reclaimed. A sibling of the "[DELETED]" feed tombstone (feedTitle) —
-// the source · date masthead still renders correctly, only the content is gone.
+// the masthead (the source, the title and the byline) still renders correctly,
+// only the content is gone.
 function expiredTombstone(): HTMLElement {
    const p = document.createElement("p")
    p.className = "srr-expired-note"

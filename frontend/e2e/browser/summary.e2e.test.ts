@@ -54,7 +54,7 @@ const body = (t: string) =>
    `<p>${"More of the original. ".repeat(300)}</p>`
 const RTL_TEXT = "تتغير طريقة القراءة عندما ينتقل النص من الورق إلى الشاشة."
 
-// What the reader's surface shows: the kicker's Summary toggle (its
+// What the reader's surface shows: the byline's Summary toggle (its
 // aria-pressed, or null while it is not displayed) and which panes are
 // rendered (a hidden pane has no box), read in one evaluate.
 interface View {
@@ -298,7 +298,7 @@ describe("browser: the Summary | Original switch (D156)", () => {
    // Axe over the article's actions (the toggle among them) and the content
    // host, on each pane, once the arrival's fade has settled (axe samples
    // computed colours). Serious and critical findings fail, as in
-   // a11y.e2e.test.ts; the kicker's own text is --muted, a deliberate chrome
+   // a11y.e2e.test.ts; the kicker's and the byline's text is --muted, a deliberate chrome
    // token that suite defers, so it is not in this scope.
    it("passes axe on both panes", async () => {
       const [p, close] = await openPage(browser, baseUrl, { wait: waitList, storage: SHOW_READ })
