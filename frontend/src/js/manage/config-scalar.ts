@@ -1,6 +1,7 @@
 // manage/config-scalar.ts — the YAML scalar codec of an opened value (config-value-view.ts; D214): it
 // reads the text value on a line of the configuration document, in any of YAML's five styles, and writes a
 // value back as YAML that reads as exactly that value. DOM-free, and naming no member of the document.
+// The scanner rules are ported from libyaml through yaml.v3 (MIT; the notice is licenses/libyaml.txt).
 //
 // readScalar(text, pos) is the value scalar on pos's line: a mapping value (`key: v`, after any `- `) or
 // a list item (`- v`), wherever on the line pos is, key and indentation included. It reads plain, single-

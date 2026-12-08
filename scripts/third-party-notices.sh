@@ -3,8 +3,9 @@
 #
 # Writes the licence texts a drr binary must be distributed with: Go's own
 # (the runtime and standard library are linked in), every Go module the binary
-# links on any release platform, and the Feather icons the embedded reader
-# carries. `make release-bins` runs it, so the file ships beside the binaries.
+# links on any release platform, and the Feather icons and the libyaml scanner
+# port the embedded reader carries. `make release-bins` runs it, so the file
+# ships beside the binaries.
 #
 # A module's texts are the LICENSE*, COPYING*, NOTICE* and UNLICENSE* files at
 # its root. A module version that ships none (its licence was added upstream
@@ -63,6 +64,9 @@ missing=0
 
    section "Feather icons (in the embedded reader)"
    cat "$root/licenses/feather-icons.txt"
+
+   section "libyaml (ported into the embedded reader)"
+   cat "$root/licenses/libyaml.txt"
 
    while read -r path version dir; do
       files=$(texts "$dir")
