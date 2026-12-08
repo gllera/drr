@@ -283,6 +283,26 @@ describe("the Recipes section", () => {
       expect(place).toBe("zeta")
    })
 
+   // The editor, and its error box with it, is gone once the operator moved
+   // on: the refusal is noticed instead, naming the recipe.
+   it("a failed Save after the operator moved on is noticed, naming the recipe", async () => {
+      stubFetch({ snap: snap(RECIPES) }, 409, { error: "store busy" })
+      start()
+      await tableUp()
+      editBtn(1).click()
+      await editorUp("Edit recipe")
+      button("Save").click()
+      view.show("zeta")
+      place = "zeta"
+      visit++
+      await vi.waitFor(() =>
+         expect(shown).toEqual([
+            "Could not save recipe alpha: the fetch loop holds the store lock — retry (store busy)",
+         ]),
+      )
+      expect(place).toBe("zeta")
+   })
+
    it("the table redraws on adopted without losing the preview inputs", async () => {
       const current = { snap: snap({ default: {} }) }
       stubFetch(current)

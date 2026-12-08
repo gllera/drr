@@ -320,6 +320,7 @@ async function openImportReview(dry: ImportDryRun): Promise<void> {
             err,
             () => mapi("POST", "/api/feeds/apply", body),
             `Imported ${body.length} feed${body.length === 1 ? "" : "s"}`,
+            `the ${body.length} feed${body.length === 1 ? "" : "s"} to import`,
          )
       } finally {
          importBtn.disabled = false

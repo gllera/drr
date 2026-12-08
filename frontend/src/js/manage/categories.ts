@@ -596,6 +596,7 @@ function branchForm(
                      ? mapi("PUT", "/api/categories/" + c.id, { name, description, ...tier })
                      : mapi("POST", "/api/categories", { parent, name, description, tags: [], feeds: [], ...tier }),
                (c !== null ? "Updated branch " : "Added branch ") + name,
+               "branch " + name,
             )
          },
       },
@@ -893,6 +894,7 @@ function sourcesForm(snap: OverviewView, c: CategoryView | null, leave: Closer):
                () =>
                   c === null ? mapi("PUT", "/api/category-sources", body) : mapi("PUT", "/api/categories/" + c.id, put),
                "Updated the sources of " + what,
+               "the sources of " + what,
             )
          },
       },

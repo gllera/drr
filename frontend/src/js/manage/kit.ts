@@ -266,17 +266,23 @@ export function dialogRow(dlg: Closer, saveBtn: HTMLElement, onDelete?: (() => P
 // modal's Save. Validation and the request body stay in the caller. True once
 // saved and closed (a function closer called); false when the form stays open
 // showing errText in its error box (a 409 while the fetch loop holds the
-// lock, a validation 400, an expired session beside the reload prompt).
+// lock, a validation 400, an expired session beside the reload prompt). The
+// operator may have moved on while the request was out (Escape, another
+// section): the form is gone and its box with it, so the failure is noticed
+// instead, naming `what`, the item, as a landed Save's notice would have
+// said it landed.
 export async function saveDialog(
    dlg: Closer,
    errBox: HTMLElement,
    doApi: () => Promise<unknown>,
    okMsg: string,
+   what: string,
 ): Promise<boolean> {
    try {
       await doApi()
    } catch (e) {
       errBox.textContent = errText(e)
+      if (!errBox.isConnected) notice.show(`Could not save ${what}: ${errText(e)}`)
       return false
    }
    closeWith(dlg)

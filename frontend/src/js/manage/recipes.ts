@@ -126,6 +126,7 @@ export function recipeEditorKids(name: string | null, recipes: Record<string, Re
                err,
                () => mapi("PUT", "/api/recipes/" + encodeURIComponent(nm), body),
                (isEdit ? "Updated " : "Created ") + "recipe " + nm,
+               "recipe " + nm,
             )
          },
       },

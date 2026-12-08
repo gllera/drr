@@ -249,6 +249,24 @@ describe("save", () => {
       expect(s.body).toMatchObject({ title: "Telegram wire", url: FEED.url, recipe: "tg", secrets: ["tg", "alerts"] })
    })
 
+   // The host disposed the editor (the operator moved on) while the PUT was
+   // out: the refusal is noticed, naming the feed, since its box is gone.
+   it("a refused save after the editor was left is noticed, naming the feed", async () => {
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      stubFetch(snapshot([FEED]), { "/api/feeds/7": () => json(409, { error: "store busy" }) })
+      await loadOverview()
+      const { ed, leave } = mountEditor(FEED)
+      buttonByText("Save").click()
+      ed.el.remove()
+      await vi.waitFor(() =>
+         expect(shown).toEqual([
+            "Could not save feed Telegram wire: the fetch loop holds the store lock — retry (store busy)",
+         ]),
+      )
+      expect(leave).not.toHaveBeenCalled()
+   })
+
    it('a feed storing recipe "default" lights the default chip and saves it back unchanged', async () => {
       const stored = { ...FEED, recipe: "default" }
       const f = stubFetch(snapshot([stored]), { "/api/feeds/7": () => json(200, { ok: true }) })

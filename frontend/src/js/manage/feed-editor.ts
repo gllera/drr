@@ -382,7 +382,13 @@ export function buildFeedEditor(f: FeedListView | null, leave: () => void, onSav
                if (typeof r?.id === "number") onSaved?.(r.id)
             }
             try {
-               await saveDialog(leave, err, put, (f ? "Updated " : "Added ") + body.title)
+               await saveDialog(
+                  leave,
+                  err,
+                  put,
+                  (f ? "Updated " : "Added ") + body.title,
+                  "feed " + (body.title || body.url),
+               )
             } finally {
                save.disabled = false
             }

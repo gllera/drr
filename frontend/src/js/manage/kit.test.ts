@@ -384,8 +384,10 @@ describe("confirmDelete", () => {
 
 describe("saveDialog", () => {
    it("writes errText into the box on a rejection and leaves the dialog open", async () => {
-      const d = openDialog("feed-editor")
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
       const err = h("div", { class: "formerr" })
+      const d = openDialog("feed-editor", err)
       const ok = await saveDialog(
          d,
          err,
@@ -393,12 +395,30 @@ describe("saveDialog", () => {
             throw new ApiError("http", 409, "PUT /api/feeds/0: 409 store busy", "store busy")
          },
          "Saved",
+         "feed Zero",
       )
       expect(ok).toBe(false)
       expect(err.textContent).toBe("the fetch loop holds the store lock — retry (store busy)")
       expect(d.open).toBe(true)
       expect(d.isConnected).toBe(true)
+      expect(shown).toEqual([])
       closeDialog(d)
+   })
+
+   // The operator moved on while the Save was out (Escape, another section):
+   // the form, and its error box with it, left the document, so the box alone
+   // would say nothing anyone sees, while a success still notices.
+   it("a failed Save whose form has gone is noticed, naming the item", async () => {
+      const shown: string[] = []
+      setNotice((t) => shown.push(t))
+      const err = h("div", { class: "formerr" })
+      const d = openDialog("feed-editor", err)
+      let fail!: (e: unknown) => void
+      const p = saveDialog(d, err, () => new Promise((_, reject) => (fail = reject)), "Saved", "feed Zero")
+      closeDialog(d)
+      fail(new ApiError("http", 409, "PUT /api/feeds/0: 409 store busy", "store busy"))
+      await expect(p).resolves.toBe(false)
+      expect(shown).toEqual(["Could not save feed Zero: the fetch loop holds the store lock — retry (store busy)"])
    })
 
    it("on success asks for a refresh, re-reads, closes and notices", async () => {
@@ -411,7 +431,7 @@ describe("saveDialog", () => {
       const d = openDialog("feed-editor")
       const err = h("div")
       const doApi = vi.fn(async () => ({}))
-      await expect(saveDialog(d, err, doApi, "Saved Zero")).resolves.toBe(true)
+      await expect(saveDialog(d, err, doApi, "Saved Zero", "feed Zero")).resolves.toBe(true)
       expect(doApi).toHaveBeenCalledTimes(1)
       expect(refresh.requestRefresh).toHaveBeenCalled()
       expect(d.isConnected).toBe(false)
@@ -427,7 +447,7 @@ describe("saveDialog", () => {
       const shown: string[] = []
       setNotice((t) => shown.push(t))
       const leave = vi.fn()
-      const err = h("div")
+      const err = document.body.appendChild(h("div"))
       const failed = await saveDialog(
          leave,
          err,
@@ -435,10 +455,11 @@ describe("saveDialog", () => {
             throw new ApiError("http", 409, "PUT /api/feeds/0: 409 store busy", "store busy")
          },
          "Saved",
+         "feed Zero",
       )
       expect(failed).toBe(false)
       expect(leave).not.toHaveBeenCalled()
-      await expect(saveDialog(leave, err, async () => ({}), "Saved Zero")).resolves.toBe(true)
+      await expect(saveDialog(leave, err, async () => ({}), "Saved Zero", "feed Zero")).resolves.toBe(true)
       expect(leave).toHaveBeenCalledTimes(1)
       expect(dialogs()).toEqual([])
       expect(shown).toEqual(["Saved Zero"])

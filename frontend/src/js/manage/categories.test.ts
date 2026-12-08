@@ -121,7 +121,7 @@ interface Call {
 // `current.down` makes the overview read fail (a re-read that misses after a write landed).
 function stubFetch(
    current: { snap: OverviewView; down?: boolean },
-   write: () => Response = () => json(200, { status: "ok" }),
+   write: () => Response | Promise<Response> = () => json(200, { status: "ok" }),
 ): Call[] {
    const calls: Call[] = []
    vi.stubGlobal(
@@ -1007,6 +1007,33 @@ describe("the Sources picker (D139)", () => {
       expect(rows(d).map(nameOf)).toEqual(["Whole tree", "ofertas", "ropa", "tech", "No category"])
       expect(pageNotice()).toContain("Updated the sources of tech")
       expect(pageNotice()).toContain("could not be re-read")
+   })
+
+   // The operator left the picker (Escape) while the PUT was out: its error
+   // box went with it, so the refusal is noticed on the page, naming whose
+   // sources were not saved. A branch's Edit goes the same way.
+   it("a refused save after the picker or the editor was left is noticed, naming the item", async () => {
+      let answer!: (r: Response) => void
+      stubFetch({ snap: snap(TREE) }, () => new Promise<Response>((r) => (answer = r)))
+      const d = await openCategories()
+      sourcesBtn(row(d, "tech")).click()
+      set(search(picker()), "ofer")
+      key(search(picker()), "Enter")
+      button(picker(), "Save").click()
+      key(search(picker()), "Escape")
+      expect(sec().querySelector(".category-sources")).toBeNull()
+      answer(json(400, { error: "tag ofertas is a source of ropa" }))
+      await settle()
+      expect(pageNotice()).toBe("Could not save the sources of tech: tag ofertas is a source of ropa")
+
+      nameBtn(row(d, "tech")).click()
+      set(field(editor(), "name"), "gear")
+      button(editor(), "Save").click()
+      key(field(editor(), "name"), "Escape")
+      expect(sec().querySelector(".category-editor")).toBeNull()
+      answer(json(400, { error: "a sibling is named gear" }))
+      await settle()
+      expect(pageNotice()).toBe("Could not save branch gear: a sibling is named gear")
    })
 
    it("a refused save shows the server's message in the picker and keeps it open", async () => {
