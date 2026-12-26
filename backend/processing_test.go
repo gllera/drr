@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"drr/ingest"
 	"drr/mod"
@@ -705,5 +708,66 @@ func TestProcessItemDefusesAmplifyingContent(t *testing.T) {
 	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "could amplify") ||
 		!strings.Contains(out, "https://example.com/post/1") {
 		t.Errorf("no WARN naming the item: %q", out)
+	}
+}
+
+// storedTokens is stored content as a parser reads it: its tags with their
+// attributes, and its text, in order.
+func storedTokens(t *testing.T, content string) []html.Token {
+	t.Helper()
+	var out []html.Token
+	z := html.NewTokenizer(strings.NewReader(content))
+	for z.Next() != html.ErrorToken {
+		out = append(out, z.Token())
+	}
+	return out
+}
+
+// #minify writes a value without quotes when it can, and processItem strips
+// control characters from the finished string. A value of nothing else would
+// leave `nowrap=` with no value, which then takes the next attribute, quotes
+// and all, and turns that one's text into markup. So none reaches #minify, on
+// any attribute #sanitize keeps (D262): the attribute after it, an
+// id here, always comes out its own.
+func TestProcessItemStoresNoValuelessAttribute(t *testing.T) {
+	// The policy's own elements and attributes, id aside.
+	tags := strings.Fields("a abbr acronym area article aside audio b bdi bdo blockquote br caption cite code col colgroup dd " +
+		"del details dfn div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hgroup hr i img ins li map mark meter ol p pre progress q rp rt ruby " +
+		"s samp section small span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var video wbr")
+	attrs := strings.Fields("abbr align alt autoplay cite colspan controls coords data-drr data-tts data-tts-t datetime dir headers " +
+		"height high href lang loop low max min muted name nowrap open optimum playsinline poster preload rel reversed rowspan scope " +
+		"shape span src start summary title type usemap valign value width")
+	for _, val := range []string{"\x01", "\x7f", "\u0080", "\u009f", "\v", "\f", "\x01\f", " \x01", "\x01\n", "\u00a0\x01"} {
+		for _, attr := range attrs {
+			var in strings.Builder
+			for _, tag := range tags {
+				fmt.Fprintf(&in, `<%s %s="%s" id="own">w`, tag, attr, val)
+			}
+			i := &mod.RawItem{Content: in.String()} // no link: the content is not re-rendered before the pipe
+			if err := processItem(context.Background(), compiled(t, defaultRootPipe()), i, ""); err != nil {
+				t.Fatalf("processItem: %v", err)
+			}
+			kept := 0
+			for _, tok := range storedTokens(t, i.Content) {
+				if tok.Type != html.StartTagToken {
+					continue
+				}
+				kept++
+				if !slices.Contains(tok.Attr, html.Attribute{Key: "id", Val: "own"}) {
+					t.Errorf("%s=%q on <%s> took the next attribute: %s", attr, val, tok.Data, tok)
+				}
+			}
+			if kept < len(tags) {
+				t.Fatalf("%d of %d tags kept: %s", kept, len(tags), i.Content)
+			}
+		}
+	}
+
+	i := &mod.RawItem{Content: `<table><tr><td nowrap="&#1;" lang="x><script>alert(1)</script>">c</td><td nowrap>d</td></tr></table>`}
+	if err := processItem(context.Background(), compiled(t, defaultRootPipe()), i, ""); err != nil {
+		t.Fatalf("processItem: %v", err)
+	}
+	if want := `<table><tr><td lang="x><script>alert(1)</script>">c<td nowrap>d</table>`; i.Content != want {
+		t.Errorf("stored %s, want %s", i.Content, want)
 	}
 }

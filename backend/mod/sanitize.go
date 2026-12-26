@@ -51,7 +51,16 @@ var (
 	reMapName      = regexp.MustCompile(MapNamePattern)
 	reAreaCoords   = regexp.MustCompile(`^([0-9]+,)+[0-9]+$`)
 	reAreaShape    = regexp.MustCompile(`(?i)^(default|circle|rect|poly)$`)
+	reCellScope    = regexp.MustCompile(`(?i)(?:row|col)(?:group)?`)
 	reUsemap       = regexp.MustCompile(`(?i)^#[\p{L}\p{N}_-]+$`)
+
+	// reAttrText is any text but one of control characters alone. #minify
+	// writes such a value without quotes, main's processItem then strips the
+	// characters from the finished string, and the bare `nowrap=` left takes the
+	// next attribute as its value, quotes and all, so that one's text becomes
+	// markup in the stored article. A pattern that lets free text through must
+	// be this one or as strict.
+	reAttrText = regexp.MustCompile(`^$|[^\x00-\x1f\x7f-\x{9f}]`)
 )
 
 // urlSchemes are the URL schemes #sanitize keeps on a URL-bearing attribute
@@ -80,7 +89,7 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 	policy := bluemonday.StrictPolicy()
 
 	policy.AllowLists()
-	policy.AllowTables()
+	allowTables(policy)
 	// Equivalent of policy.AllowImages() but without srcset — the frontend
 	// strips it defensively (frontend/src/js/sanitize.ts) and there is no use
 	// case for it in stored feed content.
@@ -207,6 +216,25 @@ var sanitizePolicy = sync.OnceValue(func() *bluemonday.Policy {
 
 	return policy
 })
+
+// allowTables is bluemonday's policy.AllowTables written out for the sake of one
+// pattern: its own for nowrap matches any value, one of control characters
+// alone included, which reAttrText says a value must not be, and a policy can
+// only widen what it has allowed (D262). nowrap otherwise keeps any value, as
+// there: its presence is what counts. The rest is AllowTables' own.
+func allowTables(policy *bluemonday.Policy) {
+	policy.AllowElements("caption")
+	policy.AllowAttrs("summary").Matching(bluemonday.Paragraph).OnElements("table")
+	policy.AllowAttrs("span").Matching(bluemonday.Integer).OnElements("colgroup", "col")
+	policy.AllowAttrs("height", "width").Matching(bluemonday.NumberOrPercent).OnElements("table", "col", "colgroup", "td", "th")
+	policy.AllowAttrs("align").Matching(bluemonday.CellAlign).OnElements("col", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th")
+	policy.AllowAttrs("valign").Matching(bluemonday.CellVerticalAlign).OnElements("col", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th")
+	policy.AllowAttrs("abbr").Matching(bluemonday.Paragraph).OnElements("td", "th")
+	policy.AllowAttrs("colspan", "rowspan").Matching(bluemonday.Integer).OnElements("td", "th")
+	policy.AllowAttrs("headers").Matching(bluemonday.SpaceSeparatedTokens).OnElements("td", "th")
+	policy.AllowAttrs("scope").Matching(reCellScope).OnElements("td", "th")
+	policy.AllowAttrs("nowrap").Matching(reAttrText).OnElements("td", "th")
+}
 
 // Sanitize runs the #sanitize allowlist over html (D156: the summary
 // writer sanitizes a rendered card with the pipe step's own policy).
